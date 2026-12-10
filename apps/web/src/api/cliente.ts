@@ -1,4 +1,10 @@
 import {
+  Comparacao,
+  ConteudoArquivo,
+  DadosProjetoMd,
+  ListaInstrucoes,
+  RelatorioGeracao,
+  ResultadoSalvar,
   Configuracoes,
   ErroApi,
   EstadoIndexacao,
@@ -9,6 +15,7 @@ import {
   ResultadoBusca,
   Saude,
   type ConfiguracoesPatch,
+  type FormularioProjeto,
   type NoResumo,
   type Projeto,
   type TipoNo,
@@ -70,6 +77,42 @@ export class ClienteDaemon {
 
   buscarNos(projetoId: string, termo: string): Promise<NoResumo[]> {
     return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`, ResultadoBusca);
+  }
+
+  private rotaInstrucoes(projetoId: string, resto = ''): string {
+    return `/projetos/${encodeURIComponent(projetoId)}/instrucoes${resto}`;
+  }
+
+  gerarInstrucoes(projetoId: string, sobrescrever?: string[]): Promise<RelatorioGeracao> {
+    return this.req('POST', this.rotaInstrucoes(projetoId, '/gerar'), RelatorioGeracao, sobrescrever ? { sobrescrever } : {});
+  }
+
+  listarInstrucoes(projetoId: string): Promise<ListaInstrucoes> {
+    return this.req('GET', this.rotaInstrucoes(projetoId), ListaInstrucoes);
+  }
+
+  lerArquivoInstrucao(projetoId: string, caminho: string): Promise<ConteudoArquivo> {
+    return this.req('GET', this.rotaInstrucoes(projetoId, `/arquivo?caminho=${encodeURIComponent(caminho)}`), ConteudoArquivo);
+  }
+
+  salvarArquivoInstrucao(projetoId: string, caminho: string, conteudo: string): Promise<ResultadoSalvar> {
+    return this.req('PUT', this.rotaInstrucoes(projetoId, '/arquivo'), ResultadoSalvar, { caminho, conteudo });
+  }
+
+  compararInstrucao(projetoId: string, caminho: string): Promise<Comparacao> {
+    return this.req('GET', this.rotaInstrucoes(projetoId, `/comparar?caminho=${encodeURIComponent(caminho)}`), Comparacao);
+  }
+
+  trazerParaFonte(projetoId: string, caminho: string): Promise<RelatorioGeracao> {
+    return this.req('POST', this.rotaInstrucoes(projetoId, '/trazer-para-fonte'), RelatorioGeracao, { caminho });
+  }
+
+  lerProjetoMd(projetoId: string): Promise<DadosProjetoMd> {
+    return this.req('GET', this.rotaInstrucoes(projetoId, '/projeto'), DadosProjetoMd);
+  }
+
+  gravarProjetoMd(projetoId: string, form: FormularioProjeto): Promise<DadosProjetoMd> {
+    return this.req('PUT', this.rotaInstrucoes(projetoId, '/projeto'), DadosProjetoMd, form);
   }
 
   obterConfiguracoes(): Promise<Configuracoes> {

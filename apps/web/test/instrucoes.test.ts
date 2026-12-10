@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { agruparArquivos, linguagemDe, nomeNaLista, resumirRelatorio, statusDoArquivo } from '@/instrucoes/modelos';
+
+describe('instruções na interface', () => {
+  it('nomes curtos na lista', () => {
+    expect(nomeNaLista({ caminho: '.bayeux/agentes/revisor.md', grupo: 'agentes' })).toBe('revisor');
+    expect(nomeNaLista({ caminho: '.bayeux/skills/mapa-do-projeto/SKILL.md', grupo: 'skills' })).toBe('mapa-do-projeto');
+    expect(nomeNaLista({ caminho: '.bayeux/adaptadores/claude-code/settings.json', grupo: 'extras' })).toBe('settings.json');
+    expect(nomeNaLista({ caminho: '.claude/agents/revisor.md', grupo: 'gerados' })).toBe('.claude/agents/revisor.md');
+  });
+
+  it('estado vira cor de status', () => {
+    expect(statusDoArquivo({ estado: 'ok' })).toBeNull();
+    expect(statusDoArquivo({ estado: 'editado-a-mao' })).toBe('aguardando');
+    expect(statusDoArquivo({ estado: 'ok', erro: 'x' })).toBe('falhou');
+  });
+
+  it('linguagem pelo nome', () => {
+    expect(linguagemDe('AGENTS.md')).toBe('markdown');
+    expect(linguagemDe('.claude/settings.json')).toBe('json');
+    expect(linguagemDe('.claudeignore')).toBe('texto');
+  });
+
+  it('agrupa mantendo agentes e skills mesmo vazios', () => {
+    const grupos = agruparArquivos([{ caminho: 'AGENTS.md', papel: 'fonte', grupo: 'projeto', estado: 'ok' }]).map(([g]) => g);
+    expect(grupos).toEqual(['projeto', 'agentes', 'skills']);
+  });
+
+  it('resume o relatório', () => {
+    const vazio = { criados: [], atualizados: [], removidos: [], importados: [], pulados: [], erros: [] };
+    expect(resumirRelatorio(vazio)).toBe('Tudo já estava em dia.');
+    expect(resumirRelatorio({ ...vazio, criados: ['a', 'b'], pulados: ['c'] })).toBe('2 criados, 1 editado à mão mantido.');
+  });
+});

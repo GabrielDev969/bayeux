@@ -12,7 +12,8 @@ export type DestinoAba =
   | { tipo: 'projetos' }
   | { tipo: 'configuracoes' }
   | { tipo: 'projeto'; projetoId: string }
-  | { tipo: 'grafo'; projetoId: string };
+  | { tipo: 'grafo'; projetoId: string }
+  | { tipo: 'instrucoes'; projetoId: string };
 
 export interface Aba {
   id: string;
@@ -33,7 +34,7 @@ export type AcaoAbas =
   | { tipo: 'renomear'; id: string; titulo: string };
 
 export function idDaAba(destino: DestinoAba): string {
-  return destino.tipo === 'projeto' || destino.tipo === 'grafo' ? `${destino.tipo}:${destino.projetoId}` : destino.tipo;
+  return 'projetoId' in destino ? `${destino.tipo}:${destino.projetoId}` : destino.tipo;
 }
 
 export function novaAba(destino: DestinoAba, titulo: string): Aba {
@@ -44,6 +45,11 @@ export const ESTADO_INICIAL: EstadoAbas = {
   abas: [novaAba({ tipo: 'projetos' }, 'Projetos')],
   ativa: 'projetos',
 };
+
+/** Ids das abas ligadas a um projeto (fechadas quando ele sai da lista). */
+export function abasDoProjeto(projetoId: string): string[] {
+  return (['projeto', 'grafo', 'instrucoes'] as const).map((tipo) => idDaAba({ tipo, projetoId }));
+}
 
 /** Abrir uma aba que já existe só a ativa (e atualiza o título). */
 export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {

@@ -3,6 +3,7 @@
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { TelaGrafo } from '@/grafo/TelaGrafo';
+import { TelaInstrucoes } from '@/instrucoes/TelaInstrucoes';
 import { TelaConfiguracoes } from '@/telas/TelaConfiguracoes';
 import { TelaProjeto } from '@/telas/TelaProjeto';
 import { TelaProjetos } from '@/telas/TelaProjetos';
@@ -29,5 +30,7 @@ export function ConteudoAba({ aoCriarProjeto }: { aoCriarProjeto: () => void }) 
       return <TelaProjeto key={aba.destino.projetoId} id={aba.destino.projetoId} />;
     case 'grafo':
       return <TelaGrafo key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
+    case 'instrucoes':
+      return <TelaInstrucoes key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
   }
 }
