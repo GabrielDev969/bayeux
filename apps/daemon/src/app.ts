@@ -18,7 +18,7 @@ export async function criarApp(opcoes: OpcoesCriarApp): Promise<INestApplication
 
   app.enableCors({
     origin: opcoesDaemon.origens,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   });
 

@@ -52,6 +52,10 @@ export function ehArquivoDeSkillFonte(caminho: string): boolean {
  * Para no primeiro trecho que não existe.
  */
 async function verificarSemLinks(raiz: string, caminho: string): Promise<void> {
+  // Defesa extra: nada de caminho absoluto, `..` ou `\\`, mesmo vindo de código interno.
+  if (!CaminhoRelativo.safeParse(caminho).success) {
+    throw new BadRequestException({ mensagem: `Caminho inválido: ${caminho}` });
+  }
   let atual = raiz;
   for (const parte of caminho.split('/')) {
     atual = join(atual, parte);

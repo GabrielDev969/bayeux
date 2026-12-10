@@ -21,10 +21,10 @@ import {
   type NoDetalhe,
   type NoResumo,
 } from '@bayeux/core';
-import { caminhoDaNota, indexar, lerNota, lerNotaDoProjeto, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
+import { caminhoDaNota, ehCandidato, indexar, lerNota, lerNotaDoProjeto, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
 import { and, eq, inArray } from 'drizzle-orm';
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { arestas, arquivosIndexados, estadoGrafo, nos, projetos } from '../banco/schema';
@@ -365,6 +365,35 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
   private salvarEstado(projetoId: string, estado: EstadoIndexacao, banco: Pick<Banco, 'insert'> = this.banco): void {
     const linha = { projetoId, ...estado };
     banco.insert(estadoGrafo).values(linha).onConflictDoUpdate({ target: estadoGrafo.projetoId, set: linha }).run();
+  }
+
+  /**
+   * Aviso do hook `PostToolUse` do Claude Code: caminhos absolutos de arquivos editados.
+   * Repassa a cada projeto indexado que contém o arquivo. Devolve quantos projetos foram avisados.
+   */
+  async arquivosAlterados(caminhos: string[]): Promise<number> {
+    const reais = await Promise.all(
+      caminhos.map(async (c) => {
+        try {
+          return await realpath(c);
+        } catch {
+          // Arquivo apagado: resolve a pasta, que ainda existe.
+          return join(await realpath(dirname(c)).catch(() => dirname(c)), basename(c));
+        }
+      }),
+    );
+    let avisados = 0;
+    for (const projeto of this.banco.select({ id: projetos.id, caminho: projetos.caminho }).from(projetos).all()) {
+      if (this.estado(projeto.id).status === 'nunca') continue;
+      const relativos = reais
+        .filter((c) => c.startsWith(projeto.caminho + sep))
+        .map((c) => relative(projeto.caminho, c).split(sep).join('/'))
+        .filter(ehCandidato);
+      if (relativos.length === 0) continue;
+      avisados++;
+      void this.aoMudarArquivos(projeto.id, relativos);
+    }
+    return avisados;
   }
 
   /**

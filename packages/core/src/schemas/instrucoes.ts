@@ -137,6 +137,13 @@ export const RelatorioGeracao = z.object({
 });
 export type RelatorioGeracao = z.infer<typeof RelatorioGeracao>;
 
+export const ResultadoSalvar = z.object({
+  arquivo: ConteudoArquivo,
+  /** Regeneração feita depois de salvar; `null` se o projeto nunca foi gerado. */
+  relatorio: RelatorioGeracao.nullable(),
+});
+export type ResultadoSalvar = z.infer<typeof ResultadoSalvar>;
+
 export const Comparacao = z.object({
   caminho: z.string(),
   /** O que o Bayeux geraria a partir das fontes. */
@@ -158,6 +165,9 @@ export type FormularioProjeto = z.infer<typeof FormularioProjeto>;
 
 export const DadosProjetoMd = FormularioProjeto.extend({ stack: Stack });
 export type DadosProjetoMd = z.infer<typeof DadosProjetoMd>;
+
+export const ResultadoArquivosAlterados = z.object({ projetos: z.number().int().nonnegative() });
+export type ResultadoArquivosAlterados = z.infer<typeof ResultadoArquivosAlterados>;
 
 /** Corpo do aviso mandado pelo hook `PostToolUse`: caminhos absolutos dos arquivos editados. */
 export const ArquivosAlterados = z.object({

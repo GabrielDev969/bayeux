@@ -112,7 +112,9 @@ export class GeradorInstrucoes {
     const texto = await lerTexto(this.raiz, CAMINHO_REGISTRO);
     if (texto === null) return null;
     try {
-      return RegistroGerados.parse(JSON.parse(texto)).arquivos;
+      // O registro vem do repositório: só valem caminhos de arquivos gerados (nada fora da lista nem fora do projeto).
+      const arquivos = RegistroGerados.parse(JSON.parse(texto)).arquivos;
+      return Object.fromEntries(Object.entries(arquivos).filter(([caminho]) => classificar(caminho)?.papel === 'gerado'));
     } catch {
       return {};
     }

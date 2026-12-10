@@ -355,3 +355,25 @@ describe('script do hook', () => {
     }
   });
 });
+
+describe('registro vindo do repositório', () => {
+  it('ignora caminhos fora da lista de gerados (não apaga nada fora)', async () => {
+    const fora = await mkdtemp(join(tmpdir(), 'bayeux-vitima-'));
+    try {
+      await writeFile(join(fora, 'alvo.txt'), 'x');
+      await gerador.gerar();
+      const registro = JSON.parse(await lerArq('.bayeux/gerados.json'));
+      const rel = join('..', fora.split('/').pop()!, 'alvo.txt');
+      registro.arquivos[rel] = { hash: 'x' };
+      registro.arquivos['package.json'] = { hash: 'x' };
+      registro.arquivos[join(fora, 'alvo.txt')] = { hash: 'x' };
+      await escrever('package.json', '{}');
+      await writeFile(join(raiz, '.bayeux/gerados.json'), JSON.stringify(registro));
+      await gerador.gerar();
+      expect(await readFile(join(fora, 'alvo.txt'), 'utf8')).toBe('x');
+      expect(await lerArq('package.json')).toBe('{}');
+    } finally {
+      await rm(fora, { recursive: true, force: true });
+    }
+  });
+});
