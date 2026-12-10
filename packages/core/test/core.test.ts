@@ -5,6 +5,9 @@ import {
   ConfiguracoesPatch,
   CriarProjeto,
   Evento,
+  FiltroGrafo,
+  PASTA_DO_TIPO,
+  TIPOS_NO,
   ManifestoBayeux,
   criarManifestoInicial,
   detectarStack,
@@ -98,5 +101,30 @@ describe('razaoContraste', () => {
   it('calcula preto sobre branco como 21:1', () => {
     expect(razaoContraste('#000000', '#FFFFFF')).toBeCloseTo(21, 5);
     expect(razaoContraste('#FFFFFF', '#FFFFFF')).toBeCloseTo(1, 5);
+  });
+});
+
+describe('Grafo', () => {
+  it('lê o filtro de tipos da query string', () => {
+    expect(FiltroGrafo.parse({ tipos: 'tela, entidade' })).toEqual({ tipos: ['tela', 'entidade'] });
+    expect(FiltroGrafo.parse({})).toEqual({ tipos: undefined });
+    expect(FiltroGrafo.safeParse({ tipos: 'tela,arquivo' }).success).toBe(false);
+  });
+
+  it('tem uma pasta de notas para cada tipo de nó', () => {
+    for (const tipo of TIPOS_NO) expect(PASTA_DO_TIPO[tipo]).toMatch(/^[a-z-]+$/);
+    expect(new Set(Object.values(PASTA_DO_TIPO)).size).toBe(TIPOS_NO.length);
+  });
+
+  it('valida os eventos do grafo', () => {
+    const projetoId = '0b6f1c1e-3f7a-4c1e-9a77-1f2d3c4b5a69';
+    expect(
+      Evento.safeParse({
+        tipo: 'grafo.nos.atualizados',
+        projetoId,
+        alterados: { criados: [], atualizados: ['tela-checkout'], removidos: [] },
+      }).success,
+    ).toBe(true);
+    expect(Evento.safeParse({ tipo: 'grafo.indexacao.progresso', projetoId, processados: 1 }).success).toBe(false);
   });
 });
