@@ -10,3 +10,6 @@ allowBuilds:
   '@swc/core': true
   '@scarf/scarf': false
   electron-winstaller: false
+  # Só os .wasm das gramáticas são usados; o binário nativo não é compilado.
+  tree-sitter-javascript: false
+  tree-sitter-typescript: false

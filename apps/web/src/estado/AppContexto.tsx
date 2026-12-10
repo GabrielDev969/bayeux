@@ -1,6 +1,6 @@
 'use client';
 
-import { CONFIGURACOES_PADRAO, type Configuracoes, type ConfiguracoesPatch, type Projeto } from '@bayeux/core';
+import { CONFIGURACOES_PADRAO, type Configuracoes, type ConfiguracoesPatch, type Evento, type Projeto } from '@bayeux/core';
 import {
   createContext,
   useCallback,
@@ -8,6 +8,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -31,6 +32,8 @@ interface ValorApp {
   abas: EstadoAbas;
   despacharAbas: (acao: AcaoAbas) => void;
   abrirDestino: (destino: DestinoAba, titulo: string) => void;
+  /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
+  ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
   aviso: string | null;
   mostrarAviso: (mensagem: string | null) => void;
@@ -53,6 +56,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [projetos, setProjetos] = useState<Projeto[]>([]);
   const [abas, despacharAbas] = useReducer(reduzirAbas, ESTADO_INICIAL);
   const [aviso, mostrarAviso] = useState<string | null>(null);
+  const ouvintes = useRef(new Set<(evento: Evento) => void>());
+
+  const ouvirEventos = useCallback((ouvinte: (evento: Evento) => void) => {
+    ouvintes.current.add(ouvinte);
+    return () => {
+      ouvintes.current.delete(ouvinte);
+    };
+  }, []);
 
   // Conexão com o daemon via ponte do Electron.
   useEffect(() => {
@@ -96,12 +107,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cliente.url,
       cliente.token,
       (evento) => {
+        for (const ouvinte of ouvintes.current) ouvinte(evento);
         if (evento.tipo === 'daemon.status') {
           setVersaoDaemon(evento.versao);
           return;
         }
+        // Só eventos de projeto mudam a lista (os do grafo chegam várias vezes por segundo).
+        if (!evento.tipo.startsWith('projeto.')) return;
         recarregarProjetos().catch(() => undefined);
-        if (evento.tipo === 'projeto.removido') despacharAbas({ tipo: 'fechar', id: `projeto:${evento.id}` });
+        if (evento.tipo === 'projeto.removido') {
+          despacharAbas({ tipo: 'fechar', id: `projeto:${evento.id}` });
+          despacharAbas({ tipo: 'fechar', id: `grafo:${evento.id}` });
+        }
         if (evento.tipo === 'projeto.atualizado') {
           despacharAbas({ tipo: 'renomear', id: `projeto:${evento.projeto.id}`, titulo: evento.projeto.nome });
         }
@@ -150,10 +167,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       abas,
       despacharAbas,
       abrirDestino,
+      ouvirEventos,
       aviso,
       mostrarAviso,
     }),
-    [cliente, statusDaemon, versaoDaemon, erroDaemon, configuracoes, atualizarConfiguracoes, projetos, recarregarProjetos, abas, abrirDestino, aviso],
+    [cliente, statusDaemon, versaoDaemon, erroDaemon, configuracoes, atualizarConfiguracoes, projetos, recarregarProjetos, abas, abrirDestino, ouvirEventos, aviso],
   );
 
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;

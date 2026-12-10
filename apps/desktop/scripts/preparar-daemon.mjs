@@ -16,7 +16,19 @@ execFileSync('pnpm', ['--filter', '@bayeux/daemon', 'deploy', '--prod', '--legac
   stdio: 'inherit',
 });
 
-for (const obrigatorio of ['dist/main.js', 'drizzle', 'node_modules/better-sqlite3', 'node_modules/@bayeux/core/dist/index.js']) {
+const OBRIGATORIOS = [
+  'dist/main.js',
+  'drizzle',
+  'node_modules/better-sqlite3',
+  'node_modules/@bayeux/core/dist/index.js',
+  // Indexador do grafo: o código, as gramáticas e o runtime WASM do tree-sitter (D-004).
+  'node_modules/@bayeux/indexer/dist/index.js',
+  'node_modules/@bayeux/indexer/gramaticas/tree-sitter-typescript.wasm',
+  'node_modules/@bayeux/indexer/gramaticas/tree-sitter-tsx.wasm',
+  'node_modules/@bayeux/indexer/gramaticas/tree-sitter-javascript.wasm',
+  'node_modules/web-tree-sitter/web-tree-sitter.wasm',
+];
+for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {
     console.error(`preparar-daemon: faltou ${obrigatorio} na cópia do daemon`);
     process.exit(1);

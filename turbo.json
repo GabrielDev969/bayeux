@@ -7,7 +7,8 @@
       ],
       "outputs": [
         "dist/**",
-        "out/**"
+        "out/**",
+        "gramaticas/**"
       ]
     },
     "dev": {
@@ -30,6 +31,9 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "env": [
+        "BAYEUX_PROJETO_REAL"
       ]
     }
   },

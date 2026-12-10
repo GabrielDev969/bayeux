@@ -1,0 +1,7 @@
+{
+  // Comentário: o tsconfig aceita JSONC.
+  "compilerOptions": {
+    "baseUrl": "./",
+    "paths": { "@/*": ["src/*"] }, /* vírgula final abaixo */
+  },
+}

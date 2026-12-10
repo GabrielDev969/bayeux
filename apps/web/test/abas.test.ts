@@ -42,3 +42,15 @@ describe('reduzirAbas', () => {
     expect(reduzirAbas(ESTADO_INICIAL, { tipo: 'fechar', id: 'x' })).toBe(ESTADO_INICIAL);
   });
 });
+
+describe('aba do grafo', () => {
+  it('tem id próprio por projeto e convive com a aba do projeto', () => {
+    const projeto = novaAba({ tipo: 'projeto', projetoId: 'p1' }, 'loja');
+    const grafo = novaAba({ tipo: 'grafo', projetoId: 'p1' }, 'Grafo · loja');
+    expect(grafo.id).toBe('grafo:p1');
+    let estado = reduzirAbas(ESTADO_INICIAL, { tipo: 'abrir', aba: projeto });
+    estado = reduzirAbas(estado, { tipo: 'abrir', aba: grafo });
+    expect(estado.abas.map((a) => a.id)).toEqual(['projetos', 'projeto:p1', 'grafo:p1']);
+    expect(estado.ativa).toBe('grafo:p1');
+  });
+});
