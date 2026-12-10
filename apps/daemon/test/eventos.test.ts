@@ -46,7 +46,7 @@ describe('WebSocket /eventos', () => {
   it('envia daemon.status ao conectar e eventos de projeto', async () => {
     const { ws, eventos } = await conectar([`bayeux.${amb.token}`]);
     await esperar(() => eventos.length >= 1);
-    expect(eventos[0]).toEqual({ tipo: 'daemon.status', status: 'pronto', versao: '0.1.0' });
+    expect(eventos[0]).toEqual({ tipo: 'daemon.status', status: 'pronto', versao: '0.2.0' });
 
     const pasta = join(amb.dirProjetos, 'ao-vivo');
     await mkdir(pasta);

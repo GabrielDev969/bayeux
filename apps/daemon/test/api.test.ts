@@ -37,7 +37,7 @@ describe('autenticação', () => {
   it('responde /saude com versão e status', async () => {
     const res = await http().get('/saude').set(amb.auth);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ versao: '0.1.0', status: 'pronto' });
+    expect(res.body).toEqual({ versao: '0.2.0', status: 'pronto' });
   });
 
   it('libera CORS só para as origens configuradas', async () => {

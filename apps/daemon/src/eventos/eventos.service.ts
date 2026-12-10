@@ -41,8 +41,23 @@ export class EventosService implements OnApplicationShutdown {
     });
   }
 
+  private readonly ouvintes = new Set<(evento: Evento) => void>();
+
   emitir(evento: Evento): void {
     for (const cliente of this.wss.clients) this.enviar(cliente, evento);
+    for (const ouvinte of this.ouvintes) {
+      try {
+        ouvinte(evento);
+      } catch (erro) {
+        this.logger.warn(`Ouvinte de eventos falhou: ${(erro as Error).message}`);
+      }
+    }
+  }
+
+  /** Ouve os eventos dentro do daemon (ex.: o grafo reage a `projeto.aberto`). Devolve a função que para de ouvir. */
+  ouvir(ouvinte: (evento: Evento) => void): () => void {
+    this.ouvintes.add(ouvinte);
+    return () => this.ouvintes.delete(ouvinte);
   }
 
   onApplicationShutdown(): void {

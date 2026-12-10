@@ -1,6 +1,6 @@
 {
   "name": "@bayeux/daemon",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "commonjs",
   "main": "./dist/main.js",
@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@bayeux/core": "workspace:*",
+    "@bayeux/indexer": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
