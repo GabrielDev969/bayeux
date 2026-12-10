@@ -1,6 +1,6 @@
 import { PASTA_DO_TIPO, ROTULO_DO_TIPO, type Aresta, type NoIndexado, type TipoAresta, type TipoNo } from '@bayeux/core';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parse, stringify } from 'yaml';
 
 /** Marca no frontmatter das notas geradas: só elas são apagadas ou sobrescritas pelo Bayeux. */
@@ -84,12 +84,53 @@ export function lerNota(conteudo: string): NotaLida {
   return { frontmatter, corpo: conteudo.slice(m[0].length).replace(/^\n+/, '') };
 }
 
+/** `true` se o caminho existe e é um link simbólico. */
+async function ehLink(caminho: string): Promise<boolean> {
+  try {
+    return (await lstat(caminho)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Recusa gravar através de links simbólicos: uma pasta de projeto pode trazer `.bayeux/grafo`
+ * (ou uma das subpastas) apontando para fora dele, e as notas iriam parar em outro lugar do disco.
+ */
+async function exigirSemLinks(...caminhos: string[]): Promise<void> {
+  for (const caminho of caminhos) {
+    if (await ehLink(caminho)) throw new Error(`${caminho} é um link simbólico; o Bayeux não grava notas fora do projeto.`);
+  }
+}
+
+/** Lê o arquivo sem seguir link simbólico (um link conta como ausente). */
 async function lerTexto(caminho: string): Promise<string | null> {
   try {
+    if (await ehLink(caminho)) return null;
     return await readFile(caminho, 'utf8');
   } catch {
     return null;
   }
+}
+
+/** Grava num temporário e renomeia: se o alvo for um link, o link é substituído, não seguido. */
+async function gravarArquivo(caminho: string, conteudo: string): Promise<void> {
+  const temporario = `${caminho}.${process.pid}.tmp`;
+  await writeFile(temporario, conteudo, { encoding: 'utf8', flag: 'wx' });
+  await rename(temporario, caminho);
+}
+
+/**
+ * Lê uma nota de `.bayeux/grafo` do projeto sem seguir links simbólicos em nenhum trecho do caminho.
+ * Devolve `null` se a nota não existe ou se algum trecho é um link.
+ */
+export async function lerNotaDoProjeto(raiz: string, relativo: string): Promise<string | null> {
+  let atual = raiz;
+  for (const parte of relativo.split('/')) {
+    atual = join(atual, parte);
+    if (await ehLink(atual)) return null;
+  }
+  return lerTexto(atual);
 }
 
 export interface GravacaoNotas {
@@ -106,7 +147,12 @@ export interface GravacaoNotas {
 
 /** Grava só as notas que mudaram e apaga as dos nós removidos. Devolve quantas foram escritas. */
 export async function gravarNotas(g: GravacaoNotas): Promise<number> {
-  for (const pasta of Object.values(PASTA_DO_TIPO)) await mkdir(join(g.destino, pasta), { recursive: true });
+  await exigirSemLinks(dirname(g.destino), g.destino);
+  await mkdir(g.destino, { recursive: true });
+  for (const pasta of Object.values(PASTA_DO_TIPO)) {
+    await exigirSemLinks(join(g.destino, pasta));
+    await mkdir(join(g.destino, pasta), { recursive: true });
+  }
 
   const saida = new Map<string, Aresta[]>();
   for (const a of g.arestas) {
@@ -122,7 +168,7 @@ export async function gravarNotas(g: GravacaoNotas): Promise<number> {
     if (atual !== null && g.inalterados.has(no.id)) continue;
     const nova = renderizarNota(no, saida.get(no.id) ?? [], no.atualizado);
     if (atual === nova) continue;
-    await writeFile(caminho, nova, 'utf8');
+    await gravarArquivo(caminho, nova);
     escritas++;
   }
 

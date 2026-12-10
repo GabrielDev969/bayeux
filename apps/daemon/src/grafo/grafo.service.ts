@@ -21,9 +21,9 @@ import {
   type NoDetalhe,
   type NoResumo,
 } from '@bayeux/core';
-import { caminhoDaNota, indexar, lerNota, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
+import { caminhoDaNota, indexar, lerNota, lerNotaDoProjeto, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
 import { and, eq, inArray } from 'drizzle-orm';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
@@ -164,11 +164,11 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
 
     const relativo = `.bayeux/grafo/${caminhoDaNota(no)}`;
     let nota: NoDetalhe['nota'] = null;
-    try {
-      const lida = lerNota(await readFile(join(projeto.caminho, relativo), 'utf8'));
+    // Sem seguir links simbólicos: a nota precisa estar mesmo dentro do projeto.
+    const texto = await lerNotaDoProjeto(projeto.caminho, relativo);
+    if (texto !== null) {
+      const lida = lerNota(texto);
       nota = { caminho: relativo, frontmatter: lida.frontmatter, corpo: lida.corpo };
-    } catch {
-      // Nota ainda não gravada ou apagada à mão.
     }
     const ligacoes = (coluna: typeof arestas.origem | typeof arestas.destino) =>
       this.banco
