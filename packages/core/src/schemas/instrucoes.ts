@@ -92,6 +92,8 @@ export const ArquivoInstrucao = z.object({
   papel: PapelArquivo,
   grupo: GrupoArquivo,
   estado: EstadoArquivo,
+  /** Fonte inválida (YAML ou JSON com erro, campo desconhecido...): não gera até ser corrigida. */
+  erro: z.string().optional(),
 });
 export type ArquivoInstrucao = z.infer<typeof ArquivoInstrucao>;
 
@@ -130,6 +132,8 @@ export const RelatorioGeracao = z.object({
   importados: z.array(z.object({ de: z.string(), para: z.string() })),
   /** Gerados editados à mão que não foram sobrescritos. */
   pulados: z.array(z.string()),
+  /** Fontes inválidas que ficaram de fora. */
+  erros: z.array(z.object({ caminho: z.string(), mensagem: z.string() })),
 });
 export type RelatorioGeracao = z.infer<typeof RelatorioGeracao>;
 
@@ -163,15 +167,12 @@ export type ArquivosAlterados = z.infer<typeof ArquivosAlterados>;
 
 export const ARQUIVO_GERADOS = 'gerados.json';
 
-/** `.bayeux/gerados.json`: hash do que o Bayeux gravou em cada gerado e das fontes usadas. */
+/** `.bayeux/gerados.json`: hash do que o Bayeux gravou em cada arquivo gerado. */
 export const RegistroGerados = z.object({
   versao: z.literal(1),
   arquivos: z.record(
     z.string(),
-    z.object({
-      hash: z.string(),
-      hashFontes: z.string(),
-    }),
+    z.object({ hash: z.string() }),
   ),
 });
 export type RegistroGerados = z.infer<typeof RegistroGerados>;
