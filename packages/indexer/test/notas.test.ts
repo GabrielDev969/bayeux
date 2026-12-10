@@ -1,0 +1,62 @@
+import { TIPOS_NO, PASTA_DO_TIPO } from '@bayeux/core';
+import { readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse } from 'yaml';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { indexar, lerNota, type ResultadoIndexacao } from '../src/index.js';
+import { copiarExemplo } from './ajudantes.js';
+
+for (const exemplo of ['nest-loja', 'next-loja'] as const) {
+  describe(`notas compatíveis com o Obsidian (${exemplo})`, () => {
+    let raiz: string;
+    let limpar: () => Promise<void>;
+    let r: ResultadoIndexacao;
+    const notas = new Map<string, string>();
+
+    beforeAll(async () => {
+      ({ raiz, limpar } = await copiarExemplo(exemplo));
+      r = await indexar(raiz, { hoje: () => '2026-12-10' });
+      for (const tipo of TIPOS_NO) {
+        const pasta = join(raiz, '.bayeux', 'grafo', PASTA_DO_TIPO[tipo]);
+        for (const nome of await readdir(pasta)) notas.set(`${PASTA_DO_TIPO[tipo]}/${nome}`, await readFile(join(pasta, nome), 'utf8'));
+      }
+    });
+    afterAll(() => limpar());
+
+    it('cria uma nota por nó, na pasta do tipo, com o id como nome do arquivo', () => {
+      expect(notas.size).toBe(r.nos.length);
+      for (const no of r.nos) expect(notas.has(`${PASTA_DO_TIPO[no.tipo]}/${no.id}.md`)).toBe(true);
+    });
+
+    it('o frontmatter é YAML válido com tipo, id, arquivos, atualizado e hash', () => {
+      for (const [caminho, conteudo] of notas) {
+        const bruto = /^---\n([\s\S]*?)\n---\n/.exec(conteudo)?.[1];
+        expect(bruto, caminho).toBeDefined();
+        const fm = parse(bruto!) as Record<string, unknown>;
+        expect(Object.keys(fm)).toEqual(['tipo', 'id', 'arquivos', 'atualizado', 'hash', 'gerado_por']);
+        expect(caminho).toBe(`${PASTA_DO_TIPO[fm.tipo as (typeof TIPOS_NO)[number]]}/${String(fm.id)}.md`);
+        expect(fm.atualizado).toBe('2026-12-10');
+        for (const arquivo of fm.arquivos as string[]) expect(arquivo).toMatch(/^[^:]+(:\d+-\d+)?$/);
+      }
+    });
+
+    it('todo [[link]] aponta para uma nota que existe', () => {
+      const ids = new Set([...notas.keys()].map((c) => c.split('/')[1]!.replace(/\.md$/, '')));
+      let links = 0;
+      for (const conteudo of notas.values()) {
+        for (const [, alvo] of conteudo.matchAll(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g)) {
+          links++;
+          expect(ids.has(alvo!)).toBe(true);
+        }
+      }
+      expect(links).toBe(r.arestas.length);
+    });
+
+    it('lerNota separa o frontmatter do corpo', () => {
+      const [, conteudo] = [...notas.entries()][0]!;
+      const nota = lerNota(conteudo);
+      expect(nota.frontmatter.gerado_por).toBe('bayeux');
+      expect(nota.corpo.startsWith('# ')).toBe(true);
+    });
+  });
+}
