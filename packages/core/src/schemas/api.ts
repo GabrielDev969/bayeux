@@ -15,6 +15,8 @@ export const CriarProjeto = z.object({
     .trim()
     .min(1, 'Informe o nome do projeto.')
     .max(120)
+    // Caracteres de controle são proibidos de propósito: não servem em nomes de pasta.
+    // eslint-disable-next-line no-control-regex
     .refine((n) => !/[\\/:*?"<>|\u0000-\u001f]/.test(n) && n !== '.' && n !== '..', {
       message: 'O nome não pode ser usado como nome de pasta.',
     }),
