@@ -19,7 +19,7 @@ Primeira versão: o esqueleto do app desktop rodando no macOS.
   - documentação OpenAPI em `/docs`.
 - **App web (Next.js em exportação estática, D-001)**:
   - tokens de cor da especificação, temas claro e escuro (seguindo o sistema ou escolhidos à mão);
-  - barra de atalhos, barra lateral recolhível (Cmd/Ctrl+B, estado salvo), abas no topo ou na vertical, painel do agente reservado e barra de status;
+  - barra lateral recolhível com os atalhos no topo (Cmd/Ctrl+B, estado salvo; recolhida, mostra só ícones), abas no topo ou na vertical, painel do agente reservado e barra de status;
   - telas de projetos recentes, projeto (stack e manifesto), criar projeto e configurações; telas vazias com a próxima ação.
 - **App desktop (Electron 45)**:
   - inicia o daemon em processo separado (`utilityProcess`, D-003) e o encerra ao sair;

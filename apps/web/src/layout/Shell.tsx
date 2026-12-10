@@ -6,7 +6,6 @@ import { Botao } from '@/componentes/ui/botao';
 import { DialogoCriarProjeto } from '@/telas/DialogoCriarProjeto';
 import { useApp } from '@/estado/AppContexto';
 import { Abas } from './Abas';
-import { BarraAtalhos } from './BarraAtalhos';
 import { BarraLateral } from './BarraLateral';
 import { BarraStatus } from './BarraStatus';
 import { ConteudoAba } from './ConteudoAba';
@@ -39,7 +38,6 @@ export function Shell() {
     <div className="flex h-screen flex-col bg-fundo text-texto">
       <div className="cromado h-px shrink-0" aria-hidden="true" />
       <div className="flex min-h-0 flex-1">
-        <BarraAtalhos aoCriarProjeto={() => setCriandoProjeto(true)} />
         <BarraLateral recolhida={recolhida} aoCriarProjeto={() => setCriandoProjeto(true)} />
         <main className={vertical ? 'flex min-w-0 flex-1' : 'flex min-w-0 flex-1 flex-col'}>
           <Abas vertical={vertical} />

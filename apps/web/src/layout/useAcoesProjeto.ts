@@ -5,7 +5,7 @@ import { ErroDaemon } from '@/api/cliente';
 import { obterPonte } from '@/api/ponte';
 import { useApp } from '@/estado/AppContexto';
 
-/** Ações de projeto compartilhadas pela barra de atalhos, barra lateral e tela de projetos. */
+/** Ações de projeto compartilhadas pela barra lateral e pela tela de projetos. */
 export function useAcoesProjeto() {
   const { cliente, abrirDestino, mostrarAviso } = useApp();
 

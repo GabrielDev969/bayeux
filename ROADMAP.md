@@ -97,7 +97,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 - [x] Tailwind + shadcn/ui com os tokens de cor da especificação como variáveis CSS (componentes no padrão shadcn escritos sobre Radix, sem o CLI)
 - [x] Tema claro e escuro (segue o sistema por padrão, com troca manual salva)
 - [x] Tipografia: sem serifa na interface, monoespaçada para código; ícones Lucide de 16 a 18 px com traço de 1,5 px
-- [x] Layout base: barra fina de atalhos, barra lateral, área central com abas, painel da direita (vazio, reservado ao chat da v0.5), barra de status
+- [x] Layout base: barra lateral com os atalhos principais no topo (recolhida, vira a barra fina de ícones), área central com abas, painel da direita (vazio, reservado ao chat da v0.5), barra de status
 - [x] Barra lateral recolhível (Cmd/Ctrl+B), estado salvo, itens na ordem da especificação (os que ainda não existem ficam ocultos)
 - [x] Abas: abrir, fechar e trocar; posição no topo ou na vertical nas configurações; ponto de status (componente pronto; nenhuma aba da v0.1 tem status ainda)
 - [x] Telas: projetos recentes, abrir pasta, criar projeto, visão do projeto (dados do manifesto), remover dos recentes, configurações

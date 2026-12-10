@@ -23,15 +23,9 @@ function ItemAba({ aba, ativa, vertical }: { aba: Aba; ativa: boolean; vertical:
       className={cn(
         'group relative flex h-8 cursor-default items-center gap-2 rounded-md pr-1 pl-3 text-[13px] select-none transicao transition-colors',
         vertical ? 'w-full' : 'max-w-56 min-w-28',
-        ativa ? 'bg-superficie text-texto shadow-[0_0_0_1px_var(--borda)]' : 'text-texto-2 hover:bg-superficie/60 hover:text-texto',
+        ativa ? 'bg-superficie font-medium text-texto shadow-[0_0_0_1px_var(--borda)]' : 'text-texto-2 hover:bg-superficie/60 hover:text-texto',
       )}
     >
-      {ativa && (
-        <span
-          aria-hidden="true"
-          className={cn('cromado absolute', vertical ? 'top-2 bottom-2 left-1 w-0.5 rounded-full' : 'top-0 right-2 left-2 h-0.5 rounded-full')}
-        />
-      )}
       {aba.status && <PontoStatus status={aba.status} />}
       <span className="flex-1 truncate">{aba.titulo}</span>
       <button

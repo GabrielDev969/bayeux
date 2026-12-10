@@ -76,9 +76,9 @@ A interface segue a lógica do Obsidian (navegação lateral, notas e grafo no c
 
 &#91;embedded content: layout da janela principal · desktop e web\]
 
-*Descrição do diagrama:* no topo, as abas (Grafo do projeto, T-012 · Trabalhando, T-015 · Revisando, +); à esquerda, uma barra fina de atalhos e a barra lateral (Projetos, com frontend, backend e infra; Tarefas; Biblioteca, com Docs instaladas); no centro, o grafo ou a nota aberta; à direita, o chat do agente com status e campo de mensagem; embaixo, a barra de status (agentes ativos, aguardando você, custo de hoje).
+*Descrição do diagrama:* no topo, as abas (Grafo do projeto, T-012 · Trabalhando, T-015 · Revisando, +); à esquerda, a barra lateral com os atalhos principais no topo (Projetos, com frontend, backend e infra; Tarefas; Biblioteca, com Docs instaladas); no centro, o grafo ou a nota aberta; à direita, o chat do agente com status e campo de mensagem; embaixo, a barra de status (agentes ativos, aguardando você, custo de hoje).
 
-A barra fina à esquerda tem os atalhos principais. A barra lateral mostra projetos, tarefas e biblioteca. O centro abre grafo, notas, diffs e tarefas em abas. O painel da direita é o chat do agente da aba ativa.
+A barra lateral à esquerda reúne os atalhos principais (no topo), projetos, tarefas e biblioteca; recolhida, vira uma barra fina só de ícones. O centro abre grafo, notas, diffs e tarefas em abas. O painel da direita é o chat do agente da aba ativa.
 
 **Abas**
 
@@ -127,7 +127,7 @@ Os dois temas têm o azul como base: no claro, branco azulado com azul-marinho e
 **Onde usar o cromado**
 
 - Logo e ícone do app.
-- Borda fina da aba ativa e linha do topo da janela.
+- Linha do topo da janela.
 - Anel do nó selecionado no grafo e do agente em execução.
 - Nunca em blocos grandes nem atrás de texto, para não pesar nem prejudicar a leitura.
 

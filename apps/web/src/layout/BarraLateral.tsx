@@ -1,11 +1,11 @@
 'use client';
 
-import { FolderClosed, FolderOpen, LayoutGrid, Settings } from 'lucide-react';
+import { FolderClosed, FolderOpen, FolderPlus, LayoutGrid, PanelLeft, Settings } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Botao } from '@/componentes/ui/botao';
+import { Logo } from '@/componentes/Logo';
 import { Dica } from '@/componentes/ui/dica';
 import { useApp } from '@/estado/AppContexto';
-import { cn } from '@/lib/utils';
+import { cn, ehMac } from '@/lib/utils';
 import { useAcoesProjeto } from './useAcoesProjeto';
 
 const MAX_RECENTES = 8;
@@ -14,13 +14,13 @@ const icone = { size: 16, strokeWidth: 1.5 };
 function Item({
   rotulo,
   icone: Icone,
-  ativo,
+  ativo = false,
   recolhida,
   onClick,
 }: {
   rotulo: string;
   icone: ReactNode;
-  ativo: boolean;
+  ativo?: boolean;
   recolhida: boolean;
   onClick: () => void;
 }) {
@@ -46,17 +46,38 @@ function Item({
 function Secao({ titulo, recolhida, children }: { titulo: string; recolhida: boolean; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
-      {!recolhida && <h2 className="px-2.5 pt-3 pb-1 text-[11px] font-medium tracking-wide text-texto-2 uppercase">{titulo}</h2>}
+      {recolhida ? (
+        <div className="mx-2 my-2 border-t border-borda" aria-hidden="true" />
+      ) : (
+        <h2 className="px-2.5 pt-3 pb-1 text-[11px] font-medium tracking-wide text-texto-2 uppercase">{titulo}</h2>
+      )}
       {children}
     </div>
   );
 }
 
-/** Barra lateral recolhível: navegação, recentes e rodapé. */
+/**
+ * Barra lateral recolhível, com os atalhos principais no topo.
+ * Aberta mostra ícone + nome; recolhida vira a barra fina de ícones, com dica ao passar o mouse.
+ */
 export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean; aoCriarProjeto: () => void }) {
-  const { projetos, abas, abrirDestino } = useApp();
+  const { projetos, abas, abrirDestino, atualizarConfiguracoes } = useApp();
   const { abrirPasta, abrirProjeto } = useAcoesProjeto();
   const recentes = projetos.slice(0, MAX_RECENTES);
+  const rotuloAlternar = `${recolhida ? 'Expandir' : 'Recolher'} barra lateral (${ehMac() ? '⌘B' : 'Ctrl+B'})`;
+
+  const alternar = (
+    <Dica texto={rotuloAlternar}>
+      <button
+        type="button"
+        aria-label={rotuloAlternar}
+        onClick={() => atualizarConfiguracoes({ barraLateralRecolhida: !recolhida }).catch(() => undefined)}
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg text-texto-2 transicao transition-colors hover:bg-superficie hover:text-texto"
+      >
+        <PanelLeft size={18} strokeWidth={1.5} />
+      </button>
+    </Dica>
+  );
 
   return (
     <aside
@@ -67,6 +88,21 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
         recolhida ? 'w-12' : 'w-60',
       )}
     >
+      <div className={cn('mb-1 flex h-8 items-center', recolhida ? 'justify-center' : 'gap-2 pl-1.5')}>
+        {!recolhida && (
+          <>
+            <Logo />
+            <span className="flex-1 truncate text-sm font-semibold text-texto">Bayeux</span>
+          </>
+        )}
+        {alternar}
+      </div>
+
+      <div className="flex flex-col gap-0.5">
+        <Item rotulo="Abrir pasta" icone={<FolderOpen {...icone} />} recolhida={recolhida} onClick={() => void abrirPasta()} />
+        <Item rotulo="Criar projeto" icone={<FolderPlus {...icone} />} recolhida={recolhida} onClick={aoCriarProjeto} />
+      </div>
+
       <Secao titulo="Navegação" recolhida={recolhida}>
         <Item
           rotulo="Projetos"
@@ -80,17 +116,7 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
       {!recolhida && (
         <Secao titulo="Recentes" recolhida={recolhida}>
           {recentes.length === 0 ? (
-            <div className="flex flex-col gap-2 px-2.5 py-1 text-[13px] text-texto-2">
-              <p>Nenhum projeto aberto ainda.</p>
-              <div className="flex gap-1.5">
-                <Botao tamanho="pequeno" onClick={() => void abrirPasta()}>
-                  <FolderOpen strokeWidth={1.5} /> Abrir
-                </Botao>
-                <Botao tamanho="pequeno" variante="fantasma" onClick={aoCriarProjeto}>
-                  Criar
-                </Botao>
-              </div>
-            </div>
+            <p className="px-2.5 py-1 text-[13px] text-texto-2">Nenhum projeto aberto ainda.</p>
           ) : (
             <ul className="flex flex-col gap-0.5" aria-label="Projetos recentes">
               {recentes.map((p) => (
