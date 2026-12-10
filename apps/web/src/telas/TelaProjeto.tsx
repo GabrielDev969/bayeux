@@ -1,6 +1,7 @@
 'use client';
 
 import type { ProjetoDetalhe } from '@bayeux/core';
+import { Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -10,7 +11,7 @@ import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
 
 export function TelaProjeto({ id }: { id: string }) {
-  const { cliente, projetos, despacharAbas } = useApp();
+  const { cliente, projetos, despacharAbas, abrirDestino } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -35,6 +36,7 @@ export function TelaProjeto({ id }: { id: string }) {
       await cliente.removerProjeto(id);
       setConfirmando(false);
       despacharAbas({ tipo: 'fechar', id: `projeto:${id}` });
+      despacharAbas({ tipo: 'fechar', id: `grafo:${id}` });
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível remover.');
       setConfirmando(false);
@@ -62,9 +64,15 @@ export function TelaProjeto({ id }: { id: string }) {
             {projeto.caminho}
           </p>
         </div>
-        <Botao variante="perigo" tamanho="pequeno" onClick={() => setConfirmando(true)}>
-          Remover da lista
-        </Botao>
+        <div className="flex gap-2">
+          <Botao variante="primaria" tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'grafo', projetoId: id }, `Grafo · ${projeto.nome}`)}>
+            <Waypoints strokeWidth={1.5} />
+            Ver grafo
+          </Botao>
+          <Botao variante="perigo" tamanho="pequeno" onClick={() => setConfirmando(true)}>
+            Remover da lista
+          </Botao>
+        </div>
       </header>
 
       {erro && <Aviso>{erro}</Aviso>}

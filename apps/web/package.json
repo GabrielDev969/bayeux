@@ -1,6 +1,6 @@
 {
   "name": "@bayeux/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,13 +14,18 @@
     "@bayeux/core": "workspace:*",
     "@fontsource-variable/inter": "5.3.1",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "@sigma/node-border": "4.0.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "graphology": "0.26.0",
+    "graphology-layout-forceatlas2": "0.10.1",
     "lucide-react": "1.89.0",
     "next": "16.5.1",
     "radix-ui": "1.8.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "sigma": "4.0.6",
     "tailwind-merge": "3.7.3",
     "zod": "4.6.7"
   },

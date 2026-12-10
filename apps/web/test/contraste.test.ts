@@ -47,6 +47,24 @@ for (const tema of ['claro', 'escuro'] as const) {
   });
 }
 
+/** Cores dos tipos de nó: elementos gráficos, mínimo de 3:1 (WCAG 1.4.11) sobre os fundos do grafo. */
+const TIPOS_DE_NO = ['tela', 'feature', 'modulo', 'entidade', 'rota-api', 'servico-externo', 'job', 'configuracao'];
+
+for (const tema of ['claro', 'escuro'] as const) {
+  describe(`cores dos nós no tema ${tema}`, () => {
+    const tokens = tokensDoTema(tema);
+    it.each(TIPOS_DE_NO.flatMap((t) => [[t, 'superficie'], [t, 'fundo']]))('--no-%s sobre %s tem pelo menos 3:1', (tipo, fundo) => {
+      const cor = tokens[`no-${tipo}`];
+      expect(cor, `--no-${tipo}`).toBeDefined();
+      expect(razaoContraste(cor!, tokens[fundo!]!)).toBeGreaterThanOrEqual(3);
+    });
+
+    it('cada tipo tem uma cor diferente', () => {
+      expect(new Set(TIPOS_DE_NO.map((t) => tokens[`no-${t}`])).size).toBe(TIPOS_DE_NO.length);
+    });
+  });
+}
+
 describe('tokens da especificação', () => {
   it('usa os valores da paleta', () => {
     expect(tokensDoTema('claro')).toMatchObject({ fundo: '#f7f9fc', texto: '#0b1b33', primaria: '#1d5fd9' });

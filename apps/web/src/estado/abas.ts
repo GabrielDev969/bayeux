@@ -11,7 +11,8 @@ export type StatusAba =
 export type DestinoAba =
   | { tipo: 'projetos' }
   | { tipo: 'configuracoes' }
-  | { tipo: 'projeto'; projetoId: string };
+  | { tipo: 'projeto'; projetoId: string }
+  | { tipo: 'grafo'; projetoId: string };
 
 export interface Aba {
   id: string;
@@ -32,7 +33,7 @@ export type AcaoAbas =
   | { tipo: 'renomear'; id: string; titulo: string };
 
 export function idDaAba(destino: DestinoAba): string {
-  return destino.tipo === 'projeto' ? `projeto:${destino.projetoId}` : destino.tipo;
+  return destino.tipo === 'projeto' || destino.tipo === 'grafo' ? `${destino.tipo}:${destino.projetoId}` : destino.tipo;
 }
 
 export function novaAba(destino: DestinoAba, titulo: string): Aba {

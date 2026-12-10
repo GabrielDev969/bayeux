@@ -1,11 +1,17 @@
 import {
   Configuracoes,
   ErroApi,
+  EstadoIndexacao,
+  Grafo,
   ListaProjetos,
+  NoDetalhe,
   ProjetoDetalhe,
+  ResultadoBusca,
   Saude,
   type ConfiguracoesPatch,
+  type NoResumo,
   type Projeto,
+  type TipoNo,
 } from '@bayeux/core';
 import type { z } from 'zod';
 
@@ -47,6 +53,23 @@ export class ClienteDaemon {
 
   async removerProjeto(id: string): Promise<void> {
     await this.req('DELETE', `/projetos/${encodeURIComponent(id)}`, null);
+  }
+
+  indexarGrafo(projetoId: string, completo = false): Promise<EstadoIndexacao> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/indexar`, EstadoIndexacao, { completo });
+  }
+
+  obterGrafo(projetoId: string, tipos?: TipoNo[]): Promise<Grafo> {
+    const filtro = tipos && tipos.length > 0 ? `?tipos=${tipos.join(',')}` : '';
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo${filtro}`, Grafo);
+  }
+
+  obterNo(projetoId: string, noId: string): Promise<NoDetalhe> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/nos/${encodeURIComponent(noId)}`, NoDetalhe);
+  }
+
+  buscarNos(projetoId: string, termo: string): Promise<NoResumo[]> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`, ResultadoBusca);
   }
 
   obterConfiguracoes(): Promise<Configuracoes> {

@@ -19,6 +19,16 @@
   --cromado-1: #e6ecf3;
   --cromado-2: #b8c4d3;
   --cromado-3: #f5f8fb;
+  /* Tipos de nó do grafo (contraste mínimo de 3:1 sobre o fundo, elementos gráficos). */
+  --no-tela: #2563eb;
+  --no-feature: #a16207;
+  --no-modulo: #51627a;
+  --no-entidade: #0f7a55;
+  --no-rota-api: #c2410c;
+  --no-servico-externo: #7c3aed;
+  --no-job: #0e7490;
+  --no-configuracao: #be185d;
+  --aresta: #c7d2e0;
   color-scheme: light;
 }
 
@@ -37,6 +47,15 @@
   --cromado-1: #2a3446;
   --cromado-2: #8c9bb2;
   --cromado-3: #d6deea;
+  --no-tela: #6ea8ff;
+  --no-feature: #facc15;
+  --no-modulo: #9aa8bd;
+  --no-entidade: #34d399;
+  --no-rota-api: #fb923c;
+  --no-servico-externo: #a78bfa;
+  --no-job: #22d3ee;
+  --no-configuracao: #f472b6;
+  --aresta: #2f3b52;
   color-scheme: dark;
 }
 

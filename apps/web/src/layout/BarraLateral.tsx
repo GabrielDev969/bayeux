@@ -1,6 +1,6 @@
 'use client';
 
-import { FolderClosed, FolderOpen, FolderPlus, LayoutGrid, PanelLeft, Settings } from 'lucide-react';
+import { FolderClosed, FolderOpen, FolderPlus, LayoutGrid, PanelLeft, Settings, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Logo } from '@/componentes/Logo';
 import { Dica } from '@/componentes/ui/dica';
@@ -64,6 +64,9 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
   const { projetos, abas, abrirDestino, atualizarConfiguracoes } = useApp();
   const { abrirPasta, abrirProjeto } = useAcoesProjeto();
   const recentes = projetos.slice(0, MAX_RECENTES);
+  // Grafo do projeto da aba ativa (projeto ou grafo) ou, sem ela, do mais recente.
+  const idAtivo = /^(?:projeto|grafo):(.+)$/.exec(abas.ativa ?? '')?.[1];
+  const projetoDoGrafo = projetos.find((p) => p.id === idAtivo) ?? projetos[0];
   const rotuloAlternar = `${recolhida ? 'Expandir' : 'Recolher'} barra lateral (${ehMac() ? '⌘B' : 'Ctrl+B'})`;
 
   const alternar = (
@@ -111,6 +114,15 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
           recolhida={recolhida}
           onClick={() => abrirDestino({ tipo: 'projetos' }, 'Projetos')}
         />
+        {projetoDoGrafo && (
+          <Item
+            rotulo="Grafo"
+            icone={<Waypoints {...icone} />}
+            ativo={abas.ativa?.startsWith('grafo:') ?? false}
+            recolhida={recolhida}
+            onClick={() => abrirDestino({ tipo: 'grafo', projetoId: projetoDoGrafo.id }, `Grafo · ${projetoDoGrafo.nome}`)}
+          />
+        )}
       </Secao>
 
       {!recolhida && (
