@@ -1,0 +1,1127 @@
+# Bayeux — Especificação do sistema de projetos para desenvolvimento com IA
+
+Dec 9, 2026 · @Gabriel Santos
+
+## Visão geral
+
+O Bayeux é um app open source, instalável no Linux, no Windows e no macOS, que transforma qualquer pasta de projeto em um ambiente otimizado para desenvolver com IA. Ele gera e mantém um mapa do projeto (grafo), memória, skills, agentes e prompts, e coordena agentes de IA trabalhando nas tarefas — acessível pelo desktop e pelo celular.
+
+**Por que "Bayeux":** o nome vem da Tapeçaria de Bayeux, a obra de tapeçaria mais famosa do mundo, e foi inspirado na canção "Tapeceiro", de Stênio Március, que compara Deus a um tapeceiro: no começo o trabalho parece sem forma, mas cada fio tem propósito e, no fim, aparece uma obra bonita. O sistema segue a mesma ideia: organiza pacientemente fios soltos (código, notas, tarefas, agentes) até formar um projeto completo.
+
+**O que o sistema faz**
+
+- Abre uma pasta existente ou cria um projeto do zero a partir de uma entrevista guiada.
+- Escaneia o código e gera um grafo navegável (telas, features, módulos, entidades, rotas), no estilo Obsidian, com uma nota explicativa por nó.
+- Gera o "README para IA" do projeto, o CLAUDE.md, skills, agentes e memória no formato nativo do Claude Code.
+- Oferece um gerador de prompt guiado por formulário (feature, melhoria, bug, refatoração), com seleção do local no grafo.
+- Transforma cada pedido em uma tarefa com status (Estudando, Trabalhando, Revisando, Testando, Pronto).
+- Orquestra equipes de agentes com passagem de bastão entre etapas.
+- Mantém uma biblioteca global de padrões, skills, agentes, equipes e documentação de tecnologias versionada.
+- Integra GitHub e CI, e envia notificações ao celular.
+- Persiste tudo, para que conversas e memória não se percam ao trocar de computador.
+
+**Princípios**
+
+1. **Local-first:** o computador do usuário roda tudo; nuvem só para sync e acesso remoto.
+2. **Anti-alucinação:** toda informação dada à IA aponta para arquivos e trechos reais, e é atualizada quando o código muda.
+3. **Formato nativo:** gerar CLAUDE.md, `.claude/skills` e `.claude/agents` para que o Claude Code use sem adaptação.
+4. **Economia por padrão:** modelo, esforço e contexto do tamanho da tarefa (seção "Economia de tokens e qualidade").
+5. **Agnóstico de provedor:** Claude Code primeiro; GPT e OpenRouter depois, pela mesma interface.
+6. **Open source e modular:** documentação de tecnologias e itens da biblioteca instalados sob demanda, não tudo de uma vez.
+
+## Arquitetura
+
+Um daemon local é o único componente que mexe em arquivos e roda agentes; o desktop e o web/celular são só telas que falam com ele pela mesma API.
+
+**Componentes**
+
+| Componente | Responsabilidade | Tecnologia sugerida |
+| --- | --- | --- |
+| Daemon (orquestrador) | Arquivos, indexação, agentes, tarefas, Git, CI, notificações, API HTTP + WebSocket | Node.js + NestJS |
+| App desktop | Interface local; inicia e monitora o daemon | Electron |
+| App web / celular | Mesma interface acessada remotamente; PWA com web push (a partir da v2.0) | Next.js / React |
+| Banco local | Cache e estado offline | SQLite |
+| Banco de sync | Conversas, tarefas, biblioteca e estado entre máquinas (a partir da v2.0) | PostgreSQL na VPS (Hostinger) |
+| Motor de IA | Executar agentes Claude Code | Claude Agent SDK (TypeScript) |
+| Parser de código | Extrair estrutura do projeto | tree-sitter |
+| Grafo | Visualização navegável | react-force-graph, Sigma.js ou Cytoscape |
+| Acesso remoto | Expor o daemon com segurança (a partir da v2.0) | Tailscale ou Cloudflare Tunnel + login |
+
+**Persistência — nada se perde ao trocar de máquina**
+
+- **Dentro do projeto (git):** `.bayeux/`, CLAUDE.md, `.claude/skills`, `.claude/agents`. Vai junto com o repositório.
+- **Fora do projeto (SQLite até a 1.0; sync com Postgres na VPS a partir da v2.0):** conversas, IDs de sessão, histórico de tarefas, preferências e biblioteca global. Ao fazer login em outro computador, tudo é restaurado.
+- As conversas ficam salvas no banco do próprio sistema, sem depender só do histórico local do Claude Code.
+
+**Monorepo sugerido**
+
+```
+bayeux/
+├── apps/
+│   ├── daemon/      ← NestJS: API, orquestrador, workers
+│   ├── desktop/     ← Electron shell
+│   └── web/         ← Next.js (usado também dentro do desktop)
+├── packages/
+│   ├── core/        ← modelos de dados, tipos, regras de status
+│   ├── indexer/     ← tree-sitter + geração de notas
+│   ├── providers/   ← ClaudeCodeProvider, OpenAIProvider, OpenRouterProvider
+│   ├── library/     ← biblioteca global + registry de pacotes
+│   └── mcp-server/  ← ferramentas MCP expostas aos agentes
+└── registry/        ← índice público de pacotes de docs/skills/agentes
+```
+
+## Design da interface
+
+A interface segue a lógica do Obsidian (navegação lateral, notas e grafo no centro, tudo em abas) com o acabamento do app web do Claude (calmo, muito espaço em branco, chat confortável). É a mesma interface no desktop e no web, porque o desktop carrega o app Next.js.
+
+&#91;embedded content: layout da janela principal · desktop e web\]
+
+*Descrição do diagrama:* no topo, as abas (Grafo do projeto, T-012 · Trabalhando, T-015 · Revisando, +); à esquerda, uma barra fina de atalhos e a barra lateral (Projetos, com frontend, backend e infra; Tarefas; Biblioteca, com Docs instaladas); no centro, o grafo ou a nota aberta; à direita, o chat do agente com status e campo de mensagem; embaixo, a barra de status (agentes ativos, aguardando você, custo de hoje).
+
+A barra fina à esquerda tem os atalhos principais. A barra lateral mostra projetos, tarefas e biblioteca. O centro abre grafo, notas, diffs e tarefas em abas. O painel da direita é o chat do agente da aba ativa.
+
+**Abas**
+
+- Cada agente trabalhando, nota ou tarefa abre em uma aba com o nome e um indicador de status (ponto colorido: estudando, trabalhando, revisando, testando, pronto, aguardando você).
+- O usuário escolhe nas configurações: abas no topo, como no Chrome, ou na vertical, na lateral. A posição vertical funciona melhor com muitos agentes ao mesmo tempo.
+- As abas podem ser fixadas, arrastadas, divididas lado a lado (split view) e reabertas depois de fechar.
+
+**Princípios visuais**
+
+- Interface neutra e silenciosa: cinzas suaves, um único tom de destaque e cores reservadas para status.
+- Temas claro e escuro desde o início, com cores definidas por tokens (variáveis CSS).
+- Tipografia legível: fonte sem serifa para a interface, monoespaçada para código, e boa largura de leitura no chat e nas notas.
+- Bordas finas, cantos levemente arredondados, sem sombras pesadas.
+- Paleta de comandos (Cmd/Ctrl+K ou Cmd/Ctrl+P) para tudo: abrir projeto, criar tarefa, gerar prompt, trocar de aba, buscar no grafo.
+- Identidade própria: a referência são os princípios desses apps, não a cópia de logos, ícones ou cores de marca.
+
+**Paleta de cores**
+
+Os dois temas têm o azul como base: no claro, branco azulado com azul-marinho e azul claro; no escuro, preto espacial levemente azulado. O cromado entra só como acabamento.
+
+| Token | Tema claro | Tema escuro | Uso |
+| --- | --- | --- | --- |
+| `--fundo` | `#F7F9FC` branco azulado | `#0A0E14` preto espacial | Fundo da janela |
+| `--superficie` | `#FFFFFF` | `#111723` | Painéis, cartões, chat |
+| `--superficie-2` | `#EEF3FA` | `#172031` | Barra lateral, abas inativas |
+| `--borda` | `#D9E2EE` | `#243047` | Divisórias e contornos |
+| `--texto` | `#0B1B33` azul-marinho quase preto | `#E6EDF7` | Texto principal |
+| `--texto-2` | `#51627A` | `#8A9AB3` | Texto secundário |
+| `--marinho` | `#13294B` | `#13294B` | Cabeçalhos, aba ativa (claro), ícones fortes |
+| `--primaria` | `#1D5FD9` | `#4C8DFF` | Botões, links, foco, nó selecionado |
+| `--azul-claro` | `#DCEBFF` | `#16294A` | Fundo de seleção, mensagem do usuário, destaque suave |
+| `--cromado` | `#E6ECF3 → #B8C4D3 → #F5F8FB` | `#2A3446 → #8C9BB2 → #D6DEEA` | Gradiente metálico (uso pontual) |
+
+**Cores de status** (iguais nos dois temas, com fundo a 15% de opacidade nas etiquetas)
+
+| Status | Cor |
+| --- | --- |
+| Estudando | `#8B5CF6` violeta |
+| Trabalhando | `#3B82F6` azul |
+| Revisando | `#F59E0B` âmbar |
+| Testando | `#06B6D4` ciano |
+| Pronto | `#22C55E` verde |
+| Aguardando você | `#F97316` laranja |
+| Falhou | `#EF4444` vermelho |
+
+**Onde usar o cromado**
+
+- Logo e ícone do app.
+- Borda fina da aba ativa e linha do topo da janela.
+- Anel do nó selecionado no grafo e do agente em execução.
+- Nunca em blocos grandes nem atrás de texto, para não pesar nem prejudicar a leitura.
+
+```css
+.cromado {
+  background: linear-gradient(135deg, var(--cromado-1), var(--cromado-2) 45%, var(--cromado-3) 55%, var(--cromado-2));
+}
+```
+
+**Contraste:** no tema escuro, botões em `--primaria` usam texto `#0A0E14` (escuro) em vez de branco, para manter boa leitura. Antes de fechar a paleta, validar todos os pares texto/fundo com uma ferramenta de contraste (meta: 4,5:1 para texto normal).
+
+**Ícones e barra lateral**
+
+A referência é o app do Claude: barra lateral discreta que some quando não é usada, ícones de traço fino e muito espaço entre os itens. O Bayeux segue esses princípios com ícones e identidade próprios.
+
+- **Ícones:** biblioteca open source de traço fino e consistente (Lucide ou Phosphor, peso "light" ou "regular"), tamanho de 16 a 18 px, traço de 1,5 px, sempre na cor do texto secundário; só o item ativo usa `--texto` ou `--primaria`.
+- **Barra lateral recolhível:** aberta mostra ícone + nome; recolhida mostra só ícones com dica ao passar o mouse. Atalho para abrir e fechar (Cmd/Ctrl+B). O estado fica salvo.
+- **Ordem dos itens:**
+  1. Topo: botão destacado "Nova tarefa" e busca.
+  2. Navegação: Projetos, Tarefas, Grafo, Biblioteca, Docs.
+  3. Recentes: últimas tarefas e conversas, com o ponto de status ao lado do nome.
+  4. Rodapé: conta, sincronização (online/offline) e configurações.
+- **Estados sutis:** hover com fundo `--superficie-2`; item ativo com fundo `--azul-claro` e texto `--marinho` (claro) ou `--primaria` (escuro); nada de bordas grossas ou sombras.
+- **Espaçamento:** itens de 32 a 36 px de altura, grade de 4 px, cantos de 8 px.
+- **Animações curtas:** 150 a 200 ms para abrir, recolher e trocar de aba; respeitar a preferência do sistema por menos movimento.
+- **Vazio que ajuda:** telas vazias (projeto sem tarefas, biblioteca sem docs) trazem uma frase curta e um botão com a próxima ação.
+- **O que não copiar:** logo, ícones proprietários, ilustrações e cores de marca da Anthropic. O Bayeux tem sua própria marca (azul-marinho + cromado).
+
+**Celular**
+
+- Uma coluna só, com navegação por abas na parte de baixo: Tarefas, Chat, Grafo, Notificações.
+- O quadro Kanban vira lista agrupada por status.
+- Responder perguntas e aprovar permissões com um toque, direto da notificação.
+
+**Componentes sugeridos:** shadcn/ui + Tailwind (tokens e temas), react-force-graph ou Sigma.js (grafo), CodeMirror (editor e diffs), dnd-kit (arrastar abas e cartões).
+
+## Estrutura gerada dentro de cada projeto
+
+Todo projeto aberto no Bayeux ganha uma pasta `.bayeux/` e os arquivos nativos do Claude Code; tudo é versionado no git do próprio projeto.
+
+```
+meu-projeto/
+├── AGENTS.md                ← fonte única de instruções, lida por qualquer IA
+├── CLAUDE.md                ← opcional: só "@AGENTS.md" + extras do Claude
+├── .claudeignore            ← exclui build, node_modules, logs, binários
+├── .claude/
+│   ├── skills/              ← skills do projeto + importadas da biblioteca
+│   ├── agents/              ← subagentes (com model e effort definidos)
+│   └── settings.json        ← hooks, permissões, servidores MCP
+└── .bayeux/
+    ├── bayeux.json         ← manifesto: stack, versões, itens da biblioteca instalados
+    ├── projeto.md           ← o "README para IA": o que é, objetivo, público, stack
+    ├── grafo/               ← notas Markdown com [[links]] (compatível com Obsidian)
+    │   ├── telas/
+    │   ├── features/
+    │   ├── modulos/
+    │   ├── entidades/
+    │   └── rotas-api/
+    ├── memoria/             ← decisões, convenções, bugs conhecidos, glossário
+    ├── docs/                ← pacotes de documentação de tecnologias (versão fixada)
+    ├── tarefas/             ← uma pasta por tarefa com os entregáveis de cada etapa
+    └── prompts/             ← histórico de prompts gerados
+```
+
+**Regras para os arquivos gerados**
+
+- **CLAUDE.md enxuto:** só o que a IA não deduz do código (comandos com flags silenciosas, convenções, proibições, onde está o mapa). Instruções de fluxo específicas viram skills, que só carregam quando usadas.
+- **projeto.md:** fonte única da descrição do projeto; o CLAUDE.md aponta para ele em vez de repeti-lo.
+- **memoria/:** um arquivo por assunto (decisoes.md, convencoes.md, bugs-conhecidos.md), com data em cada entrada. Agentes acrescentam ao concluir tarefas.
+- **bayeux.json:** manifesto lido pelo daemon. Exemplo:
+
+```json
+{
+  "nome": "meu-projeto",
+  "stack": { "node": "21", "nestjs": "11", "next": "15", "stripe": "17" },
+  "biblioteca": {
+    "padroes": ["arquitetura-hexagonal@1.2.0"],
+    "agentes": ["revisor-js@2.0.1", "testador-jest@1.0.0"],
+    "skills": ["commits-convencionais@1.0.0"],
+    "docs": ["stripe-node@17", "nestjs@11"]
+  },
+  "equipe": "web-js"
+}
+```
+
+## Instruções únicas para qualquer IA
+
+O projeto tem um único arquivo de instruções, o `AGENTS.md`, e um único lugar para skills e agentes, o `.bayeux/`. O Bayeux gera a partir deles o que cada ferramenta precisa, então ninguém mantém um arquivo para o GPT, outro para o OpenRouter e outro para o Claude.
+
+**Por que AGENTS.md**
+
+- É o formato aberto já usado por Codex, Cursor, Copilot e outros agentes.
+- Desde a versão 2.1.277, o Claude Code lê o `AGENTS.md` sozinho quando o projeto não tem `CLAUDE.md`, sem import, link simbólico ou configuração.
+- Se os dois arquivos existirem, o Claude Code lê só o `CLAUDE.md`. Para não duplicar, o `CLAUDE.md` deve importar o `AGENTS.md` com a linha `@AGENTS.md`.
+- Ressalvas: o Claude Code não lê `AGENTS.local.md`, `AGENTS.override.md` nem nada dentro de uma pasta `.agents/`, e a leitura automática não funciona na primeira sessão depois de instalar ou atualizar. Por isso, o Bayeux gera o `CLAUDE.md` com o import como garantia.
+
+**Fonte única → adaptadores gerados**
+
+| Fonte única (editada pelo usuário) | Claude Code | GPT / OpenRouter / outros |
+| --- | --- | --- |
+| `AGENTS.md` | Lido nativamente ou via `CLAUDE.md` com `@AGENTS.md` | Lido nativamente (Codex, Cursor) ou injetado como prompt de sistema pelo provedor |
+| `.bayeux/agentes/*.md` | Gerados em `.claude/agents/` (com `model` e `effort` traduzidos) | Viram prompts de sistema por etapa, com o modelo equivalente do provedor |
+| `.bayeux/skills/*/SKILL.md` | Copiadas para `.claude/skills/` | Carregadas sob demanda pelo provedor: nome e descrição primeiro, conteúdo quando usada |
+| `.bayeux/memoria/`, `grafo/`, `docs/` | Referenciados no `AGENTS.md` e via MCP | Referenciados no `AGENTS.md` e via MCP (se o provedor suportar) ou injetados por trecho |
+
+**Regras**
+
+- **Só se edita a fonte.** Arquivos gerados (`CLAUDE.md`, `.claude/agents/`, `.claude/skills/`) levam no topo o aviso "gerado pelo Bayeux, edite .bayeux/". Se alguém editar o gerado, o app detecta a diferença e oferece trazer a mudança de volta para a fonte.
+- **Formato neutro para agentes:** o cabeçalho usa campos genéricos (`papel`, `nivel_modelo: pequeno|medio|grande`, `esforco`, `ferramentas`) e cada adaptador traduz. `nivel_modelo: medio` vira `sonnet` no Claude e o modelo configurado pelo usuário no OpenRouter.
+- **Extras de uma ferramenta específica** (hooks do Claude Code, por exemplo) ficam em `.bayeux/adaptadores/<ferramenta>/` e só entram no arquivo gerado daquela ferramenta.
+- **Workspace com vários repositórios:** cada repositório tem seu `AGENTS.md`, e o workspace tem um na raiz com as regras comuns. O formato usa o arquivo mais próximo, então as regras de cada repositório valem dentro dele.
+- **Opção "não gerar arquivos":** para quem quer o repositório limpo, o Bayeux pode manter só o `AGENTS.md` e entregar agentes e skills apenas em tempo de execução, pelo Agent SDK.
+
+Fontes: [changelog do Claude Code](https://claude.com/changelog/claude-code-reads-agents-md), [DevOps.com](https://devops.com/claude-code-adds-agents-md-fallback-cutting-instruction-file-sprawl/), [eesel](https://www.eesel.ai/blog/claude-code-agents-md).
+
+## Grafo do projeto
+
+O grafo é o mapa que a IA e o usuário consultam antes de mexer no código: cada nó é uma nota Markdown que aponta para arquivos e linhas reais.
+
+**Pipeline de indexação**
+
+1. **Varredura:** lista os arquivos respeitando `.gitignore` e `.claudeignore`.
+2. **Análise estática (sem IA, custo zero):** tree-sitter extrai imports, exports, funções, classes, rotas, componentes e entidades. Gera nós e arestas.
+3. **Agrupamento:** heurísticas por framework (rotas do Next.js viram telas, controllers do NestJS viram rotas de API, entities do TypeORM/Prisma viram entidades).
+4. **Resumo com IA (modelo pequeno):** um agente com `model: haiku` escreve a nota de cada nó a partir do código já recortado. Um modelo maior só escreve as notas de alto nível (features e visão geral).
+5. **Incremental:** hash por arquivo; só regenera os nós cujos arquivos mudaram.
+6. **Atualização automática:** hook `PostToolUse` do Claude Code marca nós afetados como "desatualizados" após cada edição; o daemon reprocessa em segundo plano.
+
+**Formato de uma nota**
+
+```markdown
+---
+tipo: tela
+id: tela-checkout
+arquivos:
+  - src/app/checkout/page.tsx
+  - src/components/checkout/CartSummary.tsx:1-120
+atualizado: 2026-12-09
+hash: 9f2c1a
+---
+# Tela de checkout
+
+O que faz: mostra o carrinho e cria a sessão de pagamento.
+Como funciona: chama [[rota-post-payments]], que usa [[modulo-stripe]].
+Depende de: [[entidade-pedido]], [[modulo-auth]]
+Pontos de atenção: valores em centavos; webhook confirma o pagamento.
+```
+
+**Tipos de nó:** tela, feature, módulo, entidade, rota de API, serviço externo, job/worker, configuração.
+
+**Tipos de aresta:** importa, chama, renderiza, persiste em, depende de, pertence a (feature).
+
+**Visualização:** grafo navegável com filtros por tipo; clicar em um nó abre a nota e os arquivos; busca por nome; destaque de nós desatualizados. Como as notas usam `[[links]]`, a pasta também abre no Obsidian.
+
+**Modo projeto do zero:** a entrevista guiada gera um grafo "planejado" (features e telas sem código, marcadas como `status: planejado`). Conforme o código surge, o indexador liga os nós planejados aos reais.
+
+## Gerador de prompt e tarefas
+
+Todo pedido nasce no formulário, vira um prompt estruturado e é registrado como uma tarefa com status.
+
+**Formulário (em etapas)**
+
+1. **Tipo:** nova feature, melhoria, bug, refatoração, documentação, outro.
+2. **Onde:** seletor alimentado pelo grafo (tela → componente → rota), com seleção múltipla.
+3. **Detalhes por tipo:**
+   - Bug: o que acontece, como deveria funcionar, passos para reproduzir, logs/prints.
+   - Feature: onde entra, comportamento esperado, regras de negócio, critérios de aceite.
+   - Melhoria/refatoração: o que incomoda, o resultado desejado, o que não pode mudar.
+4. **Complexidade estimada:** simples, média ou complexa (sugerida pelo sistema, editável). Define modelo, esforço e equipe (seção "Economia de tokens e qualidade").
+5. **Saída:** o prompt gerado, editável, com botão "Criar tarefa" ou "Abrir em nova conversa".
+
+**Estrutura do prompt gerado**
+
+```markdown
+# Tarefa T-012 — Bug: total do carrinho errado com cupom
+Tipo: bug · Complexidade: média
+Contexto: leia .bayeux/grafo/telas/tela-checkout.md e .bayeux/grafo/modulos/modulo-cupons.md
+Arquivos prováveis: src/components/checkout/CartSummary.tsx, src/modules/coupons/coupons.service.ts
+Docs da stack: .bayeux/docs/stripe-node@17
+Comportamento atual: ...
+Comportamento esperado: ...
+Passos para reproduzir: ...
+Critérios de aceite:
+- [ ] ...
+Regras: proponha um plano antes de alterar código; rode os testes afetados; atualize a memória se tomar uma decisão.
+```
+
+**Ciclo de status**
+
+| Status | Significado | Quem muda |
+| --- | --- | --- |
+| Na fila | Criada, aguardando agente | Sistema |
+| Estudando | Lendo grafo, docs e código; escrevendo o plano | Agente de estudo |
+| Trabalhando | Alterando código | Agente executor |
+| Revisando | Revisão de código e segurança | Agente revisor |
+| Testando | Testes automatizados e verificação | Agente testador |
+| Pronto | Critérios atendidos; PR aberto ou mudança aplicada | Sistema |
+| Aguardando você | Pergunta ou pedido de permissão pendente | Agente |
+| Bloqueado | Depende de outra tarefa | Orquestrador |
+| Falhou | Erro de CI, teste ou orçamento estourado | Sistema |
+
+Os agentes mudam o status chamando ferramentas MCP do daemon (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`). A interface mostra um quadro Kanban no desktop e no celular.
+
+**Entregáveis por tarefa**
+
+```
+.bayeux/tarefas/T-012-total-carrinho-cupom/
+├── pedido.md      ← prompt gerado
+├── estudo.md      ← descobertas + plano
+├── execucao.md    ← o que mudou e por quê
+├── testes.md      ← resultado dos testes
+└── revisao.md     ← aprovado ou ajustes pedidos
+```
+
+## Agentes, equipes e orquestração
+
+Os agentes não conversam livremente entre si: o orquestrador mantém um quadro compartilhado e passa o bastão de uma etapa para a próxima, entregando o arquivo produzido como contexto.
+
+&#91;embedded content: fluxo de uma tarefa · 5 etapas, 2 retornos\]
+
+*Descrição do diagrama:* Estudo (`estudo.md`) → Execução (`execucao.md`) → Revisão (`revisao.md`) → Testes (`testes.md`) → Pronto (PR aberto). Revisão com ajustes pedidos volta para Execução; testes que falham também voltam para Execução.
+
+Cada etapa grava seu entregável e chama `concluir_etapa`; o orquestrador acorda o próximo agente com esse arquivo. Revisão reprovada ou teste com falha devolvem a tarefa para a execução, com o motivo anexado.
+
+**Ferramentas MCP que o daemon expõe aos agentes**
+
+| Ferramenta | Para quê |
+| --- | --- |
+| `ver_quadro` | Ver tarefas, etapas e quem está fazendo o quê |
+| `atualizar_status` | Mudar o status da tarefa atual |
+| `concluir_etapa(arquivo)` | Entregar a etapa e liberar o próximo agente |
+| `enviar_mensagem(agente, texto)` | Pergunta pontual a outro agente, registrada no quadro |
+| `pedir_ajuda(pergunta)` | Pausar e notificar o usuário (status Aguardando você) |
+| `registrar_memoria(assunto, texto)` | Acrescentar uma decisão ou convenção em `.bayeux/memoria/` |
+| `buscar_docs(lib, versao, tema)` | Consultar a biblioteca de documentação local |
+
+**Definição de uma equipe**
+
+```yaml
+# ~/.bayeux/biblioteca/equipes/web-js.yaml
+nome: web-js
+linguagens: [js, ts]
+etapas:
+  - estudo:   { agente: analista }
+  - execucao: { agente: dev-fullstack-ts }
+  - revisao:  { agente: revisor-js, se_reprovar: execucao }
+  - testes:   { agente: testador-jest, se_falhar: execucao }
+max_paralelo: 3
+orcamento_por_tarefa_usd: 2.00
+max_retornos: 3   # depois disso, status Aguardando você
+```
+
+**Definição de um agente (formato nativo do Claude Code)**
+
+```markdown
+---
+name: revisor-js
+description: Revisa código JS/TS quanto a bugs, segurança e padrões do projeto. Use após a execução.
+model: sonnet
+effort: medium
+tools: Read, Grep, Glob
+skills: [padroes-do-projeto]
+maxTurns: 20
+---
+Você é o revisor. Leia .bayeux/tarefas/<id>/execucao.md e o diff...
+```
+
+O formato de subagentes do Claude Code aceita `model`, `effort`, `tools`, `skills`, `maxTurns`, `memory` e `isolation: worktree` no cabeçalho ([documentação](https://code.claude.com/docs/en/subagents-and-plugins.md)). O metadado `bayeux` (linguagens, frameworks, papel) fica em um arquivo ao lado, já que o Claude Code ignora campos que não reconhece.
+
+**Paralelismo sem conflito**
+
+- Cada tarefa roda em sua própria branch e em um git worktree separado.
+- O orquestrador mantém travas por área do grafo: duas tarefas que mexem no mesmo módulo não rodam ao mesmo tempo.
+- Limites configuráveis: agentes simultâneos, orçamento por tarefa e número máximo de retornos.
+
+## Biblioteca global
+
+A biblioteca guarda o que vale para vários projetos (padrões, skills, agentes, equipes) e só entra em um projeto o que combina com a stack dele.
+
+```
+~/.bayeux/biblioteca/
+├── padroes/     ← "arquitetura X", convenções de código, padrão de commits
+├── skills/      ← skills gerais
+├── agentes/     ← revisor-js, revisor-java, testador-jest, analista...
+├── equipes/     ← templates como web-js
+└── docs/        ← pacotes de documentação instalados (próxima seção)
+```
+
+**Herança em três níveis:** Global → Perfil de stack → Projeto. O nível mais específico sobrescreve o anterior.
+
+**Metadados de cada item** (arquivo `bayeux.item.json` ao lado do item):
+
+```json
+{
+  "id": "revisor-js",
+  "tipo": "agente",
+  "versao": "2.0.1",
+  "papel": "revisor",
+  "linguagens": ["js", "ts"],
+  "frameworks": ["node", "nestjs", "next"],
+  "autor": "gabriel",
+  "descricao": "Revisão de bugs, segurança e padrões em JS/TS"
+}
+```
+
+**Regras**
+
+- **Filtro por stack:** ao escanear o projeto, o sistema detecta a stack (`package.json` → JS/TS, `pom.xml` → Java, `requirements.txt` → Python) e sugere só itens compatíveis. O revisor de Java não aparece em projeto JS.
+- **Copiar com versão, não referenciar:** ao adicionar um item, ele é copiado para `.claude/` do projeto e registrado em `bayeux.json` com a versão. O projeto continua funcionando sozinho em outra máquina.
+- **Atualização opcional:** se a versão global mudar, aparece um aviso no projeto; o usuário vê o diff e aplica se quiser.
+- **Sync:** a biblioteca é sincronizada com um repositório git pessoal ou com a VPS.
+- **Compartilhamento:** itens podem ser publicados no registry público do projeto open source (seção seguinte).
+
+## Biblioteca de documentação versionada
+
+Cada tecnologia vira um pacote de documentação com versão fixada (por exemplo `stripe-node@17`, `node@21`), instalado só quando um projeto precisa, e consultado pelos agentes por uma ferramenta MCP local.
+
+**Referência: Context7.** A ideia é parecida com o [Context7, da Upstash](https://github.com/upstash/context7), que entrega aos agentes documentação e exemplos de bibliotecas na versão certa. Ele oferece duas ferramentas (`resolve-library-id` e `query-docs`) e também um modo CLI + skill sem MCP. A diferença: o servidor MCP do Context7 fala com um serviço remoto, e o backend que processa as documentações não é aberto. No Bayeux, os pacotes ficam no computador, são abertos, editáveis e compartilháveis.
+
+**Formato de um pacote**
+
+```
+stripe-node@17/
+├── bayeux.doc.json     ← manifesto
+├── resumo.md            ← visão geral curta (sempre carregada primeiro)
+├── mudancas.md          ← o que mudou em relação à versão anterior (breaking changes)
+├── armadilhas.md        ← erros comuns, boas práticas, segurança
+├── topicos/             ← um arquivo por tema: checkout, webhooks, assinaturas...
+└── exemplos/            ← trechos de código testados nessa versão
+```
+
+```json
+{
+  "id": "stripe-node",
+  "versao": "17",
+  "faixa_compativel": ">=17.0.0 <18.0.0",
+  "fontes": ["https://docs.stripe.com/..."],
+  "gerado_em": "2026-12-09",
+  "autor": "gabriel",
+  "verificado": true,
+  "sha256": "..."
+}
+```
+
+**Registry open source (instalação sob demanda)**
+
+- Um repositório público `bayeux-registry` guarda só um índice (`index.json`) com o nome, a versão, o autor, o checksum e a URL de download de cada pacote.
+- Os pacotes ficam em repositórios dos autores ou em releases do GitHub; qualquer pessoa pode publicar (por exemplo, `node@21` de outro autor) via pull request no índice.
+- O app baixa só o índice. Na criação do projeto, o usuário escolhe as tecnologias e versões; só esses pacotes são baixados para `~/.bayeux/biblioteca/docs/` e referenciados em `bayeux.json`.
+- Além do registry público, o usuário pode ter registries privados (o seu repositório pessoal, por exemplo).
+
+**Ordem de busca quando um agente precisa de documentação**
+
+1. Pacote local na versão exata do projeto.
+2. Pacote local de versão compatível (mesma faixa semver), com aviso.
+3. Pacote no registry: oferece instalar.
+4. Não existe: o agente "pesquisador" gera um pacote novo a partir da documentação oficial (prioriza `llms.txt` quando o site tiver) e o marca como `verificado: false` até o usuário revisar.
+5. Último recurso: Context7 (se configurado) ou conhecimento do modelo, sempre marcado como "não verificado" na resposta.
+
+**Servidor MCP local `bayeux-docs`**
+
+| Ferramenta | Faz |
+| --- | --- |
+| `resolver_lib(nome, versao)` | Encontra o pacote instalado mais adequado |
+| `buscar_docs(lib, tema, limite)` | Devolve só os trechos relevantes (busca SQLite FTS5/BM25; embeddings opcionais) |
+| `ler_resumo(lib)` | Devolve `resumo.md` + `mudancas.md` |
+
+Devolver só os trechos relevantes, e não a documentação inteira, é o que mantém o custo baixo.
+
+**Cuidados**
+
+- **Segurança:** pacotes de terceiros são dados, não instruções. Verificar o checksum, mostrar o autor e passar um filtro contra prompt injection antes de instalar.
+- **Licenças:** cada pacote registra as fontes; preferir resumos e exemplos próprios a cópias integrais quando a licença da documentação original não permitir redistribuição.
+- **Atualização:** o app avisa quando o projeto sobe de versão (por exemplo, `package.json` passa para Stripe 18) e o pacote instalado não cobre mais a versão.
+
+**Criar um pacote a partir de link ou PDF**
+
+Quem não encontrar a tecnologia ou a versão que usa pode criar o pacote informando a documentação. A IA gera o pacote no formato padrão.
+
+| Fonte | Quando usar | Vantagem |
+| --- | --- | --- |
+| Link do site da documentação (padrão) | Documentação pública na web | Percorre várias páginas, usa o `llms.txt` quando existir e permite reverificar quando sair versão nova |
+| PDF | Documentação privada, de fornecedor ou sem site | Funciona offline e com material interno |
+| Repositório GitHub (pasta docs ou README) | Bibliotecas open source | Pega exemplos e changelog direto da fonte |
+| Pasta de arquivos Markdown | Documentação interna da empresa | Sem conversão |
+
+O link é a melhor opção quando a documentação é pública, porque o pacote pode ser atualizado depois. O PDF fica como alternativa para o que não está na web.
+
+**Fluxo**
+
+1. O usuário informa nome, versão e fonte (link, PDF, repositório ou pasta).
+2. O agente pesquisador (modelo médio) lê a fonte e gera `resumo.md`, `mudancas.md`, `armadilhas.md`, os tópicos e os exemplos.
+3. Abre uma **prévia** do pacote: o usuário lê, edita, remove ou pede ajustes ("detalha mais a parte de webhooks").
+4. Salva localmente com `verificado: false`. Vira `verificado: true` quando o usuário marca como revisado ou quando um exemplo é testado com sucesso no projeto.
+5. Botão **Compartilhar com a comunidade**, opcional.
+
+**Comunidade (servidor de documentação)**
+
+Um servidor próprio da comunidade guarda os pacotes compartilhados. O app se conecta a ele para buscar, baixar e publicar. O índice em git descrito acima continua como espelho público e alternativa caso o servidor esteja fora do ar.
+
+- **No app:** a aba Biblioteca → Docs tem a busca no catálogo da comunidade (nome, versão, autor, downloads, avaliação, selo "verificado"). Só o pacote escolhido é baixado para `~/.bayeux/biblioteca/docs/`.
+- **Publicação:** exige conta. O pacote passa por verificações automáticas antes de ficar público:
+  - formato e manifesto válidos;
+  - filtro contra prompt injection;
+  - busca por segredos (chaves, tokens);
+  - checksum e assinatura do autor.
+- **Versões e melhorias:** outras pessoas podem propor correções a um pacote (como um pull request) ou publicar a versão seguinte (`stripe-node@18`).
+- **Qualidade:** avaliações, contagem de uso, denúncia de problemas e selo para pacotes revisados pela moderação.
+- **Atualização:** se um pacote instalado ganhar correção no servidor, o app avisa e mostra o que mudou.
+- **API do servidor:** `GET /pacotes?busca=`, `GET /pacotes/{id}/{versao}`, `GET /pacotes/{id}/{versao}/download`, `POST /pacotes` (publicar), `POST /pacotes/{id}/denuncias`.
+
+**Direitos sobre o conteúdo**
+
+- O pacote compartilhado traz o conteúdo gerado (resumos, explicações, exemplos próprios) e os links das fontes. O PDF ou as páginas originais não são enviados.
+- Ao publicar, o autor confirma que pode compartilhar aquele conteúdo. Documentação interna ou confidencial fica só no computador ou num servidor privado da empresa.
+- Se a licença da documentação original não permitir redistribuição, o pacote leva só resumos curtos e exemplos próprios, com link para a fonte.
+
+## Economia de tokens e qualidade
+
+O maior gasto vem do contexto inchado, não do prompt: o Bayeux deve escolher o modelo e o esforço pelo tipo de tarefa, carregar só o contexto necessário e jogar saídas barulhentas para subagentes baratos.
+
+**1. Roteamento de modelo e esforço (automático, por etapa)**
+
+A Anthropic recomenda um modelo menor (Sonnet) para trabalho rotineiro, Opus para bugs sutis, arquitetura e requisitos ambíguos, e Fable só para trabalhos longos de várias etapas. O esforço padrão do modelo serve para a maioria das tarefas; sobe-se o esforço quando o agente pula arquivos ou testes ([guia da Anthropic](https://www.claude.com/blog/claude-model-and-effort-level-in-claude-code)). Se a resposta veio errada, a pergunta é: faltou esforço (subir effort), faltou conhecimento (subir modelo) ou faltou contexto (corrigir CLAUDE.md, skills, docs)?
+
+| Etapa / tipo de trabalho | Modelo | Effort |
+| --- | --- | --- |
+| Indexação, resumo de nós, busca, leitura de logs | haiku | low |
+| Estudo de tarefa simples, testes, commits, PR | sonnet | low / medium |
+| Execução de feature ou bug comum, revisão | sonnet | medium |
+| Arquitetura, bug sutil, requisito ambíguo, plano de projeto novo | opus | high |
+| Trabalho longo multietapas que os outros não terminam | fable | padrão |
+
+- O campo "Complexidade" do formulário define a linha da tabela; o usuário pode sobrescrever.
+- Cada agente gerado já sai com `model` e `effort` no cabeçalho. A ordem de resolução do Claude Code é: parâmetro da chamada, campo `model` do agente, `CLAUDE_CODE_SUBAGENT_MODEL`, modelo da sessão principal ([documentação](https://code.claude.com/docs/en/subagents-and-plugins.md)).
+- Gerar um agente `Explore` do projeto com `model: haiku`, para que a exploração não use o modelo caro.
+- Escalada automática: se uma etapa falhar duas vezes, a próxima tentativa sobe um degrau (effort, depois modelo).
+
+**2. Contexto enxuto**
+
+- **CLAUDE.md curto** (menos de 200 linhas), só com o que não se deduz do código; fluxos específicos viram skills, que no início carregam só nome e descrição ([Firecrawl](https://www.firecrawl.dev/blog/claude-code-token-efficiency)).
+- **Regras com escopo:** arquivos em `.claude/rules/` com `paths:` só carregam quando arquivos correspondentes são lidos.
+- **Bloquear lixo:** gerar `.claudeignore` e regras `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`).
+- **Prompt com endereço:** o gerador de prompt já cita os arquivos e notas do grafo (com @-menção), evitando que o agente saia procurando.
+- **Docs por trecho:** a ferramenta `buscar_docs` devolve só os trechos relevantes.
+- **MCP sob demanda:** ligar por tarefa apenas os servidores MCP necessários; cada um ocupa contexto mesmo sem uso.
+
+**3. Sessões e cache**
+
+- **Uma tarefa por sessão:** cada tarefa abre uma sessão nova; sessões longas custam mais porque cada turno relê todo o histórico.
+- **Fixar modelo e esforço no início:** trocar no meio da conversa invalida o cache de prompt.
+- **Prefixo estável:** CLAUDE.md, skills e ferramentas iguais entre sessões aproveitam o cache, que dura cerca de 1 hora na assinatura e 5 minutos com chave de API ([Anthropic](https://claude.com/ja/resources/articles/maximizing-the-value-of-your-claude-code-sessions)).
+- **Compactar antes de pausar** e salvar o resumo em `.bayeux/tarefas/<id>/` para retomar sem reler tudo.
+
+**4. Saídas barulhentas fora do contexto principal**
+
+- Rodar testes, builds e leitura de logs em subagente barato; ele devolve só o resumo.
+- Hook `PostToolUse` que filtra saída de comandos (manter erros e as últimas linhas).
+- Comandos com flags silenciosas registrados no CLAUDE.md (por exemplo `npm test --silent`).
+- Preferir que o agente escreva um script para processar dados grandes em vez de ler tudo no chat.
+
+**5. Qualidade e segurança (sem gastar à toa)**
+
+- **Verificação determinística primeiro:** lint, typecheck e testes rodam por hook antes da revisão por IA. Erro barato é pego sem gastar tokens.
+- **Revisor de segurança** na equipe: segredos no código, injeção, dependências vulneráveis (hook com `gitleaks` e `npm audit`).
+- **Permissões mínimas:** agentes de estudo e revisão só com `Read, Grep, Glob`; execução em worktree isolado; nunca `bypassPermissions` fora de sandbox.
+- **Conteúdo externo como dado:** docs de terceiros, issues e logs de CI passam por filtro contra prompt injection.
+
+**6. Medir para decidir**
+
+- Registrar tokens, custo, modelo, effort e resultado (aprovado de primeira ou não) por etapa.
+- Painel de custo por projeto, por agente e por tipo de tarefa.
+- Com os dados, ajustar a tabela de roteamento: se Sonnet com effort médio aprova de primeira 90% das revisões, não há por que usar Opus nelas.
+
+## GitHub, CI e notificações
+
+Cada tarefa vira uma branch e termina em um PR; falhas de CI e perguntas dos agentes chegam como notificação no celular.
+
+**GitHub**
+
+- Conexão por GitHub App (preferido, permissões por repositório) ou OAuth.
+- Operações: criar branch por tarefa (`bayeux/T-012-total-carrinho-cupom`), commit (mensagens convencionais), push, abrir PR com o resumo de `execucao.md` e `revisao.md`, ler os checks do PR.
+- Camada `GitProvider` para suportar GitLab e Bitbucket depois.
+
+**CI**
+
+- Camada `CIProvider` com GitHub Actions primeiro, depois Jenkins e GitLab CI.
+- Eventos por webhook (recebidos pelo mesmo túnel do acesso remoto) ou por polling quando não houver túnel.
+- CI falhou: tarefa vai para Falhou, notificação é enviada e, se configurado, um agente barato lê o log, resume a causa e propõe a correção.
+
+**Notificações**
+
+| Evento | Prioridade |
+| --- | --- |
+| Agente fez pergunta ou pediu permissão | Alta |
+| CI falhou | Alta |
+| Orçamento estourado ou agente travado | Alta |
+| Tarefa pronta / PR aberto | Normal |
+| CI passou | Baixa |
+
+- Canais: web push (PWA), Telegram e ntfy.
+- Perguntas e permissões: o Agent SDK chama o callback `canUseTool` quando o agente precisa de permissão ou faz uma pergunta, e o hook `PermissionRequest` pode disparar notificações externas ([documentação](https://code.claude.com/docs/en/agent-sdk/user-input.md)). Para esperas longas, o hook `PreToolUse` pode adiar a decisão, e a sessão é retomada depois.
+- O usuário responde pelo celular e o agente continua.
+
+## Workspaces com vários repositórios e tarefas do repositório
+
+Um projeto no Bayeux pode ser um repositório sozinho ou um workspace que agrupa vários (frontend, backend, infra). Cada repositório mantém seu próprio `.bayeux/` e o workspace liga os grafos entre si. As tarefas podem vir das issues do repositório.
+
+**Dois modos de abrir**
+
+- **Repositório único:** abrir só o frontend ou só o backend funciona sozinho. Chamadas para outros sistemas viram nós "externos" (por exemplo, `POST /payments` sem o backend conectado).
+- **Workspace:** agrupa vários repositórios, que podem estar numa mesma pasta, em pastas diferentes ou ser clonados pelo app a partir do GitHub.
+- **Repositório que pertence a um workspace aberto sozinho:** o app detecta o vínculo e oferece carregar os vizinhos só para leitura, como contexto.
+
+**Estrutura de um workspace**
+
+```
+minha-empresa/
+├── bayeux-workspace.json
+├── .bayeux-workspace/
+│   ├── grafo/      ← nós e arestas entre repositórios (contratos)
+│   ├── memoria/    ← decisões que valem para todos
+│   └── tarefas/    ← tarefas que atravessam repositórios
+├── frontend/       ← repositório com seu próprio .bayeux/
+├── backend/
+└── infra/
+```
+
+```json
+{
+  "nome": "minha-empresa",
+  "repositorios": [
+    { "id": "frontend", "caminho": "./frontend", "remoto": "github.com/org/frontend", "papel": "frontend", "stack": { "next": "15" } },
+    { "id": "backend",  "caminho": "./backend",  "remoto": "github.com/org/backend",  "papel": "backend",  "stack": { "nestjs": "11" } },
+    { "id": "infra",    "caminho": "./infra",    "remoto": "github.com/org/infra",    "papel": "infra",    "stack": { "terraform": "1.9" } }
+  ],
+  "fonte_de_tarefas": { "tipo": "github-projects", "projeto": "org/12" }
+}
+```
+
+**Ligações entre repositórios (o que é de cada um)**
+
+- **Contratos de API:** uma chamada do frontend (`fetch('/payments')`) é ligada à rota correspondente no backend. Esquemas OpenAPI ou GraphQL, quando existirem, dão a ligação exata.
+- **Pacotes compartilhados:** tipos e bibliotecas internas usados por mais de um repositório.
+- **Infra:** Dockerfile, docker-compose, Terraform e Kubernetes ligam cada serviço ao lugar onde é implantado.
+- **Manual:** o que não for detectado pode ser ligado pelo usuário no grafo.
+
+**Tarefas que atravessam repositórios**
+
+- O seletor "Onde" do formulário mostra os nós de todos os repositórios do workspace.
+- Uma tarefa que toca vários repositórios cria uma branch com o mesmo nome em cada um e PRs vinculados entre si.
+- O orquestrador ordena as etapas: se o contrato da API muda, o backend vai antes do frontend.
+- Os agentes são escolhidos por repositório, conforme a stack (revisor-js no frontend, revisor de Terraform na infra).
+- O agente recebe os outros repositórios como diretórios adicionais (opção `additionalDirectories` do Agent SDK, equivalente ao `--add-dir` do Claude Code).
+
+**Importar tarefas do repositório**
+
+- **Fontes:** GitHub Issues e GitHub Projects primeiro; depois GitLab, Jira, Linear e Trello, por uma camada `TaskSourceProvider`.
+- **Importação:** issues filtradas por label, milestone ou responsável entram como tarefas "Na fila". O sistema sugere o local no grafo e a complexidade, e o usuário confirma.
+- **Mão dupla:** o status do Bayeux aparece na issue (label `bayeux:trabalhando` ou comentário). O PR leva `Closes #123`, e a issue fecha no merge.
+- **Qual repositório:** uma issue de um repositório vai para ele. Num Project da organização, a label ou um campo `repo` decide, e o grafo sugere quando estiver vazio.
+- **Segurança:** o texto da issue é dado externo e passa pelo filtro contra prompt injection. Issues de pessoas de fora não disparam agentes sem aprovação.
+
+## Notas e reuniões
+
+Cada projeto tem notas livres e gravação de reuniões. A IA transforma o conteúdo em tarefas, issues e decisões, mas nada é criado sem o usuário revisar e confirmar.
+
+**Notas**
+
+- Ficam em `.bayeux/notas/`, uma por arquivo (`2026-12-09-reuniao-projeto-y.md`), em Markdown.
+- O editor segue o estilo do Obsidian: escrever rápido, `[[links]]` para nós do grafo (`[[tela-checkout]]`), menção a tarefas (`T-012`) e checklists.
+- Há modelos prontos: reunião (participantes, pauta, anotações), ideia, decisão, retrospectiva.
+- As notas aparecem no grafo ligadas aos nós que citam.
+
+**Da nota para tarefas e issues (com revisão)**
+
+1. O usuário clica em "Gerar itens" na nota.
+2. A IA (modelo médio) lê a nota e o grafo e propõe:
+   - **Tarefas e issues:** título, descrição, repositório, labels, responsável, complexidade e nó do grafo.
+   - **Decisões:** vão para `.bayeux/memoria/decisoes.md`.
+   - **Dúvidas em aberto:** pendências para a próxima reunião.
+3. Abre a tela de **prévia**: cada item é um cartão editável. O usuário pode:
+   - marcar ou desmarcar, editar, remover, adicionar novos ou juntar dois;
+   - pedir ajustes em linguagem natural ("divide essa em duas", "coloca tudo de frontend com label ui");
+   - escolher o destino de cada item: tarefa local, issue no GitHub ou as duas.
+4. Só depois de **Confirmar** o sistema cria tudo. Cada issue leva um link de volta para a nota, e a nota recebe os links das issues criadas.
+5. A prévia fica salva como rascunho. Dá para fechar e confirmar depois.
+
+**Gravação de reuniões**
+
+O app desktop grava o áudio do computador (a reunião no Meet, Zoom ou Teams) e o microfone. Ao final, gera transcrição, resumo, mapa mental, pontos importantes e itens de ação.
+
+| Etapa | Como | Custo |
+| --- | --- | --- |
+| Captura do áudio do sistema | macOS: ScreenCaptureKit · Windows: WASAPI loopback · Linux: monitor do PipeWire/PulseAudio | Zero |
+| Transcrição com marcação de tempo | Whisper local (whisper.cpp ou faster-whisper), com opção de API | Zero se local |
+| Quem falou (opcional) | Diarização local (por exemplo, pyannote) e nomes confirmados pelo usuário | Zero se local |
+| Resumo, pontos importantes, decisões e pendências | Modelo médio, processando a transcrição em blocos | Baixo |
+| Mapa mental | A IA gera a estrutura em Markdown e o app desenha (por exemplo, com markmap) | Baixo |
+| Tarefas e issues | Mesmo fluxo de prévia e confirmação das notas | Baixo |
+
+- Se o usuário fizer anotações durante a reunião, a IA junta as anotações com a transcrição. O que foi anotado à mão tem prioridade.
+- O resultado vira uma nota em `.bayeux/notas/`:
+
+```markdown
+# Reunião projeto Y — 2026-12-09
+Participantes: ...
+## Resumo
+## Mapa mental
+## Pontos importantes
+## Decisões
+## Pendências (responsável · prazo)
+## Transcrição (recolhida, com tempos)
+```
+
+**Privacidade e consentimento**
+
+- Indicador visível enquanto grava, e um lembrete para avisar os participantes antes de começar. As regras de gravação e consentimento variam conforme o país e a empresa.
+- Por padrão, o áudio é apagado depois da transcrição. Manter o áudio é uma opção por reunião.
+- Com Whisper local, o áudio não sai do computador. Só o texto vai para o modelo de IA.
+- Transcrições são tratadas como dado: o que alguém disser na reunião não vira instrução para os agentes.
+
+## Limites de uso das contas
+
+O Bayeux mostra, em um lugar só, quanto de cada limite das contas conectadas já foi usado (janela de 5 horas, semanal, por modelo, gasto em dólar) e quando cada um renova. O orquestrador também usa esses números para decidir o que rodar.
+
+**De onde vêm os números**
+
+| Conta | Fonte | Confiabilidade |
+| --- | --- | --- |
+| Claude (assinatura Pro, Max ou Ultra) | JSON da status line do Claude Code: `rate_limits.five_hour` e `rate_limits.seven_day`, cada um com `used_percentage` (0 a 100) e `resets_at`. O daemon registra um comando de status line que repassa esse JSON para ele | Oficial; só aparece após a primeira resposta da sessão |
+| Claude por gateway com limite de gasto | `rate_limits.spend_limit`: percentual, valor usado, limite em dólar e período | Oficial |
+| Claude por chave de API | Cabeçalhos de rate limit das respostas + custo calculado por token | Oficial; custo é estimativa |
+| ChatGPT / Codex | O comando `/status` do Codex mostra os limites de 5 horas e semanal com horário de renovação; leitura automática só por ferramentas não oficiais | Não oficial; pode quebrar |
+| OpenRouter | Créditos e limite da chave pela API do OpenRouter | A confirmar na implementação |
+| Qualquer conta | Registro local de tokens, modelo e custo de cada etapa (seção "Medir para decidir") | Sempre disponível; é estimativa |
+
+Limites específicos de um modelo (por exemplo, uma cota semanal só do Fable) aparecem quando o provedor informar; quando não informar, o app mostra a estimativa local marcada como "estimado".
+
+**Na conversa com o agente**
+
+- Ao lado do campo de mensagem fica um **anel de progresso** com a porcentagem usada da janela que estiver mais perto de acabar (normalmente a de 5 horas).
+- Um anel interno, mais fino, mostra o **contexto** da conversa (quanto da janela de contexto já foi ocupado).
+- Passando o mouse (ou tocando, no celular): 5 horas, semanal, limite do modelo atual, quando cada um renova e o custo da sessão.
+- Cores: azul até 69%, âmbar de 70% a 89%, vermelho a partir de 90%.
+
+**Painel de limites (um clique)**
+
+- Fica no rodapé da barra lateral: um anel pequeno por conta conectada. Clicar abre o painel.
+- Para cada conta e janela: porcentagem usada, "renova em 2h14" e uma barra de **ritmo**, que compara o uso com o tempo já passado da janela (60% usado com 30% do tempo passado = ritmo alto).
+- **Projeção:** "no ritmo atual, o limite de 5 horas acaba às 16h40".
+- **Quem está gastando:** consumo por projeto, por agente e por tipo de tarefa, a partir do registro local.
+- Histórico dos últimos 7 e 30 dias.
+
+**O que o sistema faz com os limites**
+
+- Notificação ao passar de 80% e de 95% de qualquer janela.
+- Perto do limite, o orquestrador:
+  - pausa tarefas não urgentes e as agenda para depois da renovação;
+  - passa etapas rotineiras para um modelo menor;
+  - pode sugerir outro provedor ou uma chave de API (cobrada à parte), mas nunca troca de conta de assinatura sozinho (seção "Contas conectadas").
+- Antes de iniciar uma tarefa grande, avisa se o limite restante provavelmente não dá para terminá-la.
+- O login do Claude fica só no Claude Code; o Bayeux não guarda essa credencial. Chaves de outros serviços (GitHub, OpenRouter) ficam no cofre do sistema operacional (Keychain no macOS, Credential Manager no Windows, Secret Service no Linux), nunca em arquivo do projeto.
+
+Fontes: [status line do Claude Code](https://code.claude.com/docs/en/statusline), [fórum da OpenAI sobre os limites do Codex](https://community.openai.com/t/title-codex-plus-5-hour-usage-limit-does-not-reset-when-the-weekly-allowance-resets/1418158).
+
+## Provedores de IA e roadmap
+
+O primeiro provedor é o Claude Code via Agent SDK; GPT e OpenRouter entram depois pela mesma interface, sem mudar o resto do sistema.
+
+**Interface de provedor**
+
+```ts
+interface AIProvider {
+  id: 'claude-code' | 'openai' | 'openrouter';
+  iniciarSessao(opts: { projeto: string; agente?: string; modelo: string; effort?: string }): Promise<Sessao>;
+  retomarSessao(sessaoId: string): Promise<Sessao>;
+  enviar(sessaoId: string, mensagem: string): AsyncIterable<Evento>; // texto, tool_use, pergunta, status, custo
+  responderPergunta(sessaoId: string, resposta: unknown): Promise<void>;
+  custo(sessaoId: string): Promise<{ tokensEntrada: number; tokensSaida: number; usd: number }>;
+}
+```
+
+- **ClaudeCodeProvider:** usa o pacote `@anthropic-ai/claude-agent-sdk`, que traz o loop de agente e as ferramentas do Claude Code, com retomada de sessão, hooks e `canUseTool`.
+- **OpenAIProvider / OpenRouterProvider:** o usuário escolhe os modelos; skills e agentes são convertidos para prompts de sistema equivalentes.
+- **Autenticação:** o Bayeux usa o Claude Code instalado e o login que o próprio usuário fez nele, pelo fluxo da Anthropic. Ele nunca pede, guarda nem repassa credenciais do Claude e não oferece um login próprio do Claude, o que as regras da Anthropic proíbem para apps de terceiros. Com o login do plano, o Agent SDK e o \`claude -p\` consomem os limites da assinatura. Os limites anunciados consideram uso individual comum, então equipes de agentes rodando o tempo todo podem esgotar o plano rápido.
+
+## Contas conectadas
+
+Cada conta conectada vira um perfil isolado, e o usuário escolhe qual perfil usar em cada projeto, tarefa ou conversa. O login das assinaturas é sempre feito pela ferramenta oficial (Claude Code ou Codex), nunca por uma tela do Bayeux.
+
+**Tipos de conta**
+
+| Tipo | Como conecta | Onde fica a credencial | Como o Bayeux isola |
+| --- | --- | --- | --- |
+| Claude (assinatura Pro/Max/Ultra) | O Bayeux abre o login oficial do Claude Code num terminal embutido; o login termina no navegador, pelo fluxo da Anthropic | Gerenciada pelo próprio Claude Code, na pasta do perfil | Variável `CLAUDE_CONFIG_DIR` apontando para `~/.bayeux/contas/<nome>/claude` |
+| ChatGPT / Codex (assinatura) | O Bayeux abre `codex login` num terminal embutido | Gerenciada pelo Codex, na pasta do perfil | Variável `CODEX_HOME` apontando para `~/.bayeux/contas/<nome>/codex` |
+| Chave de API (Anthropic, OpenAI, OpenRouter) | O usuário cola a chave | Cofre do sistema operacional | Chave passada só para a sessão que usa aquela conta |
+
+**Fluxo de conexão**
+
+1. Configurações → Contas → **Adicionar conta**; o usuário escolhe o tipo e dá um nome ("pessoal", "trabalho").
+2. Para assinatura: o Bayeux cria a pasta do perfil e roda o login oficial com a variável daquele perfil. O Bayeux nunca lê, copia ou envia o token.
+3. O Bayeux confirma que o perfil funciona (por exemplo, com uma chamada simples) e mostra nome, plano, quando a ferramenta informar, e status.
+4. Para desconectar, o Bayeux roda o logout oficial e apaga a pasta do perfil.
+
+**Escolha da conta**
+
+- **Conta padrão geral** e **conta padrão por projeto**, nas configurações.
+- **Seletor de conta** no topo do chat e no formulário de tarefa, para trocar na hora.
+- **Contas diferentes em paralelo:** cada sessão do Agent SDK roda com as variáveis do seu perfil, então duas tarefas podem rodar ao mesmo tempo em contas diferentes.
+- O mesmo seletor lista GPT, OpenRouter e outros provedores que forem adicionados, todos pela interface `AIProvider`.
+- O painel de limites mostra cada conta separadamente.
+
+**Memória separada por conta**
+
+Cada conta tem uma finalidade própria (por exemplo, uma para os projetos pessoais e outra para os do trabalho) e uma memória própria. Uma conta não substitui a outra quando o limite acaba, e as memórias pessoais de cada conta nunca se misturam.
+
+| Camada | Onde fica | Separada por conta? |
+| --- | --- | --- |
+| Memória e instruções pessoais do Claude Code (`CLAUDE.md` de usuário, memória automática, skills e agentes de usuário) | Pasta do perfil (`~/.bayeux/contas/<nome>/claude`) | Sim |
+| Histórico de sessões do Claude Code | Pasta do perfil | Sim |
+| Conversas, tarefas e registros de uso no Bayeux | Banco do Bayeux, marcados com a conta | Sim, cada tela filtra pela conta |
+| Memória do projeto (`.bayeux/memoria/`, `AGENTS.md`, grafo) | Dentro do projeto | Pertence ao projeto; como cada projeto fica ligado a uma conta, também fica separada |
+
+- **Projeto ligado a uma conta:** cada projeto tem uma conta padrão. O usuário pode escolher outra conta para uma tarefa, conversa ou agente específico do mesmo projeto; a memória pessoal de cada conta continua separada, e a memória do projeto (no repositório) é compartilhada por todas.
+- **Trocar a conta de um projeto** é uma ação explícita nas configurações do projeto, com aviso de que o histórico anterior continua na conta antiga.
+- **Visão por conta:** a barra lateral pode filtrar projetos, tarefas e conversas pela conta, como "espaços" separados (Pessoal, Trabalho).
+- **Biblioteca global:** cada conta pode ter a sua própria biblioteca ou compartilhar uma, conforme o usuário configurar; o padrão é separada.
+
+**Cuidados**
+
+- **Skills e agentes de usuário** (`~/.claude`) são separados por perfil. Os itens do projeto (`.claude/` gerado) funcionam em qualquer conta; para itens globais, o Bayeux copia a biblioteca para cada perfil.
+- **Hooks e scripts** gerados pelo Bayeux devem ler `CLAUDE_CONFIG_DIR` em vez de usar `~/.claude` fixo, para não misturar perfis.
+- **macOS:** verificar na v0.5.1 como o Claude Code guarda as credenciais no Keychain quando há vários perfis.
+- **Regras de uso:** o usuário pode ter várias contas e escolher qual usar em cada projeto, tarefa ou agente, inclusive mais de uma no mesmo projeto. O que o Bayeux não faz é alternar contas automaticamente para nunca bater no limite: os termos da Anthropic proíbem burlar sistemas ou medidas de proteção, e os limites dos planos pressupõem uso individual comum. A escolha da conta é sempre manual.
+
+## Roadmap por versões
+
+O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pequenas que já funcionam e podem ser testadas. A 1.0 é a primeira versão completa e estável no desktop; web, celular e acesso remoto ficam para depois dela.
+
+**Regras do roadmap**
+
+- Uma versão por vez. A próxima só começa quando todos os itens de "Pronto quando" da atual passarem e o usuário validar usando o app.
+- Ideias novas que surgirem no caminho vão para a lista "Ideias para depois" do ROADMAP.md e não são implementadas antes da 1.0, a menos que o usuário peça.
+- Cada versão vira uma tag no git (`v0.1.0`, `v0.2.0`...) e uma entrada no CHANGELOG.md.
+- Cada versão inclui os testes que comprovam o "Pronto quando" (seção "Decisões de engenharia").
+
+**Mapa das seções por versão**
+
+| Seção desta especificação | Versão em que entra |
+| --- | --- |
+| Arquitetura (parte desktop), Design da interface | v0.1 |
+| Grafo do projeto | v0.2 (resumos com IA na v0.5.1) |
+| Estrutura gerada, Instruções únicas para qualquer IA | v0.3 |
+| Gerador de prompt e tarefas | v0.4 |
+| Provedores de IA (Claude Code) | v0.5 |
+| Contas conectadas | v0.5.1 |
+| Limites de uso das contas, Economia de tokens e qualidade | v0.6 |
+| Biblioteca global | v0.7 |
+| Biblioteca de documentação versionada (local) | v0.8 |
+| GitHub, CI e notificações; importar issues | v0.9 |
+| Agentes, equipes e orquestração | v0.10 |
+| Notas e reuniões | v1.1 |
+| Workspaces com vários repositórios | v1.2 |
+| Outros provedores (GPT, OpenRouter) | v1.3 |
+| Arquitetura (web, sync, acesso remoto) | v2.0 |
+| Comunidade e servidor de documentação | v2.x |
+
+### v0.1 — Fundação
+
+- **Objetivo:** o esqueleto do app rodando no desktop.
+- **Entra:** monorepo (seção "Arquitetura"), daemon NestJS escutando só em `127.0.0.1`, app Electron, banco SQLite, abrir uma pasta existente ou criar uma nova, manifesto `bayeux.json`, lista de projetos recentes, app web em Next.js com exportação estática (`output: 'export'`, sem rotas de API, server actions ou renderização no servidor; tudo vem do daemon), layout base (barra lateral, abas, painel) com os tokens de cor e tema claro/escuro (seção "Design da interface").
+- **Fora:** grafo, IA, Git.
+- **Pronto quando:** consigo instalar o app no meu Mac, abrir uma pasta, ver o projeto na lista, fechar e reabrir o app e ele lembrar dos projetos.
+
+### v0.2 — Grafo do projeto
+
+- **Objetivo:** ver o mapa do projeto.
+- **Entra:** indexação com tree-sitter para TypeScript/JavaScript (NestJS e Next.js primeiro), nós e arestas, notas Markdown em `.bayeux/grafo/` (inicialmente geradas sem IA, só com a estrutura), visualização navegável, clicar no nó abre a nota, atualização incremental por hash (seção "Grafo do projeto").
+- **Fora:** resumos com IA (entram na v0.5.1).
+- **Pronto quando:** um projeto NestJS/Next.js meu de verdade gera um grafo navegável em menos de 1 minuto, e mudar um arquivo atualiza só os nós dele.
+
+### v0.3 — Instruções para IA
+
+- **Objetivo:** o projeto fica pronto para o Claude Code, mesmo usando o Claude Code no terminal.
+- **Entra:** geração de `AGENTS.md`, `CLAUDE.md` com `@AGENTS.md`, `projeto.md`, `.claudeignore`, pasta `memoria/`, skills e agentes iniciais no formato neutro com adaptador para `.claude/` (seções "Estrutura gerada" e "Instruções únicas para qualquer IA"); tela para editar esses arquivos; aviso quando um arquivo gerado for editado à mão.
+- **Pronto quando:** abro o Claude Code no terminal dentro do projeto, ele carrega as instruções e os agentes gerados (confirmado com `/context` e `/agents`) sem eu configurar nada.
+
+### v0.4 — Gerador de prompt e tarefas
+
+- **Objetivo:** organizar pedidos antes de mandar para a IA.
+- **Entra:** formulário em etapas, seletor de local pelo grafo, prompt gerado e editável, botão copiar, tarefa com pasta de entregáveis em `.bayeux/tarefas/`, quadro Kanban com status mudados à mão (seção "Gerador de prompt e tarefas").
+- **Pronto quando:** crio uma tarefa de bug pelo formulário, colo o prompt no Claude Code do terminal e ele encontra os arquivos certos sem explorar o projeto inteiro.
+
+### v0.5 — Agente dentro do app
+
+- **Objetivo:** conversar com o agente e acompanhar a tarefa sem sair do Bayeux.
+- **Entra:** provedor Claude Code via Agent SDK (interface `AIProvider`, `ClaudeCodeProvider` e `FakeProvider`) usando uma conta só: o login padrão do Claude Code já feito na máquina, sem `CLAUDE_CONFIG_DIR` e sem tabela de contas; chat em abas simples; sessões salvas e retomadas; servidor MCP do Bayeux com `atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`; perguntas e permissões do agente aparecendo na interface; notificações do sistema operacional; botão "Abrir em nova conversa" no gerador de prompt.
+- **Verificação técnica no início da versão:** confirmar se sessões do Agent SDK expõem os dados de limite de uso (como a status line da CLI faz); o resultado define como a v0.6 obtém os números.
+- **Fora:** contas conectadas, abas avançadas, opção "não gerar arquivos" e resumos do grafo com IA (entram na v0.5.1).
+- **Pronto quando:** com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Pronto", uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
+
+### v0.5.1 — Contas e refinamentos
+
+- **Objetivo:** usar mais de uma conta com memórias separadas e completar o que ficou de fora da v0.5.
+- **Entra:** contas conectadas com perfis isolados (`CLAUDE_CONFIG_DIR`, tabela de contas, login oficial num terminal embutido, chave de API no cofre do sistema, conta padrão geral e por projeto, seletor de conta, filtro por conta) (seção "Contas conectadas"); teste do Keychain com duas contas; abas avançadas (fixar, arrastar, dividir, reabrir); opção "não gerar arquivos"; grafo com IA (resumos dos nós com modelo pequeno e notas de feature e visão geral com modelo maior).
+- **Pronto quando:** conecto duas contas, escolho uma para o projeto e outra para uma tarefa, as duas rodam e cada conversa fica marcada com a sua conta; o grafo mostra resumos escritos por IA.
+
+### v0.6 — Limites e custos
+
+- **Objetivo:** saber quanto já usei e economizar.
+- **Entra:** anel de uso e de contexto no chat, painel de limites, registro local de tokens/custo por etapa, roteamento de modelo e esforço pela complexidade da tarefa (seções "Limites de uso das contas" e "Economia de tokens e qualidade").
+- **Pronto quando:** vejo a porcentagem da janela de 5 horas e da semanal no app, e uma tarefa simples roda com modelo menor automaticamente.
+
+### v0.7 — Biblioteca global
+
+- **Objetivo:** reaproveitar padrões, skills, agentes e equipes entre projetos.
+- **Entra:** `~/.bayeux/biblioteca/`, metadados com tags, filtro pela stack detectada, cópia versionada para o projeto, aviso de atualização (seção "Biblioteca global").
+- **Pronto quando:** crio o agente "revisor-js" uma vez, ele aparece como sugestão em um projeto JS e não aparece em um projeto Java.
+
+### v0.8 — Documentação versionada (local)
+
+- **Objetivo:** a IA consulta a documentação certa da versão que uso.
+- **Entra:** formato de pacote, servidor MCP local `bayeux-docs`, criar pacote a partir de link ou PDF com prévia, ordem de busca (seção "Biblioteca de documentação versionada").
+- **Fora:** servidor da comunidade (fica para depois da 1.0).
+- **Pronto quando:** crio o pacote do Stripe a partir do link, e numa tarefa o agente consulta o pacote em vez de chutar a API.
+
+### v0.9 — Git e GitHub
+
+- **Objetivo:** cada tarefa vira branch, commit e PR.
+- **Entra:** branch e worktree por tarefa, commits convencionais, push, abrir PR com resumo, leitura dos checks do GitHub Actions, importar issues como tarefas com prévia (seções "GitHub, CI e notificações" e "Workspaces", parte de issues).
+- **Pronto quando:** uma tarefa termina com PR aberto no GitHub e, se o CI falhar, a tarefa vai para "Falhou" com notificação.
+
+### v0.10 — Equipes de agentes
+
+- **Objetivo:** vários agentes trabalhando em sequência e em paralelo.
+- **Entra:** definição de equipe, passagem de bastão com entregáveis, retornos (revisão reprovada, teste falhou), travas por área, limite de agentes simultâneos e de orçamento (seção "Agentes, equipes e orquestração").
+- **Pronto quando:** uma tarefa passa sozinha por estudo, execução, revisão e testes, volta para execução quando a revisão reprova, e duas tarefas rodam em paralelo sem conflito.
+
+### v1.0 — Versão estável no desktop
+
+- **Objetivo:** consolidar, sem funcionalidades novas.
+- **Entra:** correção de bugs, testes de ponta a ponta dos fluxos principais, CI ampliado para Windows e Linux, instaladores para macOS, Windows e Linux (sem assinatura da Apple por enquanto, já que o uso é pessoal), README e documentação de uso, licença, CHANGELOG completo.
+- **Pronto quando:** uso o Bayeux no dia a dia em pelo menos dois projetos reais por duas semanas sem precisar abrir o código dele para contornar problemas.
+
+### Depois da 1.0
+
+- **v1.1 — Notas e reuniões:** notas, gerar tarefas e issues com prévia, gravação e transcrição local (seção "Notas e reuniões").
+- **v1.2 — Workspaces com vários repositórios e CI ampliado:** ligações entre repositórios, tarefas que atravessam repositórios, Jenkins.
+- **v1.3 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`.
+- **v2.0 — Web, celular e acesso remoto:** app web/PWA, túnel seguro, login, sync com a VPS, notificações push; só começa com um modelo de segurança escrito e revisado.
+- **v2.x — Comunidade:** servidor de pacotes de documentação e da biblioteca, publicação e moderação.
+
+## Decisões de engenharia
+
+Estas são as escolhas técnicas recomendadas para a v0.1 em diante; cada uma vem com o motivo em linguagem simples.
+
+**Linguagem e organização**
+
+- **TypeScript em tudo, sobre Node.js 22** (daemon, desktop, web e pacotes compartilhados): uma linguagem só e tipos checados entre as partes.
+- **Monorepo com pnpm + Turborepo:** todas as partes num repositório, com builds rápidos e reaproveitamento de código.
+- **Tipos e validação compartilhados com zod** em `packages/core`: o mesmo formato de dado é validado no daemon e na interface.
+
+**Modelo de dados**
+
+Duas fontes com papéis diferentes:
+
+- **Arquivos dentro do projeto** (`.bayeux/`, `AGENTS.md`) são a verdade sobre o projeto: o que a IA lê e o que vai para o git.
+- **SQLite** guarda o estado do app e índices para busca rápida. Biblioteca: Drizzle ORM + better-sqlite3, que funciona bem empacotado no Electron e depois migra para PostgreSQL na VPS.
+
+| Entidade | O que guarda | Entra na versão |
+| --- | --- | --- |
+| Projeto | Caminho da pasta, nome, stack detectada, última abertura | v0.1 |
+| No, Aresta | Elementos do grafo, tipo, arquivos e linhas, hash | v0.2 |
+| Tarefa, Etapa | Tipo, status, local no grafo, agente, entregáveis | v0.4 |
+| Sessao, Mensagem | Conversa com o agente, ID da sessão do Claude Code, perguntas pendentes | v0.5 |
+| RegistroUso | Tokens, modelo, esforço, custo e resultado por etapa | v0.6 |
+| ItemBiblioteca | Padrão, skill, agente ou equipe, versão e tags | v0.7 |
+| PacoteDocs | Tecnologia, versão, origem, verificado | v0.8 |
+| Conta | Nome, tipo (assinatura Claude, assinatura Codex, chave de API), pasta do perfil, conta padrão por projeto | v0.5.1 |
+| Nota | Arquivo da nota, tipo (reunião, ideia, decisão), itens gerados e transcrição | v1.1 |
+
+**Contrato da API do daemon**
+
+- A interface nunca mexe direto em arquivos: tudo passa pela API do daemon. Assim, a versão web da v2.0 reaproveita a mesma API.
+- **REST** para ações (abrir projeto, criar tarefa) e **WebSocket** para eventos ao vivo (status mudou, mensagem do agente, pergunta pendente).
+- Documentação da API gerada automaticamente pelo NestJS (OpenAPI/Swagger).
+- Segurança local: o daemon escuta só em `127.0.0.1` e exige um token aleatório gerado na instalação; no Electron, `contextIsolation` ligado e sem acesso direto do Node na tela.
+
+**Testes**
+
+- **Unitários (Vitest)** para o núcleo e o indexador, usando pequenos projetos de exemplo como base.
+- **Integração (supertest)** para os endpoints do daemon.
+- **Ponta a ponta (Playwright)** para os fluxos principais do app Electron, poucos e bem escolhidos.
+- **Provedor falso (`FakeProvider`)** que simula o agente: testa os fluxos de tarefa sem gastar tokens.
+- **GitHub Actions** roda lint, typecheck e testes só no macOS a cada push até a v1.0; na v1.0, o CI é ampliado para Windows e Linux, junto com a geração dos instaladores das três plataformas.
+- Regra: cada versão do roadmap só fecha com testes cobrindo o seu "Pronto quando".
+
+**Licença**
+
+- **Recomendada: MIT.** É a mais simples: qualquer pessoa pode usar, modificar e redistribuir, desde que mantenha o aviso de autoria.
+- Alternativas: Apache 2.0 (parecida, com proteção extra sobre patentes) ou AGPL (obriga quem modificar e oferecer como serviço a publicar o código). Para um projeto pessoal aberto, a MIT basta.
+
+**Versões e entrega**
+
+- Versionamento semântico (`0.1.0`, `0.2.0`, `1.0.0`), commits convencionais e CHANGELOG.md.
+- Instaladores com electron-builder: `.dmg` (macOS), `.exe` (Windows) e `.AppImage`/`.deb` (Linux). Atualização automática fica para depois da 1.0.
+
+## API da v0.1
+
+Na v0.1 o daemon expõe só o necessário para abrir e listar projetos; as versões seguintes acrescentam endpoints no mesmo padrão.
+
+**Como o app e o daemon se conectam**
+
+- O Electron inicia o daemon como processo separado (não dentro do processo principal do Electron). Isso facilita a v2.0, quando o daemon também atender o app web.
+- O daemon escolhe uma porta livre em `127.0.0.1`, gera um token aleatório e grava os dois em `~/.bayeux/daemon.json` (permissão só para o usuário).
+- Toda requisição leva `Authorization: Bearer <token>`.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /saude` | Versão do daemon e status |
+| `GET /projetos` | Lista os projetos recentes |
+| `POST /projetos/abrir` | Abre uma pasta existente (`{ caminho }`), cria `.bayeux/` e `bayeux.json` se não existirem |
+| `POST /projetos/criar` | Cria uma pasta nova (`{ caminho, nome }`) já com a estrutura inicial |
+| `GET /projetos/:id` | Dados do projeto e do manifesto |
+| `DELETE /projetos/:id` | Remove da lista de recentes (não apaga a pasta) |
+| `GET /configuracoes` e `PATCH /configuracoes` | Tema, idioma e preferências do app |
+
+**Eventos (WebSocket `/eventos`)**
+
+- `projeto.aberto`, `projeto.atualizado`, `projeto.removido`
+- `daemon.status` (iniciando, pronto, erro)
+
+## Decisões em aberto
+
+Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido.
+
+| Questão | Resolver na | Como decidir |
+| --- | --- | --- |
+| Biblioteca do grafo: react-force-graph, Sigma.js ou Cytoscape | v0.2 | Testar as três com o grafo do projeto de teste e escolher a que fica fluida com mais de 1.000 nós |
+| Sessões do Agent SDK expõem os limites de uso (5 horas e semanal)? | início da v0.5 | Rodar uma sessão de teste; se não expuserem, usar a status line da CLI ou o registro local |
+| Credenciais de vários perfis do Claude Code no Keychain do macOS | v0.5.1 | Testar com duas contas logadas ao mesmo tempo |
+| Busca nos pacotes de docs só com SQLite FTS5 ou também com embeddings | v0.8 | Começar com FTS5; acrescentar embeddings só se a busca ficar ruim |
+| Transcrição: whisper.cpp ou faster-whisper | v1.1 | Comparar velocidade e qualidade em português no Mac |
+| Nome `bayeux` livre no npm | antes de publicar pacotes | Verificar com `npm view bayeux` |
+| Modelo de segurança do acesso remoto | antes da v2.0 | Escrever e revisar o documento antes de qualquer código da v2.0 |
+
+## Como usar este documento com o Claude Code
+
+Exporte este documento em Markdown, salve como `docs/ESPECIFICACAO.md` no repositório novo e use o prompt abaixo. O Claude Code cria o `ROADMAP.md` a partir da seção "Roadmap por versões" e trabalha uma versão por vez até a 1.0.
+
+- **Repositório:** [github.com/GabrielDev969/bayeux](https://github.com/GabrielDev969/bayeux)
+- **Projeto de teste:** um projeto NestJS/Next.js já iniciado pelo usuário, usado para validar o "Pronto quando" de cada versão (o grafo da v0.2, as instruções da v0.3, as tarefas da v0.4 e assim por diante).
+- **Ambiente:** macOS, Node.js 22, pnpm e Claude Code instalado com login feito.
+
+* [ ] Clonar o repositório `bayeux` e salvar este documento em `docs/ESPECIFICACAO.md`
+* [ ] Rodar o prompt inicial para gerar `ROADMAP.md`, `AGENTS.md` e `CLAUDE.md`
+* [ ] Revisar o `ROADMAP.md` e ajustar o que quiser antes de começar
+* [ ] Para cada versão: pedir o plano em plan mode, aprovar, implementar, testar o "Pronto quando" no app e marcar como concluída
+* [ ] Registrar ideias novas em "Ideias para depois" em vez de pedir no meio de uma versão
+
+**Prompt inicial sugerido**
+
+```markdown
+Leia docs/ESPECIFICACAO.md por completo. Ela descreve o Bayeux, um app desktop pessoal e open source.
+
+Antes de escrever qualquer código, crie três arquivos:
+
+1. ROADMAP.md, a partir da seção "Roadmap por versões":
+   - Uma seção por versão (v0.1 até v1.0, e um resumo do que vem depois).
+   - Em cada versão: "Contexto" (por que ela existe e como se liga às anteriores), "Seções da especificação" (links para as partes de docs/ESPECIFICACAO.md que ela implementa), "Tarefas" (checklist técnico detalhado), "Fora de escopo" e "Pronto quando" (critérios testáveis, copiados da especificação).
+   - No topo: "Versão atual" e as regras do roadmap.
+   - No fim: uma seção vazia "Ideias para depois".
+2. AGENTS.md com a visão do projeto, a stack da seção "Decisões de engenharia", os comandos do repositório e a regra: "trabalhe somente na versão atual do ROADMAP.md".
+3. CLAUDE.md contendo apenas a linha @AGENTS.md.
+
+Depois, pare e me mostre o ROADMAP.md para eu revisar.
+
+Quando eu aprovar, siga para a v0.1:
+- Proponha o plano em plan mode (estrutura do monorepo, dependências com versões, módulos e endpoints da versão).
+- Implemente somente o que estiver na versão atual.
+- Escreva os testes que comprovam o "Pronto quando".
+- Ao terminar, me diga como testar no app, atualize o CHANGELOG.md e marque as tarefas concluídas no ROADMAP.md. Só avance para a próxima versão quando eu confirmar.
+- Se surgir uma ideia fora da versão, anote em "Ideias para depois" e não implemente.
+```
+
+**Fontes**
+
+- [Choosing a Claude model and effort level in Claude Code — Anthropic](https://www.claude.com/blog/claude-model-and-effort-level-in-claude-code)
+- [Maximizing the value of your Claude Code sessions — Anthropic](https://claude.com/ja/resources/articles/maximizing-the-value-of-your-claude-code-sessions)
+- [Subagents — documentação do Claude Code](https://code.claude.com/docs/en/subagents-and-plugins.md)
+- [Agent SDK: entrada do usuário e permissões — documentação do Claude Code](https://code.claude.com/docs/en/agent-sdk/user-input.md)
+- [12 Ways to Cut Token Consumption in Claude Code — Firecrawl](https://www.firecrawl.dev/blog/claude-code-token-efficiency)
+- [Context7 — Upstash (GitHub)](https://github.com/upstash/context7)
