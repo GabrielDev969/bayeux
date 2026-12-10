@@ -2,6 +2,32 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] — 2026-12-10
+
+O projeto fica pronto para o Claude Code, inclusive no terminal: o Bayeux gera a fonte única de instruções (`AGENTS.md` + `.bayeux/`) e o adaptador do Claude Code, e trata edições feitas à mão nos arquivos gerados.
+
+### Adicionado
+
+- **Geração (daemon, módulo `instrucoes`)**:
+  - `AGENTS.md` com comandos (scripts úteis dos `package.json`, já com o gerenciador e a pasta), stack, convenções, proibições e "onde está o mapa" (contagem de nós do grafo e os agentes e skills que existem); os trechos entre `<!-- bayeux:inicio X -->` e `<!-- bayeux:fim X -->` são atualizados a cada geração e o resto é do usuário;
+  - `.bayeux/projeto.md` (o que é, objetivo, público e stack), `.bayeux/memoria/` (`decisoes.md`, `convencoes.md`, `bugs-conhecidos.md`, `glossario.md`, entradas com data);
+  - formato neutro de agentes em `.bayeux/agentes/*.md` (`papel`, `nivel_modelo`, `esforco`, `ferramentas`) e skills em `.bayeux/skills/<nome>/`;
+  - adaptador Claude Code: `CLAUDE.md` com `@AGENTS.md` e o aviso de gerado, `.claude/agents/` (`nivel_modelo` → `model`, `esforco` → `effort`, `ferramentas` → `tools`), `.claude/skills/`, `.claude/settings.json` (regras `permissions.deny` de leitura e hook `PostToolUse`), `.claudeignore` e o script do hook;
+  - agentes iniciais `explore` (vira `Explore` com `model: haiku`, substituindo o nativo), `revisor` e `testador`; skills `mapa-do-projeto` e `memoria-do-projeto`;
+  - extras só do Claude Code em `.bayeux/adaptadores/claude-code/` (texto do `CLAUDE.md`, `settings.json`, padrões do `claudeignore` e campos de cada agente);
+  - `.bayeux/gerados.json` com o hash de cada gerado: edições à mão não são sobrescritas e podem ser trazidas para a fonte ou descartadas (D-006);
+  - `CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/settings.json` e `.claudeignore` que já existiam são importados para a fonte na geração;
+  - stack e comandos lidos da raiz, dos workspaces e das subpastas de 1º nível (projetos como `frontend/` + `backend/` sem `package.json` na raiz agora têm stack).
+- **API**: `POST /projetos/:id/instrucoes/gerar`, `GET /projetos/:id/instrucoes`, `GET`/`PUT /projetos/:id/instrucoes/arquivo`, `GET /projetos/:id/instrucoes/comparar`, `POST /projetos/:id/instrucoes/trazer-para-fonte`, `GET`/`PUT /projetos/:id/instrucoes/projeto`, `POST /grafo/arquivos-alterados` (hook) e o evento `instrucoes.atualizadas`.
+- **Interface**: aba "Instruções para IA" (botão na tela do projeto) com geração e resumo, lista por grupo com o estado de cada arquivo, editor CodeMirror 6 (Markdown, JSON, YAML; salvar com Cmd/Ctrl+S), formulário do `projeto.md`, criação de agente e skill, e aviso de gerado editado à mão com diff, "Trazer para a fonte" e "Descartar minha edição".
+- **Testes**: 23 no core, 70 no daemon (inclui geração, tradução ida e volta, importação, edição à mão, links simbólicos e o script do hook), 77 no web, 44 no indexador e 4 de ponta a ponta no Electron (inclui o fluxo da v0.3). Roteiro manual com `/context` e `/agents` em `docs/roteiros/v0.3.md`.
+
+### Notas
+
+- O Claude Code não lê `.claudeignore`; quem bloqueia a leitura são as regras `Read(...)` do `permissions.deny`, geradas da mesma lista. As regras não valem para comandos no terminal.
+- O hook roda com `node` e nunca atrapalha o Claude Code: sai sempre com 0 e sem saída, mesmo com o Bayeux fechado.
+- Nada é lido ou gravado através de links simbólicos, e o `gerados.json` (que vem do repositório) só aceita caminhos da lista de gerados.
+
 ## [0.2.0] — 2026-12-10
 
 O mapa do projeto: um grafo gerado por análise estática, sem IA, navegável numa aba e mantido em dia sozinho.

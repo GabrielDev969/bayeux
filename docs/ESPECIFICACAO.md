@@ -239,7 +239,7 @@ O projeto tem um único arquivo de instruções, o `AGENTS.md`, e um único luga
 **Regras**
 
 - **Só se edita a fonte.** Arquivos gerados (`CLAUDE.md`, `.claude/agents/`, `.claude/skills/`) levam no topo o aviso "gerado pelo Bayeux, edite .bayeux/". Se alguém editar o gerado, o app detecta a diferença e oferece trazer a mudança de volta para a fonte.
-- **Formato neutro para agentes:** o cabeçalho usa campos genéricos (`papel`, `nivel_modelo: pequeno|medio|grande`, `esforco`, `ferramentas`) e cada adaptador traduz. `nivel_modelo: medio` vira `sonnet` no Claude e o modelo configurado pelo usuário no OpenRouter.
+- **Formato neutro para agentes:** o cabeçalho usa campos genéricos (`papel`, `nivel_modelo: pequeno|medio|grande`, `esforco: baixo|medio|alto|muito-alto|maximo`, `ferramentas: leitura|escrita|terminal|web`) e cada adaptador traduz. `nivel_modelo: medio` vira `sonnet` no Claude e o modelo configurado pelo usuário no OpenRouter; no Claude Code, `esforco` vira `effort` (`low` a `max`) e `leitura` vira `Read, Grep, Glob`. O agente `explore` vira `Explore`, que substitui o Explore nativo do Claude Code.
 - **Extras de uma ferramenta específica** (hooks do Claude Code, por exemplo) ficam em `.bayeux/adaptadores/<ferramenta>/` e só entram no arquivo gerado daquela ferramenta.
 - **Workspace com vários repositórios:** cada repositório tem seu `AGENTS.md`, e o workspace tem um na raiz com as regras comuns. O formato usa o arquivo mais próximo, então as regras de cada repositório valem dentro dele.
 - **Opção "não gerar arquivos":** para quem quer o repositório limpo, o Bayeux pode manter só o `AGENTS.md` e entregar agentes e skills apenas em tempo de execução, pelo Agent SDK.
@@ -584,7 +584,7 @@ A Anthropic recomenda um modelo menor (Sonnet) para trabalho rotineiro, Opus par
 
 - **CLAUDE.md curto** (menos de 200 linhas), só com o que não se deduz do código; fluxos específicos viram skills, que no início carregam só nome e descrição ([Firecrawl](https://www.firecrawl.dev/blog/claude-code-token-efficiency)).
 - **Regras com escopo:** arquivos em `.claude/rules/` com `paths:` só carregam quando arquivos correspondentes são lidos.
-- **Bloquear lixo:** gerar `.claudeignore` e regras `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`).
+- **Bloquear lixo:** gerar `.claudeignore` e regras `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`). O Claude Code não lê o `.claudeignore` ([documentação de permissões](https://code.claude.com/docs/en/permissions.md)): quem bloqueia a leitura são as regras `Read(...)`, geradas da mesma lista. O arquivo fica para outras ferramentas.
 - **Prompt com endereço:** o gerador de prompt já cita os arquivos e notas do grafo (com @-menção), evitando que o agente saia procurando.
 - **Docs por trecho:** a ferramenta `buscar_docs` devolve só os trechos relevantes.
 - **MCP sob demanda:** ligar por tarefa apenas os servidores MCP necessários; cada um ocupa contexto mesmo sem uso.
@@ -1097,6 +1097,33 @@ Uma indexação por projeto de cada vez; um pedido durante a indexação fica pe
 
 - `grafo.indexacao.iniciada`, `grafo.indexacao.progresso` (no máximo 4 por segundo), `grafo.indexacao.concluida`, `grafo.indexacao.falhou`
 - `grafo.nos.desatualizados` (ids dos nós cujos arquivos mudaram) e `grafo.nos.atualizados` (criados, atualizados e removidos)
+
+## API da v0.3
+
+A v0.3 acrescenta as instruções para IA, no mesmo padrão (token, zod e Swagger). Só os caminhos de fonte e de gerados listados abaixo são aceitos; nada é lido ou gravado através de links simbólicos.
+
+**Arquivos**
+
+- Fonte (editada pelo usuário): `AGENTS.md`, `.bayeux/projeto.md`, `.bayeux/memoria/*.md`, `.bayeux/agentes/*.md`, `.bayeux/skills/<nome>/**` e os extras do Claude Code em `.bayeux/adaptadores/claude-code/` (`CLAUDE.md`, `settings.json`, `claudeignore`, `agentes/<nome>.yaml`).
+- Gerados: `CLAUDE.md`, `.claudeignore`, `.claude/settings.json`, `.claude/hooks/bayeux-arquivo-alterado.mjs`, `.claude/agents/*.md` e `.claude/skills/<nome>/**`.
+- `.bayeux/gerados.json` guarda o hash do que o Bayeux gravou em cada gerado (ver `docs/DECISOES.md`, D-006).
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `POST /projetos/:id/instrucoes/gerar` | Gera ou atualiza a fonte e os gerados (`{ sobrescrever?: string[] }` descarta edições à mão nesses gerados); devolve criados, atualizados, removidos, importados, pulados e erros |
+| `GET /projetos/:id/instrucoes` | Fontes e gerados com o estado (`ok`, `editado-a-mao`, `fonte-mudou`, `ausente`) e o erro de fontes inválidas |
+| `GET /projetos/:id/instrucoes/arquivo?caminho=` | Conteúdo e estado de um arquivo |
+| `PUT /projetos/:id/instrucoes/arquivo` | Salva uma fonte (`{ caminho, conteudo }`; cria agente ou skill novos), valida antes (422 se inválida) e regenera |
+| `GET /projetos/:id/instrucoes/comparar?caminho=` | O que o Bayeux geraria × o que está no disco |
+| `POST /projetos/:id/instrucoes/trazer-para-fonte` | Leva a edição feita à mão num gerado para a fonte (`{ caminho }`) e regenera |
+| `GET` e `PUT /projetos/:id/instrucoes/projeto` | Campos do `projeto.md` (`oQueE`, `objetivo`, `publico`) e a stack detectada |
+| `POST /grafo/arquivos-alterados` | Usada pelo hook `PostToolUse`: `{ caminhos }` absolutos; marca os nós como desatualizados e agenda a reindexação dos projetos indexados que contêm os arquivos |
+
+**Eventos (WebSocket `/eventos`)**
+
+- `instrucoes.atualizadas` (`projetoId`, caminhos), ao gerar, salvar e trazer para a fonte.
 
 ## Decisões em aberto
 

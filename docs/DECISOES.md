@@ -137,3 +137,28 @@ Medida no Electron 45 (Chromium) com grafos sintéticos em clusters (cerca de 1,
 - O layout roda em lotes pequenos por quadro (`requestAnimationFrame`) na própria tela, sem web worker: o worker do ForceAtlas2 usa `blob:`, que a CSP do app não permite.
 - O Sigma 4 usa "primitives" e "styles" em vez dos programas da v3; ao atualizar, conferir o desenho do anel e do contorno.
 - A página de comparação foi removida antes do merge; react-force-graph e Cytoscape não ficaram como dependência.
+
+---
+
+## D-006 — Edição à mão detectada por hash em `.bayeux/gerados.json`
+
+- **Data:** 2026-12-10
+- **Versão:** v0.3
+- **Status:** aceita
+
+**Decisão**
+
+O Bayeux guarda em `.bayeux/gerados.json` o SHA-256 do que gravou em cada arquivo gerado (`CLAUDE.md`, `.claude/...`). Ao gerar, um gerado cujo hash no disco difere do registrado foi editado à mão e não é sobrescrito: fica como "editado à mão" até o usuário trazer a edição para a fonte ou descartá-la. O `AGENTS.md` é fonte: o Bayeux só reescreve os trechos entre `<!-- bayeux:inicio X -->` e `<!-- bayeux:fim X -->` (comandos, stack e mapa).
+
+**Motivo**
+
+- O registro vai para o git com o projeto, então a detecção funciona em qualquer máquina e depois de um `git pull`, sem depender do SQLite local.
+- Comparar com o que o Bayeux geraria hoje separa os dois casos: "a fonte mudou" (o disco ainda é o que o Bayeux gravou) e "editado à mão" (o disco é outro).
+- Trechos marcados deixam o `AGENTS.md` ser do usuário e, ainda assim, manter comandos e stack em dia.
+
+**Consequências**
+
+- Arquivos em `.claude/` sem registro e sem a marca "Gerado pelo Bayeux" vêm de fora: na geração, são importados para a fonte (agentes traduzidos para o formato neutro, o que não tem tradução vai para `.bayeux/adaptadores/claude-code/agentes/<nome>.yaml`).
+- O registro vem do repositório: só caminhos da lista de gerados são aceitos, para um `gerados.json` adulterado não apagar nada fora dela.
+- Um agente ou skill inicial apagado pelo usuário não volta: eles só são criados na primeira geração.
+

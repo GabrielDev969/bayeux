@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.2 — Grafo do projeto** · status: concluída (tag `v0.2.0`); a v0.3 começa quando o usuário confirmar
+**v0.3 — Instruções para IA** · status: implementada, aguardando a validação do usuário no app e no terminal (roteiro em `docs/roteiros/v0.3.md`); a tag `v0.3.0` sai depois da validação
 
 ## Regras do roadmap
 
@@ -21,7 +21,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | --- | --- | --- |
 | [v0.1](#v01--fundação) | Fundação | concluída |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
-| [v0.3](#v03--instruções-para-ia) | Instruções para IA | — |
+| [v0.3](#v03--instruções-para-ia) | Instruções para IA | em validação |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
@@ -220,30 +220,30 @@ Com o grafo da v0.2, o Bayeux já sabe o suficiente para escrever as instruçõe
 
 **Geração (daemon)**
 
-- [ ] `AGENTS.md` com comandos, convenções, proibições e onde está o mapa
-- [ ] `CLAUDE.md` com `@AGENTS.md` e o aviso "gerado pelo Bayeux, edite .bayeux/" (menos de 200 linhas)
-- [ ] `.bayeux/projeto.md` (o que é, objetivo, público, stack), com formulário para o usuário preencher o que o código não diz
-- [ ] `.claudeignore` (build, `node_modules`, logs, binários)
-- [ ] `.bayeux/memoria/` com `decisoes.md`, `convencoes.md`, `bugs-conhecidos.md` e `glossario.md`, entradas com data
-- [ ] Formato neutro de agentes em `.bayeux/agentes/*.md` (`papel`, `nivel_modelo`, `esforco`, `ferramentas`) e skills em `.bayeux/skills/*/SKILL.md`
-- [ ] Adaptador Claude Code: gera `.claude/agents/` (traduz `nivel_modelo` → `model`, `esforco` → `effort`) e copia as skills para `.claude/skills/`
-- [ ] Agentes e skills iniciais, incluindo um agente Explore do projeto com `model: haiku`
-- [ ] `.claude/settings.json` com `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`) e hook `PostToolUse` que avisa o daemon para marcar nós do grafo como desatualizados
-- [ ] Extras por ferramenta lidos de `.bayeux/adaptadores/<ferramenta>/`
-- [ ] Hash dos arquivos gerados para detectar edição manual e oferecer trazer a mudança de volta para a fonte
-- [ ] Endpoints para gerar, listar, ler, salvar e comparar esses arquivos
+- [x] `AGENTS.md` com comandos, convenções, proibições e onde está o mapa
+- [x] `CLAUDE.md` com `@AGENTS.md` e o aviso "gerado pelo Bayeux, edite .bayeux/" (menos de 200 linhas)
+- [x] `.bayeux/projeto.md` (o que é, objetivo, público, stack), com formulário para o usuário preencher o que o código não diz
+- [x] `.claudeignore` (build, `node_modules`, logs, binários)
+- [x] `.bayeux/memoria/` com `decisoes.md`, `convencoes.md`, `bugs-conhecidos.md` e `glossario.md`, entradas com data
+- [x] Formato neutro de agentes em `.bayeux/agentes/*.md` (`papel`, `nivel_modelo`, `esforco`, `ferramentas`) e skills em `.bayeux/skills/*/SKILL.md`
+- [x] Adaptador Claude Code: gera `.claude/agents/` (traduz `nivel_modelo` → `model`, `esforco` → `effort`) e copia as skills para `.claude/skills/`
+- [x] Agentes e skills iniciais, incluindo um agente Explore do projeto com `model: haiku`
+- [x] `.claude/settings.json` com `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`) e hook `PostToolUse` que avisa o daemon para marcar nós do grafo como desatualizados
+- [x] Extras por ferramenta lidos de `.bayeux/adaptadores/<ferramenta>/`
+- [x] Hash dos arquivos gerados para detectar edição manual e oferecer trazer a mudança de volta para a fonte
+- [x] Endpoints para gerar, listar, ler, salvar e comparar esses arquivos
 
 **Interface**
 
-- [ ] Tela para gerar e regenerar as instruções do projeto
-- [ ] Editor (CodeMirror) para `AGENTS.md`, `projeto.md`, memória, agentes e skills
-- [ ] Aviso de arquivo gerado editado à mão, com diff e ação "trazer para a fonte"
+- [x] Tela para gerar e regenerar as instruções do projeto
+- [x] Editor (CodeMirror) para `AGENTS.md`, `projeto.md`, memória, agentes e skills
+- [x] Aviso de arquivo gerado editado à mão, com diff e ação "trazer para a fonte"
 
 **Testes e entrega**
 
-- [ ] Unitários: templates, tradução do formato neutro para o formato do Claude Code, detecção de edição manual
-- [ ] Validação dos cabeçalhos gerados contra o formato de subagentes do Claude Code
-- [ ] Roteiro de verificação manual com `/context` e `/agents` no terminal
+- [x] Unitários: templates, tradução do formato neutro para o formato do Claude Code, detecção de edição manual
+- [x] Validação dos cabeçalhos gerados contra o formato de subagentes do Claude Code
+- [x] Roteiro de verificação manual com `/context` e `/agents` no terminal
 - [ ] `CHANGELOG.md` e tag `v0.3.0`
 
 ### Fora de escopo
