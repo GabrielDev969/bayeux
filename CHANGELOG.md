@@ -28,13 +28,14 @@ O mapa do projeto: um grafo gerado por análise estática, sem IA, navegável nu
   - botão "Reindexar" com progresso e "N nós · indexado há X"; um projeto nunca indexado indexa ao abrir a aba;
   - "Ver grafo" na tela do projeto e o item "Grafo" na barra lateral;
   - cores por tipo de nó nos dois temas, com contraste mínimo de 3:1 testado.
-- **Testes**: 42 no indexador (heurísticas, Obsidian, incremental, desempenho com 2.011 arquivos em cerca de 1 s), 34 de integração no daemon, 72 no web, 15 no core e 3 de ponta a ponta no Electron (inclui o fluxo do grafo e a atualização de um arquivo).
+- **Testes**: 44 no indexador (heurísticas, Obsidian, incremental, desempenho com 2.011 arquivos em cerca de 1 s), 34 de integração no daemon, 72 no web, 15 no core e 3 de ponta a ponta no Electron (inclui o fluxo do grafo e a atualização de um arquivo).
 
 ### Notas
 
 - No macOS, o FSEvents repete os eventos recentes da pasta quando o observador é ligado; o daemon compara tamanho e data com o que foi indexado e ignora esses avisos.
 - O `@sigma/node-border` 4.0 não desenha o nó com borda de 0 ou 1 px; a borda padrão tem 2 px na cor do próprio nó.
 - Validado no PersonalOrganizer (Next.js 16 + NestJS 11 + Prisma): 405 arquivos, 323 nós e 871 arestas em 0,8 s, com 128 das 170 rotas ligadas às telas e módulos que as chamam.
+- As notas nunca são gravadas nem lidas através de links simbólicos: um projeto com `.bayeux/grafo` (ou uma subpasta) apontando para fora faz a indexação falhar com aviso, e um arquivo de nota que é link é substituído, não seguido.
 - O teste com um projeto real roda com `BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho` e grava as notas numa pasta temporária.
 
 ## [0.1.0] — 2026-12-10

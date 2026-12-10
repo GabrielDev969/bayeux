@@ -60,3 +60,48 @@ for (const exemplo of ['nest-loja', 'next-loja'] as const) {
     });
   });
 }
+
+describe('links simbólicos em .bayeux/grafo', () => {
+  it('não grava notas através de uma pasta que é link para fora do projeto', async () => {
+    const { mkdtemp, mkdir, symlink, readdir, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { copiarExemplo } = await import('./ajudantes.js');
+    const { indexar } = await import('../src/index.js');
+    const { raiz, limpar } = await copiarExemplo('next-loja');
+    const fora = await mkdtemp(join(tmpdir(), 'bayeux-fora-'));
+    try {
+      await mkdir(join(raiz, '.bayeux', 'grafo'), { recursive: true });
+      await symlink(fora, join(raiz, '.bayeux', 'grafo', 'telas'));
+      await expect(indexar(raiz, { hoje: () => '2026-12-10' })).rejects.toThrow(/link simbólico/);
+      expect(await readdir(fora)).toEqual([]);
+    } finally {
+      await limpar();
+      await rm(fora, { recursive: true, force: true });
+    }
+  });
+
+  it('troca um arquivo de nota que é link em vez de escrever no alvo, e a leitura não segue o link', async () => {
+    const { mkdtemp, mkdir, symlink, readFile, writeFile, lstat, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { copiarExemplo } = await import('./ajudantes.js');
+    const { indexar, lerNotaDoProjeto } = await import('../src/index.js');
+    const { raiz, limpar } = await copiarExemplo('next-loja');
+    const fora = await mkdtemp(join(tmpdir(), 'bayeux-fora-'));
+    try {
+      const alvo = join(fora, 'segredo.txt');
+      await writeFile(alvo, 'segredo');
+      await mkdir(join(raiz, '.bayeux', 'grafo', 'telas'), { recursive: true });
+      await symlink(alvo, join(raiz, '.bayeux', 'grafo', 'telas', 'tela-inicio.md'));
+      expect(await lerNotaDoProjeto(raiz, '.bayeux/grafo/telas/tela-inicio.md')).toBeNull();
+      await indexar(raiz, { hoje: () => '2026-12-10' });
+      expect(await readFile(alvo, 'utf8')).toBe('segredo');
+      expect((await lstat(join(raiz, '.bayeux', 'grafo', 'telas', 'tela-inicio.md'))).isSymbolicLink()).toBe(false);
+      expect(await lerNotaDoProjeto(raiz, '.bayeux/grafo/telas/tela-inicio.md')).toContain('id: tela-inicio');
+    } finally {
+      await limpar();
+      await rm(fora, { recursive: true, force: true });
+    }
+  });
+});
