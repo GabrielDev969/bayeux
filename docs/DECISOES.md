@@ -49,3 +49,30 @@ O monorepo fixa o Node.js 24 (`.nvmrc` e `engines`), em vez do Node.js 22 previs
 
 - A especificação, o `AGENTS.md` e o `ROADMAP.md` citam o Node.js 24.
 - Ao atualizar o Electron, conferir a versão do Node embutido e acompanhar a linha dele.
+
+---
+
+## D-003 — Daemon em `utilityProcess` e better-sqlite3 sem recompilação
+
+- **Data:** 2026-12-10
+- **Versão:** v0.1 (vale para todas as versões)
+- **Status:** aceita
+
+**Decisão**
+
+- O Electron inicia o daemon com `utilityProcess.fork`: um processo separado, com Node próprio, fora do processo principal. Em desenvolvimento, nos testes e no app empacotado o daemon roda sempre no Node embutido no Electron.
+- O better-sqlite3 (13.x) é usado como vem do npm, sem `@electron/rebuild`.
+- Para empacotar, `apps/desktop/scripts/preparar-daemon.mjs` gera uma cópia autônoma do daemon com `pnpm deploy --prod --legacy --config.node-linker=hoisted` em `apps/desktop/.estagio/daemon`, que o electron-builder copia para `Resources/daemon`.
+
+**Motivo**
+
+- O plano inicial previa duas cópias do better-sqlite3 (uma compilada para o Node, outra para o Electron). A versão 13 usa N-API, cujo binário é estável entre runtimes: o mesmo arquivo funciona no Node 24 e no Electron 45. Isso eliminou a recompilação.
+- `utilityProcess` é o caminho recomendado pelo Electron para processos Node em segundo plano e não depende do fuse `runAsNode`, que pode ser desligado em builds endurecidos.
+- A cópia "hoisted" não tem links simbólicos, o que evita problemas ao copiar e assinar o app.
+
+**Consequências**
+
+- O daemon recebe `BAYEUX_PID_PAI` e encerra sozinho se o app sumir; ao receber SIGTERM, apaga `daemon.json` e fecha o banco.
+- O electron-builder sempre descarta o `node_modules` da raiz de uma pasta copiada em `extraResources`. Por isso a cópia parte de `.estagio/` (o `node_modules` fica em `daemon/node_modules`, uma subpasta).
+- Ao atualizar o better-sqlite3, conferir que ele continua usando N-API (pasta `prebuilds/` sem versão de ABI no nome).
+- O daemon continua podendo rodar com o Node do sistema (`node apps/daemon/dist/main.js`), o que prepara a v2.0.

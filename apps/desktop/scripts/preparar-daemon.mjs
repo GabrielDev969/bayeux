@@ -1,0 +1,25 @@
+// Prepara uma cópia autônoma do daemon (dist + drizzle + dependências de produção) em .estagio/daemon,
+// que o electron-builder copia para Resources/daemon do app.
+// O better-sqlite3 13 usa N-API: o mesmo binário funciona no Node e no Electron, sem recompilar.
+import { execFileSync } from 'node:child_process';
+import { existsSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const desktop = join(dirname(fileURLToPath(import.meta.url)), '..');
+const destino = join(desktop, '.estagio', 'daemon');
+const raiz = join(desktop, '..', '..');
+
+rmSync(destino, { recursive: true, force: true });
+execFileSync('pnpm', ['--filter', '@bayeux/daemon', 'deploy', '--prod', '--legacy', '--config.node-linker=hoisted', destino], {
+  cwd: raiz,
+  stdio: 'inherit',
+});
+
+for (const obrigatorio of ['dist/main.js', 'drizzle', 'node_modules/better-sqlite3', 'node_modules/@bayeux/core/dist/index.js']) {
+  if (!existsSync(join(destino, obrigatorio))) {
+    console.error(`preparar-daemon: faltou ${obrigatorio} na cópia do daemon`);
+    process.exit(1);
+  }
+}
+console.log(`preparar-daemon: daemon pronto em ${destino}`);

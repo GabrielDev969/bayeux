@@ -1,0 +1,37 @@
+# Empacotamento do app desktop. Na v0.1 só macOS (.dmg, arm64), sem assinatura da Apple.
+appId: dev.bayeux.app
+productName: Bayeux
+copyright: Copyright © 2026 Gabriel Santos
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - '!dist/**/*.map'
+extraMetadata:
+  main: dist/main.js
+# O daemon e o app web vão fora do asar: o daemon roda num processo separado com Node.
+extraResources:
+  # Copia a partir de .estagio/: o electron-builder sempre descarta o node_modules da raiz de uma
+  # pasta copiada, mas mantém o de subpastas (daemon/node_modules).
+  - from: .estagio
+    to: .
+    filter:
+      - 'daemon/**/*'
+      - '!daemon/node_modules/.bin/**'
+  - from: ../web/out
+    to: web
+asar: true
+npmRebuild: false
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+  category: public.app-category.developer-tools
+  # Assinatura ad-hoc: o app roda na própria máquina sem conta de desenvolvedor da Apple.
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+dmg:
+  title: Bayeux ${version}

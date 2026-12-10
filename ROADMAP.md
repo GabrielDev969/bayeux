@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.1 — Fundação** · status: não iniciada
+**v0.1 — Fundação** · status: implementada, aguardando validação do usuário
 
 ## Regras do roadmap
 
@@ -19,7 +19,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 | Versão | Nome | Status |
 | --- | --- | --- |
-| [v0.1](#v01--fundação) | Fundação | não iniciada |
+| [v0.1](#v01--fundação) | Fundação | aguardando validação |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | — |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | — |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
@@ -55,63 +55,64 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 **Monorepo e ferramentas**
 
-- [ ] Monorepo com pnpm workspaces + Turborepo, Node.js 24 fixado (`.nvmrc` e `engines`)
-- [ ] `tsconfig` base compartilhado, ESLint, Prettier, `.editorconfig`, `.gitignore`
-- [ ] Pacotes da v0.1: `apps/daemon`, `apps/desktop`, `apps/web`, `packages/core` (os demais pacotes da arquitetura só são criados na versão em que forem usados)
-- [ ] Scripts na raiz: `dev`, `build`, `lint`, `typecheck`, `test`, `test:e2e`, `package:mac`
-- [ ] GitHub Actions rodando lint, typecheck, testes unitários e de integração só no macOS a cada push (Windows e Linux entram na v1.0)
+- [x] Monorepo com pnpm workspaces + Turborepo, Node.js 24 fixado (`.nvmrc` e `engines`)
+- [x] `tsconfig` base compartilhado, ESLint, Prettier, `.editorconfig`, `.gitignore`
+- [x] Pacotes da v0.1: `apps/daemon`, `apps/desktop`, `apps/web`, `packages/core` (os demais pacotes da arquitetura só são criados na versão em que forem usados)
+- [x] Scripts na raiz: `dev`, `build`, `lint`, `typecheck`, `test`, `test:e2e`, `package:mac`
+- [ ] GitHub Actions rodando lint, typecheck, testes unitários e de integração só no macOS a cada push (Windows e Linux entram na v1.0) — workflow pronto em `.github/workflows/ci.yml`; falta o primeiro push para rodar no GitHub
 
 **`packages/core`**
 
-- [ ] Schemas zod e tipos: `Projeto`, `ManifestoBayeux` (`bayeux.json`), `Configuracoes`, eventos do WebSocket, corpos e respostas dos endpoints
-- [ ] Detecção básica de stack a partir do `package.json` (dependências principais e versões) para preencher `stack` no manifesto
+- [x] Schemas zod e tipos: `Projeto`, `ManifestoBayeux` (`bayeux.json`), `Configuracoes`, eventos do WebSocket, corpos e respostas dos endpoints
+- [x] Detecção básica de stack a partir do `package.json` (dependências principais e versões) para preencher `stack` no manifesto
 
 **`apps/daemon` (NestJS)**
 
-- [ ] Escuta só em `127.0.0.1`, numa porta livre escolhida na inicialização
-- [ ] Gera um token aleatório e grava porta + token em `~/.bayeux/daemon.json` com permissão só para o usuário
-- [ ] Guard exigindo `Authorization: Bearer <token>` em todas as rotas e no WebSocket
-- [ ] SQLite com Drizzle ORM + better-sqlite3 em `~/.bayeux/`, com migrações
-- [ ] Tabela `projetos` (id, caminho, nome, stack detectada, última abertura) e tabela de configurações
-- [ ] `GET /saude` — versão e status
-- [ ] `GET /projetos` — projetos recentes, ordenados pela última abertura
-- [ ] `POST /projetos/abrir` (`{ caminho }`) — valida a pasta, cria `.bayeux/` e `bayeux.json` se não existirem, registra nos recentes
-- [ ] `POST /projetos/criar` (`{ caminho, nome }`) — cria a pasta já com a estrutura inicial
-- [ ] `GET /projetos/:id` — dados do projeto e do manifesto
-- [ ] `DELETE /projetos/:id` — remove dos recentes sem apagar a pasta
-- [ ] `GET /configuracoes` e `PATCH /configuracoes` — tema, idioma e preferências (posição das abas, barra lateral recolhida)
-- [ ] WebSocket `/eventos`: `projeto.aberto`, `projeto.atualizado`, `projeto.removido`, `daemon.status` (iniciando, pronto, erro)
-- [ ] Documentação OpenAPI/Swagger gerada pelo NestJS
-- [ ] Diretório base configurável por variável de ambiente (para testes não tocarem o `~/.bayeux` real)
+- [x] Escuta só em `127.0.0.1`, numa porta livre escolhida na inicialização
+- [x] Gera um token aleatório e grava porta + token em `~/.bayeux/daemon.json` com permissão só para o usuário
+- [x] Guard exigindo `Authorization: Bearer <token>` em todas as rotas e no WebSocket
+- [x] SQLite com Drizzle ORM + better-sqlite3 em `~/.bayeux/`, com migrações
+- [x] Tabela `projetos` (id, caminho, nome, stack detectada, última abertura) e tabela de configurações
+- [x] `GET /saude` — versão e status
+- [x] `GET /projetos` — projetos recentes, ordenados pela última abertura
+- [x] `POST /projetos/abrir` (`{ caminho }`) — valida a pasta, cria `.bayeux/` e `bayeux.json` se não existirem, registra nos recentes
+- [x] `POST /projetos/criar` (`{ caminho, nome }`) — cria a pasta já com a estrutura inicial
+- [x] `GET /projetos/:id` — dados do projeto e do manifesto
+- [x] `DELETE /projetos/:id` — remove dos recentes sem apagar a pasta
+- [x] `GET /configuracoes` e `PATCH /configuracoes` — tema, idioma e preferências (posição das abas, barra lateral recolhida)
+- [x] WebSocket `/eventos`: `projeto.aberto`, `projeto.atualizado`, `projeto.removido`, `daemon.status` (iniciando, pronto, erro)
+- [x] Documentação OpenAPI/Swagger gerada pelo NestJS
+- [x] Diretório base configurável por variável de ambiente (para testes não tocarem o `~/.bayeux` real)
 
 **`apps/desktop` (Electron)**
 
-- [ ] Processo principal inicia o daemon como processo separado, espera ele ficar pronto e encerra junto com o app
-- [ ] `contextIsolation` ligado, `nodeIntegration` desligado, preload mínimo (seletor nativo de pasta e dados de conexão com o daemon)
-- [ ] Carrega o app web (servidor de desenvolvimento no `dev`, build estático empacotado no app)
-- [ ] Empacotamento com electron-builder gerando `.dmg` para macOS (sem assinatura), suficiente para instalar no Mac do usuário
+- [x] Processo principal inicia o daemon como processo separado (`utilityProcess`, D-003), espera ele ficar pronto e encerra junto com o app
+- [x] `contextIsolation` ligado, `nodeIntegration` desligado, preload mínimo (seletor nativo de pasta e dados de conexão com o daemon)
+- [x] Carrega o app web (servidor de desenvolvimento no `dev`, build estático empacotado no app)
+- [x] Empacotamento com electron-builder gerando `.dmg` para macOS (sem assinatura), suficiente para instalar no Mac do usuário
 
 **`apps/web` (Next.js)**
 
-- [ ] Exportação estática do Next.js (`output: 'export'`), sem rotas de API, server actions ou renderização no servidor; toda a lógica e os dados vêm do daemon
-- [ ] Tailwind + shadcn/ui com os tokens de cor da especificação como variáveis CSS
-- [ ] Tema claro e escuro (segue o sistema por padrão, com troca manual salva)
-- [ ] Tipografia: sem serifa na interface, monoespaçada para código; ícones Lucide de 16 a 18 px com traço de 1,5 px
-- [ ] Layout base: barra fina de atalhos, barra lateral, área central com abas, painel da direita (vazio, reservado ao chat da v0.5), barra de status
-- [ ] Barra lateral recolhível (Cmd/Ctrl+B), estado salvo, itens na ordem da especificação (os que ainda não existem ficam ocultos)
-- [ ] Abas: abrir, fechar e trocar; posição no topo ou na vertical nas configurações; ponto de status
-- [ ] Telas: projetos recentes, abrir pasta, criar projeto, visão do projeto (dados do manifesto), remover dos recentes, configurações
-- [ ] Telas vazias com frase curta e botão da próxima ação
-- [ ] Cliente da API tipado pelos schemas de `packages/core`, com reconexão do WebSocket e indicação do status do daemon
-- [ ] Animações de 150 a 200 ms respeitando a preferência por menos movimento
-- [ ] Validação de contraste: todos os pares texto/fundo dos dois temas com pelo menos 4,5:1
+- [x] Exportação estática do Next.js (`output: 'export'`), sem rotas de API, server actions ou renderização no servidor; toda a lógica e os dados vêm do daemon
+- [x] Tailwind + shadcn/ui com os tokens de cor da especificação como variáveis CSS (componentes no padrão shadcn escritos sobre Radix, sem o CLI)
+- [x] Tema claro e escuro (segue o sistema por padrão, com troca manual salva)
+- [x] Tipografia: sem serifa na interface, monoespaçada para código; ícones Lucide de 16 a 18 px com traço de 1,5 px
+- [x] Layout base: barra fina de atalhos, barra lateral, área central com abas, painel da direita (vazio, reservado ao chat da v0.5), barra de status
+- [x] Barra lateral recolhível (Cmd/Ctrl+B), estado salvo, itens na ordem da especificação (os que ainda não existem ficam ocultos)
+- [x] Abas: abrir, fechar e trocar; posição no topo ou na vertical nas configurações; ponto de status (componente pronto; nenhuma aba da v0.1 tem status ainda)
+- [x] Telas: projetos recentes, abrir pasta, criar projeto, visão do projeto (dados do manifesto), remover dos recentes, configurações
+- [x] Telas vazias com frase curta e botão da próxima ação
+- [x] Cliente da API tipado pelos schemas de `packages/core`, com reconexão do WebSocket e indicação do status do daemon
+- [x] Animações de 150 a 200 ms respeitando a preferência por menos movimento
+- [x] Validação de contraste: todos os pares texto/fundo dos dois temas com pelo menos 4,5:1
 
 **Testes e entrega**
 
-- [ ] Unitários (Vitest): schemas, leitura/gravação do manifesto, detecção de stack, contraste dos tokens
-- [ ] Integração (supertest): todos os endpoints, recusa sem token, `.bayeux/` criado ao abrir, pasta intacta ao remover
-- [ ] Ponta a ponta (Playwright + Electron): abrir pasta → projeto na lista → fechar e reabrir o app → projeto continua na lista
-- [ ] `CHANGELOG.md` com a entrada da v0.1.0 e tag `v0.1.0`
+- [x] Unitários (Vitest): schemas, leitura/gravação do manifesto, detecção de stack, contraste dos tokens
+- [x] Integração (supertest): todos os endpoints, recusa sem token, `.bayeux/` criado ao abrir, pasta intacta ao remover
+- [x] Ponta a ponta (Playwright + Electron): abrir pasta → projeto na lista → fechar e reabrir o app → projeto continua na lista
+- [x] `CHANGELOG.md` com a entrada da v0.1.0
+- [ ] Tag `v0.1.0` (depois da validação do usuário)
 
 ### Fora de escopo
 
@@ -127,8 +128,8 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 > consigo instalar o app no meu Mac, abrir uma pasta, ver o projeto na lista, fechar e reabrir o app e ele lembrar dos projetos.
 
 - [ ] O `.dmg` gerado instala e abre no Mac (verificação manual do usuário)
-- [ ] Abrir uma pasta existente cria `.bayeux/bayeux.json` e o projeto aparece na lista (integração + e2e)
-- [ ] Fechar e reabrir o app mantém os projetos na lista (e2e)
+- [x] Abrir uma pasta existente cria `.bayeux/bayeux.json` e o projeto aparece na lista (integração + e2e)
+- [x] Fechar e reabrir o app mantém os projetos na lista (e2e, também rodado contra o `Bayeux.app` empacotado)
 
 ---
 
@@ -774,3 +775,8 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 ## Ideias para depois
 
 <!-- Ideias que surgirem durante o trabalho entram aqui, com data e versão em que surgiram. Não implementar antes da 1.0 sem pedido do usuário. -->
+
+- **2026-12-10 (v0.1) — Ícone do app com a marca.** O app usa o ícone padrão do Electron; a especificação prevê logo e ícone em azul-marinho com acabamento cromado.
+- **2026-12-10 (v0.1) — Enxugar o daemon empacotado (133 MB).** O `@nestjs/swagger` traz o TypeScript (24 MB) como dependência, e o better-sqlite3 inclui binários de todas as plataformas e o código-fonte do SQLite.
+- **2026-12-10 (v0.1) — CSP sem `'unsafe-inline'`.** O Next.js exportado usa scripts inline; dá para trocar por hashes gerados no build.
+- **2026-12-10 (v0.1) — Manter o app aberto ao fechar a janela no macOS.** Hoje fechar a última janela encerra o app e o daemon em todas as plataformas.
