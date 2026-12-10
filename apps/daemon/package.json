@@ -1,6 +1,6 @@
 {
   "name": "@bayeux/daemon",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "commonjs",
   "main": "./dist/main.js",
@@ -29,6 +29,7 @@
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "ws": "8.23.1",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {

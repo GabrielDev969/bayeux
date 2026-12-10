@@ -28,6 +28,8 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('grafo.nos.desatualizados'), projetoId: z.uuid(), ids: z.array(z.string()) }),
   /** Resultado de uma reindexação: só os nós que mudaram. */
   z.object({ tipo: z.literal('grafo.nos.atualizados'), projetoId: z.uuid(), alterados: Alterados }),
+  /** Instruções para IA geradas, salvas ou trazidas para a fonte. */
+  z.object({ tipo: z.literal('instrucoes.atualizadas'), projetoId: z.uuid(), caminhos: z.array(z.string()) }),
 ]);
 export type Evento = z.infer<typeof Evento>;
 

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
+  ArquivosAlterados,
   BuscaGrafo,
   FiltroGrafo,
   IndexarGrafo,
@@ -8,6 +9,7 @@ import {
   type Grafo,
   type NoDetalhe,
   type NoResumo,
+  type ResultadoArquivosAlterados,
 } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
@@ -45,5 +47,19 @@ export class GrafoController {
   @ApiOperation({ summary: 'Um nó com a nota, os arquivos com linhas e as ligações de entrada e saída' })
   obterNo(@Param('id') id: string, @Param('noId') noId: string): Promise<NoDetalhe> {
     return this.grafo.obterNo(id, noId);
+  }
+}
+
+@ApiBearerAuth()
+@Controller('grafo')
+export class AvisosGrafoController {
+  constructor(private readonly grafo: GrafoService) {}
+
+  @Post('arquivos-alterados')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Usada pelo hook PostToolUse do Claude Code: marca os nós dos arquivos editados e agenda a reindexação' })
+  @ApiBody({ schema: esquemaOpenApi(ArquivosAlterados) })
+  async arquivosAlterados(@Body(new ZodPipe(ArquivosAlterados)) corpo: z.infer<typeof ArquivosAlterados>): Promise<ResultadoArquivosAlterados> {
+    return { projetos: await this.grafo.arquivosAlterados(corpo.caminhos) };
   }
 }

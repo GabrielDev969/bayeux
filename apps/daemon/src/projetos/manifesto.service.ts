@@ -4,11 +4,11 @@ import {
   ManifestoBayeux,
   PASTA_BAYEUX,
   criarManifestoInicial,
-  detectarStack,
   type Stack,
 } from '@bayeux/core';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { coletarContexto } from '../instrucoes/contexto';
 
 /** Lê e grava `.bayeux/bayeux.json` dentro da pasta do projeto. */
 @Injectable()
@@ -70,12 +70,11 @@ export class ManifestoService {
     await rename(temporario, destino);
   }
 
-  /** Stack detectada pelo `package.json` da pasta (vazia se não houver ou for inválido). */
+  /**
+   * Stack detectada pelos `package.json` da raiz, dos workspaces e das subpastas de 1º nível
+   * (vazia se não houver nenhum). Projetos como `frontend/` + `backend/` sem pacote na raiz também contam.
+   */
   async detectarStack(pasta: string): Promise<Stack> {
-    try {
-      return detectarStack(JSON.parse(await readFile(join(pasta, 'package.json'), 'utf8')));
-    } catch {
-      return {};
-    }
+    return (await coletarContexto(pasta)).stack;
   }
 }

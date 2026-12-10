@@ -15,7 +15,7 @@ import {
 import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, novaAba, reduzirAbas, type AcaoAbas, type DestinoAba, type EstadoAbas } from './abas';
+import { ESTADO_INICIAL, abasDoProjeto, novaAba, reduzirAbas, type AcaoAbas, type DestinoAba, type EstadoAbas } from './abas';
 import { aplicarTema } from './tema';
 
 export type StatusDaemon = 'sem-ponte' | 'iniciando' | StatusConexao | 'erro';
@@ -116,8 +116,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!evento.tipo.startsWith('projeto.')) return;
         recarregarProjetos().catch(() => undefined);
         if (evento.tipo === 'projeto.removido') {
-          despacharAbas({ tipo: 'fechar', id: `projeto:${evento.id}` });
-          despacharAbas({ tipo: 'fechar', id: `grafo:${evento.id}` });
+          for (const id of abasDoProjeto(evento.id)) despacharAbas({ tipo: 'fechar', id });
         }
         if (evento.tipo === 'projeto.atualizado') {
           despacharAbas({ tipo: 'renomear', id: `projeto:${evento.projeto.id}`, titulo: evento.projeto.nome });
