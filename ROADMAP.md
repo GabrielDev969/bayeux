@@ -55,7 +55,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 **Monorepo e ferramentas**
 
-- [ ] Monorepo com pnpm workspaces + Turborepo, Node.js 22 fixado (`.nvmrc` e `engines`)
+- [ ] Monorepo com pnpm workspaces + Turborepo, Node.js 24 fixado (`.nvmrc` e `engines`)
 - [ ] `tsconfig` base compartilhado, ESLint, Prettier, `.editorconfig`, `.gitignore`
 - [ ] Pacotes da v0.1: `apps/daemon`, `apps/desktop`, `apps/web`, `packages/core` (os demais pacotes da arquitetura só são criados na versão em que forem usados)
 - [ ] Scripts na raiz: `dev`, `build`, `lint`, `typecheck`, `test`, `test:e2e`, `package:mac`

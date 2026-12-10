@@ -988,7 +988,7 @@ Estas são as escolhas técnicas recomendadas para a v0.1 em diante; cada uma ve
 
 **Linguagem e organização**
 
-- **TypeScript em tudo, sobre Node.js 22** (daemon, desktop, web e pacotes compartilhados): uma linguagem só e tipos checados entre as partes.
+- **TypeScript em tudo, sobre Node.js 24** (daemon, desktop, web e pacotes compartilhados): uma linguagem só e tipos checados entre as partes. É a mesma linha do Node embutido no Electron, então o daemon roda na mesma versão em desenvolvimento, nos testes e no app empacotado (ver `docs/DECISOES.md`, D-002).
 - **Monorepo com pnpm + Turborepo:** todas as partes num repositório, com builds rápidos e reaproveitamento de código.
 - **Tipos e validação compartilhados com zod** em `packages/core`: o mesmo formato de dado é validado no daemon e na interface.
 
@@ -1084,7 +1084,7 @@ Exporte este documento em Markdown, salve como `docs/ESPECIFICACAO.md` no reposi
 
 - **Repositório:** [github.com/GabrielDev969/bayeux](https://github.com/GabrielDev969/bayeux)
 - **Projeto de teste:** um projeto NestJS/Next.js já iniciado pelo usuário, usado para validar o "Pronto quando" de cada versão (o grafo da v0.2, as instruções da v0.3, as tarefas da v0.4 e assim por diante).
-- **Ambiente:** macOS, Node.js 22, pnpm e Claude Code instalado com login feito.
+- **Ambiente:** macOS, Node.js 24, pnpm e Claude Code instalado com login feito.
 
 * [ ] Clonar o repositório `bayeux` e salvar este documento em `docs/ESPECIFICACAO.md`
 * [ ] Rodar o prompt inicial para gerar `ROADMAP.md`, `AGENTS.md` e `CLAUDE.md`

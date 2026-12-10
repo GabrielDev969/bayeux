@@ -42,7 +42,7 @@ Os pacotes `indexer`, `providers`, `library` e `mcp-server` só são criados na 
 
 ## Stack
 
-- TypeScript em tudo, sobre Node.js 22
+- TypeScript em tudo, sobre Node.js 24 (mesma linha do Node do Electron)
 - Monorepo com pnpm + Turborepo
 - Tipos e validação compartilhados com zod em `packages/core`
 - Daemon: NestJS, com OpenAPI/Swagger gerado automaticamente

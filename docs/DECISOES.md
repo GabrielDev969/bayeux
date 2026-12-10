@@ -26,3 +26,26 @@ O `apps/web` usa exportação estática do Next.js (`output: 'export'`). Não us
 - Sem rotas dinâmicas geradas no servidor: telas que dependem de um ID (projeto, tarefa) leem o ID no cliente (parâmetro de busca ou estado da aplicação) e buscam os dados no daemon.
 - Recursos do Next.js que exigem servidor (middleware, `next/image` com otimização no servidor, ISR, cookies no servidor) não são usados.
 - Em modo de desenvolvimento, o servidor do Next.js serve só para hot reload; o comportamento precisa ser o mesmo do build estático.
+
+---
+
+## D-002 — Node.js 24 em vez do 22
+
+- **Data:** 2026-12-10
+- **Versão:** v0.1 (vale para todas as versões)
+- **Status:** aceita
+
+**Decisão**
+
+O monorepo fixa o Node.js 24 (`.nvmrc` e `engines`), em vez do Node.js 22 previsto inicialmente na especificação.
+
+**Motivo**
+
+- O daemon empacotado roda sobre o Node embutido no Electron. O Electron 45 traz o Node 24.23; fixar o 22 deixaria desenvolvimento e testes numa versão e o app instalado em outra.
+- A máquina de desenvolvimento já usa o Node 24, e as dependências principais (NestJS 12, Next.js 16, Vitest 5, better-sqlite3 13) suportam o 24.
+- O Node 24 permite `require()` de módulos ESM sem flag, o que deixa o daemon (CommonJS) consumir `packages/core` (ESM) sem etapa extra.
+
+**Consequências**
+
+- A especificação, o `AGENTS.md` e o `ROADMAP.md` citam o Node.js 24.
+- Ao atualizar o Electron, conferir a versão do Node embutido e acompanhar a linha dele.
