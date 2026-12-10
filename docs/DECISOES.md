@@ -76,3 +76,64 @@ O monorepo fixa o Node.js 24 (`.nvmrc` e `engines`), em vez do Node.js 22 previs
 - O electron-builder sempre descarta o `node_modules` da raiz de uma pasta copiada em `extraResources`. Por isso a cópia parte de `.estagio/` (o `node_modules` fica em `daemon/node_modules`, uma subpasta).
 - Ao atualizar o better-sqlite3, conferir que ele continua usando N-API (pasta `prebuilds/` sem versão de ABI no nome).
 - O daemon continua podendo rodar com o Node do sistema (`node apps/daemon/dist/main.js`), o que prepara a v2.0.
+
+---
+
+## D-004 — tree-sitter em WASM no indexador
+
+- **Data:** 2026-12-10
+- **Versão:** v0.2 (vale para todas as versões)
+- **Status:** aceita
+
+**Decisão**
+
+O `packages/indexer` usa o `web-tree-sitter` (0.27, WASM) com as gramáticas `.wasm` publicadas nos pacotes `tree-sitter-typescript` (TS e TSX) e `tree-sitter-javascript`. O build copia só os três `.wasm` para `packages/indexer/gramaticas/`; os pacotes das gramáticas ficam como dependências de desenvolvimento.
+
+**Motivo**
+
+- **Sem binário nativo:** o binding nativo do tree-sitter precisaria ser compilado para o Electron e para cada plataforma. O WASM roda igual no Node 24, no Electron 45 (testado no Node embutido) e no Linux e Windows da v1.0, como o better-sqlite3 da D-003.
+- **Rápido o bastante:** 1 a 2 ms por arquivo; um projeto sintético de 2.011 arquivos indexa em cerca de 1 s.
+- **Daemon empacotado menor:** os pacotes das gramáticas trazem fontes C e binários de todas as plataformas (dezenas de MB); o daemon leva só os `.wasm` (3,2 MB).
+
+**Consequências**
+
+- O indexador é ESM (como o `packages/core`) e o daemon o carrega com `require()` de ESM do Node 24.
+- A gramática TS 0.23 usa a ABI 14 e a JS 0.25, a ABI 15; o runtime 0.27 aceita as duas. Ao atualizar o `web-tree-sitter`, rodar os testes do indexador.
+- A indexação roda no processo do daemon, cedendo o event loop a cada 25 arquivos analisados. Se um projeto muito grande travar a API, ela passa para `worker_threads`.
+
+---
+
+## D-005 — Sigma.js para a visualização do grafo
+
+- **Data:** 2026-12-10
+- **Versão:** v0.2 (resolve a "Decisão em aberto" da especificação)
+- **Status:** aceita
+
+**Decisão**
+
+A aba "Grafo do projeto" usa Sigma.js 4 (WebGL) com graphology e o layout ForceAtlas2, mais `@sigma/node-border` para o anel do nó selecionado e o contorno dos nós desatualizados.
+
+**Comparação**
+
+Medida no Electron 45 (Chromium) com grafos sintéticos em clusters (cerca de 1,4 aresta por nó), layout force-directed em cada biblioteca, FPS contados durante 3 s de zoom e pan programáticos:
+
+| Biblioteca | Nós | Até estabilizar | FPS no zoom/pan | Heap JS | Bundle (min + gzip) |
+| --- | --- | --- | --- | --- | --- |
+| Sigma.js 4 + graphology + ForceAtlas2 | 1.000 | 0,7–1,1 s | 60 | 25 MB | 114 KB |
+| Sigma.js 4 + graphology + ForceAtlas2 | 3.000 | 2,7 s | 60 | 52 MB | 114 KB |
+| force-graph 1.52 (base do react-force-graph-2d) | 1.000 | 5,1 s | 60 | 25 MB | 79 KB |
+| force-graph 1.52 | 3.000 | 5,6 s | 60 | 16 MB | 79 KB |
+| Cytoscape 3.35 (layout cose) | 1.000 | 28,6 s | 52 | 37 MB | 140 KB |
+| Cytoscape 3.35 (layout cose) | 3.000 | mais de 3 min | — | — | 140 KB |
+
+**Motivo**
+
+- Sigma.js foi o mais rápido para mostrar um grafo estável e manteve 60 FPS com 3.000 nós, porque desenha em WebGL. É a opção que aguenta crescer.
+- force-graph também fica fluido, mas o layout anima por vários segundos e o desenho em canvas 2D perde fôlego acima de alguns milhares de nós.
+- Cytoscape ficou inviável já com 1.000 nós no layout padrão.
+
+**Consequências**
+
+- O layout roda em lotes pequenos por quadro (`requestAnimationFrame`) na própria tela, sem web worker: o worker do ForceAtlas2 usa `blob:`, que a CSP do app não permite.
+- O Sigma 4 usa "primitives" e "styles" em vez dos programas da v3; ao atualizar, conferir o desenho do anel e do contorno.
+- A página de comparação foi removida antes do merge; react-force-graph e Cytoscape não ficaram como dependência.

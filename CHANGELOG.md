@@ -2,6 +2,41 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] — 2026-12-10
+
+O mapa do projeto: um grafo gerado por análise estática, sem IA, navegável numa aba e mantido em dia sozinho.
+
+### Adicionado
+
+- **`packages/indexer`** (novo, ESM):
+  - varredura com `.gitignore` aninhados, `.claudeignore` e pastas fixas ignoradas; hash sha256 por arquivo, com atalho por tamanho e data;
+  - análise com tree-sitter em WASM (TS, TSX, JS; D-004): imports (inclusive `require` e `import()`), exports, funções, classes, decorators, componentes, JSX usado, chamadas `fetch`/`axios` com URL literal, Prisma, `Repository<X>` e `new Worker`;
+  - resolução de imports relativos, `paths` do `tsconfig` (com `extends`) e pacotes do workspace;
+  - chamadas do front para a API por `fetch`/`axios` e por clientes do próprio projeto (`apiRequest('/x', ..., { method: 'POST' })`), casando também quando o caminho vem sem o prefixo global do Nest (URL base com `/api`), só a partir de outro pacote;
+  - heurísticas de Next.js (App e Pages Router, rotas de API por método), NestJS (`@Module`, `@Controller` com prefixo global), entidades (TypeORM, Mongoose, Prisma), serviços externos (SDKs conhecidos), jobs (`@Processor`, `@Cron`, BullMQ, pastas de jobs) e configuração;
+  - regra "a pasta vira módulo" para o código que sobra; arestas com evidência (arquivo e linha) e só uma por par de nós;
+  - notas Markdown em `.bayeux/grafo/<tipo>/<id>.md`, compatíveis com o Obsidian, reescritas só quando mudam; só apaga as notas que ele mesmo gerou.
+- **Daemon**:
+  - tabelas `nos`, `arestas`, `arquivos_indexados` (cache da análise) e `estado_grafo`;
+  - `POST /projetos/:id/grafo/indexar`, `GET /projetos/:id/grafo`, `GET /projetos/:id/grafo/nos/:noId`, `GET /projetos/:id/grafo/busca`;
+  - uma indexação por projeto de cada vez, com no máximo uma pendente; grava no banco só o que mudou;
+  - observador da pasta (`fs.watch` recursivo): marca como desatualizados os nós dos arquivos que mudaram de verdade e reindexa depois de 0,5 s sem mudanças; abrir o projeto reindexa;
+  - eventos `grafo.indexacao.*` e `grafo.nos.desatualizados`/`grafo.nos.atualizados`.
+- **Interface**:
+  - aba "Grafo do projeto" com Sigma.js (WebGL; D-005): zoom, enquadrar, filtros por tipo com contagem, busca acessível pelo teclado, destaque do nó e dos vizinhos, anel no nó selecionado e contorno âmbar nos desatualizados;
+  - painel da nota: arquivos com linhas, "Depende de" e "Usado por" clicáveis, Markdown da nota com os `[[links]]` virando navegação;
+  - botão "Reindexar" com progresso e "N nós · indexado há X"; um projeto nunca indexado indexa ao abrir a aba;
+  - "Ver grafo" na tela do projeto e o item "Grafo" na barra lateral;
+  - cores por tipo de nó nos dois temas, com contraste mínimo de 3:1 testado.
+- **Testes**: 42 no indexador (heurísticas, Obsidian, incremental, desempenho com 2.011 arquivos em cerca de 1 s), 34 de integração no daemon, 72 no web, 15 no core e 3 de ponta a ponta no Electron (inclui o fluxo do grafo e a atualização de um arquivo).
+
+### Notas
+
+- No macOS, o FSEvents repete os eventos recentes da pasta quando o observador é ligado; o daemon compara tamanho e data com o que foi indexado e ignora esses avisos.
+- O `@sigma/node-border` 4.0 não desenha o nó com borda de 0 ou 1 px; a borda padrão tem 2 px na cor do próprio nó.
+- Validado no PersonalOrganizer (Next.js 16 + NestJS 11 + Prisma): 405 arquivos, 323 nós e 871 arestas em 0,8 s, com 128 das 170 rotas ligadas às telas e módulos que as chamam.
+- O teste com um projeto real roda com `BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho` e grava as notas numa pasta temporária.
+
 ## [0.1.0] — 2026-12-10
 
 Primeira versão: o esqueleto do app desktop rodando no macOS.

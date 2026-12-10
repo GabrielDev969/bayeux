@@ -162,7 +162,7 @@ A referência é o app do Claude: barra lateral discreta que some quando não é
 - O quadro Kanban vira lista agrupada por status.
 - Responder perguntas e aprovar permissões com um toque, direto da notificação.
 
-**Componentes sugeridos:** shadcn/ui + Tailwind (tokens e temas), react-force-graph ou Sigma.js (grafo), CodeMirror (editor e diffs), dnd-kit (arrastar abas e cartões).
+**Componentes sugeridos:** shadcn/ui + Tailwind (tokens e temas), Sigma.js com graphology (grafo; ver `docs/DECISOES.md`, D-005), CodeMirror (editor e diffs), dnd-kit (arrastar abas e cartões).
 
 ## Estrutura gerada dentro de cada projeto
 
@@ -185,7 +185,10 @@ meu-projeto/
     │   ├── features/
     │   ├── modulos/
     │   ├── entidades/
-    │   └── rotas-api/
+    │   ├── rotas-api/
+    │   ├── servicos-externos/
+    │   ├── jobs/
+    │   └── configuracoes/
     ├── memoria/             ← decisões, convenções, bugs conhecidos, glossário
     ├── docs/                ← pacotes de documentação de tecnologias (versão fixada)
     ├── tarefas/             ← uma pasta por tarefa com os entregáveis de cada etapa
@@ -281,6 +284,17 @@ Pontos de atenção: valores em centavos; webhook confirma o pagamento.
 **Tipos de aresta:** importa, chama, renderiza, persiste em, depende de, pertence a (feature).
 
 **Visualização:** grafo navegável com filtros por tipo; clicar em um nó abre a nota e os arquivos; busca por nome; destaque de nós desatualizados. Como as notas usam `[[links]]`, a pasta também abre no Obsidian.
+
+**Regras da indexação estática (v0.2)**
+
+- **Granularidade, a pasta vira módulo:** só existem os 8 tipos de nó acima. O que as heurísticas reconhecem vira nó próprio (`page`/`route` do Next.js, `@Module`/`@Controller` do NestJS, `@Entity` e `model` do Prisma, `@Processor`/`@Cron`/`new Worker`, arquivos de configuração e SDKs conhecidos como serviços externos). Uma pasta com `*.module.ts` pertence àquele módulo do NestJS, com as subpastas; na raiz do código (`src/` ou a pasta do pacote), o módulo fica só com os arquivos da própria pasta. O código que sobra é agrupado por pasta em nós `modulo` (ex.: `modulo-components-checkout`, com nome `src/components/checkout`); pastas `jobs/`, `workers/`, `queues/` viram nós `job`. Funções, classes e componentes, com as linhas, ficam na nota do nó.
+- **Fora do grafo:** além do `.gitignore` e do `.claudeignore`, as pastas `node_modules`, `.git`, `.bayeux`, `.claude`, `dist`, `build`, `out`, `.next`, `coverage`, `test`, `tests`, `e2e`, `__tests__`, `__mocks__` e `__fixtures__`, os arquivos de teste (`*.test.*`, `*.spec.*`), `*.d.ts`, `*.min.js` e arquivos acima de 1 MB.
+- **Ids estáveis:** `<tipo>-<slug>` (ex.: `tela-checkout`, `rota-api-post-api-pagamentos`), com sufixo `-2` quando há colisão. O nome da nota é o id.
+- **Chamadas à API:** `fetch`, `axios` e clientes do próprio projeto (funções com `api`, `fetch`, `request`, `http`, `query`, `mutate` ou `client` no nome) com caminho literal começando com `/` viram arestas "chama" para as rotas que casam pelo método e pelos segmentos. Um caminho sem o prefixo global do NestJS (front com URL base terminando em `/api`) também casa, desde que a chamada venha de outro pacote.
+- **Toda aresta tem evidência:** arquivo e linha que a provam. Só há ligações extraídas do código; nada é deduzido. Entre o mesmo par de nós fica uma aresta só, com o tipo mais forte (pertence a > depende de > persiste em > renderiza > chama > importa).
+- **Notas só com as ligações de saída** (`Depende de`): as de entrada aparecem no painel do app e nos backlinks do Obsidian. Assim, mudar um arquivo reescreve só as notas dos nós dele.
+- **Notas geradas sem IA:** o frontmatter traz `tipo`, `id`, `arquivos` (com linhas quando o nó cobre só um trecho), `atualizado`, `hash` e `gerado_por: bayeux`. O Bayeux só apaga notas com `gerado_por: bayeux`. O `atualizado` só muda quando o hash do nó muda.
+- **Desatualizado:** o daemon observa a pasta do projeto. Um arquivo que mudou de verdade (tamanho ou data diferentes do indexado) marca os nós dele como desatualizados; meio segundo sem novas mudanças, a reindexação incremental atualiza só esses nós. Abrir o projeto também reindexa, para pegar as mudanças feitas com o app fechado.
 
 **Modo projeto do zero:** a entrevista guiada gera um grafo "planejado" (features e telas sem código, marcadas como `status: planejado`). Conforme o código surge, o indexador liga os nós planejados aos reais.
 
@@ -1064,13 +1078,32 @@ Na v0.1 o daemon expõe só o necessário para abrir e listar projetos; as vers�
 - `projeto.aberto`, `projeto.atualizado`, `projeto.removido`
 - `daemon.status` (iniciando, pronto, erro)
 
+## API da v0.2
+
+A v0.2 acrescenta o grafo, no mesmo padrão da v0.1 (token, zod e Swagger).
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `POST /projetos/:id/grafo/indexar` | Coloca a indexação na fila (`{ completo?: boolean }`; `completo` reanalisa todos os arquivos) e responde `202` com o estado |
+| `GET /projetos/:id/grafo?tipos=tela,entidade` | Nós (resumo), arestas e estado da indexação, com filtro opcional por tipo |
+| `GET /projetos/:id/grafo/nos/:noId` | O nó completo (arquivos, símbolos), a nota lida de `.bayeux/grafo/` e as ligações de entrada e saída |
+| `GET /projetos/:id/grafo/busca?q=` | Busca por nome ou id, sem diferenciar maiúsculas nem acentos (até 50 resultados) |
+
+Uma indexação por projeto de cada vez; um pedido durante a indexação fica pendente (no máximo um). Remover o projeto apaga o grafo dele do banco (as notas continuam na pasta).
+
+**Eventos (WebSocket `/eventos`)**
+
+- `grafo.indexacao.iniciada`, `grafo.indexacao.progresso` (no máximo 4 por segundo), `grafo.indexacao.concluida`, `grafo.indexacao.falhou`
+- `grafo.nos.desatualizados` (ids dos nós cujos arquivos mudaram) e `grafo.nos.atualizados` (criados, atualizados e removidos)
+
 ## Decisões em aberto
 
-Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido.
+Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2).
 
 | Questão | Resolver na | Como decidir |
 | --- | --- | --- |
-| Biblioteca do grafo: react-force-graph, Sigma.js ou Cytoscape | v0.2 | Testar as três com o grafo do projeto de teste e escolher a que fica fluida com mais de 1.000 nós |
 | Sessões do Agent SDK expõem os limites de uso (5 horas e semanal)? | início da v0.5 | Rodar uma sessão de teste; se não expuserem, usar a status line da CLI ou o registro local |
 | Credenciais de vários perfis do Claude Code no Keychain do macOS | v0.5.1 | Testar com duas contas logadas ao mesmo tempo |
 | Busca nos pacotes de docs só com SQLite FTS5 ou também com embeddings | v0.8 | Começar com FTS5; acrescentar embeddings só se a busca ficar ruim |

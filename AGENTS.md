@@ -36,11 +36,12 @@ apps/daemon      NestJS: API REST + WebSocket /eventos, SQLite (Drizzle); roda e
 apps/desktop     Electron: inicia o daemon, serve o web em app://bayeux, preload mínimo
 apps/web         Next.js estático (shell com abas, telas)
 packages/core    schemas zod compartilhados, detecção de stack, contraste
+packages/indexer indexador do grafo (tree-sitter WASM, heurísticas Nest/Next, notas .bayeux/grafo); ESM, usado pelo daemon
 ```
 
 Decisões técnicas e motivos: `docs/DECISOES.md`.
 
-Os pacotes `indexer`, `providers`, `library` e `mcp-server` só são criados na versão do roadmap que os usa.
+Os pacotes `providers`, `library` e `mcp-server` só são criados na versão do roadmap que os usa.
 
 ## Stack
 
@@ -69,6 +70,7 @@ pnpm test:e2e         # build + Playwright no Electron (fluxo do "Pronto quando"
 pnpm package:mac      # build + .dmg em apps/desktop/release/
 pnpm db:gerar         # nova migração do drizzle-kit após mudar apps/daemon/src/banco/schema.ts
 pnpm --filter @bayeux/daemon test   # um pacote só
+BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho   # grafo de um projeto real em < 60 s
 ```
 
 - `BAYEUX_HOME=/caminho` isola o diretório base (`~/.bayeux`) em dev e nos testes.

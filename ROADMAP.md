@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.1 — Fundação** · status: concluída (tag `v0.1.0`); a v0.2 começa quando o usuário confirmar
+**v0.2 — Grafo do projeto** · status: concluída (tag `v0.2.0`); a v0.3 começa quando o usuário confirmar
 
 ## Regras do roadmap
 
@@ -20,7 +20,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | Versão | Nome | Status |
 | --- | --- | --- |
 | [v0.1](#v01--fundação) | Fundação | concluída |
-| [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | — |
+| [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | — |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
@@ -151,37 +151,39 @@ O grafo é o mapa que todas as versões seguintes usam: o seletor "Onde" da v0.4
 
 **`packages/indexer`**
 
-- [ ] Varredura de arquivos respeitando `.gitignore` e `.claudeignore`
-- [ ] tree-sitter para TypeScript/JavaScript (TS, TSX, JS, JSX): imports, exports, funções, classes, decorators, componentes
-- [ ] Heurísticas de NestJS: `@Module` → módulo, `@Controller` + métodos HTTP → rota de API, providers → serviços
-- [ ] Heurísticas de Next.js: App Router e Pages Router → telas; rotas de API do Next → rota de API
-- [ ] Entidades: `@Entity` do TypeORM e `schema.prisma` do Prisma → entidade
-- [ ] Serviço externo (SDKs importados, como `stripe`), job/worker e configuração, quando detectáveis
-- [ ] Arestas: importa, chama, renderiza, persiste em, depende de
-- [ ] Notas Markdown em `.bayeux/grafo/<tipo>/` com frontmatter (`tipo`, `id`, `arquivos` com linhas, `atualizado`, `hash`) e `[[links]]`, só com a estrutura (sem IA)
-- [ ] Hash por arquivo; reindexação regenera só os nós de arquivos alterados
-- [ ] Projetos de exemplo pequenos (NestJS e Next.js) como base dos testes
+- [x] Varredura de arquivos respeitando `.gitignore` e `.claudeignore`
+- [x] tree-sitter para TypeScript/JavaScript (TS, TSX, JS, JSX): imports, exports, funções, classes, decorators, componentes
+- [x] Heurísticas de NestJS: `@Module` → módulo, `@Controller` + métodos HTTP → rota de API, providers → serviços
+- [x] Heurísticas de Next.js: App Router e Pages Router → telas; rotas de API do Next → rota de API
+- [x] Entidades: `@Entity` do TypeORM e `schema.prisma` do Prisma → entidade
+- [x] Serviço externo (SDKs importados, como `stripe`), job/worker e configuração, quando detectáveis
+- [x] Arestas: importa, chama, renderiza, persiste em, depende de
+- [x] Notas Markdown em `.bayeux/grafo/<tipo>/` com frontmatter (`tipo`, `id`, `arquivos` com linhas, `atualizado`, `hash`) e `[[links]]`, só com a estrutura (sem IA)
+- [x] Hash por arquivo; reindexação regenera só os nós de arquivos alterados
+- [x] Projetos de exemplo pequenos (NestJS e Next.js) como base dos testes
 
 **Daemon**
 
-- [ ] Tabelas `nos` e `arestas` no SQLite
-- [ ] Endpoints: indexar projeto, obter o grafo (com filtro por tipo), obter um nó com nota e arquivos, buscar por nome
-- [ ] Observador de arquivos: mudança marca os nós afetados como desatualizados e dispara reindexação incremental em segundo plano
-- [ ] Eventos no WebSocket: indexação iniciada, progresso, concluída, nós atualizados
+- [x] Tabelas `nos` e `arestas` no SQLite
+- [x] Endpoints: indexar projeto, obter o grafo (com filtro por tipo), obter um nó com nota e arquivos, buscar por nome
+- [x] Observador de arquivos: mudança marca os nós afetados como desatualizados e dispara reindexação incremental em segundo plano
+- [x] Eventos no WebSocket: indexação iniciada, progresso, concluída, nós atualizados
 
 **Interface**
 
-- [ ] Comparar react-force-graph, Sigma.js e Cytoscape com mais de 1.000 nós e registrar a escolha e o motivo em `docs/DECISOES.md`
-- [ ] Aba "Grafo do projeto": navegação, zoom, filtros por tipo, busca por nome, destaque de nós desatualizados
-- [ ] Clicar no nó abre a nota renderizada e a lista de arquivos com linhas
-- [ ] Botão para reindexar e indicador de progresso
+- [x] Comparar react-force-graph, Sigma.js e Cytoscape com mais de 1.000 nós e registrar a escolha e o motivo em `docs/DECISOES.md` (Sigma.js, D-005)
+- [x] Aba "Grafo do projeto": navegação, zoom, filtros por tipo, busca por nome, destaque de nós desatualizados
+- [x] Clicar no nó abre a nota renderizada e a lista de arquivos com linhas
+- [x] Botão para reindexar e indicador de progresso
 
 **Testes e entrega**
 
-- [ ] Unitários: extração e heurísticas contra os projetos de exemplo; formato das notas compatível com Obsidian
-- [ ] Teste de incremental: alterar um arquivo regenera só os nós dele
-- [ ] Teste de desempenho com um projeto de tamanho real (meta: menos de 1 minuto)
-- [ ] `CHANGELOG.md` e tag `v0.2.0`
+- [x] Unitários: extração e heurísticas contra os projetos de exemplo; formato das notas compatível com Obsidian
+- [x] Teste de incremental: alterar um arquivo regenera só os nós dele
+- [x] Teste de desempenho com projeto sintético de 2.011 arquivos (cerca de 1 s; roda no CI)
+- [x] Teste de desempenho com o projeto real do usuário (`BAYEUX_PROJETO_REAL`; meta: menos de 1 minuto): PersonalOrganizer (Next.js 16 + NestJS 11 + Prisma), 405 arquivos em 0,8 s
+- [x] `CHANGELOG.md`
+- [x] Tag `v0.2.0` (validado pelo usuário no app em 2026-12-10)
 
 ### Fora de escopo
 
@@ -195,8 +197,8 @@ O grafo é o mapa que todas as versões seguintes usam: o seletor "Onde" da v0.4
 
 > um projeto NestJS/Next.js meu de verdade gera um grafo navegável em menos de 1 minuto, e mudar um arquivo atualiza só os nós dele.
 
-- [ ] Projeto real NestJS/Next.js gera o grafo navegável em menos de 1 minuto (verificação manual + teste de desempenho)
-- [ ] Alterar um arquivo atualiza só os nós ligados a ele (teste automatizado)
+- [x] Projeto real NestJS/Next.js gera o grafo navegável em menos de 1 minuto (verificação manual + teste de desempenho)
+- [x] Alterar um arquivo atualiza só os nós ligados a ele (teste automatizado)
 
 ---
 
@@ -780,3 +782,7 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-10 (v0.1) — Enxugar o daemon empacotado (133 MB).** O `@nestjs/swagger` traz o TypeScript (24 MB) como dependência, e o better-sqlite3 inclui binários de todas as plataformas e o código-fonte do SQLite.
 - **2026-12-10 (v0.1) — CSP sem `'unsafe-inline'`.** O Next.js exportado usa scripts inline; dá para trocar por hashes gerados no build.
 - **2026-12-10 (v0.1) — Manter o app aberto ao fechar a janela no macOS.** Hoje fechar a última janela encerra o app e o daemon em todas as plataformas.
+- **2026-12-10 (v0.2) — Comunidades e nós centrais no grafo.** Detectar comunidades (agrupamentos de nós muito ligados) e "god nodes" (os nós com mais ligações), como faz o graphify, para facilitar a leitura de projetos grandes.
+- **2026-12-10 (v0.2) — Consultas de caminho no grafo.** Caminho mais curto entre dois nós e "explicar nó" via API e MCP, para a IA navegar o mapa sem ler o código inteiro.
+- **2026-12-10 (v0.2) — Telas do TanStack Router.** Reconhecer `src/routes/**` (arquivos de rota do TanStack Router, como `$id`) como telas, para projetos React + Vite. Surgiu ao testar o grafo no PregAI.
+- **2026-12-10 (v0.2) — Grafo para Python (FastAPI e Django).** Gramáticas tree-sitter de Python e heurísticas de rotas (`@app.get`, `urls.py`), models (SQLAlchemy, Django ORM) e serviços. Surgiu ao testar o PregAI e o SowNations; "outras linguagens" está fora da v0.2.
