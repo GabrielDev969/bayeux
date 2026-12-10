@@ -1,0 +1,10 @@
+dist
+out
+release
+.estagio
+.next
+.turbo
+pnpm-lock.yaml
+apps/daemon/drizzle
+docs
+*.md

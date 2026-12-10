@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Dependências que podem rodar scripts de instalação (binários nativos).
+allowBuilds:
+  better-sqlite3: true
+  electron: true
+  esbuild: true
+  '@swc/core': true
+  '@scarf/scarf': false

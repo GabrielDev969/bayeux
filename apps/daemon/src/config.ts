@@ -1,0 +1,29 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/** Versão do daemon, lida do package.json (funciona a partir de `src/` e de `dist/`). */
+export const VERSAO: string = (
+  JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }
+).version;
+
+/** Pasta das migrações SQL geradas pelo drizzle-kit. */
+export const PASTA_MIGRACOES = join(__dirname, '..', 'drizzle');
+
+/** Diretório base do Bayeux. `BAYEUX_HOME` permite isolar testes do `~/.bayeux` real. */
+export function resolverBayeuxHome(env: NodeJS.ProcessEnv = process.env): string {
+  return env.BAYEUX_HOME && env.BAYEUX_HOME.trim() !== '' ? env.BAYEUX_HOME : join(homedir(), '.bayeux');
+}
+
+export const OPCOES_DAEMON = Symbol('OPCOES_DAEMON');
+
+export interface OpcoesDaemon {
+  /** Diretório base (`~/.bayeux` ou `BAYEUX_HOME`). */
+  dirBase: string;
+  /** Token exigido em `Authorization: Bearer <token>` e no subprotocolo do WebSocket. */
+  token: string;
+  /** Origens liberadas no CORS. */
+  origens: string[];
+}
+
+export const ORIGENS_PADRAO = ['app://bayeux', 'http://localhost:3210', 'http://127.0.0.1:3210'];
