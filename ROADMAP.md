@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.3 — Instruções para IA** · status: implementada, aguardando a validação do usuário no app e no terminal (roteiro em `docs/roteiros/v0.3.md`); a tag `v0.3.0` sai depois da validação
+**v0.3 — Instruções para IA** · status: concluída (tag `v0.3.0`); a v0.4 começa quando o usuário confirmar
 
 ## Regras do roadmap
 
@@ -21,7 +21,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | --- | --- | --- |
 | [v0.1](#v01--fundação) | Fundação | concluída |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
-| [v0.3](#v03--instruções-para-ia) | Instruções para IA | em validação |
+| [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
@@ -244,7 +244,7 @@ Com o grafo da v0.2, o Bayeux já sabe o suficiente para escrever as instruçõe
 - [x] Unitários: templates, tradução do formato neutro para o formato do Claude Code, detecção de edição manual
 - [x] Validação dos cabeçalhos gerados contra o formato de subagentes do Claude Code
 - [x] Roteiro de verificação manual com `/context` e `/agents` no terminal
-- [ ] `CHANGELOG.md` e tag `v0.3.0`
+- [x] `CHANGELOG.md` e tag `v0.3.0`
 
 ### Fora de escopo
 
@@ -258,8 +258,8 @@ Com o grafo da v0.2, o Bayeux já sabe o suficiente para escrever as instruçõe
 
 > abro o Claude Code no terminal dentro do projeto, ele carrega as instruções e os agentes gerados (confirmado com `/context` e `/agents`) sem eu configurar nada.
 
-- [ ] `/context` mostra `CLAUDE.md` e `AGENTS.md` carregados (verificação manual)
-- [ ] `/agents` lista os agentes gerados (verificação manual + validação automática do formato)
+- [x] `/context` mostra `CLAUDE.md` e `AGENTS.md` carregados (verificação manual)
+- [x] `/agents` lista os agentes gerados (verificação manual + validação automática do formato)
 
 ---
 
