@@ -1,0 +1,52 @@
+/*
+ * Tokens de cor do Bayeux (docs/ESPECIFICACAO.md → Design da interface → Paleta de cores).
+ * Os pares texto/fundo são validados em test/contraste.test.ts (mínimo 4,5:1).
+ */
+
+:root,
+:root[data-tema='claro'] {
+  --fundo: #f7f9fc;
+  --superficie: #ffffff;
+  --superficie-2: #eef3fa;
+  --borda: #d9e2ee;
+  --texto: #0b1b33;
+  --texto-2: #51627a;
+  --marinho: #13294b;
+  --primaria: #1d5fd9;
+  --texto-primaria: #ffffff;
+  --azul-claro: #dcebff;
+  --item-ativo-texto: var(--marinho);
+  --cromado-1: #e6ecf3;
+  --cromado-2: #b8c4d3;
+  --cromado-3: #f5f8fb;
+  color-scheme: light;
+}
+
+:root[data-tema='escuro'] {
+  --fundo: #0a0e14;
+  --superficie: #111723;
+  --superficie-2: #172031;
+  --borda: #243047;
+  --texto: #e6edf7;
+  --texto-2: #8a9ab3;
+  --marinho: #13294b;
+  --primaria: #4c8dff;
+  --texto-primaria: #0a0e14;
+  --azul-claro: #16294a;
+  --item-ativo-texto: var(--primaria);
+  --cromado-1: #2a3446;
+  --cromado-2: #8c9bb2;
+  --cromado-3: #d6deea;
+  color-scheme: dark;
+}
+
+/* Cores de status: iguais nos dois temas. */
+:root {
+  --status-estudando: #8b5cf6;
+  --status-trabalhando: #3b82f6;
+  --status-revisando: #f59e0b;
+  --status-testando: #06b6d4;
+  --status-pronto: #22c55e;
+  --status-aguardando: #f97316;
+  --status-falhou: #ef4444;
+}

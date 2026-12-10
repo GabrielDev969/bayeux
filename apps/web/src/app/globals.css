@@ -1,0 +1,82 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '../estilos/tokens.css';
+
+@custom-variant dark (&:where([data-tema='escuro'], [data-tema='escuro'] *));
+
+@theme inline {
+  --color-fundo: var(--fundo);
+  --color-superficie: var(--superficie);
+  --color-superficie-2: var(--superficie-2);
+  --color-borda: var(--borda);
+  --color-texto: var(--texto);
+  --color-texto-2: var(--texto-2);
+  --color-marinho: var(--marinho);
+  --color-primaria: var(--primaria);
+  --color-texto-primaria: var(--texto-primaria);
+  --color-azul-claro: var(--azul-claro);
+  --color-item-ativo: var(--item-ativo-texto);
+  --color-status-estudando: var(--status-estudando);
+  --color-status-trabalhando: var(--status-trabalhando);
+  --color-status-revisando: var(--status-revisando);
+  --color-status-testando: var(--status-testando);
+  --color-status-pronto: var(--status-pronto);
+  --color-status-aguardando: var(--status-aguardando);
+  --color-status-falhou: var(--status-falhou);
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    background: var(--fundo);
+    color: var(--texto);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    border-color: var(--borda);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primaria);
+    outline-offset: 1px;
+  }
+
+  ::selection {
+    background: var(--azul-claro);
+  }
+}
+
+/* Cromado: só como acabamento fino (logo, borda da aba ativa, linha do topo). */
+.cromado {
+  background: linear-gradient(
+    135deg,
+    var(--cromado-1),
+    var(--cromado-2) 45%,
+    var(--cromado-3) 55%,
+    var(--cromado-2)
+  );
+}
+
+/* Animações curtas; nenhuma quando o sistema pede menos movimento. */
+.transicao {
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

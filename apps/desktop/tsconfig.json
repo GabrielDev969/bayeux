@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "DOM"],
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["src", "e2e", "playwright.config.ts"]
+}

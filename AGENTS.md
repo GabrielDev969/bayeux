@@ -32,17 +32,19 @@ App desktop pessoal e open source (Linux, Windows e macOS) que transforma qualqu
 - O Electron inicia o daemon como processo separado.
 
 ```
-apps/daemon      NestJS: API, orquestrador, workers
-apps/desktop     Electron shell
-apps/web         Next.js (carregado dentro do desktop)
-packages/core    tipos, schemas zod, regras de status
+apps/daemon      NestJS: API REST + WebSocket /eventos, SQLite (Drizzle); roda em utilityProcess
+apps/desktop     Electron: inicia o daemon, serve o web em app://bayeux, preload mínimo
+apps/web         Next.js estático (shell com abas, telas)
+packages/core    schemas zod compartilhados, detecção de stack, contraste
 ```
+
+Decisões técnicas e motivos: `docs/DECISOES.md`.
 
 Os pacotes `indexer`, `providers`, `library` e `mcp-server` só são criados na versão do roadmap que os usa.
 
 ## Stack
 
-- TypeScript em tudo, sobre Node.js 22
+- TypeScript em tudo, sobre Node.js 24 (mesma linha do Node do Electron)
 - Monorepo com pnpm + Turborepo
 - Tipos e validação compartilhados com zod em `packages/core`
 - Daemon: NestJS, com OpenAPI/Swagger gerado automaticamente
@@ -54,25 +56,31 @@ Os pacotes `indexer`, `providers`, `library` e `mcp-server` só são criados na 
 
 ## Comandos
 
-Disponíveis a partir da v0.1 (rodar na raiz):
+Rodar na raiz (Node 24 e pnpm):
 
 ```bash
 pnpm install
-pnpm dev              # daemon + web + Electron em modo desenvolvimento
-pnpm build
+pnpm dev              # core + daemon (tsc -w) + web (next dev :3210) + Electron
+pnpm build            # build de todos os pacotes (turbo)
 pnpm lint
 pnpm typecheck
-pnpm test             # Vitest + supertest
-pnpm test:e2e         # Playwright no Electron
-pnpm package:mac      # gera o .dmg
-pnpm --filter <pacote> <script>   # um pacote só, ex.: pnpm --filter daemon test
+pnpm test             # Vitest (core, web) + Vitest/supertest (daemon)
+pnpm test:e2e         # build + Playwright no Electron (fluxo do "Pronto quando")
+pnpm package:mac      # build + .dmg em apps/desktop/release/
+pnpm db:gerar         # nova migração do drizzle-kit após mudar apps/daemon/src/banco/schema.ts
+pnpm --filter @bayeux/daemon test   # um pacote só
 ```
+
+- `BAYEUX_HOME=/caminho` isola o diretório base (`~/.bayeux`) em dev e nos testes.
+- No `pnpm dev`, mudanças no daemon são recompiladas, mas o daemon só reinicia ao reabrir o Electron.
+- Os testes nunca usam o `~/.bayeux` real; os de integração usam pastas temporárias.
 
 ## Convenções
 
 - Nomes de domínio, rotas, entidades e eventos em português, como na especificação (`/projetos/abrir`, `Tarefa`, `projeto.aberto`).
 - Commits convencionais (`feat:`, `fix:`, `chore:`...), versionamento semântico e uma tag por versão (`v0.1.0`).
 - Todo dado que cruza daemon e interface tem schema zod em `packages/core`.
+- Dependências com versão exata no `package.json`. A política de supply-chain do pnpm recusa versões publicadas há menos de 24 h: use a anterior e suba depois.
 - `apps/web` usa exportação estática do Next.js (`output: 'export'`): sem rotas de API, server actions ou renderização no servidor. Toda a lógica e os dados vêm do daemon. Motivo em `docs/DECISOES.md`.
 - Cada versão inclui os testes que comprovam o seu "Pronto quando".
 - Interface: cores só por tokens CSS da especificação, temas claro e escuro, contraste mínimo de 4,5:1.

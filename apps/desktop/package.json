@@ -1,0 +1,26 @@
+{
+  "name": "@bayeux/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "App desktop do Bayeux",
+  "author": "Gabriel Santos",
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json && wait-on tcp:127.0.0.1:3210 file:../daemon/dist/main.js && electron . --dev-url=http://localhost:3210",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test",
+    "package:mac": "node scripts/preparar-daemon.mjs && electron-builder --mac --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "@bayeux/core": "workspace:*",
+    "@bayeux/daemon": "workspace:*",
+    "@bayeux/web": "workspace:*",
+    "@playwright/test": "1.65.2",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.0",
+    "wait-on": "9.5.1"
+  }
+}

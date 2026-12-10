@@ -1,0 +1,30 @@
+import { z } from 'zod';
+import { Stack } from './projeto.js';
+
+/** Itens da biblioteca instalados no projeto, no formato `id@versao`. */
+export const BibliotecaManifesto = z.object({
+  padroes: z.array(z.string()).default([]),
+  agentes: z.array(z.string()).default([]),
+  skills: z.array(z.string()).default([]),
+  docs: z.array(z.string()).default([]),
+});
+
+/** Manifesto `.bayeux/bayeux.json`: fonte da verdade sobre o projeto, versionada no git dele. */
+export const ManifestoBayeux = z.object({
+  nome: z.string().min(1),
+  stack: Stack.default({}),
+  biblioteca: BibliotecaManifesto.default({ padroes: [], agentes: [], skills: [], docs: [] }),
+  equipe: z.string().min(1).optional(),
+});
+export type ManifestoBayeux = z.infer<typeof ManifestoBayeux>;
+
+export const PASTA_BAYEUX = '.bayeux';
+export const ARQUIVO_MANIFESTO = 'bayeux.json';
+
+export function criarManifestoInicial(nome: string, stack: Stack = {}): ManifestoBayeux {
+  return {
+    nome,
+    stack,
+    biblioteca: { padroes: [], agentes: [], skills: [], docs: [] },
+  };
+}
