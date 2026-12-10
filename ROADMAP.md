@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.1 — Fundação** · status: implementada, aguardando validação do usuário
+**v0.1 — Fundação** · status: concluída (tag `v0.1.0`); a v0.2 começa quando o usuário confirmar
 
 ## Regras do roadmap
 
@@ -19,7 +19,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 | Versão | Nome | Status |
 | --- | --- | --- |
-| [v0.1](#v01--fundação) | Fundação | aguardando validação |
+| [v0.1](#v01--fundação) | Fundação | concluída |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | — |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | — |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
@@ -112,7 +112,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 - [x] Integração (supertest): todos os endpoints, recusa sem token, `.bayeux/` criado ao abrir, pasta intacta ao remover
 - [x] Ponta a ponta (Playwright + Electron): abrir pasta → projeto na lista → fechar e reabrir o app → projeto continua na lista
 - [x] `CHANGELOG.md` com a entrada da v0.1.0
-- [ ] Tag `v0.1.0` (depois da validação do usuário)
+- [x] Tag `v0.1.0`
 
 ### Fora de escopo
 
@@ -127,7 +127,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 > consigo instalar o app no meu Mac, abrir uma pasta, ver o projeto na lista, fechar e reabrir o app e ele lembrar dos projetos.
 
-- [ ] O `.dmg` gerado instala e abre no Mac (verificação manual do usuário)
+- [x] O `.dmg` gerado instala e abre no Mac (verificação manual do usuário)
 - [x] Abrir uma pasta existente cria `.bayeux/bayeux.json` e o projeto aparece na lista (integração + e2e)
 - [x] Fechar e reabrir o app mantém os projetos na lista (e2e, também rodado contra o `Bayeux.app` empacotado)
 

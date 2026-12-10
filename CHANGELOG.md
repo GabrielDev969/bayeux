@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [0.1.0] — não publicada (aguardando validação)
+## [0.1.0] — 2026-12-10
 
 Primeira versão: o esqueleto do app desktop rodando no macOS.
 
