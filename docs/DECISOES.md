@@ -185,3 +185,25 @@ O estado da tarefa (status, histórico, complexidade, lugares do grafo, detalhes
 - Clonar o projeto noutra máquina traz as pastas e os prompts, mas não o status nem o quadro. Reimportar tarefas a partir das pastas fica para quando houver sincronização (v2.0) ou se o uso pedir antes.
 - O `pedido.md` é regravado pelo Bayeux ao salvar o prompt no app; uma edição feita direto no arquivo não volta para o app.
 
+
+## D-008 — Limites de uso vêm do `rate_limit_event` do Agent SDK
+
+- **Data:** 2026-12-13
+- **Versão:** v0.5 (resolve a "Decisão em aberto" da especificação; usada na v0.6)
+- **Status:** aceita
+
+**Verificação**
+
+`packages/providers/scripts/verificar-limites.mjs` rodou uma sessão mínima (Haiku, uma resposta, login padrão do Claude Code, `@anthropic-ai/claude-agent-sdk` 0.3.346 com Claude Code 2.1.346). Mensagens recebidas: `system/init`, `rate_limit_event`, `assistant` e `result/success`. Custo: US$ 0,0003.
+
+O `rate_limit_event` trouxe `rate_limit_info` com `status`, `rateLimitType` e `resetsAt` da janela mais próxima do limite e, em `unifiedWindows`, as janelas `five_hour` e `seven_day`, cada uma com `utilization` (fração de 0 a 1), `resetsAt` (segundos desde 1970) e `status`. O `result` não trouxe `rate_limits`, e o método `usage_EXPERIMENTAL_...` do SDK não respondeu depois do fim da consulta (e é marcado como instável).
+
+**Decisão**
+
+- A v0.6 lê os limites do `rate_limit_event` das sessões do app; o provedor guarda o último evento de cada sessão.
+- Só aparece depois da primeira resposta de uma sessão, como na status line da CLI. Antes disso (ou sem sessão recente), o painel mostra o último valor conhecido com a data, ou a estimativa do registro local.
+- A status line da CLI fica como alternativa se o evento mudar de formato; o método experimental não é usado.
+
+**Consequências**
+
+- `unifiedWindows` não está nas tipagens públicas do SDK (só `utilization` e `rateLimitType` da janela principal estão). A v0.6 valida o evento com zod e trata a falta dos campos como "sem dado".
