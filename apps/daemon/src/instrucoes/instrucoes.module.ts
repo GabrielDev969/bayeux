@@ -7,5 +7,6 @@ import { InstrucoesService } from './instrucoes.service';
   imports: [EventosModule],
   controllers: [InstrucoesController],
   providers: [InstrucoesService],
+  exports: [InstrucoesService],
 })
 export class InstrucoesModule {}

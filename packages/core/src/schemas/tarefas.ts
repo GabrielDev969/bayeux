@@ -133,6 +133,8 @@ export const FormularioTarefa = z.object({
   detalhes: DetalhesTarefa,
   /** Escolha do usuário; sem ela, vale a sugestão do sistema. */
   complexidade: Complexidade.optional(),
+  /** Conta da tarefa (v0.5.1); sem ela, vale a do projeto. */
+  contaId: z.uuid().nullable().optional(),
 });
 export type FormularioTarefa = z.infer<typeof FormularioTarefa>;
 
@@ -162,7 +164,7 @@ export type MudarStatus = z.infer<typeof MudarStatus>;
 export const EditarPrompt = z.object({ prompt: z.string().trim().min(1, 'O prompt está vazio.').max(100_000) });
 export type EditarPrompt = z.infer<typeof EditarPrompt>;
 
-export const FiltroTarefas = z.object({ status: StatusTarefa.optional() });
+export const FiltroTarefas = z.object({ status: StatusTarefa.optional(), contaId: z.uuid().optional() });
 export type FiltroTarefas = z.infer<typeof FiltroTarefas>;
 
 // ── Entidades ─────────────────────────────────────────────────────────────────
@@ -189,6 +191,8 @@ export const Tarefa = z.object({
   prompt: z.string(),
   /** Pasta dos entregáveis, relativa à raiz do projeto (`.bayeux/tarefas/T-001-slug`). */
   pasta: z.string(),
+  /** Conta escolhida para a tarefa; `null` usa a do projeto. */
+  contaId: z.uuid().nullable().default(null),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });

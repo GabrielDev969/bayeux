@@ -4,7 +4,33 @@ Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](http
 
 ## [Não publicado]
 
+## [0.5.1] — 2026-12-13
+
+Várias contas com logins e memórias separados (por exemplo, pessoal e trabalho), escolhidas por projeto e por tarefa e rodando ao mesmo tempo; abas avançadas com conversas lado a lado e modo foco; opção "não gerar arquivos"; e resumos do grafo escritos por IA.
+
+### Adicionado
+
+- **Contas** (D-010): tabela `contas` (migração `0005_contas`) com a conta **Claude Code (padrão)** para o login da máquina; contas de assinatura em perfis próprios (`~/.bayeux/contas/<id>/claude`, via `CLAUDE_CONFIG_DIR`) e de chave de API no cofre do sistema (`@napi-rs/keyring` 2.1.2); conta da conversa escolhida ao iniciar, senão a da tarefa, do projeto ou a padrão; conversa fica com a sua conta; remover faz o logout oficial e apaga o perfil.
+- **Login no terminal do app**: terminal embutido (`node-pty` 1.1.0 no daemon, `@xterm/xterm` 6.0.0 na tela) que só roda o login oficial do Claude Code; ao terminar, confere email e plano com `claude auth status`, sem tocar na credencial.
+- **Interface de contas**: Configurações → Contas (adicionar, conectar, verificar, renomear, conta padrão, trocar chave, remover); conta do projeto na Visão geral; seletor de conta na nova tarefa, na página da tarefa e no chat antes de iniciar; conta no cabeçalho de cada conversa; filtro por conta ("espaços") na barra lateral.
+- **Abas**: fixar, arrastar, menu da aba (também no botão direito), reabrir a última fechada (`⌘⇧T`), até 4 conversas lado a lado no painel, e **modo foco** (`⌘⇧F` ou botão; `Esc` volta) que mostra só as abas e as conversas. Abas fixadas e a divisão voltam ao reabrir a janela.
+- **"Não gerar arquivos"** (Instruções para IA → "Só AGENTS.md"): o projeto fica com `AGENTS.md` e `CLAUDE.md`; desligar mostra a prévia e preserva gerados editados à mão; as conversas do app recebem agentes, skills (plugin local fora do repositório) e as regras do `settings.json` na hora.
+- **Grafo com IA**: botão **Resumir com IA** com quantidade de nós, conta e custo estimado; resumo de cada nó com Haiku a partir só do código dele, das features e da visão geral (`.bayeux/grafo/visao-geral.md`) com Sonnet; seção **Resumo** nas notas enquanto o código não muda; progresso e cancelar; depois da primeira vez, os nós que mudarem são resumidos sozinhos (dá para desligar). Tabela `resumos_nos` (migração `0006_resumos`).
+- **API**: `/contas` (listar, criar, renomear, padrão, chave, verificar, login, remover), conta do projeto e da tarefa, filtros `?contaId=`, `PUT .../instrucoes/gerar-arquivos`, `GET .../instrucoes/sem-arquivos`, `/projetos/:id/grafo/resumos` (estado, resumir, cancelar, automático); eventos `contas.atualizadas` e `grafo.resumos.atualizados`; WebSocket `/terminal/<id>`.
+- **Testes**: 32 no core, 25 nos provedores, 121 no daemon (duas contas em paralelo com o ambiente de cada perfil, chave no cofre, login pelo terminal com scripts falsos, hook sem `~/.claude`, "não gerar arquivos" com as regras na sessão, resumos nas notas, só o que mudou refeito, desligado não gasta, cancelar), 164 no web, 45 no indexador e 10 de ponta a ponta (novo: `contas.spec.ts`, do login pelo terminal até os resumos do grafo). Roteiro manual com contas reais em `docs/roteiros/v0.5.1.md`.
+
+### Alterado
+
+- O provedor de IA é um só no daemon (`ProvedorModule`), usado pelas conversas e pelos resumos; `AIProvider` ganhou `resumir`.
+- O modo foco veio de "Ideias para depois" para esta versão (decisão do usuário em 2026-12-13).
+
+### Corrigido
+
+- Escolher um item do menu da aba (que fica num portal) ativava a aba e desfazia o "Abrir ao lado".
+
 ### Segurança
+
+- Com "não gerar arquivos", as conversas do app continuam com as regras de negação do `settings.json` (leitura de `.env` e afins) e o hook do grafo, passados pela opção `settings` do Agent SDK (achado da revisão automática de segurança).
 
 - "Permitir sempre nesta tarefa" não cria mais regra de prefixo para comandos com `=` nas duas primeiras palavras (por exemplo `FOO=1 python script.py`): a variável de ambiente escondia o interpretador da checagem e a regra liberaria qualquer código. Esses comandos viram regra exata.
 

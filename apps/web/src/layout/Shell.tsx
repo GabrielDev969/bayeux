@@ -14,7 +14,7 @@ import { PaletaComandos } from './PaletaComandos';
 import { TelaSemPonte } from './TelaSemPonte';
 
 export function Shell() {
-  const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso, abas, novaJanela } = useApp();
+  const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso, abas, despacharAbas, novaJanela } = useApp();
   const [painelAberto, setPainelAberto] = useState(true);
   const [criandoProjeto, setCriandoProjeto] = useState(false);
   const [paletaAberta, setPaletaAberta] = useState(false);
@@ -29,6 +29,12 @@ export function Shell() {
         if (tecla === 'n') {
           e.preventDefault();
           novaJanela();
+        } else if (tecla === 't') {
+          e.preventDefault();
+          despacharAbas({ tipo: 'reabrir' });
+        } else if (tecla === 'f') {
+          e.preventDefault();
+          despacharAbas({ tipo: 'foco' });
         }
         return;
       }
@@ -42,7 +48,19 @@ export function Shell() {
     };
     window.addEventListener('keydown', aoTeclar);
     return () => window.removeEventListener('keydown', aoTeclar);
-  }, [recolhida, atualizarConfiguracoes, novaJanela]);
+  }, [recolhida, atualizarConfiguracoes, novaJanela, despacharAbas]);
+
+  // Esc sai do modo foco (se nenhum diálogo ou menu estiver aberto: eles tratam o Esc antes).
+  useEffect(() => {
+    if (!abas.foco) return;
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[role="dialog"], [role="menu"]')) {
+        despacharAbas({ tipo: 'foco', ligado: false });
+      }
+    };
+    window.addEventListener('keydown', aoTeclar);
+    return () => window.removeEventListener('keydown', aoTeclar);
+  }, [abas.foco, despacharAbas]);
 
   // Ativar uma aba de agente abre o painel com a conversa dela.
   useEffect(() => {
@@ -52,6 +70,21 @@ export function Shell() {
   if (statusDaemon === 'sem-ponte') return <TelaSemPonte />;
 
   const vertical = configuracoes.posicaoAbas === 'vertical';
+  // Modo foco: só as abas e as conversas, sem barra lateral, página central e barra de status.
+  const foco = !!abas.foco && abas.abas.length > 0;
+
+  if (foco) {
+    return (
+      <div className="flex h-screen flex-col bg-fundo text-texto" data-modo-foco="true">
+        <div className="cromado h-px shrink-0" aria-hidden="true" />
+        <div className={vertical ? 'flex min-h-0 flex-1' : 'flex min-h-0 flex-1 flex-col'}>
+          <Abas vertical={vertical} />
+          <PainelDireito foco aoFechar={() => despacharAbas({ tipo: 'foco', ligado: false })} />
+        </div>
+        <PaletaComandos aberta={paletaAberta} aoMudarAberta={setPaletaAberta} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col bg-fundo text-texto">

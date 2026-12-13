@@ -45,7 +45,7 @@ describe('API das instruções', () => {
 
   it('antes de gerar: lista vazia e gerado=false', async () => {
     const { body } = await http.get(rota).set(amb.auth).expect(200);
-    expect(ListaInstrucoes.parse(body)).toEqual({ gerado: false, arquivos: [] });
+    expect(ListaInstrucoes.parse(body)).toEqual({ gerado: false, gerarArquivos: true, arquivos: [] });
   });
 
   it('gera, lista, lê e emite instrucoes.atualizadas', async () => {

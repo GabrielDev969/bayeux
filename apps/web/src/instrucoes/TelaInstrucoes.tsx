@@ -1,12 +1,14 @@
 'use client';
 
-import type { ArquivoInstrucao, Comparacao, ConteudoArquivo, Evento, ListaInstrucoes, RelatorioGeracao } from '@bayeux/core';
+import type { ArquivoInstrucao, Comparacao, ConteudoArquivo, Evento, ListaInstrucoes, PreviaSemArquivos, RelatorioGeracao } from '@bayeux/core';
 import { BookText, Plus, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { PontoStatus } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
+import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
+import { Segmentado } from '@/componentes/ui/segmentado';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { DialogoNovoItem, type TipoItem } from './DialogoNovoItem';
@@ -41,6 +43,8 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [novoItem, setNovoItem] = useState<TipoItem | null>(null);
+  /** Prévia aberta de "não gerar arquivos" (o que sai e o que fica). */
+  const [previaSem, setPreviaSem] = useState<PreviaSemArquivos | null>(null);
   const rascunhosRef = useRef(rascunhos);
   rascunhosRef.current = rascunhos;
   const arquivoRef = useRef(arquivo);
@@ -128,6 +132,25 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
     if (selecionado) await carregarArquivo(selecionado);
   }
 
+  async function mudarGeracao(ligado: boolean) {
+    if (!cliente) return;
+    if (!ligado) {
+      const previa = await executar(() => cliente.previaSemArquivos(projetoId), 'Não foi possível montar a prévia.');
+      if (previa) setPreviaSem(previa);
+      return;
+    }
+    await aplicarGeracao(true);
+  }
+
+  async function aplicarGeracao(ligado: boolean) {
+    if (!cliente) return;
+    setPreviaSem(null);
+    const r = await executar(() => cliente.mudarGerarArquivos(projetoId, ligado), 'Não foi possível mudar a opção.');
+    if (!r) return;
+    setRelatorio(r);
+    await carregarLista();
+  }
+
   async function salvar() {
     if (!cliente || !arquivo || arquivo.papel !== 'fonte') return;
     const conteudo = rascunhos[arquivo.caminho];
@@ -173,6 +196,17 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
           </span>
         )}
         {lista?.gerado && (
+          <Segmentado<'sim' | 'nao'>
+            rotulo="Arquivos do Claude Code no projeto"
+            valor={lista.gerarArquivos ? 'sim' : 'nao'}
+            aoMudar={(v) => void mudarGeracao(v === 'sim')}
+            opcoes={[
+              { valor: 'sim', rotulo: 'Gerar .claude/' },
+              { valor: 'nao', rotulo: 'Só AGENTS.md' },
+            ]}
+          />
+        )}
+        {lista?.gerado && (
           <Botao tamanho="pequeno" onClick={() => void gerar()} disabled={ocupado || !cliente}>
             <RefreshCw strokeWidth={1.5} className={cn(ocupado && 'animate-spin')} />
             Regenerar
@@ -185,6 +219,52 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
           <Aviso>{erro}</Aviso>
         </div>
       )}
+
+      {lista && !lista.gerarArquivos && (
+        <p className="mx-4 mt-3 rounded-lg border border-borda bg-superficie-2 px-3 py-2 text-[13px] text-texto-2">
+          Sem arquivos do Claude Code no projeto: as conversas do app recebem os agentes e as skills na hora. O Claude Code do terminal só vê o
+          AGENTS.md (pelo CLAUDE.md).
+        </p>
+      )}
+
+      <Dialogo open={!!previaSem} onOpenChange={(v) => !v && setPreviaSem(null)}>
+        <ConteudoDialogo
+          titulo="Parar de gerar arquivos do Claude Code?"
+          descricao="No projeto ficam só o AGENTS.md e o CLAUDE.md que o importa. Agentes e skills continuam em .bayeux/ e vão às conversas do app na hora."
+          className="w-[min(560px,calc(100vw-2rem))]"
+        >
+          {previaSem && (
+            <div className="flex flex-col gap-3 text-[13px]">
+              <div>
+                <p className="font-medium text-texto">Saem do projeto ({previaSem.remover.length})</p>
+                <ul className="mt-1 max-h-48 overflow-auto font-mono text-xs text-texto-2" aria-label="Arquivos que saem">
+                  {previaSem.remover.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+              {previaSem.manter.length > 0 && (
+                <div>
+                  <p className="font-medium text-texto">Ficam, porque foram editados à mão ({previaSem.manter.length})</p>
+                  <ul className="mt-1 font-mono text-xs text-texto-2">
+                    {previaSem.manter.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <FecharDialogo asChild>
+                  <Botao variante="fantasma">Cancelar</Botao>
+                </FecharDialogo>
+                <Botao variante="primaria" disabled={ocupado} onClick={() => void aplicarGeracao(false)}>
+                  Parar de gerar
+                </Botao>
+              </div>
+            </div>
+          )}
+        </ConteudoDialogo>
+      </Dialogo>
 
       {relatorio && (
         <div role="status" aria-label="Resultado da geração" className="mx-4 mt-3 flex items-start gap-3 rounded-lg border border-borda bg-superficie-2 px-3 py-2 text-[13px] text-texto">

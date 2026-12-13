@@ -10,6 +10,7 @@ import {
   type Projeto,
   type SessaoResumo,
   type Tarefa,
+  type ListaContas,
 } from '@bayeux/core';
 import {
   createContext,
@@ -24,8 +25,9 @@ import {
 } from 'react';
 import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
+import { CHAVE_ESPACO, contaDoProjeto, espacoValido, noEspaco } from './contas';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, novaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
+import { CHAVE_ABAS, ESTADO_INICIAL, guardarAbas, lerAbasGuardadas, novaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
 import {
   NAVEGACAO_INICIAL,
   enderecoDoProjeto,
@@ -71,8 +73,17 @@ interface ValorApp {
     alvo: { projetoId: string; tarefaId: string },
     tarefa?: Pick<Tarefa, 'codigo' | 'status'>,
   ) => Promise<void>;
-  /** Inicia o agente na tarefa (no modo escolhido; sem modo, "aceitar edições") e abre a aba dele. */
-  iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao) => Promise<void>;
+  /** Inicia o agente na tarefa (modo e conta escolhidos; sem eles, os padrões) e abre a aba dele. */
+  iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string) => Promise<void>;
+  /** Contas conectadas e a padrão geral (`null` até carregar). */
+  contas: ListaContas | null;
+  /** "Espaço" desta janela: só o que roda nessa conta (`null` = todas). */
+  espaco: string | null;
+  mudarEspaco: (contaId: string | null) => void;
+  /** Projetos do espaço escolhido (todos, sem espaço). */
+  projetosVisiveis: Projeto[];
+  /** Conversas do espaço escolhido (todas, sem espaço). */
+  sessoesVisiveis: SessaoResumo[];
   /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
   ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
@@ -101,6 +112,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [projetosCarregados, setProjetosCarregados] = useState(false);
   const [aviso, mostrarAviso] = useState<string | null>(null);
   const [sessoes, setSessoes] = useState<SessaoResumo[]>([]);
+  const [contas, setContas] = useState<ListaContas | null>(null);
+  const [espacoSalvo, setEspacoSalvo] = useState<string | null>(null);
+  // Abas fixadas e divisão voltam ao reabrir (guardadas no navegador da janela).
+  const abasLidas = useRef(false);
+  useEffect(() => {
+    if (!abasLidas.current) {
+      abasLidas.current = true;
+      const guardadas = lerAbasGuardadas(window.localStorage.getItem(CHAVE_ABAS));
+      // A janela abre na página do projeto; a divisão volta quando uma das abas for ativada.
+      if (guardadas.abas.length) despacharAbas({ tipo: 'restaurar', abas: guardadas.abas, divididas: guardadas.divididas });
+      return;
+    }
+    window.localStorage.setItem(CHAVE_ABAS, JSON.stringify(guardarAbas(abas)));
+  }, [abas]);
+  useEffect(() => {
+    setEspacoSalvo(window.localStorage.getItem(CHAVE_ESPACO));
+  }, []);
+  const espaco = espacoValido(espacoSalvo, contas);
+  const mudarEspaco = useCallback((contaId: string | null) => {
+    setEspacoSalvo(contaId);
+    if (contaId) window.localStorage.setItem(CHAVE_ESPACO, contaId);
+    else window.localStorage.removeItem(CHAVE_ESPACO);
+  }, []);
   const ouvintes = useRef(new Set<(evento: Evento) => void>());
 
   const ouvirEventos = useCallback((ouvinte: (evento: Evento) => void) => {
@@ -164,6 +198,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     cliente.obterConfiguracoes().then(setConfiguracoes).catch(() => undefined);
     recarregarProjetos().catch(() => undefined);
     recarregarSessoes().catch(() => undefined);
+    cliente.listarContas().then(setContas).catch(() => undefined);
 
     return conectarEventos(
       cliente.url,
@@ -172,6 +207,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         for (const ouvinte of ouvintes.current) ouvinte(evento);
         if (evento.tipo === 'daemon.status') {
           setVersaoDaemon(evento.versao);
+          return;
+        }
+        if (evento.tipo === 'contas.atualizadas') {
+          setContas(evento.lista);
           return;
         }
         // Aba do agente da tarefa: título e ponto de status acompanham a tarefa.
@@ -227,6 +266,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [cliente],
   );
+
+  const projetosVisiveis = useMemo(
+    () => projetos.filter((p) => noEspaco(contaDoProjeto(p, contas), espaco)),
+    [projetos, contas, espaco],
+  );
+  const sessoesVisiveis = useMemo(() => sessoes.filter((s) => noEspaco(s.sessao.contaId, espaco)), [sessoes, espaco]);
 
   const projetoAtivo = useMemo(() => projetos.find((p) => p.id === navegacao.projetoId) ?? null, [projetos, navegacao.projetoId]);
 
@@ -299,9 +344,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const iniciarAgente = useCallback(
-    async (projetoId: string, tarefaId: string, modo?: ModoPermissao) => {
+    async (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string) => {
       if (!cliente) return;
-      await cliente.iniciarSessao(projetoId, tarefaId, modo);
+      await cliente.iniciarSessao(projetoId, tarefaId, modo, contaId);
       await abrirAgente({ projetoId, tarefaId });
       recarregarSessoes().catch(() => undefined);
     },
@@ -357,6 +402,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sessoes,
       abrirAgente,
       iniciarAgente,
+      contas,
+      espaco,
+      mudarEspaco,
+      projetosVisiveis,
+      sessoesVisiveis,
       ouvirEventos,
       aviso,
       mostrarAviso,
@@ -379,6 +429,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       sessoes,
       abrirAgente,
       iniciarAgente,
+      contas,
+      espaco,
+      mudarEspaco,
+      projetosVisiveis,
+      sessoesVisiveis,
       ouvirEventos,
       aviso,
     ],

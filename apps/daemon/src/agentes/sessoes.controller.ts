@@ -18,7 +18,7 @@ export class SessaoTarefaController {
     @Param('tarefaId') tarefaId: string,
     @Body(new ZodPipe(IniciarSessao)) corpo: z.infer<typeof IniciarSessao>,
   ): Promise<SessaoDetalhe> {
-    return this.sessoes.iniciar(id, tarefaId, corpo.modo);
+    return this.sessoes.iniciar(id, tarefaId, corpo.modo, corpo.contaId);
   }
 
   @Get()

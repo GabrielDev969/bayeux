@@ -253,7 +253,7 @@ describe('agente na tarefa (FakeProvider)', () => {
     await responder(c2, pergunta.id, { tipo: 'ajuda', texto: 'produção' });
     await estadoSessao(reaberto, 'ociosa');
     expect(fake2.chamadas).toEqual([
-      { sessaoId: externa, retomada: true, mensagem: expect.stringMatching(/"Qual ambiente\?"\. A resposta é: produção/) },
+      { sessaoId: externa, retomada: true, ambiente: {}, mensagem: expect.stringMatching(/"Qual ambiente\?"\. A resposta é: produção/) },
     ]);
     const depois = await sessao(c2);
     expect(depois.perguntas[0]).toMatchObject({ estado: 'respondida', resposta: { tipo: 'ajuda', texto: 'produção' } });
@@ -263,7 +263,7 @@ describe('agente na tarefa (FakeProvider)', () => {
     await c2.http.post(`${c.rota}/mensagens`).set(reaberto.amb.auth).send({ texto: 'e agora?' }).expect(200);
     await esperar(() => fake2.chamadas.length === 2);
     await esperar(() => reaberto.eventos.some((e) => e.tipo === 'sessao.mensagem' && e.mensagem.conteudo.papel === 'agente' && e.mensagem.conteudo.texto === 'Recebi: e agora?'));
-    expect(fake2.chamadas[1]).toEqual({ sessaoId: externa, retomada: true, mensagem: 'e agora?' });
+    expect(fake2.chamadas[1]).toEqual({ sessaoId: externa, retomada: true, ambiente: {}, mensagem: 'e agora?' });
   });
 
   it('interromper para o agente; uma mensagem nova retoma', async () => {

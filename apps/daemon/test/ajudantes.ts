@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { AIProvider } from '@bayeux/providers';
 import { criarApp } from '../src/app';
 import { gerarToken } from '../src/auth/token';
+import { CofreEmMemoria } from '../src/contas/cofre';
 
 export interface Ambiente {
   app: INestApplication;
@@ -13,6 +14,8 @@ export interface Ambiente {
   /** Pasta temporária para criar projetos de teste. */
   dirProjetos: string;
   auth: { Authorization: string };
+  /** Cofre em memória (os testes nunca tocam o cofre do sistema). */
+  cofre: CofreEmMemoria;
   /** Fecha o app sem apagar as pastas (para reabrir no mesmo `BAYEUX_HOME`). */
   fecharApp: () => Promise<void>;
   fechar: () => Promise<void>;
@@ -23,6 +26,7 @@ export interface OpcoesAmbiente {
   provedor?: AIProvider;
   /** Reabre um ambiente anterior (mesmas pastas e banco), como depois de reiniciar o daemon. */
   anterior?: Pick<Ambiente, 'dirBase' | 'dirProjetos'>;
+  cofre?: CofreEmMemoria;
 }
 
 /** App do daemon com `BAYEUX_HOME` e pastas temporárias (nunca toca o `~/.bayeux` real). */
@@ -35,7 +39,9 @@ export async function criarAmbiente(opcoes: OpcoesAmbiente = {}): Promise<Ambien
   await mkdir(dirProjetos, { recursive: true });
 
   const token = gerarToken();
+  const cofre = opcoes.cofre ?? new CofreEmMemoria();
   const app = await criarApp({
+    cofre,
     dirBase,
     token,
     origens: ['app://bayeux'],
@@ -51,6 +57,7 @@ export async function criarAmbiente(opcoes: OpcoesAmbiente = {}): Promise<Ambien
     dirBase,
     dirProjetos,
     auth: { Authorization: `Bearer ${token}` },
+    cofre,
     fecharApp: async () => {
       if (!fechado) await app.close();
       fechado = true;

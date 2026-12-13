@@ -13,7 +13,9 @@ import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto, Entrada, Rotulo } from '@/componentes/ui/campo';
+import { SeletorConta } from '@/contas/SeletorConta';
 import { useApp } from '@/estado/AppContexto';
+import { contaDoProjeto } from '@/estado/contas';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { CAMPOS_DO_TIPO, PASSOS, RASCUNHO_INICIAL, ROTULO_PASSO, erroDoPasso, paraFormulario, type Rascunho } from './formulario';
@@ -24,7 +26,7 @@ const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.me
 
 /** Página "Nova tarefa": tipo → onde → detalhes → complexidade → prompt. */
 export function NovaTarefa({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, ir, iniciarAgente, mostrarAviso } = useApp();
+  const { cliente, projetos, ir, iniciarAgente, mostrarAviso, contas } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [passo, setPasso] = useState(0);
   const [r, setR] = useState<Rascunho>(RASCUNHO_INICIAL);
@@ -33,6 +35,8 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
   const [versaoPrompt, setVersaoPrompt] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  /** Conta da tarefa; `null` usa a do projeto. */
+  const [contaTarefa, setContaTarefa] = useState<string | null>(null);
   const { copiado, copiar } = useCopiar();
 
   const atual = PASSOS[passo]!;
@@ -79,7 +83,7 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
     setErro(null);
     let criada: string | null = null;
     try {
-      const { tarefa } = await cliente.criarTarefa(projetoId, { ...paraFormulario(r), prompt });
+      const { tarefa } = await cliente.criarTarefa(projetoId, { ...paraFormulario(r), prompt, ...(contaTarefa ? { contaId: contaTarefa } : {}) });
       criada = tarefa.id;
       if (comAgente) await iniciarAgente(projetoId, tarefa.id);
       else ir({ tipo: 'tarefa', tarefaId: tarefa.id });
@@ -269,6 +273,16 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
         <div className="flex-1" />
         {atual === 'saida' ? (
           <>
+            {contas && contas.contas.length > 1 && projeto && (
+              <SeletorConta
+                valor={contaTarefa}
+                herdada={{ contaId: contaDoProjeto(projeto, contas), origem: 'A do projeto' }}
+                aoEscolher={setContaTarefa}
+                desativado={ocupado}
+                lado="top"
+                rotulo="Conta da tarefa"
+              />
+            )}
             <Botao tamanho="pequeno" disabled={!prompt} onClick={() => prompt && void copiar(prompt)}>
               {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
               {copiado ? 'Copiado' : 'Copiar'}

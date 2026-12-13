@@ -242,7 +242,7 @@ describe('FakeProvider', () => {
     const eventos: EventoAgente[] = [];
     for await (const e of p.enviar('sessao-antiga', 'e agora?')) eventos.push(e);
     expect(eventos).toContainEqual({ tipo: 'texto', texto: 'Recebi: e agora?' });
-    expect(p.chamadas).toEqual([{ sessaoId: 'sessao-antiga', mensagem: 'e agora?', retomada: true }]);
+    expect(p.chamadas).toEqual([{ sessaoId: 'sessao-antiga', mensagem: 'e agora?', retomada: true, ambiente: {} }]);
   });
 
   it('não roda duas vezes ao mesmo tempo na mesma sessão', async () => {

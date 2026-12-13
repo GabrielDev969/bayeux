@@ -23,7 +23,7 @@ const PERGUNTA: Partial<Record<Pagina['tipo'], string>> = {
 
 /** Página de projeto aberta sem projeto em foco: pergunta qual, e a página segue nele. */
 function EscolherProjeto({ pagina }: { pagina: Pagina }) {
-  const { projetos, focarProjeto } = useApp();
+  const { projetosVisiveis: projetos, focarProjeto } = useApp();
   const { abrirPasta } = useAcoesProjeto();
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 px-8 py-10">

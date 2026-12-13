@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ID_CONTA_PADRAO } from './contas.js';
 import { StatusTarefa } from './tarefas.js';
 
 // ── Sessão ────────────────────────────────────────────────────────────────────
@@ -51,7 +52,13 @@ export const DESCRICAO_MODO: Record<ModoPermissao, string> = {
 
 export const MudarModo = z.object({ modo: ModoPermissao });
 /** Corpo opcional ao iniciar o agente. */
-export const IniciarSessao = z.object({ modo: ModoPermissao.default(MODO_PADRAO) }).prefault({});
+export const IniciarSessao = z
+  .object({
+    modo: ModoPermissao.default(MODO_PADRAO),
+    /** Conta escolhida no painel antes de iniciar; sem ela, a da tarefa, do projeto ou a padrão. */
+    contaId: z.uuid().optional(),
+  })
+  .prefault({});
 export type IniciarSessao = z.infer<typeof IniciarSessao>;
 export type MudarModo = z.infer<typeof MudarModo>;
 
@@ -65,6 +72,8 @@ export const Sessao = z.object({
   estado: EstadoSessao,
   /** Com padrão: um daemon de antes do modo (ainda rodando em dev) não quebra a tela. */
   modo: ModoPermissao.default(MODO_PADRAO),
+  /** Conta em que a conversa roda (fixa: o histórico do Claude Code fica no perfil dela). */
+  contaId: z.uuid().default(ID_CONTA_PADRAO),
   custoUsd: z.number().nonnegative(),
   tokensEntrada: z.number().int().nonnegative(),
   tokensSaida: z.number().int().nonnegative(),
@@ -260,6 +269,7 @@ export const FiltroSessoes = z.object({
     .transform((v) => (v ? v.split(',').filter(Boolean) : undefined))
     .pipe(z.array(EstadoSessao).optional()),
   projetoId: z.uuid().optional(),
+  contaId: z.uuid().optional(),
 });
 export type FiltroSessoes = z.infer<typeof FiltroSessoes>;
 

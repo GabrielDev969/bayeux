@@ -1,5 +1,24 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
+/**
+ * Contas de IA (v0.5.1). A do login padrão do Claude Code é criada pela migração e não sai.
+ * Nada de credencial aqui: o perfil guarda o login do Claude Code, e a chave de API fica no cofre do sistema.
+ */
+export const contas = sqliteTable('contas', {
+  id: text('id').primaryKey(),
+  nome: text('nome').notNull(),
+  tipo: text('tipo').notNull(),
+  /** Pasta do perfil (`claude-assinatura`), relativa a `~/.bayeux/contas`. */
+  pasta: text('pasta'),
+  estado: text('estado').notNull().default('nao-verificada'),
+  email: text('email'),
+  plano: text('plano'),
+  organizacao: text('organizacao'),
+  finalChave: text('final_chave'),
+  verificadaEm: text('verificada_em'),
+  criadaEm: text('criada_em').notNull(),
+});
+
 export const projetos = sqliteTable('projetos', {
   id: text('id').primaryKey(),
   caminho: text('caminho').notNull().unique(),
@@ -8,6 +27,10 @@ export const projetos = sqliteTable('projetos', {
   stack: text('stack').notNull().default('{}'),
   criadoEm: text('criado_em').notNull(),
   ultimaAbertura: text('ultima_abertura').notNull(),
+  /** Conta do projeto; `null` usa a padrão geral. */
+  contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
+  /** Resume com IA, sozinho, os nós que mudarem (liga depois do primeiro "Resumir com IA"). */
+  resumosAutomaticos: integer('resumos_automaticos', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {
@@ -114,6 +137,8 @@ export const tarefas = sqliteTable(
     pasta: text('pasta').notNull(),
     /** JSON: `MudancaStatus[]`. */
     historico: text('historico').notNull(),
+    /** Conta da tarefa; `null` usa a do projeto. */
+    contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -154,6 +179,8 @@ export const sessoes = sqliteTable(
     regrasPermissao: text('regras_permissao').notNull().default('[]'),
     /** `ModoPermissao` (como o Shift+Tab do Claude Code). */
     modo: text('modo').notNull().default('aceitar-edicoes'),
+    /** Conta em que a conversa roda; as da v0.5 ficam com o login padrão. */
+    contaId: text('conta_id').notNull().default('00000000-0000-4000-8000-00000000c1a0'),
     custoUsd: real('custo_usd').notNull().default(0),
     tokensEntrada: integer('tokens_entrada').notNull().default(0),
     tokensSaida: integer('tokens_saida').notNull().default(0),
@@ -198,4 +225,25 @@ export const perguntas = sqliteTable(
     respondidaEm: text('respondida_em'),
   },
   (t) => [index('perguntas_sessao').on(t.sessaoId, t.estado)],
+);
+
+/**
+ * Resumos do grafo escritos por IA. `noId` é o id do nó, ou `_visao-geral` para a visão geral do
+ * projeto. `hash` é o do nó quando o resumo foi escrito: se o nó mudar, o resumo fica desatualizado.
+ */
+export const resumosNos = sqliteTable(
+  'resumos_nos',
+  {
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    noId: text('no_id').notNull(),
+    hash: text('hash').notNull(),
+    texto: text('texto').notNull(),
+    modelo: text('modelo').notNull(),
+    contaId: text('conta_id'),
+    custoUsd: real('custo_usd').notNull().default(0),
+    em: text('em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projetoId, t.noId] })],
 );

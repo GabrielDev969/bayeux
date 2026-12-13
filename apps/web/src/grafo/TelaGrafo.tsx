@@ -18,6 +18,7 @@ import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { Entrada } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
+import { ResumosIA } from './ResumosIA';
 import { cn } from '@/lib/utils';
 import { NotaGrafo } from './NotaGrafo';
 import { VisaoGrafo, type ControleGrafo } from './VisaoGrafo';
@@ -185,6 +186,12 @@ export function TelaGrafo({ projetoId, noInicial }: { projetoId: string; noInici
           case 'grafo.nos.atualizados':
             // Já tratado em `grafo.indexacao.concluida`, que chega antes com os mesmos `alterados`.
             break;
+          case 'grafo.resumos.atualizados': {
+            // Um resumo novo pode ter entrado na nota aberta.
+            const sel = selecionadoRef.current;
+            if (sel) void carregarNo(sel);
+            break;
+          }
         }
       }),
     [ouvirEventos, projetoId, carregar, carregarNo, nos.length],
@@ -326,6 +333,7 @@ export function TelaGrafo({ projetoId, noInicial }: { projetoId: string; noInici
         </div>
 
         <div className="flex-1" />
+        <ResumosIA projetoId={projetoId} />
         <span className="text-[12px] text-texto-2" aria-live="polite">
           {indexando ? (percentual !== null ? `Indexando… ${percentual}%` : 'Indexando…') : resumo}
         </span>

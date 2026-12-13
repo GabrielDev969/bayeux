@@ -6,6 +6,7 @@ import { mkdir, realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { projetos } from '../banco/schema';
+import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { ManifestoService } from './manifesto.service';
 
@@ -20,6 +21,7 @@ function paraProjeto(linha: LinhaProjeto): Projeto {
     stack: stack.success ? stack.data : {},
     criadoEm: linha.criadoEm,
     ultimaAbertura: linha.ultimaAbertura,
+    contaId: linha.contaId ?? null,
   };
 }
 
@@ -31,10 +33,28 @@ export class ProjetosService {
     @Inject(BANCO) private readonly banco: Banco,
     private readonly manifestos: ManifestoService,
     private readonly eventos: EventosService,
+    private readonly contas: ContasService,
   ) {}
 
-  listar(): Projeto[] {
-    return this.banco.select().from(projetos).orderBy(desc(projetos.ultimaAbertura)).all().map(paraProjeto);
+  /** Recentes; com `contaId`, só os projetos que rodam nessa conta (a do projeto ou a padrão geral). */
+  listar(contaId?: string): Projeto[] {
+    const lista = this.banco.select().from(projetos).orderBy(desc(projetos.ultimaAbertura)).all().map(paraProjeto);
+    if (!contaId) return lista;
+    const padrao = this.contas.padrao();
+    return lista.filter((p) => (p.contaId && this.contas.existe(p.contaId) ? p.contaId : padrao) === contaId);
+  }
+
+  /**
+   * Troca a conta do projeto (`null` volta à padrão geral). Vale para as conversas novas: as que já
+   * existem continuam na conta em que começaram, porque o histórico do Claude Code fica no perfil.
+   */
+  mudarConta(id: string, contaId: string | null): Projeto {
+    const atual = this.buscar(id);
+    if (contaId && !this.contas.existe(contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
+    const linha = this.banco.update(projetos).set({ contaId }).where(eq(projetos.id, atual.id)).returning().get();
+    const projeto = paraProjeto(linha);
+    this.eventos.emitir({ tipo: 'projeto.atualizado', projeto });
+    return projeto;
   }
 
   async obter(id: string): Promise<ProjetoDetalhe> {

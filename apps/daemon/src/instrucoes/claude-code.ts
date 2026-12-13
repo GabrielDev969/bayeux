@@ -263,7 +263,7 @@ export function regraDeLeitura(padrao: string): string | null {
 // ── settings.json ─────────────────────────────────────────────────────────────
 
 export const SCRIPT_HOOK = '.claude/hooks/bayeux-arquivo-alterado.mjs';
-const COMANDO_HOOK = `node "$CLAUDE_PROJECT_DIR/${SCRIPT_HOOK}"`;
+export const COMANDO_HOOK = `node "$CLAUDE_PROJECT_DIR/${SCRIPT_HOOK}"`;
 const SCHEMA_SETTINGS = 'https://json.schemastore.org/claude-code-settings.json';
 
 export type Json = null | boolean | number | string | Json[] | { [chave: string]: Json };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ESTADO_INICIAL, idDaAba, novaAba, projetoDaAba, reduzirAbas } from '@/estado/abas';
+import { colunasDeConversa, ESTADO_INICIAL, idDaAba, novaAba, projetoDaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from '@/estado/abas';
 import {
   NAVEGACAO_INICIAL,
   enderecoDoProjeto,
@@ -33,7 +33,7 @@ describe('abas dos agentes', () => {
     e = reduzirAbas(e, { tipo: 'fechar', id: 'agente:t1' });
     expect(e.ativa).toBe('agente:t2');
     e = reduzirAbas(e, { tipo: 'fechar', id: 'agente:t2' });
-    expect(e).toEqual({ abas: [], ativa: null });
+    expect(e).toMatchObject({ abas: [], ativa: null });
   });
 
   it('desativar mostra a página e mantém as abas abertas', () => {
@@ -120,5 +120,78 @@ describe('navegação da janela', () => {
     expect(enderecoDoProjeto(null)).toBe('');
     expect(projetoDoEndereco('')).toBeNull();
     expect(projetoDoEndereco('#projeto=../../etc')).toBeNull();
+  });
+});
+
+const varias = (...ids: string[]): EstadoAbas => ids.reduce((e, id) => reduzirAbas(e, { tipo: 'abrir', aba: agente(id) }), ESTADO_INICIAL);
+const aplicar = (e: EstadoAbas, ...acoes: AcaoAbas[]) => acoes.reduce(reduzirAbas, e);
+const ordem = (e: EstadoAbas) => e.abas.map((a) => a.id.replace('agente:', ''));
+
+describe('abas avançadas (v0.5.1)', () => {
+  it('fixar leva a aba para a esquerda; fixadas ficam antes das outras ao mover', () => {
+    let e = aplicar(varias('a', 'b', 'c'), { tipo: 'fixar', id: 'agente:c', fixada: true });
+    expect(ordem(e)).toEqual(['c', 'a', 'b']);
+    e = aplicar(e, { tipo: 'mover', id: 'agente:b', para: 0 });
+    expect(ordem(e)).toEqual(['c', 'b', 'a']);
+    e = aplicar(e, { tipo: 'fixar', id: 'agente:c', fixada: false });
+    expect(ordem(e)).toEqual(['c', 'b', 'a']);
+    e = aplicar(e, { tipo: 'mover', id: 'agente:c', para: 2 });
+    expect(ordem(e)).toEqual(['b', 'a', 'c']);
+  });
+
+  it('fechar outras mantém as fixadas; reabrir traz de volta a última fechada', () => {
+    let e = aplicar(varias('a', 'b', 'c'), { tipo: 'fixar', id: 'agente:a', fixada: true }, { tipo: 'fecharOutras', id: 'agente:b' });
+    expect(ordem(e)).toEqual(['a', 'b']);
+    expect(e.ativa).toBe('agente:b');
+    e = aplicar(e, { tipo: 'reabrir' });
+    expect(ordem(e)).toEqual(['a', 'b', 'c']);
+    expect(e.ativa).toBe('agente:c');
+    e = aplicar(e, { tipo: 'reabrir' }, { tipo: 'reabrir' });
+    expect(e.fechadas).toEqual([]);
+  });
+
+  it('dividir mostra conversas lado a lado; fechar uma coluna passa a vez para a próxima', () => {
+    let e = aplicar(varias('a', 'b', 'c'), { tipo: 'ativar', id: 'agente:a' }, { tipo: 'dividir', id: 'agente:b' }, { tipo: 'dividir', id: 'agente:c' });
+    expect(colunasDeConversa(e)).toEqual(['agente:a', 'agente:b', 'agente:c']);
+    e = aplicar(e, { tipo: 'dividir', id: 'agente:b' });
+    expect(colunasDeConversa(e)).toHaveLength(3);
+    e = aplicar(e, { tipo: 'fechar', id: 'agente:a' });
+    expect(e.ativa).toBe('agente:b');
+    expect(colunasDeConversa(e)).toEqual(['agente:b', 'agente:c']);
+    e = aplicar(e, { tipo: 'desdividir', id: 'agente:c' });
+    expect(colunasDeConversa(e)).toEqual(['agente:b']);
+  });
+
+  it('modo foco precisa de uma aba e ativa a primeira; fechar a última sai do foco', () => {
+    expect(aplicar(ESTADO_INICIAL, { tipo: 'foco' }).foco).toBeFalsy();
+    let e = aplicar(varias('a'), { tipo: 'desativar' }, { tipo: 'foco' });
+    expect(e.foco).toBe(true);
+    expect(e.ativa).toBe('agente:a');
+    e = aplicar(e, { tipo: 'fechar', id: 'agente:a' });
+    expect(e.foco).toBe(false);
+  });
+
+  it('restaurar junta as fixadas guardadas sem duplicar e descarta divisões de abas que não voltaram', () => {
+    const fixa = { ...agente('x'), fixada: true };
+    const e = aplicar(varias('a'), { tipo: 'restaurar', abas: [fixa, agente('a')], divididas: ['agente:x', 'agente:zz'] });
+    expect(ordem(e)).toEqual(['x', 'a']);
+    expect(e.divididas).toEqual(['agente:x']);
+  });
+});
+
+describe('abas guardadas', () => {
+  it('guarda fixadas e a divisão (sem status) e lê de volta; lixo vira vazio', async () => {
+    const { guardarAbas, lerAbasGuardadas } = await import('@/estado/abas');
+    let e = aplicar(varias('a', 'b', 'c'), { tipo: 'fixar', id: 'agente:c', fixada: true }, { tipo: 'ativar', id: 'agente:a' }, { tipo: 'dividir', id: 'agente:b' });
+    e = { ...e, abas: e.abas.map((a) => ({ ...a, status: 'trabalhando' as const })) };
+    const guardadas = guardarAbas(e);
+    expect(guardadas.abas.map((a) => a.id)).toEqual(['agente:c', 'agente:a', 'agente:b']);
+    expect(guardadas.abas.every((a) => !('status' in a))).toBe(true);
+    expect(guardadas.divididas).toEqual(['agente:a', 'agente:b']);
+    expect(lerAbasGuardadas(JSON.stringify(guardadas))).toEqual(guardadas);
+    expect(lerAbasGuardadas('{"abas":[{"id":1}],"divididas":[2]}')).toEqual({ abas: [], divididas: [] });
+    expect(lerAbasGuardadas('não é json')).toEqual({ abas: [], divididas: [] });
+    // Sem aba ativa, o painel segue a página (nada lado a lado).
+    expect(colunasDeConversa(aplicar(e, { tipo: 'desativar' }))).toEqual([]);
   });
 });

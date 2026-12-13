@@ -2,7 +2,7 @@
 // que o electron-builder copia para Resources/daemon do app.
 // O better-sqlite3 13 usa N-API: o mesmo binário funciona no Node e no Electron, sem recompilar.
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,11 +32,19 @@ const OBRIGATORIOS = [
   'node_modules/@bayeux/mcp-server/dist/index.js',
   'node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs',
   `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`,
+  // Contas (v0.5.1): terminal do login (node-pty, binário pronto) e cofre do sistema (D-010).
+  `node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
+  'node_modules/@napi-rs/keyring/index.js',
 ];
 for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {
     console.error(`preparar-daemon: faltou ${obrigatorio} na cópia do daemon`);
     process.exit(1);
   }
+}
+// O pnpm não roda o script de instalação do node-pty: o spawn-helper vem sem permissão de execução.
+if (process.platform !== 'win32') {
+  const helper = join(destino, 'node_modules/node-pty/prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
+  chmodSync(helper, statSync(helper).mode | 0o755);
 }
 console.log(`preparar-daemon: daemon pronto em ${destino}`);

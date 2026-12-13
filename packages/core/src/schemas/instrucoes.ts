@@ -100,6 +100,8 @@ export type ArquivoInstrucao = z.infer<typeof ArquivoInstrucao>;
 export const ListaInstrucoes = z.object({
   /** `false` enquanto o projeto nunca passou pelo "Gerar". */
   gerado: z.boolean(),
+  /** `false` com a opção "não gerar arquivos" (só `AGENTS.md` e `CLAUDE.md` no projeto). */
+  gerarArquivos: z.boolean().default(true),
   arquivos: z.array(ArquivoInstrucao),
 });
 export type ListaInstrucoes = z.infer<typeof ListaInstrucoes>;
@@ -186,3 +188,10 @@ export const RegistroGerados = z.object({
   ),
 });
 export type RegistroGerados = z.infer<typeof RegistroGerados>;
+
+export const MudarGerarArquivos = z.object({ gerarArquivos: z.boolean() });
+export type MudarGerarArquivos = z.infer<typeof MudarGerarArquivos>;
+
+/** O que sai do projeto ao desligar a geração: gerados intactos saem; editados à mão ficam. */
+export const PreviaSemArquivos = z.object({ remover: z.array(z.string()), manter: z.array(z.string()) });
+export type PreviaSemArquivos = z.infer<typeof PreviaSemArquivos>;

@@ -5,7 +5,7 @@ import { analisar } from './analise.js';
 import { nomeDe } from './caminhos.js';
 import { montarGrafo } from './grafo.js';
 import { lerJsonc } from './jsonc.js';
-import { gravarNotas } from './notas.js';
+import { gravarNotas, type ResumoNota } from './notas.js';
 import { lerModelosPrisma } from './prisma.js';
 import { VERSAO_ANALISE, type ArquivoVarrido, type EntradaCache, type PacoteFato, type TsconfigFato } from './tipos.js';
 import { varrer } from './varredura.js';
@@ -30,6 +30,8 @@ export interface OpcoesIndexacao {
   aoProgresso?: (processados: number, total: number) => void;
   /** Data de hoje (AAAA-MM-DD); injetável nos testes. */
   hoje?: () => string;
+  /** Resumos escritos por IA, por id de nó (entram nas notas regravadas). */
+  resumos?: ReadonlyMap<string, ResumoNota>;
 }
 
 export type NoComData = NoIndexado & { atualizado: string };
@@ -168,6 +170,7 @@ export async function indexar(raiz: string, opcoes: OpcoesIndexacao = {}): Promi
       nos,
       arestas: grafo.arestas,
       inalterados: new Set(nos.filter((n) => !alteradosSet.has(n.id)).map((n) => n.id)),
+      ...(opcoes.resumos ? { resumos: opcoes.resumos } : {}),
       removidos,
       limparOrfas: anterior.nos.size === 0,
     });

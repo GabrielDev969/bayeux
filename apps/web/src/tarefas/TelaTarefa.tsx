@@ -21,6 +21,8 @@ import { formatarData } from '@/lib/utils';
 import { EtiquetaStatus } from './EtiquetaStatus';
 import { MenuStatus } from './MenuStatus';
 import { BotaoAgente } from './BotaoAgente';
+import { SeletorConta } from '@/contas/SeletorConta';
+import { contaDoProjeto } from '@/estado/contas';
 import { useCopiar } from './useCopiar';
 
 const ROTULO_ORIGEM = {
@@ -35,7 +37,7 @@ const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.me
 
 /** Página de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
 export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
-  const { cliente, ouvirEventos, despacharAbas, ir } = useApp();
+  const { cliente, ouvirEventos, despacharAbas, ir, contas, projetos, sessoes } = useApp();
   const [detalhe, setDetalhe] = useState<TarefaDetalhe | null>(null);
   const [rascunho, setRascunho] = useState<string | null>(null);
   const [versao, setVersao] = useState(0);
@@ -108,6 +110,7 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
   const { tarefa, etapas, historico } = detalhe;
   const prompt = rascunho ?? tarefa.prompt;
+  const projetoDaTarefa = projetos.find((p) => p.id === projetoId);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -119,6 +122,19 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
         <span className="font-mono text-[12px] text-texto-2">{tarefa.codigo}</span>
         <h1 className="min-w-0 truncate text-sm font-semibold text-texto">{tarefa.titulo}</h1>
         <div className="flex-1" />
+        {contas && contas.contas.length > 1 && projetoDaTarefa && !sessoes.some((s) => s.sessao.tarefaId === tarefa.id) && (
+          <SeletorConta
+            valor={tarefa.contaId}
+            herdada={{ contaId: contaDoProjeto(projetoDaTarefa, contas), origem: 'A do projeto' }}
+            rotulo="Conta da tarefa"
+            aoEscolher={(contaId) =>
+              void cliente
+                ?.mudarContaTarefa(projetoId, tarefa.id, contaId)
+                .then(setDetalhe)
+                .catch((e: unknown) => setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.'))
+            }
+          />
+        )}
         <BotaoAgente projetoId={projetoId} tarefa={tarefa} aoErro={setErro} />
         <MenuStatus atual={tarefa.status} aoEscolher={mudarStatus}>
           <button

@@ -15,6 +15,11 @@ export const ManifestoBayeux = z.object({
   stack: Stack.default({}),
   biblioteca: BibliotecaManifesto.default({ padroes: [], agentes: [], skills: [], docs: [] }),
   equipe: z.string().min(1).optional(),
+  /**
+   * `false`: o Bayeux não grava `.claude/` no projeto (só o `AGENTS.md` e o `CLAUDE.md` que o importa);
+   * agentes e skills vão às sessões do app na hora de rodar (v0.5.1). Ausente vale `true`.
+   */
+  gerarArquivos: z.boolean().optional(),
 });
 export type ManifestoBayeux = z.infer<typeof ManifestoBayeux>;
 

@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.5.1 — Contas e refinamentos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.6 — Limites e custos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -24,7 +24,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
-| [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
+| [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
@@ -417,36 +417,38 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 **Verificação técnica no início**
 
-- [ ] Testar duas contas do Claude Code logadas ao mesmo tempo no macOS (Keychain com `CLAUDE_CONFIG_DIR` diferentes)
+- [x] Testar duas contas do Claude Code logadas ao mesmo tempo no macOS (Keychain com `CLAUDE_CONFIG_DIR` diferentes)
 
 **Contas**
 
-- [ ] Tabela `contas`; perfis em `~/.bayeux/contas/<nome>/claude` com `CLAUDE_CONFIG_DIR`
-- [ ] Adicionar conta abrindo o login oficial do Claude Code num terminal embutido; o Bayeux nunca lê, copia nem envia o token
-- [ ] Confirmar que o perfil funciona, mostrar nome/plano/status; desconectar com o logout oficial e apagar a pasta do perfil
-- [ ] Chave de API da Anthropic guardada no cofre do sistema operacional
-- [ ] Conta padrão geral e por projeto; seletor de conta no chat e no formulário de tarefa
-- [ ] Cada sessão do Agent SDK roda com as variáveis do seu perfil, permitindo contas diferentes em paralelo
-- [ ] Conversas, tarefas e registros marcados com a conta; filtro por conta na barra lateral
-- [ ] Sessões criadas na v0.5 associadas ao login padrão como uma conta
-- [ ] Hooks e scripts gerados leem `CLAUDE_CONFIG_DIR` em vez de `~/.claude`
+- [x] Tabela `contas`; perfis em `~/.bayeux/contas/<id>/claude` com `CLAUDE_CONFIG_DIR`
+- [x] Adicionar conta abrindo o login oficial do Claude Code num terminal embutido; o Bayeux nunca lê, copia nem envia o token
+- [x] Confirmar que o perfil funciona, mostrar nome/plano/status; desconectar com o logout oficial e apagar a pasta do perfil
+- [x] Chave de API da Anthropic guardada no cofre do sistema operacional
+- [x] Conta padrão geral e por projeto; seletor de conta no chat e no formulário de tarefa
+- [x] Cada sessão do Agent SDK roda com as variáveis do seu perfil, permitindo contas diferentes em paralelo
+- [x] Conversas, tarefas e registros marcados com a conta; filtro por conta na barra lateral
+- [x] Sessões criadas na v0.5 associadas ao login padrão como uma conta
+- [x] Hooks e scripts gerados leem `CLAUDE_CONFIG_DIR` em vez de `~/.claude`
 
 **Refinamentos**
 
-- [ ] Abas fixadas, arrastáveis, divididas lado a lado e reabrir aba fechada
-- [ ] Opção "não gerar arquivos": agentes e skills entregues só em tempo de execução
+- [x] Abas fixadas, arrastáveis, divididas lado a lado e reabrir aba fechada
+- [x] Modo foco: esconde barra lateral, área central e detalhes e mostra só as conversas (a ativa ou as divididas em colunas), com volta rápida à visão completa (vindo de "Ideias para depois", decisão do usuário em 2026-12-13)
+- [x] Opção "não gerar arquivos": agentes e skills entregues só em tempo de execução
 
 **Grafo com IA**
 
-- [ ] Notas dos nós resumidas por agente com `model: haiku`, a partir do código já recortado
-- [ ] Notas de feature e visão geral escritas por modelo maior
+- [x] Notas dos nós resumidas por agente com `model: haiku`, a partir do código já recortado
+- [x] Notas de feature e visão geral escritas por modelo maior
 
 **Testes e entrega**
 
-- [ ] Integração com `FakeProvider`: duas contas, cada sessão recebe o `CLAUDE_CONFIG_DIR` do seu perfil e cada conversa fica marcada com a sua conta
-- [ ] Unitários: resolução da conta (tarefa → projeto → padrão geral)
-- [ ] Integração com `FakeProvider`: resumos gravados nas notas do grafo
-- [ ] `CHANGELOG.md` e tag `v0.5.1`
+- [x] Integração com `FakeProvider`: duas contas, cada sessão recebe o `CLAUDE_CONFIG_DIR` do seu perfil e cada conversa fica marcada com a sua conta
+- [x] Unitários: resolução da conta (tarefa → projeto → padrão geral)
+- [x] Integração com `FakeProvider`: resumos gravados nas notas do grafo
+- [x] `CHANGELOG.md`
+- [x] Tag `v0.5.1`
 
 ### Fora de escopo
 
@@ -459,10 +461,10 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 > conecto duas contas, escolho uma para o projeto e outra para uma tarefa, as duas rodam e cada conversa fica marcada com a sua conta; o grafo mostra resumos escritos por IA.
 
-- [ ] Duas contas conectadas pelo login oficial (verificação manual)
-- [ ] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider` + manual)
-- [ ] Cada conversa fica marcada com a sua conta (integração)
-- [ ] O grafo mostra resumos escritos por IA (integração com `FakeProvider` + manual)
+- [x] Duas contas conectadas pelo login oficial (verificação manual, validada pelo usuário em 2026-12-13)
+- [x] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider` + manual)
+- [x] Cada conversa fica marcada com a sua conta (integração)
+- [x] O grafo mostra resumos escritos por IA (integração com `FakeProvider` + manual)
 
 ---
 
@@ -799,5 +801,5 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.5) — Ver o diff da tarefa no app.** Ao chegar em Pronto, mostrar os arquivos alterados pelo agente com o diff, antes do usuário abrir o editor ou o git.
 - **2026-12-13 (v0.5) — Dependência entre tarefas e conversa entre agentes visível.** Com vários agentes, um por tarefa, marcar que uma tarefa depende de outra (fica Bloqueado até a outra chegar em Pronto) e mostrar a comunicação entre eles: quem falou com quem, o que foi pedido, o que se resolveu e o que cada um foi fazer depois. Complementa `enviar_mensagem`, `ver_quadro` e as travas da v0.10, que hoje não preveem dependência explícita nem um registro legível dessas conversas.
 - **2026-12-13 (v0.5) — Agente especialista para perguntar e delegar.** Um agente preparado com o conhecimento de um sistema ou empresa (regras, convenções, como as coisas funcionam), com quem dá para conversar fora de uma tarefa (tirar dúvidas) e a quem dá para entregar as tarefas daquele sistema. Parte vem da biblioteca de agentes (v0.7), das docs versionadas (v0.8) e das equipes (v0.10); falta a conversa livre com o agente, sem tarefa, e escolher o agente ao iniciar uma tarefa.
-- **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
+- **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** _(Entrou na v0.5.1; o painel redimensionável entrou na v0.5.)_ O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
 - **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.

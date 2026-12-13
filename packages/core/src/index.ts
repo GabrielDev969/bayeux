@@ -6,6 +6,7 @@ export * from './schemas/grafo.js';
 export * from './schemas/instrucoes.js';
 export * from './schemas/tarefas.js';
 export * from './schemas/agente.js';
+export * from './schemas/contas.js';
 export * from './schemas/eventos.js';
 export * from './stack.js';
 export * from './contraste.js';

@@ -7,11 +7,12 @@ import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
+import { SeletorConta } from '@/contas/SeletorConta';
 import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
 
 export function TelaProjeto({ id }: { id: string }) {
-  const { cliente, projetos, despacharAbas, ir } = useApp();
+  const { cliente, projetos, despacharAbas, ir, contas } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -84,6 +85,25 @@ export function TelaProjeto({ id }: { id: string }) {
       </header>
 
       {erro && <Aviso>{erro}</Aviso>}
+
+      {contas && (
+        <section className="flex flex-col gap-1">
+          <h2 className="text-[13px] font-medium text-texto">Conta do projeto</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <SeletorConta
+              valor={resumo?.contaId ?? null}
+              herdada={{ contaId: contas.padrao, origem: 'A padrão geral' }}
+              rotulo="Conta do projeto"
+              aoEscolher={(contaId) =>
+                void cliente
+                  ?.mudarContaProjeto(id, contaId)
+                  .catch((e: unknown) => setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.'))
+              }
+            />
+            <span className="text-xs text-texto-2">Vale para as conversas novas; as que já existem continuam na conta em que começaram.</span>
+          </div>
+        </section>
+      )}
 
       <section className="flex flex-col gap-2">
         <h2 className="text-[13px] font-medium text-texto">Stack detectada</h2>

@@ -30,6 +30,7 @@ import { etapas, tarefas } from '../banco/schema';
 import { lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
+import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { GrafoService } from '../grafo/grafo.service';
 import { ManifestoService } from '../projetos/manifesto.service';
@@ -63,6 +64,7 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
     prompt: l.prompt,
     pasta: l.pasta,
+    contaId: l.contaId ?? null,
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -78,6 +80,7 @@ export class TarefasService {
     private readonly eventos: EventosService,
     private readonly grafo: GrafoService,
     private readonly manifestos: ManifestoService,
+    private readonly contas: ContasService,
   ) {}
 
   /** Prévia do prompt; não grava nada. */
@@ -108,6 +111,7 @@ export class TarefasService {
 
   criar(projetoId: string, corpo: CriarTarefa): Promise<TarefaDetalhe> {
     const projeto = this.projeto(projetoId);
+    if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     return this.fila.rodar(projetoId, async () => {
       const contexto = await this.contexto(projetoId, corpo.locais);
       const sugestao = this.sugestao(corpo, contexto);
@@ -141,6 +145,7 @@ export class TarefasService {
             prompt,
             pasta,
             historico: JSON.stringify(historico),
+            contaId: corpo.contaId ?? null,
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -158,12 +163,24 @@ export class TarefasService {
     });
   }
 
-  listar(projetoId: string, status?: StatusTarefa): Tarefa[] {
-    this.projeto(projetoId);
+  listar(projetoId: string, status?: StatusTarefa, contaId?: string): Tarefa[] {
+    const projeto = this.projeto(projetoId);
     const filtro = status
       ? and(eq(tarefas.projetoId, projetoId), eq(tarefas.status, status))
       : eq(tarefas.projetoId, projetoId);
-    return this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map(paraTarefa);
+    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map(paraTarefa);
+    if (!contaId) return lista;
+    return lista.filter((t) => this.contas.resolver(null, t.contaId, projeto.contaId ?? null) === contaId);
+  }
+
+  /** Conta da tarefa (`null` usa a do projeto); a conversa que já existe continua na conta dela. */
+  mudarConta(projetoId: string, tarefaId: string, contaId: string | null): TarefaDetalhe {
+    this.linha(projetoId, tarefaId);
+    if (contaId && !this.contas.existe(contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
+    this.banco.update(tarefas).set({ contaId, atualizadaEm: new Date().toISOString() }).where(eq(tarefas.id, tarefaId)).run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
   }
 
   obter(projetoId: string, tarefaId: string): TarefaDetalhe {

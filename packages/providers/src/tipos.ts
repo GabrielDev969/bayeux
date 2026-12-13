@@ -2,6 +2,7 @@ import type { ConteudoPergunta, ModoPermissao, ProvedorId, RegraPermissao, Respo
 import type { FerramentaBayeux } from '@bayeux/mcp-server';
 
 export type { RegraPermissao } from '@bayeux/core';
+import type { AmbienteConta } from './contas.js';
 
 export interface OpcoesSessao {
   /** Pasta do projeto: o agente trabalha nela. */
@@ -18,6 +19,14 @@ export interface OpcoesSessao {
   modo: ModoPermissao;
   /** Sem modelo, vale o padrão do provedor (o roteamento por complexidade chega na v0.6). */
   modelo?: string;
+  /** Variáveis da conta da sessão (`CLAUDE_CONFIG_DIR`, chave de API); ver `ambienteDaConta`. */
+  ambiente?: AmbienteConta;
+  /** Agentes passados na hora (projeto sem arquivos gerados; opção `agents` do Agent SDK). */
+  agentes?: Record<string, { description: string; prompt: string; tools?: string[]; model?: string }>;
+  /** Pastas de plugins locais (as skills do projeto sem arquivos gerados). */
+  plugins?: string[];
+  /** Configurações extras da sessão (o `settings.json` do projeto sem arquivos gerados: regras de negação e hook). */
+  configuracoes?: Record<string, unknown>;
 }
 
 export interface Custo {
@@ -67,6 +76,26 @@ export interface AIProvider {
   custo(sessaoId: string): Promise<Custo>;
   /** Esquece a sessão (fechamento do daemon); interrompe se estiver rodando. */
   encerrar(sessaoId: string): Promise<void>;
+  /** Uma resposta só, sem ferramentas nem sessão salva (resumos do grafo). */
+  resumir(opts: OpcoesResumo): Promise<Resumo>;
+}
+
+export interface OpcoesResumo {
+  /** Instruções fixas (formato e regras). */
+  sistema: string;
+  /** O pedido com o material a resumir. */
+  prompt: string;
+  /** Apelido do modelo (`haiku`, `sonnet`). */
+  modelo: string;
+  /** Pasta onde o Claude Code roda (sem ler nada dela: sem ferramentas e sem configurações). */
+  cwd: string;
+  ambiente?: AmbienteConta;
+  sinal?: AbortSignal;
+}
+
+export interface Resumo {
+  texto: string;
+  usd: number;
 }
 
 export class ErroProvedor extends Error {}

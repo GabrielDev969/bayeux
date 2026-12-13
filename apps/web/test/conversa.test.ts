@@ -17,6 +17,7 @@ const sessao: Sessao = {
   sessaoExterna: 'x',
   estado: 'rodando',
   modo: 'aceitar-edicoes',
+  contaId: '00000000-0000-4000-8000-00000000c1a0',
   custoUsd: 0,
   tokensEntrada: 0,
   tokensSaida: 0,

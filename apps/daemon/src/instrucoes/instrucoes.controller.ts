@@ -4,12 +4,14 @@ import {
   FormularioProjeto,
   GerarInstrucoes,
   LerArquivo,
+  MudarGerarArquivos,
   SalvarArquivo,
   TrazerParaFonte,
   type Comparacao,
   type ConteudoArquivo,
   type DadosProjetoMd,
   type ListaInstrucoes,
+  type PreviaSemArquivos,
   type RelatorioGeracao,
   type ResultadoSalvar,
 } from '@bayeux/core';
@@ -64,6 +66,19 @@ export class InstrucoesController {
   @ApiBody({ schema: esquemaOpenApi(TrazerParaFonte) })
   trazerParaFonte(@Param('id') id: string, @Body(new ZodPipe(TrazerParaFonte)) corpo: z.infer<typeof TrazerParaFonte>): Promise<RelatorioGeracao> {
     return this.instrucoes.trazerParaFonte(id, corpo.caminho);
+  }
+
+  @Put('gerar-arquivos')
+  @ApiOperation({ summary: 'Liga ou desliga a geração do .claude/ no projeto (desligada, agentes e skills vão às sessões do app na hora)' })
+  @ApiBody({ schema: esquemaOpenApi(MudarGerarArquivos) })
+  mudarGerarArquivos(@Param('id') id: string, @Body(new ZodPipe(MudarGerarArquivos)) corpo: z.infer<typeof MudarGerarArquivos>): Promise<RelatorioGeracao> {
+    return this.instrucoes.mudarGerarArquivos(id, corpo.gerarArquivos);
+  }
+
+  @Get('sem-arquivos')
+  @ApiOperation({ summary: 'Prévia de desligar a geração: o que sai do projeto e o que fica (editado à mão)' })
+  previaSemArquivos(@Param('id') id: string): Promise<PreviaSemArquivos> {
+    return this.instrucoes.previaSemArquivos(id);
   }
 
   @Get('projeto')
