@@ -1,3 +1,4 @@
+import type { AmbienteConta } from './contas.js';
 import type { ConteudoPergunta, ModoPermissao, RespostaPergunta } from '@bayeux/core';
 import { executarFerramenta } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
@@ -100,6 +101,8 @@ export interface ChamadaFake {
   mensagem: string;
   /** `true` quando a sessão já tinha rodado antes (equivale ao `resume` do Claude Code). */
   retomada: boolean;
+  /** Variáveis da conta recebidas pela sessão (o teste confere o perfil de cada conversa). */
+  ambiente: AmbienteConta;
 }
 
 /**
@@ -137,7 +140,7 @@ export class FakeProvider implements AIProvider {
     const r = this.sessoes.get(sessaoId);
     if (!r) throw new ErroProvedor('Sessão desconhecida: inicie ou retome antes de enviar.');
     if (r.rodando) throw new ErroProvedor('O agente já está trabalhando nesta sessão.');
-    this.chamadas.push({ sessaoId, mensagem, retomada: r.vezes > 0 });
+    this.chamadas.push({ sessaoId, mensagem, retomada: r.vezes > 0, ambiente: { ...(r.opts.ambiente ?? {}) } });
     const roteiro = r.vezes === 0 ? this.roteiros.inicial : this.roteiros.seguinte;
     r.vezes += 1;
 

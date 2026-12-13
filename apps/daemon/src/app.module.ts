@@ -6,6 +6,7 @@ import { BancoModule } from './banco/banco.module';
 import { FiltroErros } from './comum/filtro-erros';
 import { OPCOES_DAEMON, type OpcoesDaemon } from './config';
 import { ConfiguracoesModule } from './configuracoes/configuracoes.module';
+import { ContasModule } from './contas/contas.module';
 import { EventosModule } from './eventos/eventos.module';
 import { GrafoModule } from './grafo/grafo.module';
 import { InstrucoesModule } from './instrucoes/instrucoes.module';
@@ -19,7 +20,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule, AgentesModule],
+      imports: [BancoModule, EventosModule, ContasModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule, AgentesModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

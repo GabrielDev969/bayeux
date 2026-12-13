@@ -38,6 +38,7 @@ import { BANCO, type Banco } from '../banco/banco';
 import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
 import { buscarProjeto } from '../comum/projeto';
+import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { mensagemInicial, promptDoFluxo } from './fluxo';
@@ -76,6 +77,7 @@ function paraSessao(l: LinhaSessao): Sessao {
     sessaoExterna: l.sessaoExterna,
     estado: EstadoSessao.parse(l.estado),
     modo: ModoPermissao.parse(l.modo),
+    contaId: l.contaId,
     custoUsd: l.custoUsd,
     tokensEntrada: l.tokensEntrada,
     tokensSaida: l.tokensSaida,
@@ -137,6 +139,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     @Inject(PROVEDOR) private readonly provedor: AIProvider,
     private readonly eventos: EventosService,
     private readonly tarefas: TarefasService,
+    private readonly contas: ContasService,
   ) {}
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
@@ -175,10 +178,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
 
   // ── API ─────────────────────────────────────────────────────────────────────
 
-  listar(filtro: { estado?: string[]; projetoId?: string }): SessaoResumo[] {
+  listar(filtro: { estado?: string[]; projetoId?: string; contaId?: string }): SessaoResumo[] {
     const condicoes = [];
     if (filtro.estado?.length) condicoes.push(inArray(sessoes.estado, filtro.estado));
     if (filtro.projetoId) condicoes.push(eq(sessoes.projetoId, filtro.projetoId));
+    if (filtro.contaId) condicoes.push(eq(sessoes.contaId, filtro.contaId));
     const linhas = this.banco
       .select({ sessao: sessoes, tarefa: tarefas })
       .from(sessoes)
@@ -205,14 +209,17 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   }
 
   /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem. */
-  async iniciar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO): Promise<SessaoDetalhe> {
+  async iniciar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO, contaEscolhida?: string): Promise<SessaoDetalhe> {
     const projeto = buscarProjeto(this.banco, projetoId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
     }
     const id = randomUUID();
-    const opts = this.opcoes(id, projeto.caminho, tarefa, [], modo);
+    if (contaEscolhida && !this.contas.existe(contaEscolhida)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
+    // Fica gravada na conversa: o histórico do Claude Code mora no perfil da conta.
+    const contaId = this.contas.resolver(contaEscolhida, tarefa.contaId, projeto.contaId ?? null);
+    const opts = await this.opcoes(id, projeto.caminho, tarefa, [], modo, contaId);
     const externa = await this.provedor.iniciarSessao(opts);
     const agora = new Date().toISOString();
     try {
@@ -226,6 +233,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
           sessaoExterna: externa.id,
           estado: 'ociosa',
           modo,
+          contaId,
           criadaEm: agora,
           atualizadaEm: agora,
         })
@@ -249,6 +257,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   async enviar(projetoId: string, tarefaId: string, texto: string): Promise<SessaoDetalhe> {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente. Inicie o agente primeiro.' });
+    if (!this.contas.existe(linha.contaId)) {
+      throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
+    }
     this.gravarMensagem(linha.id, { papel: 'usuario', texto });
     const viva = this.vivas.get(linha.id);
     if (viva) viva.fila.push(texto);
@@ -409,13 +420,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
 
   private async retomarEComecar(linha: LinhaSessao, texto: string): Promise<void> {
     if (this.encerrando) throw new ConflictException({ mensagem: 'O app está fechando.' });
+    if (!this.contas.existe(linha.contaId)) {
+      throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
+    }
     if (!this.registradas.has(linha.sessaoExterna)) {
       const projeto = buscarProjeto(this.banco, linha.projetoId);
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
       await this.provedor.retomarSessao(
         linha.sessaoExterna,
-        this.opcoes(linha.id, projeto.caminho, tarefa, regras, ModoPermissao.parse(linha.modo)),
+        await this.opcoes(linha.id, projeto.caminho, tarefa, regras, ModoPermissao.parse(linha.modo), linha.contaId),
       );
       this.registradas.add(linha.sessaoExterna);
     }
@@ -589,8 +603,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
 
   // ── Ferramentas MCP ─────────────────────────────────────────────────────────
 
-  private opcoes(sessaoId: string, raiz: string, tarefa: Tarefa, regras: RegraPermissao[], modo: ModoPermissao): OpcoesSessao {
+  private async opcoes(
+    sessaoId: string,
+    raiz: string,
+    tarefa: Tarefa,
+    regras: RegraPermissao[],
+    modo: ModoPermissao,
+    contaId: string,
+  ): Promise<OpcoesSessao> {
     return {
+      ambiente: await this.contas.ambiente(contaId),
       cwd: raiz,
       pastaTarefa: tarefa.pasta,
       promptSistema: promptDoFluxo(tarefa),

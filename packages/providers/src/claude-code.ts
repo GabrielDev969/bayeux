@@ -11,6 +11,7 @@ import type { ConteudoPergunta, ItemEscolha, ModoPermissao, RespostaPergunta } f
 import { executarFerramenta, NOME_SERVIDOR, type FerramentaBayeux } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { Canal } from './canal.js';
+import { aplicarAmbiente } from './contas.js';
 import { converterMensagem, type EstadoConversao } from './conversao.js';
 import { MODO_SDK, nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
 import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesSessao, type SessaoProvedor } from './tipos.js';
@@ -210,7 +211,7 @@ export class ClaudeCodeProvider implements AIProvider {
         canUseTool,
         ...(registro.iniciada ? { resume: sessaoId } : { sessionId: sessaoId }),
         ...(opts.modelo ? { model: opts.modelo } : {}),
-        env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.0' },
+        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.1' },
       },
     });
     registro.execucao = { consulta, abortar, estado, perguntas };

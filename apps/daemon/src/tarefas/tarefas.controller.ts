@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
+  EscolhaConta,
   CriarTarefa,
   EditarPrompt,
   FiltroTarefas,
@@ -39,7 +40,7 @@ export class TarefasController {
   @ApiOperation({ summary: 'Tarefas do projeto, por número, com filtro opcional por status' })
   @ApiQuery({ name: 'status', required: false })
   listar(@Param('id') id: string, @Query(new ZodPipe(FiltroTarefas)) filtro: z.infer<typeof FiltroTarefas>): Tarefa[] {
-    return this.tarefas.listar(id, filtro.status);
+    return this.tarefas.listar(id, filtro.status, filtro.contaId);
   }
 
   @Get(':tarefaId')
@@ -57,6 +58,17 @@ export class TarefasController {
     @Body(new ZodPipe(MudarStatus)) corpo: z.infer<typeof MudarStatus>,
   ): Promise<TarefaDetalhe> {
     return this.tarefas.mudarStatus(id, tarefaId, corpo.status);
+  }
+
+  @Patch(':tarefaId/conta')
+  @ApiOperation({ summary: 'Troca a conta da tarefa (null usa a do projeto); vale para a próxima conversa' })
+  @ApiBody({ schema: esquemaOpenApi(EscolhaConta) })
+  mudarConta(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(EscolhaConta)) corpo: z.infer<typeof EscolhaConta>,
+  ): TarefaDetalhe {
+    return this.tarefas.mudarConta(id, tarefaId, corpo.contaId);
   }
 
   @Put(':tarefaId/prompt')

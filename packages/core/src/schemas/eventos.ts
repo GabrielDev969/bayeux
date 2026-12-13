@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ListaContas } from './contas.js';
 import { Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao } from './grafo.js';
 import { Projeto } from './projeto.js';
@@ -11,6 +12,8 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('projeto.aberto'), projeto: Projeto }),
   z.object({ tipo: z.literal('projeto.atualizado'), projeto: Projeto }),
   z.object({ tipo: z.literal('projeto.removido'), id: z.uuid() }),
+  /** Lista de contas mudou (nova, verificada, renomeada, removida, padrão trocada). */
+  z.object({ tipo: z.literal('contas.atualizadas'), lista: ListaContas }),
   z.object({ tipo: z.literal('daemon.status'), status: StatusDaemon, versao: z.string() }),
   z.object({ tipo: z.literal('grafo.indexacao.iniciada'), projetoId: z.uuid(), completo: z.boolean() }),
   z.object({

@@ -22,17 +22,30 @@ export class EventosService implements OnApplicationShutdown {
 
   constructor(@Inject(OPCOES_DAEMON) private readonly opcoes: OpcoesDaemon) {}
 
+  /** Outros WebSockets do daemon (ex.: o terminal do login), pelo começo do caminho. */
+  private readonly rotas = new Map<string, (req: IncomingMessage, socket: Duplex, cabeca: Buffer, url: URL) => void>();
+
+  /** Registra outro WebSocket; o token é conferido aqui antes de chegar a ele. */
+  registrarRota(prefixo: string, tratar: (req: IncomingMessage, socket: Duplex, cabeca: Buffer, url: URL) => void): void {
+    this.rotas.set(prefixo, tratar);
+  }
+
   /** Liga o WebSocket ao servidor HTTP do NestJS, recusando conexões sem token. */
   anexar(servidor: Server): void {
     servidor.on('upgrade', (req: IncomingMessage, socket: Duplex, cabeca: Buffer) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (url.pathname !== ROTA_EVENTOS) {
+      const outra = [...this.rotas.entries()].find(([prefixo]) => url.pathname.startsWith(prefixo));
+      if (url.pathname !== ROTA_EVENTOS && !outra) {
         socket.destroy();
         return;
       }
       if (!this.autorizado(req)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
+        return;
+      }
+      if (outra) {
+        outra[1](req, socket, cabeca, url);
         return;
       }
       this.wss.handleUpgrade(req, socket, cabeca, (ws) => {

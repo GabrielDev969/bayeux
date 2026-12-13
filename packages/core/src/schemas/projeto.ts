@@ -12,5 +12,7 @@ export const Projeto = z.object({
   stack: Stack,
   criadoEm: z.iso.datetime(),
   ultimaAbertura: z.iso.datetime(),
+  /** Conta do projeto (v0.5.1); `null` usa a conta padrão geral. */
+  contaId: z.uuid().nullable().default(null),
 });
 export type Projeto = z.infer<typeof Projeto>;

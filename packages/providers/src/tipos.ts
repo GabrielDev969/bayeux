@@ -2,6 +2,7 @@ import type { ConteudoPergunta, ModoPermissao, ProvedorId, RegraPermissao, Respo
 import type { FerramentaBayeux } from '@bayeux/mcp-server';
 
 export type { RegraPermissao } from '@bayeux/core';
+import type { AmbienteConta } from './contas.js';
 
 export interface OpcoesSessao {
   /** Pasta do projeto: o agente trabalha nela. */
@@ -18,6 +19,8 @@ export interface OpcoesSessao {
   modo: ModoPermissao;
   /** Sem modelo, vale o padrão do provedor (o roteamento por complexidade chega na v0.6). */
   modelo?: string;
+  /** Variáveis da conta da sessão (`CLAUDE_CONFIG_DIR`, chave de API); ver `ambienteDaConta`. */
+  ambiente?: AmbienteConta;
 }
 
 export interface Custo {

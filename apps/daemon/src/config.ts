@@ -1,4 +1,5 @@
 import type { AIProvider } from '@bayeux/providers';
+import type { Cofre } from './contas/cofre';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +28,8 @@ export interface OpcoesDaemon {
   origens: string[];
   /** Provedor de IA (testes injetam um `FakeProvider`); sem ele, vale `BAYEUX_PROVEDOR`. */
   provedor?: AIProvider;
+  /** Cofre das chaves de API (testes injetam um em memória); sem ele, vale `BAYEUX_COFRE` ou o do sistema. */
+  cofre?: Cofre;
 }
 
 export const ORIGENS_PADRAO = ['app://bayeux', 'http://localhost:3210', 'http://127.0.0.1:3210'];

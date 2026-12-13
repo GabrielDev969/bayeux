@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
-import { AbrirProjeto, CriarProjeto, type Projeto, type ProjetoDetalhe } from '@bayeux/core';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import { AbrirProjeto, CriarProjeto, EscolhaConta, FiltroProjetos, type Projeto, type ProjetoDetalhe } from '@bayeux/core';
+import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { ProjetosService } from './projetos.service';
 
@@ -10,9 +11,17 @@ export class ProjetosController {
   constructor(private readonly projetos: ProjetosService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Lista os projetos recentes (mais recente primeiro)' })
-  listar(): Projeto[] {
-    return this.projetos.listar();
+  @ApiOperation({ summary: 'Lista os projetos recentes (mais recente primeiro); `contaId` filtra pela conta do projeto' })
+  @ApiQuery({ name: 'contaId', required: false })
+  listar(@Query(new ZodPipe(FiltroProjetos)) filtro: z.infer<typeof FiltroProjetos>): Projeto[] {
+    return this.projetos.listar(filtro.contaId);
+  }
+
+  @Patch(':id/conta')
+  @ApiOperation({ summary: 'Troca a conta do projeto (null volta à padrão); vale para as conversas novas' })
+  @ApiBody({ schema: esquemaOpenApi(EscolhaConta) })
+  mudarConta(@Param('id') id: string, @Body(new ZodPipe(EscolhaConta)) corpo: z.infer<typeof EscolhaConta>): Projeto {
+    return this.projetos.mudarConta(id, corpo.contaId);
   }
 
   @Post('abrir')
