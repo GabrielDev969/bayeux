@@ -1169,13 +1169,49 @@ A v0.4 acrescenta as tarefas, no mesmo padrão (token, zod e Swagger). O estado 
 - `tarefa.criada` e `tarefa.atualizada` (`projetoId`, tarefa inteira).
 - `tarefa.status` (`projetoId`, `tarefaId`, `de`, `para`).
 
+## API da v0.5
+
+A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padrão (token, zod e Swagger). O agente roda no daemon pelo Agent SDK, com o login padrão do Claude Code da máquina (ver `docs/DECISOES.md`, D-008 e D-009).
+
+**Sessão**
+
+- Uma conversa por tarefa (`sessoes`), com o ID da sessão do Claude Code para retomar, o estado (`rodando`, `aguardando`, `ociosa`, `interrompida`, `erro`), as regras "permitir sempre" da tarefa, o custo e os tokens. As mensagens (`mensagens`) e as perguntas (`perguntas`) ficam no SQLite.
+- O prompt da tarefa (o `pedido.md`) é a primeira mensagem; o prompt de sistema do Claude Code ganha o fluxo do Bayeux: estudo → execução → revisão → testes, com o entregável de cada etapa, `atualizar_status` ao entrar em cada uma, `concluir_etapa` ao terminar, `pedir_ajuda` quando faltar informação, `registrar_memoria` para decisões e `atualizar_status('pronto')` no fim.
+- Permissões (`permissionMode: 'acceptEdits'`): ler e editar arquivos do projeto não pergunta; terminal, web e arquivos fora do projeto viram pedido de permissão (status Aguardando você) com "Permitir", "Permitir sempre nesta tarefa" e "Negar". "Sempre" guarda uma regra estreita: prefixo de duas palavras para comandos simples (`pnpm test:*`), o comando exato para interpretadores, subcomandos que executam código e comandos compostos, e o domínio no `WebFetch`. Ferramentas de arquivo fora do projeto nunca viram regra.
+- As ferramentas MCP do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`) rodam num servidor MCP em processo, ligado em toda sessão do app e liberado sem pergunta.
+- `AskUserQuestion` do Claude Code vira um cartão de escolha no chat; `pedir_ajuda` vira um cartão com resposta livre.
+- **Quem muda o status na v0.5**: o agente põe `estudando`, `trabalhando`, `revisando`, `testando` e também `pronto` (ainda não há orquestrador; a tabela "Ciclo de status" diz Sistema para Pronto, e isso volta a valer quando a orquestração chegar); uma pergunta pendente põe `aguardando` e a resposta volta ao status anterior; erro do provedor põe `falhou`. O usuário continua podendo mudar à mão. O histórico guarda a origem (`usuario`, `agente`, `sistema`).
+- Retomada: ao abrir, o daemon marca as sessões que estavam rodando como `interrompida` e as perguntas pendentes como `expirada`. Mensagem nova, ou a resposta a uma pergunta expirada, retoma a sessão do Claude Code com o histórico.
+- `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes, sem tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `POST /projetos/:id/tarefas/:tarefaId/sessao` | Inicia o agente na tarefa (409 se ela já tiver conversa) |
+| `GET /projetos/:id/tarefas/:tarefaId/sessao` | Sessão, mensagens e perguntas (404 sem conversa) |
+| `POST .../sessao/mensagens` | Envia uma mensagem (`{ texto }`); com o agente trabalhando, entra na fila; parado, retoma a sessão |
+| `POST .../sessao/perguntas/:perguntaId` | Responde uma pergunta ou permissão (`permissao` com `decisao`, `escolha` com `respostas`, `ajuda` com `texto`) |
+| `POST .../sessao/interromper` | Interrompe o agente; a sessão fica `interrompida` e o status da tarefa não muda |
+| `GET /sessoes?estado=&projetoId=` | Conversas com código, título, status da tarefa e perguntas pendentes (abas e barra de status) |
+
+**Eventos (WebSocket `/eventos`)**
+
+- `sessao.atualizada` (estado, custo e tokens), `sessao.mensagem` (mensagem gravada), `sessao.delta` (texto parcial do agente, não gravado).
+- `sessao.pergunta` (pergunta nova, com código e título da tarefa, para a notificação) e `sessao.pergunta.atualizada` (respondida ou expirada).
+- `tarefa.status` ganhou `origem`.
+
+**Desktop**
+
+- O processo principal ouve os eventos e mostra uma notificação do sistema por pergunta e por tarefa que o agente pôs em Pronto; clicar abre a aba do agente na janela do projeto.
+- O daemon recebe o PATH do shell do usuário, para o terminal do agente achar `pnpm`, `node` e os outros comandos quando o app é aberto pelo Finder.
+
 ## Decisões em aberto
 
-Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2).
+Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2) e limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5).
 
 | Questão | Resolver na | Como decidir |
 | --- | --- | --- |
-| Sessões do Agent SDK expõem os limites de uso (5 horas e semanal)? | início da v0.5 | Rodar uma sessão de teste; se não expuserem, usar a status line da CLI ou o registro local |
 | Credenciais de vários perfis do Claude Code no Keychain do macOS | v0.5.1 | Testar com duas contas logadas ao mesmo tempo |
 | Busca nos pacotes de docs só com SQLite FTS5 ou também com embeddings | v0.8 | Começar com FTS5; acrescentar embeddings só se a busca ficar ruim |
 | Transcrição: whisper.cpp ou faster-whisper | v1.1 | Comparar velocidade e qualidade em português no Mac |

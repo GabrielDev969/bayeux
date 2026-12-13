@@ -2,6 +2,36 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] — não publicada
+
+O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro do Bayeux, que muda o status sozinho até Pronto, pergunta e pede permissão pelo chat (com notificação do sistema) e continua a conversa depois de fechar e reabrir o app. Usa o login padrão do Claude Code da máquina.
+
+### Adicionado
+
+- **`packages/providers`**: interface `AIProvider`; `ClaudeCodeProvider` com o Agent SDK (`@anthropic-ai/claude-agent-sdk` 0.3.346): sessão por tarefa com ID escolhido pelo Bayeux e retomada com `resume`, texto ao vivo, custo e tokens, `canUseTool` como pergunta pendente, `AskUserQuestion` como escolha, interrupção; `FakeProvider` com roteiro (o fluxo do "Pronto quando") para testar sem tokens. O Bayeux não lê, copia nem envia a credencial do Claude.
+- **`packages/mcp-server`**: `atualizar_status`, `concluir_etapa(arquivo)`, `pedir_ajuda(pergunta)` e `registrar_memoria(assunto, texto)`, independentes de provedor; no Claude Code entram como servidor MCP em processo, ligado em toda sessão do app.
+- **Daemon (módulo `agentes`)**: tabelas `sessoes`, `mensagens` e `perguntas` (migração `0003_sessoes`); fluxo estudo → execução → revisão → testes no prompt de sistema; permissões com `acceptEdits` e "Permitir sempre nesta tarefa" com regras estreitas; pergunta pendente põe a tarefa em Aguardando você e a resposta volta ao status anterior; erro do provedor põe Falhou; sessões interrompidas ao reiniciar e retomadas por mensagem ou resposta; histórico de status com a origem (você, agente ou Bayeux); memória em `.bayeux/memoria/`.
+- **API**: `POST`/`GET /projetos/:id/tarefas/:tarefaId/sessao`, `POST .../sessao/mensagens`, `POST .../sessao/perguntas/:perguntaId`, `POST .../sessao/interromper`, `GET /sessoes` e os eventos `sessao.atualizada`, `sessao.mensagem`, `sessao.delta`, `sessao.pergunta` e `sessao.pergunta.atualizada`.
+- **Desktop**: notificações do sistema para perguntas do agente e tarefa pronta (clicar abre a aba do agente na janela do projeto); PATH do shell do usuário no daemon, para o agente achar `pnpm` e `node` com o app aberto pelo Finder; o binário do Claude Code do SDK vai no pacote.
+- **Interface**:
+  - chat do agente no painel da direita: texto em Markdown que aparece enquanto o agente escreve, ferramentas em uma linha, prompt longo recolhido, custo da conversa, campo de mensagem (Enter envia, Shift+Enter quebra) e **Interromper**;
+  - cartões de **pedido de permissão** (Permitir, Permitir sempre nesta tarefa — mostrando o que "sempre" cobre —, Negar com motivo), de **escolha** (`AskUserQuestion`) e de **pergunta** (`pedir_ajuda`); uma pergunta que expirou ao fechar o app ainda pode ser respondida e retoma o agente;
+  - **abas dos agentes**: iniciar uma tarefa abre a aba `T-xxx · Status` com o ponto de status; ao focar um projeto, as abas dos agentes trabalhando, esperando ou interrompidos voltam sozinhas;
+  - **Iniciar com agente** na página da tarefa, no painel e no menu do cartão do Kanban; **Abrir conversa** quando já houver conversa; **Abrir em nova conversa** no último passo de "Nova tarefa";
+  - barra de status com agentes ativos e "aguardando você", que abre a conversa.
+- **Testes**: 29 no core, 13 nos provedores, 5 no servidor MCP, 108 no daemon (fluxo completo até Pronto só pelas ferramentas MCP, perguntas e permissões, retomada após reiniciar, interrupção, fila de mensagens, falha), 144 no web, 44 no indexador e 8 de ponta a ponta no Electron (inclui o fluxo da v0.5 com notificações e o fechar no meio de uma pergunta). Roteiro manual com o Claude Code em `docs/roteiros/v0.5.md`.
+
+### Alterado
+
+- O agente pode pôr a tarefa em **Pronto** na v0.5 (a tabela "Ciclo de status" da especificação diz Sistema; volta a valer quando houver orquestrador). Registrado em "API da v0.5".
+- O painel da direita ficou mais largo (352 px) para o chat; o botão "Criar tarefa" virou secundário ao lado de "Abrir em nova conversa".
+- `descreverRegra` foi para o `core`, usada pelo provedor e pela interface.
+
+### Notas
+
+- **D-008**: o Agent SDK expõe os limites de 5 horas e semanal no `rate_limit_event` (fonte dos números da v0.6). **D-009**: agente no daemon, MCP em processo, `acceptEdits`, regras "sempre" guardadas pelo Bayeux, e o risco aceito de o SDK aplicar as configurações do projeto sem o aviso de confiança do terminal (ideia registrada).
+- Uma revisão de segurança automática apontou regras de permissão largas demais; viraram regra exata para interpretadores (com caminho ou versão), subcomandos que executam código (`pnpm exec`, `npm run`, `go run`…), comandos compostos e ferramentas de arquivo.
+
 ## [0.4.0] — 2026-12-13
 
 Pedidos organizados antes de irem para a IA: um formulário em etapas vira um prompt "com endereço" (cita as notas e os arquivos reais do grafo) e uma tarefa com pasta de entregáveis e status, num quadro Kanban.

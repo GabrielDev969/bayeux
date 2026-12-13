@@ -37,11 +37,13 @@ apps/desktop     Electron: inicia o daemon, serve o web em app://bayeux, preload
 apps/web         Next.js estático (shell com abas, telas)
 packages/core    schemas zod compartilhados, detecção de stack, contraste
 packages/indexer indexador do grafo (tree-sitter WASM, heurísticas Nest/Next, notas .bayeux/grafo); ESM, usado pelo daemon
+packages/providers AIProvider: ClaudeCodeProvider (Agent SDK, login padrão do Claude Code) e FakeProvider; ESM, usado pelo daemon
+packages/mcp-server ferramentas MCP do Bayeux (atualizar_status, concluir_etapa, pedir_ajuda, registrar_memoria), sem depender de provedor
 ```
 
 Decisões técnicas e motivos: `docs/DECISOES.md`.
 
-Os pacotes `providers`, `library` e `mcp-server` só são criados na versão do roadmap que os usa.
+O pacote `library` só é criado na versão do roadmap que o usa.
 
 ## Stack
 
@@ -74,6 +76,7 @@ BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho   # g
 ```
 
 - `BAYEUX_HOME=/caminho` isola o diretório base (`~/.bayeux`) em dev e nos testes.
+- `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes e e2e, sem gastar tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera. Sem ela, o agente usa o login do Claude Code da máquina e gasta a conta do usuário.
 - No `pnpm dev`, mudanças no daemon são recompiladas, mas o daemon só reinicia ao reabrir o Electron.
 - Os testes nunca usam o `~/.bayeux` real; os de integração usam pastas temporárias.
 
