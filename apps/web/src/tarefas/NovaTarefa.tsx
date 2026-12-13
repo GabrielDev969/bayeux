@@ -7,7 +7,7 @@ import {
   TIPOS_TAREFA,
   type PromptGerado,
 } from '@bayeux/core';
-import { Check, ChevronLeft, ChevronRight, Copy, Sparkles } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Play, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -24,7 +24,7 @@ const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.me
 
 /** Página "Nova tarefa": tipo → onde → detalhes → complexidade → prompt. */
 export function NovaTarefa({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, ir } = useApp();
+  const { cliente, projetos, ir, iniciarAgente, mostrarAviso } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [passo, setPasso] = useState(0);
   const [r, setR] = useState<Rascunho>(RASCUNHO_INICIAL);
@@ -72,15 +72,25 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
     setPasso(destino);
   }
 
-  async function criar() {
+  /** Cria a tarefa; com `comAgente`, já inicia o agente e abre a conversa dele numa aba. */
+  async function criar(comAgente = false) {
     if (!cliente || !prompt) return;
     setOcupado(true);
     setErro(null);
+    let criada: string | null = null;
     try {
       const { tarefa } = await cliente.criarTarefa(projetoId, { ...paraFormulario(r), prompt });
-      ir({ tipo: 'tarefa', tarefaId: tarefa.id });
+      criada = tarefa.id;
+      if (comAgente) await iniciarAgente(projetoId, tarefa.id);
+      else ir({ tipo: 'tarefa', tarefaId: tarefa.id });
     } catch (e) {
-      setErro(mensagem(e, 'Não foi possível criar a tarefa.'));
+      // A tarefa foi criada mas o agente não iniciou: mostra a tarefa (dá para iniciar de lá) com o aviso.
+      if (criada) {
+        ir({ tipo: 'tarefa', tarefaId: criada });
+        mostrarAviso(mensagem(e, 'A tarefa foi criada, mas o agente não iniciou.'));
+      } else {
+        setErro(mensagem(e, 'Não foi possível criar a tarefa.'));
+      }
     } finally {
       setOcupado(false);
     }
@@ -263,8 +273,12 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
               {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
               {copiado ? 'Copiado' : 'Copiar'}
             </Botao>
-            <Botao tamanho="pequeno" variante="primaria" disabled={ocupado || !prompt?.trim()} onClick={() => void criar()}>
+            <Botao tamanho="pequeno" disabled={ocupado || !prompt?.trim()} onClick={() => void criar()}>
               {ocupado ? 'Criando…' : 'Criar tarefa'}
+            </Botao>
+            <Botao tamanho="pequeno" variante="primaria" disabled={ocupado || !prompt?.trim()} onClick={() => void criar(true)}>
+              <Play strokeWidth={1.5} />
+              Abrir em nova conversa
             </Botao>
           </>
         ) : (

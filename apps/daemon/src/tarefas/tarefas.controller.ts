@@ -49,7 +49,7 @@ export class TarefasController {
   }
 
   @Patch(':tarefaId/status')
-  @ApiOperation({ summary: 'Muda o status à mão (qualquer status para qualquer outro na v0.4)' })
+  @ApiOperation({ summary: 'Muda o status à mão (qualquer status para qualquer outro); fica no histórico com origem usuario' })
   @ApiBody({ schema: esquemaOpenApi(MudarStatus) })
   mudarStatus(
     @Param('id') id: string,

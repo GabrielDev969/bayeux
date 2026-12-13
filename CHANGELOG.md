@@ -2,6 +2,46 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] — 2026-12-13
+
+O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro do Bayeux, que muda o status sozinho até Para revisar e entrega o trabalho com provas para o usuário aprovar (só ele põe Pronto), pergunta e pede permissão pelo chat (com notificação do sistema) e continua a conversa depois de fechar e reabrir o app. Usa o login padrão do Claude Code da máquina.
+
+### Adicionado
+
+- **`packages/providers`**: interface `AIProvider`; `ClaudeCodeProvider` com o Agent SDK (`@anthropic-ai/claude-agent-sdk` 0.3.346): sessão por tarefa com ID escolhido pelo Bayeux e retomada com `resume`, texto ao vivo, custo e tokens, `canUseTool` como pergunta pendente, `AskUserQuestion` como escolha, interrupção; `FakeProvider` com roteiro (o fluxo do "Pronto quando") para testar sem tokens. O Bayeux não lê, copia nem envia a credencial do Claude.
+- **`packages/mcp-server`**: `atualizar_status`, `concluir_etapa(arquivo)`, `pedir_ajuda(pergunta, opcoes?, multipla?)`, `entregar_para_revisao(resumo, criterios, comandos, provas)` e `registrar_memoria(assunto, texto)`, independentes de provedor; no Claude Code entram como servidor MCP em processo, ligado em toda sessão do app.
+- **Daemon (módulo `agentes`)**: tabelas `sessoes`, `mensagens` e `perguntas` (migrações `0003_sessoes` e `0004_modo_permissao`); fluxo estudo → execução → revisão → testes no prompt de sistema; permissões com `acceptEdits` e "Permitir sempre nesta tarefa" com regras estreitas; pergunta pendente põe a tarefa em Aguardando você e a resposta volta ao status anterior; erro do provedor põe Falhou; sessões interrompidas ao reiniciar e retomadas por mensagem ou resposta; histórico de status com a origem (você, agente ou Bayeux); memória em `.bayeux/memoria/`.
+- **Status Para revisar** (rosa): o agente termina com `entregar_para_revisao`; o daemon junta os arquivos alterados pelo git, grava `entrega.md` na pasta da tarefa e espera a revisão. Aprovar põe Pronto (pelo usuário); pedir ajustes volta para Trabalhando e manda o texto ao agente. Nova coluna no Kanban.
+- **API**: `POST`/`GET /projetos/:id/tarefas/:tarefaId/sessao`, `POST .../sessao/modo`, `GET .../sessao/entregas/:perguntaId/diff`, `GET .../sessao/entregas/:perguntaId/provas/:arquivo`, `POST .../sessao/mensagens`, `POST .../sessao/perguntas/:perguntaId`, `POST .../sessao/interromper`, `GET /sessoes` e os eventos `sessao.atualizada`, `sessao.mensagem`, `sessao.delta`, `sessao.pergunta` e `sessao.pergunta.atualizada`.
+- **Desktop**: notificações do sistema para perguntas do agente, entrega para revisão e tarefa que falhou (clicar abre a aba do agente na janela do projeto); PATH do shell do usuário no daemon, para o agente achar `pnpm` e `node` com o app aberto pelo Finder; o binário do Claude Code do SDK vai no pacote.
+- **Interface**:
+  - chat do agente no painel da direita: texto em Markdown que aparece enquanto o agente escreve, ferramentas em uma linha, prompt longo recolhido, custo da conversa, campo de mensagem (Enter envia, Shift+Enter quebra) e **Interromper**;
+  - cartões de **pedido de permissão** (Permitir, Permitir sempre nesta tarefa — mostrando o que "sempre" cobre —, Negar com motivo), de **escolha** (`AskUserQuestion` e `pedir_ajuda` com opções, sempre com resposta própria) e de **pergunta** livre (`pedir_ajuda`); cartão **Entrega para revisão** com resumo, critérios, comandos, arquivos alterados com diff, prints e **Aprovar** / **Pedir ajustes**; uma pergunta que expirou ao fechar o app ainda pode ser respondida e retoma o agente;
+  - **abas dos agentes**: iniciar uma tarefa abre a aba `T-xxx · Status` com o ponto de status; ao focar um projeto, as abas dos agentes trabalhando, esperando ou interrompidos voltam sozinhas;
+  - **Iniciar com agente** na página da tarefa, no painel e no menu do cartão do Kanban; **Abrir conversa** quando já houver conversa; **Abrir em nova conversa** no último passo de "Nova tarefa";
+  - barra de status com agentes ativos e "aguardando você", que abre a conversa;
+  - **modo do agente**, como o Shift+Tab do Claude Code: Aceitar edições (padrão), Perguntar tudo, Plano e Auto, escolhido antes de iniciar e trocado a qualquer momento no rodapé do chat; no modo Plano, o plano chega num cartão com "Aprovar e executar" (passa para Aceitar edições) ou "Ajustar".
+- **Testes**: 29 no core, 19 nos provedores, 6 no servidor MCP, 113 no daemon (fluxo completo até Para revisar só pelas ferramentas MCP e Pronto ao aprovar, ajustes pedidos na revisão, entrega com git e diff, perguntas e permissões, modo plano e troca de modo, retomada após reiniciar, interrupção, fila de mensagens, falha), 150 no web, 44 no indexador e 9 de ponta a ponta no Electron (inclui o fluxo da v0.5 com entrega, print e aprovação, notificações, o fechar no meio de uma pergunta e o modo plano). O modo plano também foi conferido com o Claude Code real (`packages/providers/scripts/verificar-modo-plano.mjs`). Roteiro manual com o Claude Code em `docs/roteiros/v0.5.md`.
+
+### Alterado
+
+- **Pronto é só do usuário** (decisão do usuário): o agente entrega para revisão e o usuário aprova. A especificação ganhou o status Para revisar (dez status) e o "Pronto quando" da v0.5 foi ajustado.
+- O fluxo do agente pede que ele resolva sozinho o que der (subir Docker e servidores, ver a tela pelas ferramentas de navegador do Claude Code da máquina), sempre com permissão pelo app, e que mande perguntas de escolha com opções.
+- A tela do chat junta a resposta de uma ação com os eventos que já chegaram, em vez de trocar a conversa inteira (uma mensagem podia sumir até recarregar). Uma sessão de um daemon anterior ao modo abre em "Aceitar edições", e um daemon desatualizado mostra um erro claro.
+- O painel da direita ficou mais largo (352 px) para o chat; o botão "Criar tarefa" virou secundário ao lado de "Abrir em nova conversa".
+- O modo de permissão deixou de ser fixo em "aceitar edições" (decisão do usuário depois de testar o app). "Permitir sempre" não aparece mais em comandos compostos, em que a regra seria o comando inteiro.
+- `descreverRegra` foi para o `core`, usada pelo provedor e pela interface.
+- **Ícones do app**: ícone novo (versões escura e clara). O pacote usa o escuro (`build/icon.icns`, com a margem da grade do macOS); em Configurações, "Ícone do app" troca o do Dock entre Escuro, Claro e Seguir o tema. O logo da barra lateral virou o ícone, acompanhando o tema. Fontes em `apps/desktop/recursos/`, derivados gerados por `apps/desktop/scripts/gerar-icones.py`.
+- Painel do agente redimensionável (arrastar a borda, setas do teclado, duplo clique volta a 352 px), com a largura guardada.
+- Barra de rolagem fina, nas cores do tema.
+- Testes de ponta a ponta usam uma pasta própria de dados do Electron (antes gravavam na pasta real do usuário e dividiam a trava de instância única com o app aberto).
+
+### Notas
+
+- Fechada pelo usuário sem o roteiro manual completo com o Claude Code real (`docs/roteiros/v0.5.md`): os ajustes vêm do uso no dia a dia. Com o Claude Code real foram vistos o chat, permissões, perguntas e a retomada (tarefa T-001 do projeto de teste) e o modo plano (Haiku); a entrega para revisão, as perguntas com opções e a autonomia (Docker, navegador) só com o agente simulado.
+- **D-008**: o Agent SDK expõe os limites de 5 horas e semanal no `rate_limit_event` (fonte dos números da v0.6). **D-009**: agente no daemon, MCP em processo, `acceptEdits`, regras "sempre" guardadas pelo Bayeux, e o risco aceito de o SDK aplicar as configurações do projeto sem o aviso de confiança do terminal (ideia registrada).
+- Uma revisão de segurança automática apontou regras de permissão largas demais; viraram regra exata para interpretadores (com caminho ou versão), subcomandos que executam código (`pnpm exec`, `npm run`, `go run`…), comandos compostos e ferramentas de arquivo.
+
 ## [0.4.0] — 2026-12-13
 
 Pedidos organizados antes de irem para a IA: um formulário em etapas vira um prompt "com endereço" (cita as notas e os arquivos reais do grafo) e uma tarefa com pasta de entregáveis e status, num quadro Kanban.

@@ -1,0 +1,34 @@
+import { PASTA_PROVAS, ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, type Tarefa } from '@bayeux/core';
+
+/**
+ * Instruções do fluxo da tarefa, acrescentadas ao prompt de sistema do Claude Code.
+ * Na v0.5 um agente só passa pelas quatro etapas (equipes de agentes ficam para a v0.10).
+ */
+export function promptDoFluxo(tarefa: Pick<Tarefa, 'codigo' | 'titulo' | 'pasta'>): string {
+  const p = tarefa.pasta;
+  return `# Bayeux — tarefa ${tarefa.codigo}
+
+Você está trabalhando na tarefa ${tarefa.codigo} ("${tarefa.titulo}") pelo app Bayeux. O usuário acompanha pelo quadro e pelo chat do app.
+O pedido completo está em \`${p}/${ARQUIVO_PEDIDO}\` e chega como primeira mensagem.
+
+Siga as etapas, nesta ordem, usando as ferramentas MCP do servidor \`bayeux\`:
+
+1. **Estudo** — chame \`atualizar_status\` com \`estudando\`. Leia o pedido, as notas do grafo e os arquivos citados. Escreva as descobertas e o plano em \`${p}/${ARQUIVO_DA_ETAPA.estudo}\` e chame \`concluir_etapa\` com \`${ARQUIVO_DA_ETAPA.estudo}\`.
+2. **Execução** — chame \`atualizar_status\` com \`trabalhando\`. Faça a mudança. Escreva o que mudou e por quê em \`${p}/${ARQUIVO_DA_ETAPA.execucao}\` e chame \`concluir_etapa\` com \`${ARQUIVO_DA_ETAPA.execucao}\`.
+3. **Revisão** — chame \`atualizar_status\` com \`revisando\`. Revise o próprio diff (bugs, segurança, padrões do projeto) e corrija o que achar. Escreva o resultado em \`${p}/${ARQUIVO_DA_ETAPA.revisao}\` e chame \`concluir_etapa\` com \`${ARQUIVO_DA_ETAPA.revisao}\`.
+4. **Testes** — chame \`atualizar_status\` com \`testando\`. Rode os testes afetados, se o projeto tiver. Escreva o resultado em \`${p}/${ARQUIVO_DA_ETAPA.testes}\` e chame \`concluir_etapa\` com \`${ARQUIVO_DA_ETAPA.testes}\`.
+5. **Entrega** — chame \`entregar_para_revisao\` com o resumo do que foi feito, cada critério de aceite (atendido ou não, e como você verificou), os comandos que rodou com o resultado e, se a mudança aparece na tela e você conseguir capturar, prints salvos em \`${p}/${PASTA_PROVAS}/\`. A tarefa vai para "Para revisar" e termine com um resumo curto. Quem põe Pronto é o usuário, depois de revisar; se ele pedir ajustes, faça e entregue de novo.
+
+Regras:
+- Resolva sozinho o que der, como faria no terminal do Claude Code: suba ou reinicie o que o projeto precisa (Docker, banco, servidor de desenvolvimento), veja a tela pelas ferramentas de navegador que tiver (Playwright, Chrome DevTools), rode e limpe o que for preciso. Cada comando pede permissão pelo app; o usuário decide.
+- Se faltar uma informação ou decisão que só o usuário pode dar, chame \`pedir_ajuda\` com a pergunta e espere a resposta, em vez de supor. Para escolher entre caminhos, mande as opções em \`opcoes\`, com a recomendada primeiro; não liste a), b), c) no texto.
+- Ao tomar uma decisão ou descobrir uma convenção ou bug que valha para as próximas tarefas, chame \`registrar_memoria\`.
+- Comandos no terminal pedem permissão ao usuário pelo app; se ele negar, siga sem o comando e diga o que ficou sem verificar.
+- O usuário pode pôr a conversa em modo plano. Nele você só lê: chame \`atualizar_status\` com \`estudando\`, apresente o plano pela ferramenta de sair do modo plano e espere a aprovação. Aprovado, grave o plano em \`${p}/${ARQUIVO_DA_ETAPA.estudo}\`, conclua o estudo e siga as etapas.
+- Escreva para o usuário em português, com frases curtas.`;
+}
+
+/** Primeira mensagem da sessão: o prompt da tarefa (o mesmo do `pedido.md`). */
+export function mensagemInicial(tarefa: Pick<Tarefa, 'prompt'>): string {
+  return tarefa.prompt;
+}

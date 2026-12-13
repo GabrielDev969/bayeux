@@ -7,10 +7,10 @@ export interface AppAberto {
 }
 
 /** Abre o app (build de produção não empacotado) com `BAYEUX_HOME` isolado. */
-export async function abrirApp(bayeuxHome: string): Promise<AppAberto> {
+export async function abrirApp(bayeuxHome: string, env: Record<string, string> = {}): Promise<AppAberto> {
   const app = await electron.launch({
     args: [join(__dirname, '..', 'dist', 'main.js')],
-    env: { ...process.env, BAYEUX_HOME: bayeuxHome },
+    env: { ...process.env, ...env, BAYEUX_HOME: bayeuxHome, BAYEUX_DADOS_ELECTRON: join(bayeuxHome, 'electron') },
   });
   const janela = await app.firstWindow();
   await janela.getByRole('status').getByText('Daemon conectado').waitFor();

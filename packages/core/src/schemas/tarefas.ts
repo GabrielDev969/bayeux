@@ -23,6 +23,8 @@ export const STATUS_TAREFA = [
   'trabalhando',
   'revisando',
   'testando',
+  /** O agente terminou e entregou; só o usuário põe Pronto (ou devolve com ajustes). */
+  'para-revisar',
   'pronto',
   'aguardando',
   'bloqueado',
@@ -37,6 +39,7 @@ export const ROTULO_STATUS_TAREFA: Record<StatusTarefa, string> = {
   trabalhando: 'Trabalhando',
   revisando: 'Revisando',
   testando: 'Testando',
+  'para-revisar': 'Para revisar',
   pronto: 'Pronto',
   aguardando: 'Aguardando você',
   bloqueado: 'Bloqueado',
@@ -203,10 +206,17 @@ export const Etapa = z.object({
 });
 export type Etapa = z.infer<typeof Etapa>;
 
+/** Quem mudou o status. Ausente nas mudanças gravadas antes da v0.5 (eram todas do usuário). */
+export const OrigemStatus = z.enum(['usuario', 'agente', 'sistema']);
+export type OrigemStatus = z.infer<typeof OrigemStatus>;
+
 export const MudancaStatus = z.object({
   de: StatusTarefa.nullable(),
   para: StatusTarefa,
   em: z.iso.datetime(),
+  origem: OrigemStatus.optional(),
+  /** Motivo dado pelo agente em `atualizar_status`. */
+  motivo: z.string().optional(),
 });
 export type MudancaStatus = z.infer<typeof MudancaStatus>;
 

@@ -20,7 +20,14 @@ import { Editor } from '@/instrucoes/Editor';
 import { formatarData } from '@/lib/utils';
 import { EtiquetaStatus } from './EtiquetaStatus';
 import { MenuStatus } from './MenuStatus';
+import { BotaoAgente } from './BotaoAgente';
 import { useCopiar } from './useCopiar';
+
+const ROTULO_ORIGEM = {
+  usuario: 'por você',
+  agente: 'pelo agente',
+  sistema: 'pelo Bayeux',
+} as const;
 
 const ROTULO_ETAPA = { estudo: 'Estudo', execucao: 'Execução', revisao: 'Revisão', testes: 'Testes' } as const;
 
@@ -112,6 +119,7 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
         <span className="font-mono text-[12px] text-texto-2">{tarefa.codigo}</span>
         <h1 className="min-w-0 truncate text-sm font-semibold text-texto">{tarefa.titulo}</h1>
         <div className="flex-1" />
+        <BotaoAgente projetoId={projetoId} tarefa={tarefa} aoErro={setErro} />
         <MenuStatus atual={tarefa.status} aoEscolher={mudarStatus}>
           <button
             type="button"
@@ -207,8 +215,10 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
                 <EtiquetaStatus status={h.para} className="self-start" />
                 <span className="text-[11px] text-texto-2">
                   {h.de ? `de ${ROTULO_STATUS[h.de]} · ` : 'criada · '}
+                  {h.origem && h.origem !== 'usuario' ? `${ROTULO_ORIGEM[h.origem]} · ` : ''}
                   {formatarData(h.em)}
                 </span>
+                {h.motivo && <span className="text-[11px] text-texto-2">{h.motivo}</span>}
               </li>
             ))}
           </ol>

@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.4 — Gerador de prompt e tarefas** · status: concluída (tag `v0.4.0`); a v0.5 começa quando o usuário confirmar
+**v0.5.1 — Contas e refinamentos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -23,7 +23,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
-| [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
+| [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
@@ -342,37 +342,38 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 
 **Verificação técnica no início**
 
-- [ ] Rodar uma sessão de teste e confirmar se o Agent SDK expõe os limites de uso (5 horas e semanal); registrar o resultado para a v0.6
+- [x] Rodar uma sessão de teste e confirmar se o Agent SDK expõe os limites de uso (5 horas e semanal); registrar o resultado para a v0.6
 
 **Provedores (`packages/providers`)**
 
-- [ ] Interface `AIProvider` da especificação
-- [ ] `ClaudeCodeProvider` com `@anthropic-ai/claude-agent-sdk`: iniciar e retomar sessão, enviar com streaming de eventos, responder pergunta, custo
-- [ ] Usa o login padrão do Claude Code já feito na máquina (sem `CLAUDE_CONFIG_DIR`, sem tabela de contas); o Bayeux nunca lê, copia nem envia a credencial
-- [ ] `canUseTool` transformado em pergunta pendente (status Aguardando você)
-- [ ] `FakeProvider` para testar os fluxos sem gastar tokens
+- [x] Interface `AIProvider` da especificação
+- [x] `ClaudeCodeProvider` com `@anthropic-ai/claude-agent-sdk`: iniciar e retomar sessão, enviar com streaming de eventos, responder pergunta, custo
+- [x] Usa o login padrão do Claude Code já feito na máquina (sem `CLAUDE_CONFIG_DIR`, sem tabela de contas); o Bayeux nunca lê, copia nem envia a credencial
+- [x] `canUseTool` transformado em pergunta pendente (status Aguardando você)
+- [x] `FakeProvider` para testar os fluxos sem gastar tokens
 
 **Servidor MCP (`packages/mcp-server`)**
 
-- [ ] `atualizar_status`, `concluir_etapa(arquivo)`, `pedir_ajuda(pergunta)`, `registrar_memoria(assunto, texto)`
-- [ ] Ligado automaticamente nas sessões iniciadas pelo app
+- [x] `atualizar_status`, `concluir_etapa(arquivo)`, `pedir_ajuda(pergunta)`, `registrar_memoria(assunto, texto)`
+- [x] Ligado automaticamente nas sessões iniciadas pelo app
 
 **Sessões e chat**
 
-- [ ] Tabelas `sessoes` e `mensagens` (ID da sessão do Claude Code, perguntas pendentes)
-- [ ] Iniciar tarefa pelo app: uma sessão nova por tarefa, com o prompt da v0.4
-- [ ] Chat no painel da direita, em abas simples (abrir, fechar, trocar), com streaming pelo WebSocket
-- [ ] Perguntas e permissões do agente na interface, com resposta pelo app
-- [ ] Notificações do sistema operacional para perguntas e tarefa pronta
-- [ ] Retomar a conversa depois de fechar e reabrir o app
-- [ ] Botão "Abrir em nova conversa" no gerador de prompt
+- [x] Tabelas `sessoes` e `mensagens` (ID da sessão do Claude Code, perguntas pendentes)
+- [x] Iniciar tarefa pelo app: uma sessão nova por tarefa, com o prompt da v0.4
+- [x] Chat no painel da direita, em abas simples (abrir, fechar, trocar), com streaming pelo WebSocket
+- [x] Perguntas e permissões do agente na interface, com resposta pelo app
+- [x] Notificações do sistema operacional para perguntas e tarefa pronta
+- [x] Retomar a conversa depois de fechar e reabrir o app
+- [x] Botão "Abrir em nova conversa" no gerador de prompt
 
 **Testes e entrega**
 
-- [ ] Integração com `FakeProvider`: tarefa sai de Na fila e chega em Pronto pelas ferramentas MCP; pergunta pendente aparece e é respondida
-- [ ] Teste de retomada: sessão persiste após reiniciar o daemon
-- [ ] Ponta a ponta: iniciar tarefa, responder pergunta, reabrir o app e ver a conversa
-- [ ] `CHANGELOG.md` e tag `v0.5.0`
+- [x] Integração com `FakeProvider`: tarefa sai de Na fila e chega em Para revisar pelas ferramentas MCP, e em Pronto quando o usuário aprova; pergunta pendente aparece e é respondida
+- [x] Teste de retomada: sessão persiste após reiniciar o daemon
+- [x] Ponta a ponta: iniciar tarefa, responder pergunta, reabrir o app e ver a conversa
+- [x] `CHANGELOG.md`
+- [x] Tag `v0.5.0` (fechada pelo usuário em 2026-12-13; a validação com o Claude Code real fica para o uso no dia a dia)
 
 ### Fora de escopo
 
@@ -388,11 +389,11 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 
 ### Pronto quando
 
-> com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Pronto", uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
+> com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Para revisar" e eu aprovo a entrega (Pronto), uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
 
-- [ ] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Pronto" com o status mudado pelo agente (integração com `FakeProvider` + verificação manual com o Claude Code)
-- [ ] Pergunta do agente vira notificação do sistema e é respondida pelo app (integração + manual)
-- [ ] Após fechar e reabrir o app, a conversa continua (e2e)
+- [x] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Para revisar" com o status mudado pelo agente e em "Pronto" quando aprovo a entrega (integração e e2e com `FakeProvider`; o usuário testou o fluxo com o Claude Code real durante a versão e dispensou o roteiro manual completo em `docs/roteiros/v0.5.md`, que segue válido para o uso)
+- [x] Pergunta do agente vira notificação do sistema e é respondida pelo app (integração e e2e; com o Claude Code real durante a versão)
+- [x] Após fechar e reabrir o app, a conversa continua (e2e)
 
 ---
 
@@ -793,3 +794,10 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.4) — "Arquivos prováveis" com os arquivos que a tela usa.** No teste do terminal, o prompt citou só o `page.tsx` da tela e o agente achou os componentes pelos imports. Incluir os arquivos dos nós ligados à tela pelas arestas (`renderiza`, `importa`), com um limite.
 - **2026-12-13 (v0.4) — Critério padrão de teste que respeita o projeto.** "Um teste cobre o caso do bug" forçou o agente a propor uma ferramenta de teste num frontend sem nenhuma. Trocar por "se o projeto tiver testes, um teste cobre o caso" ou usar o que a detecção de stack achar.
 - **2026-12-13 (v0.4) — Print no formulário de bug.** Num bug visual ("fica tudo quebrado no celular"), o agente não conseguiu ver a tela. Anexar imagens ao pedido, guardadas na pasta da tarefa e citadas no prompt.
+- **2026-12-13 (v0.5) — Aviso de confiança antes do primeiro agente.** O Agent SDK aplica hooks e regras de permissão de `.claude/settings.json` do projeto sem o aviso "Você confia nesta pasta?" do terminal (D-009). Mostrar esse aviso na primeira sessão de um projeto que tenha hooks ou regras próprias.
+- **2026-12-13 (v0.5) — Resumo legível das ferramentas do Bayeux no chat.** Hoje a linha de `atualizar_status` ou `concluir_etapa` mostra a entrada em JSON; trocar por frases ("Status: Estudando", "Concluiu estudo.md").
+- **2026-12-13 (v0.5) — Ver o diff da tarefa no app.** Ao chegar em Pronto, mostrar os arquivos alterados pelo agente com o diff, antes do usuário abrir o editor ou o git.
+- **2026-12-13 (v0.5) — Dependência entre tarefas e conversa entre agentes visível.** Com vários agentes, um por tarefa, marcar que uma tarefa depende de outra (fica Bloqueado até a outra chegar em Pronto) e mostrar a comunicação entre eles: quem falou com quem, o que foi pedido, o que se resolveu e o que cada um foi fazer depois. Complementa `enviar_mensagem`, `ver_quadro` e as travas da v0.10, que hoje não preveem dependência explícita nem um registro legível dessas conversas.
+- **2026-12-13 (v0.5) — Agente especialista para perguntar e delegar.** Um agente preparado com o conhecimento de um sistema ou empresa (regras, convenções, como as coisas funcionam), com quem dá para conversar fora de uma tarefa (tirar dúvidas) e a quem dá para entregar as tarefas daquele sistema. Parte vem da biblioteca de agentes (v0.7), das docs versionadas (v0.8) e das equipes (v0.10); falta a conversa livre com o agente, sem tarefa, e escolher o agente ao iniciar uma tarefa.
+- **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
+- **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.

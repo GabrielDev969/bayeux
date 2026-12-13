@@ -10,6 +10,7 @@ export const COR_STATUS: Record<StatusTarefa, string> = {
   trabalhando: 'bg-status-trabalhando',
   revisando: 'bg-status-revisando',
   testando: 'bg-status-testando',
+  'para-revisar': 'bg-status-para-revisar',
   pronto: 'bg-status-pronto',
   aguardando: 'bg-status-aguardando',
   bloqueado: 'bg-status-bloqueado',

@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AIProvider } from '@bayeux/providers';
 import { criarApp } from '../src/app';
 import { gerarToken } from '../src/auth/token';
 
@@ -12,12 +13,21 @@ export interface Ambiente {
   /** Pasta temporária para criar projetos de teste. */
   dirProjetos: string;
   auth: { Authorization: string };
+  /** Fecha o app sem apagar as pastas (para reabrir no mesmo `BAYEUX_HOME`). */
+  fecharApp: () => Promise<void>;
   fechar: () => Promise<void>;
 }
 
+export interface OpcoesAmbiente {
+  escutar?: boolean;
+  provedor?: AIProvider;
+  /** Reabre um ambiente anterior (mesmas pastas e banco), como depois de reiniciar o daemon. */
+  anterior?: Pick<Ambiente, 'dirBase' | 'dirProjetos'>;
+}
+
 /** App do daemon com `BAYEUX_HOME` e pastas temporárias (nunca toca o `~/.bayeux` real). */
-export async function criarAmbiente(opcoes: { escutar?: boolean } = {}): Promise<Ambiente> {
-  const raiz = await mkdtemp(join(tmpdir(), 'bayeux-teste-'));
+export async function criarAmbiente(opcoes: OpcoesAmbiente = {}): Promise<Ambiente> {
+  const raiz = opcoes.anterior ? join(opcoes.anterior.dirBase, '..') : await mkdtemp(join(tmpdir(), 'bayeux-teste-'));
   const dirBase = join(raiz, 'home');
   const dirProjetos = join(raiz, 'projetos');
   const { mkdir } = await import('node:fs/promises');
@@ -25,8 +35,15 @@ export async function criarAmbiente(opcoes: { escutar?: boolean } = {}): Promise
   await mkdir(dirProjetos, { recursive: true });
 
   const token = gerarToken();
-  const app = await criarApp({ dirBase, token, origens: ['app://bayeux'], logger: false });
+  const app = await criarApp({
+    dirBase,
+    token,
+    origens: ['app://bayeux'],
+    logger: false,
+    ...(opcoes.provedor ? { provedor: opcoes.provedor } : {}),
+  });
   if (opcoes.escutar) await app.listen(0, '127.0.0.1');
+  let fechado = false;
 
   return {
     app,
@@ -34,8 +51,13 @@ export async function criarAmbiente(opcoes: { escutar?: boolean } = {}): Promise
     dirBase,
     dirProjetos,
     auth: { Authorization: `Bearer ${token}` },
+    fecharApp: async () => {
+      if (!fechado) await app.close();
+      fechado = true;
+    },
     fechar: async () => {
-      await app.close();
+      if (!fechado) await app.close();
+      fechado = true;
       await rm(raiz, { recursive: true, force: true });
     },
   };

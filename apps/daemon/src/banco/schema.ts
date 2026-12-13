@@ -134,3 +134,68 @@ export const etapas = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.tarefaId, t.etapa] })],
 );
+
+/** Conversa do agente de cada tarefa (uma por tarefa). O histórico do Claude Code fica com ele; aqui fica o que o app mostra. */
+export const sessoes = sqliteTable(
+  'sessoes',
+  {
+    id: text('id').primaryKey(),
+    tarefaId: text('tarefa_id')
+      .notNull()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    provedor: text('provedor').notNull(),
+    /** ID da sessão no provedor (no Claude Code, o `session_id` usado no `resume`). */
+    sessaoExterna: text('sessao_externa').notNull(),
+    estado: text('estado').notNull(),
+    /** JSON: `RegraPermissao[]` ("permitir sempre nesta tarefa"). */
+    regrasPermissao: text('regras_permissao').notNull().default('[]'),
+    /** `ModoPermissao` (como o Shift+Tab do Claude Code). */
+    modo: text('modo').notNull().default('aceitar-edicoes'),
+    custoUsd: real('custo_usd').notNull().default(0),
+    tokensEntrada: integer('tokens_entrada').notNull().default(0),
+    tokensSaida: integer('tokens_saida').notNull().default(0),
+    criadaEm: text('criada_em').notNull(),
+    atualizadaEm: text('atualizada_em').notNull(),
+  },
+  (t) => [uniqueIndex('sessoes_tarefa').on(t.tarefaId), index('sessoes_estado').on(t.estado)],
+);
+
+/** Mensagens da conversa, na ordem em que aconteceram. */
+export const mensagens = sqliteTable(
+  'mensagens',
+  {
+    id: text('id').primaryKey(),
+    sessaoId: text('sessao_id')
+      .notNull()
+      .references(() => sessoes.id, { onDelete: 'cascade' }),
+    ordem: integer('ordem').notNull(),
+    papel: text('papel').notNull(),
+    /** JSON: `ConteudoMensagem`. */
+    conteudo: text('conteudo').notNull(),
+    em: text('em').notNull(),
+  },
+  (t) => [uniqueIndex('mensagens_ordem').on(t.sessaoId, t.ordem)],
+);
+
+/** Perguntas e pedidos de permissão do agente. */
+export const perguntas = sqliteTable(
+  'perguntas',
+  {
+    id: text('id').primaryKey(),
+    sessaoId: text('sessao_id')
+      .notNull()
+      .references(() => sessoes.id, { onDelete: 'cascade' }),
+    tarefaId: text('tarefa_id').notNull(),
+    /** JSON: `ConteudoPergunta`. */
+    conteudo: text('conteudo').notNull(),
+    estado: text('estado').notNull(),
+    /** JSON: `RespostaPergunta`. */
+    resposta: text('resposta'),
+    criadaEm: text('criada_em').notNull(),
+    respondidaEm: text('respondida_em'),
+  },
+  (t) => [index('perguntas_sessao').on(t.sessaoId, t.estado)],
+);

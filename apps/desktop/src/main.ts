@@ -1,10 +1,17 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
+import { juntarPath, pathDoShell } from './ambiente';
 import { pastaWeb } from './caminhos';
 import { Daemon } from './daemon';
+import { definirIcone, imagemDoIcone } from './icone';
+import { janelaPara, Notificacoes, type AlvoNotificacao } from './notificacoes';
 import { ORIGEM_APP, registrarEsquema, servirApp } from './protocolo';
 
+// Testes: dados do Electron (localStorage, trava de instância única) fora da pasta real do usuário.
+if (process.env.BAYEUX_DADOS_ELECTRON) app.setPath('userData', process.env.BAYEUX_DADOS_ELECTRON);
+
 const daemon = new Daemon();
+const notificacoes = new Notificacoes(() => daemon.conexao, abrirTarefa);
 /** Janelas abertas; cada uma pode ter um projeto diferente em foco. */
 const janelas = new Set<BrowserWindow>();
 let saindo = false;
@@ -58,10 +65,30 @@ function registrarIpc(): void {
     if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
     criarJanela(typeof projetoId === 'string' && UUID.test(projetoId) ? projetoId : null);
   });
+
+  ipcMain.handle('bayeux:icone', (evento, variante: unknown) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    if (variante === 'escuro' || variante === 'claro') definirIcone(variante);
+  });
+}
+
+/** Clique numa notificação: traz a janela do projeto (ou abre uma) e pede para ela mostrar a tarefa. */
+function abrirTarefa(alvo: AlvoNotificacao): void {
+  if (!UUID.test(alvo.projetoId) || !UUID.test(alvo.tarefaId)) return;
+  const janela = janelaPara(alvo.projetoId, janelas);
+  if (!janela) {
+    // Janela nova: espera a interface carregar para ela receber o pedido.
+    criarJanela(alvo.projetoId).webContents.once('did-finish-load', () => setTimeout(() => abrirTarefa(alvo), 300));
+    return;
+  }
+  if (janela.isMinimized()) janela.restore();
+  janela.show();
+  janela.focus();
+  janela.webContents.send('bayeux:abrir-tarefa', alvo);
 }
 
 /** Abre uma janela; com `projetoId`, ela já começa com o projeto em foco (`#projeto=<id>`). */
-function criarJanela(projetoId: string | null = null): void {
+function criarJanela(projetoId: string | null = null): BrowserWindow {
   const anterior = BrowserWindow.getFocusedWindow();
   const janela = new BrowserWindow({
     width: 1280,
@@ -72,6 +99,7 @@ function criarJanela(projetoId: string | null = null): void {
     minHeight: 600,
     show: false,
     title: 'Bayeux',
+    ...(process.platform === 'darwin' ? {} : { icon: imagemDoIcone() }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A0E14' : '#F7F9FC',
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
@@ -93,6 +121,7 @@ function criarJanela(projetoId: string | null = null): void {
   janela.on('closed', () => janelas.delete(janela));
   const foco = projetoId ? `#projeto=${projetoId}` : '';
   void janela.loadURL(`${urlDev ?? `${ORIGEM_APP}/`}${foco}`);
+  return janela;
 }
 
 registrarEsquema();
@@ -108,15 +137,19 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    definirIcone('escuro');
     registrarIpc();
     servirApp(pastaWeb());
+    // O agente roda comandos no terminal: o daemon precisa do PATH do shell do usuário.
+    const path = juntarPath(await pathDoShell(), process.env.PATH);
     try {
-      await daemon.iniciar();
+      await daemon.iniciar({ ...(path ? { PATH: path } : {}) });
     } catch (erro) {
       dialog.showErrorBox('Bayeux', `Não foi possível iniciar o daemon: ${(erro as Error).message}`);
       app.quit();
       return;
     }
+    notificacoes.iniciar();
     criarJanela();
   });
 
@@ -127,6 +160,7 @@ if (!app.requestSingleInstanceLock()) {
     if (saindo) return;
     saindo = true;
     evento.preventDefault();
+    notificacoes.parar();
     void daemon.parar().finally(() => app.quit());
   });
 }

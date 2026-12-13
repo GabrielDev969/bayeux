@@ -185,3 +185,43 @@ O estado da tarefa (status, histórico, complexidade, lugares do grafo, detalhes
 - Clonar o projeto noutra máquina traz as pastas e os prompts, mas não o status nem o quadro. Reimportar tarefas a partir das pastas fica para quando houver sincronização (v2.0) ou se o uso pedir antes.
 - O `pedido.md` é regravado pelo Bayeux ao salvar o prompt no app; uma edição feita direto no arquivo não volta para o app.
 
+
+## D-008 — Limites de uso vêm do `rate_limit_event` do Agent SDK
+
+- **Data:** 2026-12-13
+- **Versão:** v0.5 (resolve a "Decisão em aberto" da especificação; usada na v0.6)
+- **Status:** aceita
+
+**Verificação**
+
+`packages/providers/scripts/verificar-limites.mjs` rodou uma sessão mínima (Haiku, uma resposta, login padrão do Claude Code, `@anthropic-ai/claude-agent-sdk` 0.3.346 com Claude Code 2.1.346). Mensagens recebidas: `system/init`, `rate_limit_event`, `assistant` e `result/success`. Custo: US$ 0,0003.
+
+O `rate_limit_event` trouxe `rate_limit_info` com `status`, `rateLimitType` e `resetsAt` da janela mais próxima do limite e, em `unifiedWindows`, as janelas `five_hour` e `seven_day`, cada uma com `utilization` (fração de 0 a 1), `resetsAt` (segundos desde 1970) e `status`. O `result` não trouxe `rate_limits`, e o método `usage_EXPERIMENTAL_...` do SDK não respondeu depois do fim da consulta (e é marcado como instável).
+
+**Decisão**
+
+- A v0.6 lê os limites do `rate_limit_event` das sessões do app; o provedor guarda o último evento de cada sessão.
+- Só aparece depois da primeira resposta de uma sessão, como na status line da CLI. Antes disso (ou sem sessão recente), o painel mostra o último valor conhecido com a data, ou a estimativa do registro local.
+- A status line da CLI fica como alternativa se o evento mudar de formato; o método experimental não é usado.
+
+**Consequências**
+
+- `unifiedWindows` não está nas tipagens públicas do SDK (só `utilization` e `rateLimitType` da janela principal estão). A v0.6 valida o evento com zod e trata a falta dos campos como "sem dado".
+
+## D-009 — Agente no app: Agent SDK no daemon, permissões e configurações do projeto
+
+- **Data:** 2026-12-13
+- **Versão:** v0.5
+- **Status:** aceita
+
+**Decisão**
+
+- O daemon roda o agente com `@anthropic-ai/claude-agent-sdk`, uma consulta por vez do agente (mensagem do usuário → resposta), com entrada em streaming (o `interrupt` só funciona assim). O ID da sessão do Claude Code é escolhido pelo Bayeux (`sessionId`) e guardado; as vezes seguintes usam `resume`, também depois de reiniciar o app.
+- As ferramentas do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`) rodam num servidor MCP em processo (`createSdkMcpServer`), ligado em toda sessão e aprovado pelo `canUseTool` quando a origem é `sdk` (não por `allowedTools`, que esconderia o `canUseTool`).
+- `permissionMode: 'acceptEdits'` (decisão do usuário): ler e editar no projeto não pergunta; terminal, web e arquivos fora do projeto viram pergunta no app.
+- "Permitir sempre nesta tarefa" fica no banco do Bayeux, nunca nos arquivos de configuração do Claude Code. A regra é calculada da entrada original e mostrada no botão: prefixo de duas palavras só em comandos simples do terminal; interpretadores (`node`, `python`, `npx`, `env`, `xargs`, `sudo`...), opções e comandos compostos ficam com regra exata; `WebFetch` por domínio; ferramentas de arquivo e caminhos fora do projeto nunca são lembrados.
+- `settingSources: ['user', 'project', 'local']`, como o Claude Code no terminal: é o que carrega o `CLAUDE.md`, os agentes e as skills gerados pelo Bayeux (princípio "formato nativo").
+
+**Risco aceito**
+
+No terminal, o Claude Code pergunta se o usuário confia na pasta antes de aplicar as configurações do projeto (hooks, regras de permissão). O Agent SDK não faz essa pergunta. No Bayeux, abrir a pasta no app é o gesto de confiança; para um repositório de terceiros com `.claude/settings.json` (hooks), isso pode rodar comandos do repositório sem aviso. Fica como ideia para depois um aviso de confiança na primeira sessão de um projeto com hooks ou regras de permissão próprias.

@@ -28,11 +28,12 @@ export class Daemon {
     return this.conexaoAtual;
   }
 
-  async iniciar(timeoutMs = 20_000): Promise<ConexaoDaemon> {
+  /** `envExtra` completa o ambiente do daemon (ex.: o PATH do shell do usuário). */
+  async iniciar(envExtra: NodeJS.ProcessEnv = {}, timeoutMs = 20_000): Promise<ConexaoDaemon> {
     const processo = utilityProcess.fork(entradaDaemon(), [], {
       serviceName: 'Bayeux Daemon',
       stdio: 'pipe',
-      env: { ...process.env, BAYEUX_HOME: bayeuxHome(), BAYEUX_PID_PAI: String(process.pid) },
+      env: { ...process.env, ...envExtra, BAYEUX_HOME: bayeuxHome(), BAYEUX_PID_PAI: String(process.pid) },
     });
     this.processo = processo;
     processo.stdout?.on('data', (d: Buffer) => process.stdout.write(`[daemon] ${d}`));

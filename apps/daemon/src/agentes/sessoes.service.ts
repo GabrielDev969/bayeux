@@ -1,0 +1,756 @@
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type BeforeApplicationShutdown,
+  type OnModuleInit,
+} from '@nestjs/common';
+import {
+  ConteudoMensagem,
+  ConteudoPergunta,
+  EstadoPergunta,
+  EstadoSessao,
+  ESTADOS_VIVOS,
+  MODO_PADRAO,
+  ModoPermissao,
+  ProvedorId,
+  ROTULO_MODO,
+  RespostaPergunta,
+  type DiffArquivo,
+  type EntradaEntrega,
+  type ImagemProva,
+  type Mensagem,
+  type Pergunta,
+  type Sessao,
+  type SessaoDetalhe,
+  type SessaoResumo,
+  type Tarefa,
+} from '@bayeux/core';
+import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
+import type { AIProvider, EventoAgente, OpcoesSessao, RegraPermissao } from '@bayeux/providers';
+import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { BANCO, type Banco } from '../banco/banco';
+import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
+import { gravar } from '../comum/arquivos';
+import { buscarProjeto } from '../comum/projeto';
+import { EventosService } from '../eventos/eventos.service';
+import { TarefasService } from '../tarefas/tarefas.service';
+import { mensagemInicial, promptDoFluxo } from './fluxo';
+import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
+import { registrarMemoria } from './memoria';
+import { PROVEDOR } from './provedor';
+
+type LinhaSessao = typeof sessoes.$inferSelect;
+type LinhaPergunta = typeof perguntas.$inferSelect;
+
+/** O que só existe enquanto o agente está rodando. */
+interface Viva {
+  /** Mensagens enviadas pelo usuário enquanto o agente trabalhava: vão na próxima vez. */
+  fila: string[];
+  /** Respostas esperadas por `pedir_ajuda` (a ferramenta só volta quando o usuário responde). */
+  ajudas: Map<string, (texto: string) => void>;
+  /** A vez atual termina quando esta promessa resolve. */
+  rodando: Promise<void>;
+}
+
+const ESPERA_ENCERRAMENTO_MS = 6_000;
+
+/** A entrega para revisão não depende do agente vivo: não expira ao fechar o app nem segura "Aguardando você". */
+const NAO_E_ENTREGA = sql`json_extract(${perguntas.conteudo}, '$.tipo') <> 'entrega'`;
+
+const mensagemDeAjustes = (motivo: string) =>
+  `Revisei a entrega e preciso de ajustes:\n\n${motivo || '(sem detalhes)'}\n\n` +
+  'Faça os ajustes, verifique de novo e entregue outra vez com `entregar_para_revisao`.';
+
+function paraSessao(l: LinhaSessao): Sessao {
+  return {
+    id: l.id,
+    tarefaId: l.tarefaId,
+    projetoId: l.projetoId,
+    provedor: ProvedorId.parse(l.provedor),
+    sessaoExterna: l.sessaoExterna,
+    estado: EstadoSessao.parse(l.estado),
+    modo: ModoPermissao.parse(l.modo),
+    custoUsd: l.custoUsd,
+    tokensEntrada: l.tokensEntrada,
+    tokensSaida: l.tokensSaida,
+    criadaEm: l.criadaEm,
+    atualizadaEm: l.atualizadaEm,
+  };
+}
+
+function paraPergunta(l: LinhaPergunta): Pergunta {
+  return {
+    id: l.id,
+    sessaoId: l.sessaoId,
+    tarefaId: l.tarefaId,
+    conteudo: ConteudoPergunta.parse(JSON.parse(l.conteudo)),
+    estado: EstadoPergunta.parse(l.estado),
+    resposta: l.resposta ? RespostaPergunta.parse(JSON.parse(l.resposta)) : null,
+    criadaEm: l.criadaEm,
+    respondidaEm: l.respondidaEm,
+  };
+}
+
+/** Texto que leva ao agente uma resposta dada depois que o app reiniciou (a pergunta original expirou). */
+function respostaComoMensagem(conteudo: ConteudoPergunta, resposta: RespostaPergunta): string {
+  if (conteudo.tipo === 'ajuda' && resposta.tipo === 'ajuda') {
+    return `O app foi fechado enquanto você esperava a resposta da pergunta "${conteudo.texto}". A resposta é: ${resposta.texto}\n\nContinue a tarefa de onde parou.`;
+  }
+  if (conteudo.tipo === 'escolha' && resposta.tipo === 'escolha') {
+    const linhas = Object.entries(resposta.respostas).map(([p, r]) => `- ${p} → ${r}`);
+    return `O app foi fechado enquanto você esperava estas respostas:\n${linhas.join('\n')}\n\nContinue a tarefa de onde parou.`;
+  }
+  if (conteudo.tipo === 'plano' && resposta.tipo === 'permissao') {
+    return resposta.decisao !== 'negar'
+      ? `O app foi fechado enquanto você esperava a aprovação do plano. O usuário aprovou este plano:\n\n${conteudo.plano}\n\nExecute-o agora.`
+      : `O app foi fechado enquanto você esperava a aprovação do plano. O usuário quer continuar planejando${resposta.motivo ? `: ${resposta.motivo}` : ''}.`;
+  }
+  if (conteudo.tipo === 'permissao' && resposta.tipo === 'permissao') {
+    const permitido = resposta.decisao !== 'negar';
+    return permitido
+      ? `O app foi fechado enquanto você esperava a permissão para usar ${conteudo.ferramenta} (\`${conteudo.resumo}\`). O usuário permitiu: pode usar. Continue a tarefa de onde parou.`
+      : `O app foi fechado enquanto você esperava a permissão para usar ${conteudo.ferramenta} (\`${conteudo.resumo}\`). O usuário negou${resposta.motivo ? `: ${resposta.motivo}` : ''}. Siga sem isso.`;
+  }
+  return 'Continue a tarefa de onde parou.';
+}
+
+/**
+ * Conversas do agente com cada tarefa: inicia, envia mensagens, responde perguntas e permissões,
+ * interrompe e retoma. Tudo o que o app mostra fica no SQLite; o histórico do agente fica no provedor.
+ */
+@Injectable()
+export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
+  private readonly logger = new Logger('Sessoes');
+  private readonly vivas = new Map<string, Viva>();
+  /** Sessões que o provedor conhece neste processo (as outras precisam de `retomarSessao`). */
+  private readonly registradas = new Set<string>();
+  private encerrando = false;
+
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    @Inject(PROVEDOR) private readonly provedor: AIProvider,
+    private readonly eventos: EventosService,
+    private readonly tarefas: TarefasService,
+  ) {}
+
+  /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
+  onModuleInit(): void {
+    const agora = new Date().toISOString();
+    const afetadas = this.banco
+      .select()
+      .from(sessoes)
+      .where(inArray(sessoes.estado, [...ESTADOS_VIVOS]))
+      .all();
+    for (const s of afetadas) {
+      this.banco.update(sessoes).set({ estado: 'interrompida', atualizadaEm: agora }).where(eq(sessoes.id, s.id)).run();
+      this.banco
+        .update(perguntas)
+        .set({ estado: 'expirada' })
+        .where(and(eq(perguntas.sessaoId, s.id), eq(perguntas.estado, 'pendente'), NAO_E_ENTREGA))
+        .run();
+      this.gravarMensagem(s.id, {
+        papel: 'sistema',
+        nivel: 'info',
+        texto: 'O app foi fechado com o agente trabalhando. Envie uma mensagem (ou responda a pergunta aberta) para continuar.',
+      });
+    }
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    this.encerrando = true;
+    const rodando = [...this.vivas.entries()].map(([id, viva]) => {
+      const linha = this.banco.select().from(sessoes).where(eq(sessoes.id, id)).get();
+      this.cancelarAjudas(viva, 'O app foi fechado antes da resposta.');
+      return Promise.all([linha ? this.provedor.encerrar(linha.sessaoExterna) : undefined, viva.rodando]);
+    });
+    const tempo = new Promise((ok) => setTimeout(ok, ESPERA_ENCERRAMENTO_MS).unref());
+    await Promise.race([Promise.allSettled(rodando), tempo]);
+  }
+
+  // ── API ─────────────────────────────────────────────────────────────────────
+
+  listar(filtro: { estado?: string[]; projetoId?: string }): SessaoResumo[] {
+    const condicoes = [];
+    if (filtro.estado?.length) condicoes.push(inArray(sessoes.estado, filtro.estado));
+    if (filtro.projetoId) condicoes.push(eq(sessoes.projetoId, filtro.projetoId));
+    const linhas = this.banco
+      .select({ sessao: sessoes, tarefa: tarefas })
+      .from(sessoes)
+      .innerJoin(tarefas, eq(tarefas.id, sessoes.tarefaId))
+      .where(condicoes.length ? and(...condicoes) : undefined)
+      .orderBy(asc(sessoes.criadaEm))
+      .all();
+    return linhas.map(({ sessao, tarefa }) => {
+      const t = this.tarefas.obter(tarefa.projetoId, tarefa.id).tarefa;
+      return {
+        sessao: paraSessao(sessao),
+        codigo: t.codigo,
+        titulo: t.titulo,
+        status: t.status,
+        perguntasPendentes: this.contarPendentes(sessao.id, true),
+      };
+    });
+  }
+
+  obter(projetoId: string, tarefaId: string): SessaoDetalhe {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    return this.detalhe(linha);
+  }
+
+  /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem. */
+  async iniciar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO): Promise<SessaoDetalhe> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    if (this.linhaDaTarefa(projetoId, tarefaId)) {
+      throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
+    }
+    const id = randomUUID();
+    const opts = this.opcoes(id, projeto.caminho, tarefa, [], modo);
+    const externa = await this.provedor.iniciarSessao(opts);
+    const agora = new Date().toISOString();
+    try {
+      this.banco
+        .insert(sessoes)
+        .values({
+          id,
+          tarefaId,
+          projetoId,
+          provedor: this.provedor.id,
+          sessaoExterna: externa.id,
+          estado: 'ociosa',
+          modo,
+          criadaEm: agora,
+          atualizadaEm: agora,
+        })
+        .run();
+    } catch (erro) {
+      // Dois cliques ao mesmo tempo: o índice único da tarefa barra o segundo.
+      await this.provedor.encerrar(externa.id);
+      if (this.linhaDaTarefa(projetoId, tarefaId)) {
+        throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
+      }
+      throw erro;
+    }
+    this.registradas.add(externa.id);
+    const texto = mensagemInicial(tarefa);
+    this.gravarMensagem(id, { papel: 'usuario', texto });
+    this.comecarVez(id, texto);
+    return this.detalhe(this.linha(id));
+  }
+
+  /** Mensagem do usuário: retoma a conversa ou, com o agente trabalhando, entra na fila para a próxima vez. */
+  async enviar(projetoId: string, tarefaId: string, texto: string): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente. Inicie o agente primeiro.' });
+    this.gravarMensagem(linha.id, { papel: 'usuario', texto });
+    const viva = this.vivas.get(linha.id);
+    if (viva) viva.fila.push(texto);
+    else await this.retomarEComecar(linha, texto);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  async responder(projetoId: string, tarefaId: string, perguntaId: string, resposta: RespostaPergunta): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const p = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.id, perguntaId), eq(perguntas.sessaoId, linha.id)))
+      .get();
+    if (!p) throw new NotFoundException({ mensagem: 'Pergunta não encontrada.' });
+    const pergunta = paraPergunta(p);
+    if (pergunta.estado === 'respondida') throw new ConflictException({ mensagem: 'Esta pergunta já foi respondida.' });
+    // O plano se aprova ou recusa como uma permissão.
+    const tipoEsperado = pergunta.conteudo.tipo === 'plano' || pergunta.conteudo.tipo === 'entrega' ? 'permissao' : pergunta.conteudo.tipo;
+    if (tipoEsperado !== resposta.tipo) {
+      throw new BadRequestException({ mensagem: 'A resposta não combina com o tipo da pergunta.' });
+    }
+    if (
+      resposta.tipo === 'permissao' &&
+      resposta.decisao === 'permitir-sempre' &&
+      (pergunta.conteudo.tipo === 'plano' ||
+        pergunta.conteudo.tipo === 'entrega' ||
+        (pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar))
+    ) {
+      throw new BadRequestException({ mensagem: 'Esta permissão não pode ser lembrada.' });
+    }
+
+    if (pergunta.conteudo.tipo === 'entrega' && resposta.tipo === 'permissao') {
+      if (pergunta.estado !== 'pendente') {
+        throw new ConflictException({ mensagem: 'Esta entrega foi substituída por uma mais nova; revise a última.' });
+      }
+      return this.revisar(linha, pergunta, resposta.decisao !== 'negar', resposta.motivo);
+    }
+
+    // A tarefa sai de "Aguardando você" antes de o agente receber a resposta: a próxima pergunta dele
+    // já encontra o status de trabalho e volta a marcar "Aguardando você".
+    this.marcarPergunta(pergunta, 'respondida', resposta);
+    await this.sairDeAguardando(linha);
+
+    const viva = this.vivas.get(linha.id);
+    let entregue = false;
+    if (pergunta.estado === 'pendente' && viva) {
+      if (pergunta.conteudo.tipo === 'ajuda' && resposta.tipo === 'ajuda') {
+        const entregar = viva.ajudas.get(perguntaId);
+        if (entregar) {
+          viva.ajudas.delete(perguntaId);
+          entregar(resposta.texto);
+          entregue = true;
+        }
+      } else {
+        entregue = await this.provedor.responderPergunta(linha.sessaoExterna, perguntaId, resposta).then(
+          () => true,
+          () => false,
+        );
+      }
+    }
+
+    if (!entregue) {
+      // A pergunta expirou (o app reiniciou ou o agente parou): a resposta retoma a conversa como mensagem.
+      if (resposta.tipo === 'permissao' && resposta.decisao === 'permitir-sempre' && pergunta.conteudo.tipo === 'permissao') {
+        // A regra foi calculada da entrada original quando a pergunta foi criada (nunca do resumo de tela).
+        if (pergunta.conteudo.regra) this.guardarRegra(linha.id, pergunta.conteudo.regra);
+      }
+      // Plano aprovado depois de reiniciar: o agente volta já fora do modo plano.
+      if (pergunta.conteudo.tipo === 'plano' && resposta.tipo === 'permissao' && resposta.decisao !== 'negar') {
+        this.guardarModo(linha.id, 'aceitar-edicoes');
+      }
+      const texto = respostaComoMensagem(pergunta.conteudo, resposta);
+      if (viva) viva.fila.push(texto);
+      else await this.retomarEComecar(this.linha(linha.id), texto);
+    }
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /**
+   * Revisão da entrega pelo usuário: aprovar põe Pronto (origem usuário); pedir ajustes põe Trabalhando
+   * e devolve ao agente, com o texto, na mesma conversa.
+   */
+  private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
+    this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
+    if (aprovada) {
+      await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
+      return this.detalhe(this.linha(linha.id));
+    }
+    await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'trabalhando', 'usuario', motivo || 'Ajustes pedidos na revisão.');
+    const texto = mensagemDeAjustes(motivo);
+    this.gravarMensagem(linha.id, { papel: 'usuario', texto });
+    const viva = this.vivas.get(linha.id);
+    if (viva) viva.fila.push(texto);
+    else await this.retomarEComecar(this.linha(linha.id), texto);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /** Diff de um arquivo listado na entrega (só os da lista). */
+  async diffDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<DiffArquivo> {
+    const { entrega, raiz } = this.entrega(projetoId, tarefaId, perguntaId);
+    const alvo = entrega.arquivos.find((a) => a.caminho === arquivo);
+    if (!alvo) throw new NotFoundException({ mensagem: 'Arquivo fora da entrega.' });
+    return diffDoArquivo(raiz, alvo);
+  }
+
+  /** Print listado na entrega, em base64. */
+  async provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
+    const { entrega, raiz, pasta } = this.entrega(projetoId, tarefaId, perguntaId);
+    if (!entrega.provas.some((p) => p.arquivo === arquivo)) throw new NotFoundException({ mensagem: 'Print fora da entrega.' });
+    return lerProva(raiz, pasta, arquivo);
+  }
+
+  private entrega(projetoId: string, tarefaId: string, perguntaId: string) {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const p = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.id, perguntaId), eq(perguntas.sessaoId, linha.id)))
+      .get();
+    const conteudo = p ? paraPergunta(p).conteudo : null;
+    if (!conteudo || conteudo.tipo !== 'entrega') throw new NotFoundException({ mensagem: 'Entrega não encontrada.' });
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    return { entrega: conteudo, raiz: buscarProjeto(this.banco, projetoId).caminho, pasta: tarefa.pasta };
+  }
+
+  /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação dele. */
+  async mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    if (linha.modo === modo) return this.detalhe(linha);
+    if (this.registradas.has(linha.sessaoExterna)) {
+      await this.provedor.mudarModo(linha.sessaoExterna, modo).catch((erro: unknown) => {
+        throw new ConflictException({ mensagem: (erro as Error).message });
+      });
+    }
+    this.guardarModo(linha.id, modo);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  async interromper(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const viva = this.vivas.get(linha.id);
+    if (viva) {
+      viva.fila.length = 0;
+      this.cancelarAjudas(viva, 'O usuário interrompeu o agente antes de responder.');
+      await this.provedor.interromper(linha.sessaoExterna);
+      await viva.rodando;
+    }
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  // ── Execução ────────────────────────────────────────────────────────────────
+
+  private async retomarEComecar(linha: LinhaSessao, texto: string): Promise<void> {
+    if (this.encerrando) throw new ConflictException({ mensagem: 'O app está fechando.' });
+    if (!this.registradas.has(linha.sessaoExterna)) {
+      const projeto = buscarProjeto(this.banco, linha.projetoId);
+      const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+      const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
+      await this.provedor.retomarSessao(
+        linha.sessaoExterna,
+        this.opcoes(linha.id, projeto.caminho, tarefa, regras, ModoPermissao.parse(linha.modo)),
+      );
+      this.registradas.add(linha.sessaoExterna);
+    }
+    this.comecarVez(linha.id, texto);
+  }
+
+  /** Roda uma vez do agente em segundo plano; ao terminar, envia as mensagens que chegaram no meio. */
+  private comecarVez(sessaoId: string, texto: string): void {
+    const viva: Viva = { fila: [], ajudas: new Map(), rodando: Promise.resolve() };
+    this.vivas.set(sessaoId, viva);
+    this.mudarEstado(sessaoId, 'rodando');
+    viva.rodando = (async () => {
+      let proxima: string | undefined = texto;
+      while (proxima !== undefined) {
+        await this.rodarVez(sessaoId, proxima, viva);
+        // Mensagens que chegaram durante a vez seguem para o agente (a interrupção esvazia a fila antes).
+        proxima = this.encerrando ? undefined : viva.fila.shift();
+      }
+    })()
+      .catch((erro: unknown) => this.logger.error(`Sessão ${sessaoId} falhou: ${(erro as Error).message}`))
+      .finally(() => {
+        if (this.vivas.get(sessaoId) === viva) this.vivas.delete(sessaoId);
+      });
+  }
+
+  private async rodarVez(sessaoId: string, texto: string, viva: Viva): Promise<'sucesso' | 'erro' | 'interrompida'> {
+    const linha = this.linha(sessaoId);
+    this.mudarEstado(sessaoId, 'rodando');
+    let fim: Extract<EventoAgente, { tipo: 'fim' }> | null = null;
+    try {
+      for await (const evento of this.provedor.enviar(linha.sessaoExterna, texto)) {
+        if (evento.tipo === 'fim') fim = evento;
+        else await this.tratar(linha, evento);
+      }
+    } catch (erro) {
+      fim = { tipo: 'fim', resultado: 'erro', mensagem: (erro as Error).message };
+    }
+    fim ??= { tipo: 'fim', resultado: 'erro', mensagem: 'O agente parou sem avisar.' };
+    this.cancelarAjudas(viva, 'O agente parou antes da resposta.');
+    this.expirarPendentes(sessaoId);
+
+    if (fim.resultado === 'sucesso') {
+      this.mudarEstado(sessaoId, viva.fila.length > 0 && !this.encerrando ? 'rodando' : 'ociosa');
+    } else if (fim.resultado === 'interrompida') {
+      this.mudarEstado(sessaoId, 'interrompida');
+      this.gravarMensagem(sessaoId, {
+        papel: 'sistema',
+        nivel: 'info',
+        texto: this.encerrando ? 'O app foi fechado com o agente trabalhando. Envie uma mensagem para continuar.' : 'Agente interrompido. Envie uma mensagem para continuar.',
+      });
+    } else {
+      this.mudarEstado(sessaoId, 'erro');
+      this.gravarMensagem(sessaoId, { papel: 'sistema', nivel: 'erro', texto: fim.mensagem ?? 'O agente falhou.' });
+      if (!this.encerrando) {
+        await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'falhou', 'sistema', fim.mensagem).catch(() => undefined);
+      }
+    }
+    return fim.resultado;
+  }
+
+  private async tratar(linha: LinhaSessao, evento: Exclude<EventoAgente, { tipo: 'fim' }>): Promise<void> {
+    switch (evento.tipo) {
+      case 'delta':
+        this.eventos.emitir({
+          tipo: 'sessao.delta',
+          projetoId: linha.projetoId,
+          tarefaId: linha.tarefaId,
+          sessaoId: linha.id,
+          texto: evento.texto,
+        });
+        return;
+      case 'texto':
+        this.gravarMensagem(linha.id, { papel: 'agente', texto: evento.texto });
+        return;
+      case 'ferramenta':
+        this.gravarMensagem(linha.id, { papel: 'ferramenta', nome: evento.nome, resumo: evento.resumo });
+        return;
+      case 'pergunta':
+        await this.criarPergunta(linha, evento.id, evento.conteudo);
+        return;
+      case 'pergunta-cancelada': {
+        const p = this.banco.select().from(perguntas).where(eq(perguntas.id, evento.id)).get();
+        if (p && p.estado === 'pendente') {
+          this.marcarPergunta(paraPergunta(p), 'expirada', null);
+          await this.sairDeAguardando(this.linha(linha.id));
+        }
+        return;
+      }
+      case 'regra-permissao':
+        this.guardarRegra(linha.id, evento.regra);
+        return;
+      case 'modo':
+        if (this.linha(linha.id).modo !== evento.modo) {
+          this.guardarModo(linha.id, evento.modo);
+          this.gravarMensagem(linha.id, { papel: 'sistema', texto: `Modo: ${ROTULO_MODO[evento.modo]}.`, nivel: 'info' });
+        }
+        return;
+      case 'custo': {
+        const atual = this.linha(linha.id);
+        this.banco
+          .update(sessoes)
+          .set({
+            custoUsd: atual.custoUsd + evento.custo.usd,
+            tokensEntrada: atual.tokensEntrada + evento.custo.tokensEntrada,
+            tokensSaida: atual.tokensSaida + evento.custo.tokensSaida,
+            atualizadaEm: new Date().toISOString(),
+          })
+          .where(eq(sessoes.id, linha.id))
+          .run();
+        this.emitirSessao(linha.id);
+        return;
+      }
+    }
+  }
+
+  /** Pergunta nova: fica pendente, a sessão e a tarefa passam a "Aguardando você" e o app notifica. */
+  private async criarPergunta(linha: LinhaSessao, id: string, conteudo: ConteudoPergunta, aguardar = true): Promise<void> {
+    const agora = new Date().toISOString();
+    this.banco
+      .insert(perguntas)
+      .values({ id, sessaoId: linha.id, tarefaId: linha.tarefaId, conteudo: JSON.stringify(conteudo), estado: 'pendente', criadaEm: agora })
+      .run();
+    this.gravarMensagem(linha.id, { papel: 'pergunta', perguntaId: id });
+    if (aguardar) this.mudarEstado(linha.id, 'aguardando');
+    const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+    const p = paraPergunta(this.banco.select().from(perguntas).where(eq(perguntas.id, id)).get()!);
+    this.eventos.emitir({ tipo: 'sessao.pergunta', projetoId: linha.projetoId, codigo: tarefa.codigo, titulo: tarefa.titulo, pergunta: p });
+    if (aguardar && tarefa.status !== 'aguardando') {
+      await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'aguardando', 'agente').catch(() => undefined);
+    }
+  }
+
+  /** Sem perguntas pendentes, a sessão volta a rodar e a tarefa volta ao status de antes de "Aguardando você". */
+  private async sairDeAguardando(linha: LinhaSessao): Promise<void> {
+    if (this.contarPendentes(linha.id, true) > 0) return;
+    const atual = this.linha(linha.id);
+    if (atual.estado === 'aguardando') this.mudarEstado(linha.id, 'rodando');
+    const { tarefa, historico } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+    if (tarefa.status !== 'aguardando') return;
+    const anterior = [...historico].reverse().find((h) => h.para === 'aguardando')?.de;
+    if (anterior && anterior !== 'aguardando') {
+      await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, anterior, 'sistema').catch(() => undefined);
+    }
+  }
+
+  private expirarPendentes(sessaoId: string, incluirEntrega = false): void {
+    const abertas = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente'), incluirEntrega ? undefined : NAO_E_ENTREGA))
+      .all()
+      .filter((p) => incluirEntrega || paraPergunta(p).conteudo.tipo !== 'entrega');
+    for (const p of abertas) this.marcarPergunta(paraPergunta(p), 'expirada', null);
+  }
+
+  private expirarEntregas(sessaoId: string): void {
+    const abertas = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente')))
+      .all()
+      .map(paraPergunta)
+      .filter((p) => p.conteudo.tipo === 'entrega');
+    for (const p of abertas) this.marcarPergunta(p, 'expirada', null);
+  }
+
+  private cancelarAjudas(viva: Viva, texto: string): void {
+    for (const entregar of viva.ajudas.values()) entregar(texto);
+    viva.ajudas.clear();
+  }
+
+  // ── Ferramentas MCP ─────────────────────────────────────────────────────────
+
+  private opcoes(sessaoId: string, raiz: string, tarefa: Tarefa, regras: RegraPermissao[], modo: ModoPermissao): OpcoesSessao {
+    return {
+      cwd: raiz,
+      pastaTarefa: tarefa.pasta,
+      promptSistema: promptDoFluxo(tarefa),
+      ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
+      regrasPermissao: [...regras],
+      modo,
+    };
+  }
+
+  private contexto(sessaoId: string, raiz: string, tarefa: Tarefa): ContextoFerramentas {
+    const { projetoId, id: tarefaId, codigo } = tarefa;
+    const comoErroDaFerramenta = (erro: unknown): never => {
+      if (erro instanceof HttpException) {
+        const corpo = erro.getResponse() as { mensagem?: string };
+        throw new ErroFerramenta(corpo.mensagem ?? erro.message);
+      }
+      throw erro;
+    };
+    return {
+      atualizarStatus: async (status, motivo) => {
+        const d = await this.tarefas.mudarStatus(projetoId, tarefaId, status, 'agente', motivo).catch(comoErroDaFerramenta);
+        return `Status de ${codigo}: ${d.tarefa.status}.`;
+      },
+      concluirEtapa: async (arquivo) => {
+        await this.tarefas.concluirEtapa(projetoId, tarefaId, arquivo).catch(comoErroDaFerramenta);
+        return `Etapa entregue: ${tarefa.pasta}/${arquivo}.`;
+      },
+      pedirAjuda: (texto, opcoes, multipla) => {
+        const viva = this.vivas.get(sessaoId);
+        if (!viva) return Promise.reject(new ErroFerramenta('A sessão não está rodando.'));
+        const id = randomUUID();
+        return new Promise<string>((entregar) => {
+          viva.ajudas.set(id, entregar);
+          this.criarPergunta(this.linha(sessaoId), id, { tipo: 'ajuda', texto, opcoes, multipla }).catch((erro: unknown) => {
+            viva.ajudas.delete(id);
+            entregar(`Não foi possível perguntar ao usuário: ${(erro as Error).message}`);
+          });
+        });
+      },
+      entregarParaRevisao: async (entrega: EntradaEntrega) => {
+        await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
+        const alterados = await arquivosAlterados(raiz);
+        const data = new Date().toISOString().slice(0, 10);
+        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data)).catch(comoErroDaFerramenta);
+        // Uma entrega nova substitui a que ainda esperava revisão.
+        this.expirarEntregas(sessaoId);
+        await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
+        await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
+        const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
+        return `Entregue para revisão (${arquivos}; registro em ${tarefa.pasta}/entrega.md). Termine com um resumo curto: o usuário revisa e aprova ou pede ajustes.`;
+      },
+      registrarMemoria: async (assunto, texto) => {
+        try {
+          return `Memória registrada em ${await registrarMemoria(raiz, assunto, texto, codigo)}.`;
+        } catch (erro) {
+          if (erro instanceof HttpException) return comoErroDaFerramenta(erro);
+          throw new ErroFerramenta((erro as Error).message);
+        }
+      },
+    };
+  }
+
+  // ── Banco e eventos ─────────────────────────────────────────────────────────
+
+  private linha(id: string): LinhaSessao {
+    const l = this.banco.select().from(sessoes).where(eq(sessoes.id, id)).get();
+    if (!l) throw new NotFoundException({ mensagem: 'Sessão não encontrada.' });
+    return l;
+  }
+
+  private linhaDaTarefa(projetoId: string, tarefaId: string): LinhaSessao | undefined {
+    this.tarefas.obter(projetoId, tarefaId); // 404 se a tarefa não existir
+    return this.banco
+      .select()
+      .from(sessoes)
+      .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId)))
+      .get();
+  }
+
+  private detalhe(linha: LinhaSessao): SessaoDetalhe {
+    return {
+      sessao: paraSessao(linha),
+      mensagens: this.banco
+        .select()
+        .from(mensagens)
+        .where(eq(mensagens.sessaoId, linha.id))
+        .orderBy(asc(mensagens.ordem))
+        .all()
+        .map((m) => ({ id: m.id, sessaoId: m.sessaoId, ordem: m.ordem, em: m.em, conteudo: ConteudoMensagem.parse(JSON.parse(m.conteudo)) })),
+      perguntas: this.banco
+        .select()
+        .from(perguntas)
+        .where(eq(perguntas.sessaoId, linha.id))
+        .orderBy(asc(perguntas.criadaEm))
+        .all()
+        .map(paraPergunta),
+    };
+  }
+
+  /** Perguntas pendentes; `semEntrega` conta só as que seguram "Aguardando você". */
+  private contarPendentes(sessaoId: string, semEntrega = false): number {
+    return (
+      this.banco
+        .select({ n: sql<number>`count(*)` })
+        .from(perguntas)
+        .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente'), semEntrega ? NAO_E_ENTREGA : undefined))
+        .get()?.n ?? 0
+    );
+  }
+
+  private gravarMensagem(sessaoId: string, conteudo: ConteudoMensagem): Mensagem {
+    const sessao = this.linha(sessaoId);
+    const ordem = (this.banco.select({ n: max(mensagens.ordem) }).from(mensagens).where(eq(mensagens.sessaoId, sessaoId)).get()?.n ?? 0) + 1;
+    const mensagem: Mensagem = { id: randomUUID(), sessaoId, ordem, em: new Date().toISOString(), conteudo };
+    this.banco
+      .insert(mensagens)
+      .values({ id: mensagem.id, sessaoId, ordem, papel: conteudo.papel, conteudo: JSON.stringify(conteudo), em: mensagem.em })
+      .run();
+    this.eventos.emitir({ tipo: 'sessao.mensagem', projetoId: sessao.projetoId, tarefaId: sessao.tarefaId, mensagem });
+    return mensagem;
+  }
+
+  private marcarPergunta(pergunta: Pergunta, estado: EstadoPergunta, resposta: RespostaPergunta | null): void {
+    this.banco
+      .update(perguntas)
+      .set({
+        estado,
+        ...(resposta ? { resposta: JSON.stringify(resposta), respondidaEm: new Date().toISOString() } : {}),
+      })
+      .where(eq(perguntas.id, pergunta.id))
+      .run();
+    const sessao = this.linha(pergunta.sessaoId);
+    const atual = paraPergunta(this.banco.select().from(perguntas).where(eq(perguntas.id, pergunta.id)).get()!);
+    this.eventos.emitir({ tipo: 'sessao.pergunta.atualizada', projetoId: sessao.projetoId, pergunta: atual });
+  }
+
+  private guardarModo(sessaoId: string, modo: ModoPermissao): void {
+    this.banco.update(sessoes).set({ modo, atualizadaEm: new Date().toISOString() }).where(eq(sessoes.id, sessaoId)).run();
+    this.emitirSessao(sessaoId);
+  }
+
+  private guardarRegra(sessaoId: string, regra: RegraPermissao): void {
+    const regras = JSON.parse(this.linha(sessaoId).regrasPermissao) as RegraPermissao[];
+    if (regras.some((r) => r.ferramenta === regra.ferramenta && r.conteudo === regra.conteudo)) return;
+    this.banco
+      .update(sessoes)
+      .set({ regrasPermissao: JSON.stringify([...regras, regra]) })
+      .where(eq(sessoes.id, sessaoId))
+      .run();
+  }
+
+  private mudarEstado(sessaoId: string, estado: EstadoSessao): void {
+    const atual = this.linha(sessaoId);
+    if (atual.estado === estado) return;
+    this.banco.update(sessoes).set({ estado, atualizadaEm: new Date().toISOString() }).where(eq(sessoes.id, sessaoId)).run();
+    this.emitirSessao(sessaoId);
+  }
+
+  private emitirSessao(sessaoId: string): void {
+    const linha = this.linha(sessaoId);
+    this.eventos.emitir({ tipo: 'sessao.atualizada', projetoId: linha.projetoId, sessao: paraSessao(linha) });
+  }
+}

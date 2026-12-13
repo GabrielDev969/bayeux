@@ -88,12 +88,12 @@ function misturar(cor: string, fundo: string, opacidade: number): string {
   return `#${a.map((v, i) => Math.round(v * opacidade + b[i]! * (1 - opacidade)).toString(16).padStart(2, '0')).join('')}`;
 }
 
-const STATUS = ['na-fila', 'estudando', 'trabalhando', 'revisando', 'testando', 'pronto', 'aguardando', 'bloqueado', 'falhou'];
+const STATUS = ['na-fila', 'estudando', 'trabalhando', 'revisando', 'testando', 'para-revisar', 'pronto', 'aguardando', 'bloqueado', 'falhou'];
 
 describe('cores de status', () => {
   const status = tokensDeStatus();
 
-  it('nove status, cada um com uma cor', () => {
+  it('dez status, cada um com uma cor', () => {
     expect(Object.keys(status).sort()).toEqual([...STATUS].sort());
     expect(new Set(Object.values(status)).size).toBe(STATUS.length);
   });
@@ -110,5 +110,12 @@ describe('cores de status', () => {
         expect(razaoContraste(t.texto!, misturar(status[s!]!, t[fundo!]!, 0.15))).toBeGreaterThanOrEqual(MINIMO);
       },
     );
+  }
+
+  for (const tema of ['claro', 'escuro'] as const) {
+    const t = tokensDoTema(tema);
+    it.each(['texto', 'texto-2'])(`tema ${tema}: %s no cartão de pergunta (aguardando a 10%% sobre superficie-2) tem pelo menos 4,5:1`, (cor) => {
+      expect(razaoContraste(t[cor]!, misturar(status.aguardando!, t['superficie-2']!, 0.1))).toBeGreaterThanOrEqual(MINIMO);
+    });
   }
 });

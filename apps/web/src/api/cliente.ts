@@ -18,6 +18,14 @@ import {
   ListaTarefas,
   PromptGerado,
   TarefaDetalhe,
+  ListaSessoes,
+  SessaoDetalhe,
+  DiffArquivo,
+  ImagemProva,
+  type EstadoSessao,
+  type ModoPermissao,
+  type RespostaPergunta,
+  type SessaoResumo,
   type ConfiguracoesPatch,
   type CriarTarefa,
   type FormularioTarefa,
@@ -119,6 +127,72 @@ export class ClienteDaemon {
     return this.req('PUT', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`), TarefaDetalhe, { prompt });
   }
 
+  private rotaSessao(projetoId: string, tarefaId: string, resto = ''): string {
+    return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
+  }
+
+  iniciarSessao(projetoId: string, tarefaId: string, modo?: ModoPermissao): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe, modo ? { modo } : {});
+  }
+
+  mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/modo'), SessaoDetalhe, { modo });
+  }
+
+  /** `null` quando a tarefa ainda não tem conversa com o agente. */
+  async obterSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe | null> {
+    try {
+      return await this.req('GET', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe);
+    } catch (erro) {
+      if (erro instanceof ErroDaemon && erro.statusCode === 404) return null;
+      throw erro;
+    }
+  }
+
+  enviarMensagem(projetoId: string, tarefaId: string, texto: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/mensagens'), SessaoDetalhe, {
+      texto,
+    });
+  }
+
+  responderPergunta(
+    projetoId: string,
+    tarefaId: string,
+    perguntaId: string,
+    resposta: RespostaPergunta,
+  ): Promise<SessaoDetalhe> {
+    return this.req(
+      'POST',
+      this.rotaSessao(projetoId, tarefaId, `/perguntas/${encodeURIComponent(perguntaId)}`),
+      SessaoDetalhe,
+      resposta,
+    );
+  }
+
+  diffDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<DiffArquivo> {
+    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/diff?arquivo=${encodeURIComponent(arquivo)}`);
+    return this.req('GET', rota, DiffArquivo) as Promise<DiffArquivo>;
+  }
+
+  provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
+    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/provas/${encodeURIComponent(arquivo)}`);
+    return this.req('GET', rota, ImagemProva) as Promise<ImagemProva>;
+  }
+
+  interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/interromper'), SessaoDetalhe);
+  }
+
+  listarSessoes(
+    filtro: { estados?: EstadoSessao[]; projetoId?: string } = {},
+  ): Promise<SessaoResumo[]> {
+    const params = new URLSearchParams();
+    if (filtro.estados?.length) params.set('estado', filtro.estados.join(','));
+    if (filtro.projetoId) params.set('projetoId', filtro.projetoId);
+    const consulta = params.toString();
+    return this.req('GET', `/sessoes${consulta ? `?${consulta}` : ''}`, ListaSessoes);
+  }
+
   private rotaInstrucoes(projetoId: string, resto = ''): string {
     return `/projetos/${encodeURIComponent(projetoId)}/instrucoes${resto}`;
   }
@@ -185,6 +259,11 @@ export class ClienteDaemon {
       throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
     }
     if (schema === null || resposta.status === 204) return undefined;
-    return schema.parse(await resposta.json());
+    const dados = schema.safeParse(await resposta.json().catch(() => null));
+    if (!dados.success) {
+      // Em dev, o daemon só reinicia ao reabrir o Electron e pode estar numa versão anterior à da tela.
+      throw new ErroDaemon('O daemon respondeu num formato que esta tela não conhece. Feche e abra o app para atualizar o daemon.', 0);
+    }
+    return dados.data;
   }
 }

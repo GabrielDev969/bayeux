@@ -37,7 +37,7 @@ describe('autenticação', () => {
   it('responde /saude com versão e status', async () => {
     const res = await http().get('/saude').set(amb.auth);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ versao: '0.4.0', status: 'pronto' });
+    expect(res.body).toEqual({ versao: '0.5.0', status: 'pronto' });
   });
 
   it('libera CORS só para as origens configuradas', async () => {
@@ -180,7 +180,7 @@ describe('GET /projetos, GET e DELETE /projetos/:id', () => {
 describe('GET e PATCH /configuracoes', () => {
   it('devolve os padrões', async () => {
     const res = await http().get('/configuracoes').set(amb.auth);
-    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false });
+    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro' });
   });
 
   it('salva alterações parciais', async () => {

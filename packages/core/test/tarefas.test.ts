@@ -34,8 +34,8 @@ describe('tarefa', () => {
     expect(codigoDaTarefa(1000)).toBe('T-1000');
   });
 
-  it('tem os nove status da especificação', () => {
-    expect(STATUS_TAREFA).toHaveLength(9);
+  it('tem os dez status da especificação', () => {
+    expect(STATUS_TAREFA).toHaveLength(10);
   });
 
   it('evento de status', () => {

@@ -8,11 +8,16 @@ export type PosicaoAbas = z.infer<typeof PosicaoAbas>;
 
 export const Idioma = z.enum(['pt-BR']);
 
+/** Ícone do app no Dock: versão escura (padrão), clara ou a do tema efetivo. */
+export const IconeApp = z.enum(['escuro', 'claro', 'tema']);
+export type IconeApp = z.infer<typeof IconeApp>;
+
 export const Configuracoes = z.object({
   tema: Tema,
   idioma: Idioma,
   posicaoAbas: PosicaoAbas,
   barraLateralRecolhida: z.boolean(),
+  iconeApp: IconeApp,
 });
 export type Configuracoes = z.infer<typeof Configuracoes>;
 
@@ -24,4 +29,5 @@ export const CONFIGURACOES_PADRAO: Configuracoes = {
   idioma: 'pt-BR',
   posicaoAbas: 'topo',
   barraLateralRecolhida: false,
+  iconeApp: 'escuro',
 };

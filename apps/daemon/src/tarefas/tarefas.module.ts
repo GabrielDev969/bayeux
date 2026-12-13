@@ -9,5 +9,6 @@ import { TarefasService } from './tarefas.service';
   imports: [EventosModule, GrafoModule, ProjetosModule],
   controllers: [TarefasController],
   providers: [TarefasService],
+  exports: [TarefasService],
 })
 export class TarefasModule {}

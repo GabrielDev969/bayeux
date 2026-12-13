@@ -1,6 +1,16 @@
 'use client';
 
-import { CONFIGURACOES_PADRAO, type Configuracoes, type ConfiguracoesPatch, type Evento, type Projeto } from '@bayeux/core';
+import {
+  CONFIGURACOES_PADRAO,
+  type Configuracoes,
+  type ConfiguracoesPatch,
+  type EstadoSessao,
+  type Evento,
+  type ModoPermissao,
+  type Projeto,
+  type SessaoResumo,
+  type Tarefa,
+} from '@bayeux/core';
 import {
   createContext,
   useCallback,
@@ -15,7 +25,7 @@ import {
 import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
+import { ESTADO_INICIAL, novaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
 import {
   NAVEGACAO_INICIAL,
   enderecoDoProjeto,
@@ -24,10 +34,13 @@ import {
   type Navegacao,
   type Pagina,
 } from './navegacao';
-import { aplicarTema } from './tema';
+import { aplicarTema, temaEfetivo, varianteDoIcone } from './tema';
 import { tituloDaTarefa } from './tarefas';
 
 export type StatusDaemon = 'sem-ponte' | 'iniciando' | StatusConexao | 'erro';
+
+/** Sessões que abrem aba sozinhas ao abrir o projeto: o agente está ou estava no meio do trabalho. */
+const ESTADOS_COM_ABA: readonly EstadoSessao[] = ['rodando', 'aguardando', 'interrompida'];
 
 interface ValorApp {
   cliente: ClienteDaemon | null;
@@ -48,9 +61,18 @@ interface ValorApp {
   focarProjeto: (projetoId: string, pagina?: Pagina) => void;
   /** Abre outra janela do app, com o projeto em foco se for informado. */
   novaJanela: (projetoId?: string) => void;
-  /** Abas dos agentes (nenhuma na v0.4). */
+  /** Abas dos agentes. */
   abas: EstadoAbas;
   despacharAbas: (acao: AcaoAbas) => void;
+  /** Conversas com o agente (todas as tarefas), para as abas e a barra de status. */
+  sessoes: SessaoResumo[];
+  /** Abre (e ativa) a aba do agente da tarefa, pondo o projeto em foco. */
+  abrirAgente: (
+    alvo: { projetoId: string; tarefaId: string },
+    tarefa?: Pick<Tarefa, 'codigo' | 'status'>,
+  ) => Promise<void>;
+  /** Inicia o agente na tarefa (no modo escolhido; sem modo, "aceitar edições") e abre a aba dele. */
+  iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao) => Promise<void>;
   /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
   ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
@@ -78,6 +100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const enderecoLido = useRef(false);
   const [projetosCarregados, setProjetosCarregados] = useState(false);
   const [aviso, mostrarAviso] = useState<string | null>(null);
+  const [sessoes, setSessoes] = useState<SessaoResumo[]>([]);
   const ouvintes = useRef(new Set<(evento: Evento) => void>());
 
   const ouvirEventos = useCallback((ouvinte: (evento: Evento) => void) => {
@@ -120,11 +143,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setProjetosCarregados(true);
   }, [cliente]);
 
+  const recarregarSessoes = useCallback(async () => {
+    if (!cliente) return;
+    setSessoes(await cliente.listarSessoes());
+  }, [cliente]);
+
+  // Eventos de sessão chegam em rajadas (texto ao vivo, custo): a lista é relida no máximo a cada 250 ms.
+  const timerSessoes = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const agendarSessoes = useCallback(() => {
+    if (timerSessoes.current) return;
+    timerSessoes.current = setTimeout(() => {
+      timerSessoes.current = null;
+      recarregarSessoes().catch(() => undefined);
+    }, 250);
+  }, [recarregarSessoes]);
+
   // Dados iniciais e eventos ao vivo.
   useEffect(() => {
     if (!cliente) return;
     cliente.obterConfiguracoes().then(setConfiguracoes).catch(() => undefined);
     recarregarProjetos().catch(() => undefined);
+    recarregarSessoes().catch(() => undefined);
 
     return conectarEventos(
       cliente.url,
@@ -139,6 +178,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (evento.tipo === 'tarefa.criada' || evento.tipo === 'tarefa.atualizada') {
           const { tarefa } = evento;
           despacharAbas({ tipo: 'status', id: `agente:${tarefa.id}`, titulo: tituloDaTarefa(tarefa), status: tarefa.status });
+          agendarSessoes();
+          return;
+        }
+        if (
+          evento.tipo === 'sessao.atualizada' ||
+          evento.tipo === 'sessao.pergunta' ||
+          evento.tipo === 'sessao.pergunta.atualizada'
+        ) {
+          agendarSessoes();
           return;
         }
         // Só eventos de projeto mudam a lista (os do grafo chegam várias vezes por segundo).
@@ -151,16 +199,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       setStatusDaemon,
     );
-  }, [cliente, recarregarProjetos]);
+  }, [cliente, recarregarProjetos, recarregarSessoes, agendarSessoes]);
 
-  // Tema: aplica ao mudar a configuração e acompanha o sistema quando for "sistema".
+  // Tema e ícone do app: aplica ao mudar a configuração e acompanha o sistema quando for "sistema".
   useEffect(() => {
-    aplicarTema(configuracoes.tema);
     const consulta = window.matchMedia('(prefers-color-scheme: dark)');
-    const aoMudar = () => aplicarTema(configuracoes.tema);
-    consulta.addEventListener('change', aoMudar);
-    return () => consulta.removeEventListener('change', aoMudar);
-  }, [configuracoes.tema]);
+    const aplicar = () => {
+      aplicarTema(configuracoes.tema);
+      const variante = varianteDoIcone(configuracoes.iconeApp, temaEfetivo(configuracoes.tema, consulta.matches));
+      obterPonte()?.definirIcone?.(variante).catch(() => undefined);
+    };
+    aplicar();
+    consulta.addEventListener('change', aplicar);
+    return () => consulta.removeEventListener('change', aplicar);
+  }, [configuracoes.tema, configuracoes.iconeApp]);
 
   const atualizarConfiguracoes = useCallback(
     async (patch: ConfiguracoesPatch) => {
@@ -205,6 +257,67 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.title = projetoAtivo ? `${projetoAtivo.nome} — Bayeux` : 'Bayeux';
   }, [projetoAtivo]);
 
+  // Abas dos agentes do projeto em foco que estão trabalhando, esperando ou foram interrompidos.
+  // Cada sessão abre uma vez por projeto em foco: uma aba fechada pelo usuário não volta sozinha.
+  const abasVistas = useRef(new Set<string>());
+  useEffect(() => {
+    const foco = navegacao.projetoId;
+    if (!foco) return;
+    for (const s of sessoes) {
+      if (s.sessao.projetoId !== foco || !ESTADOS_COM_ABA.includes(s.sessao.estado)) continue;
+      const chave = `${foco}:${s.sessao.id}`;
+      if (abasVistas.current.has(chave)) continue;
+      abasVistas.current.add(chave);
+      despacharAbas({
+        tipo: 'garantir',
+        aba: novaAba(
+          { tipo: 'agente', projetoId: foco, tarefaId: s.sessao.tarefaId },
+          tituloDaTarefa(s),
+          s.status,
+        ),
+      });
+    }
+  }, [sessoes, navegacao.projetoId]);
+
+  const abrirAgente = useCallback(
+    async (
+      alvo: { projetoId: string; tarefaId: string },
+      tarefa?: Pick<Tarefa, 'codigo' | 'status'>,
+    ) => {
+      const t =
+        tarefa ??
+        (cliente ? (await cliente.obterTarefa(alvo.projetoId, alvo.tarefaId)).tarefa : null);
+      if (!t) return;
+      if (focoAtual.current !== alvo.projetoId)
+        navegar({ tipo: 'focar', projetoId: alvo.projetoId });
+      despacharAbas({
+        tipo: 'abrir',
+        aba: novaAba({ tipo: 'agente', ...alvo }, tituloDaTarefa(t), t.status),
+      });
+    },
+    [cliente],
+  );
+
+  const iniciarAgente = useCallback(
+    async (projetoId: string, tarefaId: string, modo?: ModoPermissao) => {
+      if (!cliente) return;
+      await cliente.iniciarSessao(projetoId, tarefaId, modo);
+      await abrirAgente({ projetoId, tarefaId });
+      recarregarSessoes().catch(() => undefined);
+    },
+    [cliente, abrirAgente, recarregarSessoes],
+  );
+
+  // Clique numa notificação do sistema: abre a aba do agente da tarefa.
+  const abrirAgenteAtual = useRef(abrirAgente);
+  abrirAgenteAtual.current = abrirAgente;
+  useEffect(() => {
+    const ponte = obterPonte();
+    return ponte?.aoAbrirTarefa?.((alvo) => {
+      abrirAgenteAtual.current(alvo).catch(() => mostrarAviso('Não foi possível abrir a tarefa.'));
+    });
+  }, []);
+
   const ir = useCallback((pagina: Pagina) => {
     despacharAbas({ tipo: 'desativar' });
     navegar({ tipo: 'ir', pagina });
@@ -241,6 +354,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       novaJanela,
       abas,
       despacharAbas,
+      sessoes,
+      abrirAgente,
+      iniciarAgente,
       ouvirEventos,
       aviso,
       mostrarAviso,
@@ -260,6 +376,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       focarProjeto,
       novaJanela,
       abas,
+      sessoes,
+      abrirAgente,
+      iniciarAgente,
       ouvirEventos,
       aviso,
     ],

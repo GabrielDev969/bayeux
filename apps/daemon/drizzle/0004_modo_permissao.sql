@@ -1,0 +1,1 @@
+ALTER TABLE `sessoes` ADD `modo` text DEFAULT 'aceitar-edicoes' NOT NULL;

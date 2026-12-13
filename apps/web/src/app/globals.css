@@ -21,6 +21,7 @@
   --color-status-trabalhando: var(--status-trabalhando);
   --color-status-revisando: var(--status-revisando);
   --color-status-testando: var(--status-testando);
+  --color-status-para-revisar: var(--status-para-revisar);
   --color-status-pronto: var(--status-pronto);
   --color-status-aguardando: var(--status-aguardando);
   --color-status-bloqueado: var(--status-bloqueado);
@@ -62,6 +63,38 @@
   ::selection {
     background: var(--azul-claro);
   }
+
+  /*
+   * Barra de rolagem fina, nas cores do tema: trilho invisível e polegar que fica mais forte ao passar o mouse.
+   * Só os seletores -webkit (o app roda no Chromium do Electron): com scrollbar-color/width o Chromium
+   * ignoraria estes e perderia o arredondado e o hover.
+   */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--borda);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--texto-2);
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+/* Logo: a versão do ícone que combina com o tema. */
+:root[data-tema='escuro'] .logo-bayeux .logo-claro,
+:root:not([data-tema='escuro']) .logo-bayeux .logo-escuro {
+  display: none;
 }
 
 /* Cromado: só como acabamento fino (logo, borda da aba ativa, linha do topo). */

@@ -8,6 +8,8 @@ directories:
 files:
   - dist/**/*
   - package.json
+  # Ícones do Dock (escuro e claro), trocados em tempo de execução; os originais não vão no pacote.
+  - recursos/dock-*.png
   - '!dist/**/*.map'
 extraMetadata:
   main: dist/main.js
