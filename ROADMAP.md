@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.3 — Instruções para IA** · status: concluída (tag `v0.3.0`); a v0.4 começa quando o usuário confirmar
+**v0.4 — Gerador de prompt e tarefas** · status: implementada, aguardando a validação do usuário no app e no terminal (roteiro em `docs/roteiros/v0.4.md`); a tag `v0.4.0` sai depois da validação
 
 ## Regras do roadmap
 
@@ -22,7 +22,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.1](#v01--fundação) | Fundação | concluída |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
-| [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | — |
+| [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | em validação |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
@@ -281,27 +281,27 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 
 **Daemon**
 
-- [ ] Tabelas `tarefas` e `etapas`; IDs sequenciais por projeto (`T-001`)
-- [ ] Status: Na fila, Estudando, Trabalhando, Revisando, Testando, Pronto, Aguardando você, Bloqueado, Falhou
-- [ ] Geração do prompt no formato da especificação (contexto com notas do grafo, arquivos prováveis, docs da stack, detalhes por tipo, critérios de aceite, regras)
-- [ ] Sugestão de complexidade (simples, média, complexa) por heurística, editável
-- [ ] Pasta `.bayeux/tarefas/T-xxx-slug/` com `pedido.md` e os demais entregáveis vazios; histórico em `.bayeux/prompts/`
-- [ ] Endpoints de tarefas (criar, listar, obter, mudar status, editar prompt) e eventos no WebSocket
+- [x] Tabelas `tarefas` e `etapas`; IDs sequenciais por projeto (`T-001`)
+- [x] Status: Na fila, Estudando, Trabalhando, Revisando, Testando, Pronto, Aguardando você, Bloqueado, Falhou
+- [x] Geração do prompt no formato da especificação (contexto com notas do grafo, arquivos prováveis, docs da stack, detalhes por tipo, critérios de aceite, regras)
+- [x] Sugestão de complexidade (simples, média, complexa) por heurística, editável
+- [x] Pasta `.bayeux/tarefas/T-xxx-slug/` com `pedido.md` e os demais entregáveis vazios; histórico em `.bayeux/prompts/`
+- [x] Endpoints de tarefas (criar, listar, obter, mudar status, editar prompt) e eventos no WebSocket
 
 **Interface**
 
-- [ ] Formulário em etapas: tipo → onde → detalhes por tipo → complexidade → saída
-- [ ] Seletor "Onde" alimentado pelo grafo (tela → componente → rota), com seleção múltipla
-- [ ] Prompt gerado editável, com botões "Copiar" e "Criar tarefa"
-- [ ] Quadro Kanban com as cores de status e mudança manual (arrastar com dnd-kit)
-- [ ] Tarefa abre em aba com o ponto de status
-- [ ] Paleta de comandos (Cmd/Ctrl+K): abrir projeto, criar tarefa, gerar prompt, trocar de aba, buscar no grafo
+- [x] Formulário em etapas: tipo → onde → detalhes por tipo → complexidade → saída
+- [x] Seletor "Onde" alimentado pelo grafo (tela → componente → rota), com seleção múltipla
+- [x] Prompt gerado editável, com botões "Copiar" e "Criar tarefa"
+- [x] Quadro Kanban com as cores de status e mudança manual (arrastar com dnd-kit)
+- [x] Tarefa abre em aba com o ponto de status
+- [x] Paleta de comandos (Cmd/Ctrl+K): abrir projeto, criar tarefa, gerar prompt, trocar de aba, buscar no grafo
 
 **Testes e entrega**
 
-- [ ] Unitários: geração do prompt por tipo, sugestão de complexidade, pasta de entregáveis
-- [ ] Integração: endpoints de tarefas e transições de status
-- [ ] Roteiro de verificação manual com o Claude Code no terminal
+- [x] Unitários: geração do prompt por tipo, sugestão de complexidade, pasta de entregáveis
+- [x] Integração: endpoints de tarefas e transições de status
+- [x] Roteiro de verificação manual com o Claude Code no terminal (`docs/roteiros/v0.4.md`)
 - [ ] `CHANGELOG.md` e tag `v0.4.0`
 
 ### Fora de escopo
@@ -315,8 +315,8 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 
 > crio uma tarefa de bug pelo formulário, colo o prompt no Claude Code do terminal e ele encontra os arquivos certos sem explorar o projeto inteiro.
 
-- [ ] Tarefa de bug criada pelo formulário gera a pasta e o prompt (teste automatizado)
-- [ ] O prompt cita notas e arquivos reais do grafo (teste automatizado)
+- [x] Tarefa de bug criada pelo formulário gera a pasta e o prompt (teste automatizado)
+- [x] O prompt cita notas e arquivos reais do grafo (teste automatizado)
 - [ ] No Claude Code do terminal, o agente vai direto aos arquivos certos (verificação manual)
 
 ---
@@ -786,3 +786,5 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-10 (v0.2) — Consultas de caminho no grafo.** Caminho mais curto entre dois nós e "explicar nó" via API e MCP, para a IA navegar o mapa sem ler o código inteiro.
 - **2026-12-10 (v0.2) — Telas do TanStack Router.** Reconhecer `src/routes/**` (arquivos de rota do TanStack Router, como `$id`) como telas, para projetos React + Vite. Surgiu ao testar o grafo no PregAI.
 - **2026-12-10 (v0.2) — Grafo para Python (FastAPI e Django).** Gramáticas tree-sitter de Python e heurísticas de rotas (`@app.get`, `urls.py`), models (SQLAlchemy, Django ORM) e serviços. Surgiu ao testar o PregAI e o SowNations; "outras linguagens" está fora da v0.2.
+- **2026-12-13 (v0.4) — Reimportar tarefas das pastas.** Ao abrir num computador novo um projeto que já tem `.bayeux/tarefas/`, recriar as tarefas no quadro a partir dos `pedido.md` (hoje só a numeração considera as pastas; status e histórico ficam no SQLite, D-007).
+- **2026-12-13 (v0.4) — Sugestão de complexidade aprendida.** Ajustar os pesos da heurística com as tarefas concluídas (quanto cada uma realmente custou), quando houver dados de custo (v0.6).

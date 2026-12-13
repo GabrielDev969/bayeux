@@ -116,13 +116,17 @@ Os dois temas têm o azul como base: no claro, branco azulado com azul-marinho e
 
 | Status | Cor |
 | --- | --- |
+| Na fila | `#94A3B8` ardósia clara |
 | Estudando | `#8B5CF6` violeta |
 | Trabalhando | `#3B82F6` azul |
 | Revisando | `#F59E0B` âmbar |
 | Testando | `#06B6D4` ciano |
 | Pronto | `#22C55E` verde |
 | Aguardando você | `#F97316` laranja |
+| Bloqueado | `#64748B` ardósia, com ícone de cadeado |
 | Falhou | `#EF4444` vermelho |
+
+Na fila e Bloqueado entraram na v0.4 em tons neutros, para não disputar atenção com os status de trabalho ativo. Nas etiquetas, o texto usa `--texto` sobre o fundo a 15%; o ponto colorido sempre vem com o nome do status.
 
 **Onde usar o cromado**
 
@@ -305,11 +309,13 @@ Todo pedido nasce no formulário, vira um prompt estruturado e é registrado com
 **Formulário (em etapas)**
 
 1. **Tipo:** nova feature, melhoria, bug, refatoração, documentação, outro.
-2. **Onde:** seletor alimentado pelo grafo (tela → componente → rota), com seleção múltipla.
+2. **Onde:** seletor alimentado pelo grafo (tela → componente → rota), com seleção múltipla. O grafo não tem nó "componente": os componentes são os símbolos do tipo componente de cada tela, e as rotas são os nós `rota-api` alcançados pelas arestas de saída da tela (até três saltos). Uma busca deixa escolher qualquer outro nó (módulo, entidade, job…).
 3. **Detalhes por tipo:**
    - Bug: o que acontece, como deveria funcionar, passos para reproduzir, logs/prints.
    - Feature: onde entra, comportamento esperado, regras de negócio, critérios de aceite.
    - Melhoria/refatoração: o que incomoda, o resultado desejado, o que não pode mudar.
+   - Documentação/outro: objetivo e resultado esperado.
+   - Todos: critérios de aceite, um por linha (em branco, o prompt usa critérios padrão do tipo).
 4. **Complexidade estimada:** simples, média ou complexa (sugerida pelo sistema, editável). Define modelo, esforço e equipe (seção "Economia de tokens e qualidade").
 5. **Saída:** o prompt gerado, editável, com botão "Criar tarefa" ou "Abrir em nova conversa".
 
@@ -585,7 +591,7 @@ A Anthropic recomenda um modelo menor (Sonnet) para trabalho rotineiro, Opus par
 - **CLAUDE.md curto** (menos de 200 linhas), só com o que não se deduz do código; fluxos específicos viram skills, que no início carregam só nome e descrição ([Firecrawl](https://www.firecrawl.dev/blog/claude-code-token-efficiency)).
 - **Regras com escopo:** arquivos em `.claude/rules/` com `paths:` só carregam quando arquivos correspondentes são lidos.
 - **Bloquear lixo:** gerar `.claudeignore` e regras `permissions.deny` (por exemplo `Read(node_modules/**)`, `Read(.env*)`). O Claude Code não lê o `.claudeignore` ([documentação de permissões](https://code.claude.com/docs/en/permissions.md)): quem bloqueia a leitura são as regras `Read(...)`, geradas da mesma lista. O arquivo fica para outras ferramentas.
-- **Prompt com endereço:** o gerador de prompt já cita os arquivos e notas do grafo (com @-menção), evitando que o agente saia procurando.
+- **Prompt com endereço:** o gerador de prompt já cita os arquivos e notas do grafo, evitando que o agente saia procurando. Os caminhos vão simples, sem @-menção: no Claude Code, `@arquivo` carrega o arquivo inteiro no contexto logo de saída, e o agente deve ler só o que precisar.
 - **Docs por trecho:** a ferramenta `buscar_docs` devolve só os trechos relevantes.
 - **MCP sob demanda:** ligar por tarefa apenas os servidores MCP necessários; cada um ocupa contexto mesmo sem uso.
 
@@ -1124,6 +1130,36 @@ A v0.3 acrescenta as instruções para IA, no mesmo padrão (token, zod e Swagge
 **Eventos (WebSocket `/eventos`)**
 
 - `instrucoes.atualizadas` (`projetoId`, caminhos), ao gerar, salvar e trazer para a fonte.
+
+## API da v0.4
+
+A v0.4 acrescenta as tarefas, no mesmo padrão (token, zod e Swagger). O estado fica no SQLite e os arquivos no projeto (ver `docs/DECISOES.md`, D-007).
+
+**Tarefa**
+
+- Código sequencial por projeto (`T-001`, `T-012`, `T-1000`). O próximo número é o maior entre o banco e as pastas `.bayeux/tarefas/T-xxx-*` que já existirem (podem ter vindo do git de outra máquina), mais um.
+- Status: `na-fila`, `estudando`, `trabalhando`, `revisando`, `testando`, `pronto`, `aguardando`, `bloqueado`, `falhou`. Na v0.4 o usuário muda à mão de qualquer status para qualquer outro; cada mudança vai para o histórico com data. As regras do fluxo de agentes chegam na v0.5.
+- Etapas: `estudo`, `execucao`, `revisao` e `testes`, cada uma com o seu entregável e o status `pendente` ou `concluida`.
+- Ao criar: `.bayeux/tarefas/T-xxx-slug/` com `pedido.md` (o prompt) e os outros entregáveis vazios. Cada versão do prompt (ao criar e ao editar) fica em `.bayeux/prompts/T-xxx-AAAAMMDD-HHmmss.md`.
+- O prompt cita só o que existe: notas do grafo dos lugares escolhidos, os arquivos desses nós (ou só o arquivo do componente escolhido; no máximo 20) e as pastas de `.bayeux/docs/` listadas em `biblioteca.docs` do `bayeux.json` que existirem.
+- Complexidade sugerida por heurística (tipo, quantidade de lugares, arquivos e ligações no grafo, critérios de aceite e palavras como "às vezes" ou "arquitetura"), com os motivos. O usuário pode trocar; as duas ficam guardadas.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /projetos/:id/grafo/arvore-local` | Telas com os componentes e as rotas de API que alcançam (seletor "Onde") |
+| `POST /projetos/:id/tarefas/prompt` | Prévia: prompt, código que a tarefa vai receber, complexidade sugerida com motivos, notas e arquivos citados; não grava nada |
+| `POST /projetos/:id/tarefas` | Cria a tarefa (formulário + prompt editado) com status Na fila, a pasta e o histórico do prompt; acerta o código no prompt se outra tarefa pegou o número da prévia |
+| `GET /projetos/:id/tarefas?status=` | Tarefas do projeto por número |
+| `GET /projetos/:id/tarefas/:tarefaId` | Tarefa com etapas e histórico de status |
+| `PATCH /projetos/:id/tarefas/:tarefaId/status` | Muda o status (`{ status }`) |
+| `PUT /projetos/:id/tarefas/:tarefaId/prompt` | Salva o prompt editado (`{ prompt }`): regrava o `pedido.md` e guarda a versão |
+
+**Eventos (WebSocket `/eventos`)**
+
+- `tarefa.criada` e `tarefa.atualizada` (`projetoId`, tarefa inteira).
+- `tarefa.status` (`projetoId`, `tarefaId`, `de`, `para`).
 
 ## Decisões em aberto
 

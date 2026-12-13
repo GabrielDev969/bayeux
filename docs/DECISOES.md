@@ -162,3 +162,26 @@ O Bayeux guarda em `.bayeux/gerados.json` o SHA-256 do que gravou em cada arquiv
 - O registro vem do repositório: só caminhos da lista de gerados são aceitos, para um `gerados.json` adulterado não apagar nada fora dela.
 - Um agente ou skill inicial apagado pelo usuário não volta: eles só são criados na primeira geração.
 
+---
+
+## D-007 — Tarefa no SQLite, entregáveis em `.bayeux/tarefas/`
+
+- **Data:** 2026-12-13
+- **Versão:** v0.4
+- **Status:** aceita
+
+**Decisão**
+
+O estado da tarefa (status, histórico, complexidade, lugares do grafo, detalhes do formulário) fica no SQLite, nas tabelas `tarefas` e `etapas`. Os arquivos da tarefa ficam no projeto: `.bayeux/tarefas/T-xxx-slug/` com `pedido.md` e os entregáveis das etapas, e o histórico de prompts em `.bayeux/prompts/`.
+
+**Motivo**
+
+- O status muda muito (à mão agora, pelos agentes a partir da v0.5) e o quadro consulta por projeto e por status: isso é estado do app, como o grafo.
+- O que a IA lê e escreve (pedido, estudo, execução, revisão, testes) precisa estar no projeto e no git, para qualquer ferramenta e qualquer máquina.
+- O código da tarefa considera as pastas já existentes, para um `git pull` de outra máquina não gerar dois `T-001`.
+
+**Consequências**
+
+- Clonar o projeto noutra máquina traz as pastas e os prompts, mas não o status nem o quadro. Reimportar tarefas a partir das pastas fica para quando houver sincronização (v2.0) ou se o uso pedir antes.
+- O `pedido.md` é regravado pelo Bayeux ao salvar o prompt no app; uma edição feita direto no arquivo não volta para o app.
+
