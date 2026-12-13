@@ -54,6 +54,19 @@ const EXECUTORES = new Set([
   'env', 'xargs', 'find', 'sudo', 'su', 'doas', 'eval', 'exec', 'time', 'nohup', 'watch', 'ssh', 'osascript', 'open', 'awk', 'sed',
 ]);
 
+/**
+ * Subcomandos que executam outro programa ou código arbitrário (`pnpm exec x`, `npm dlx y`, `go run z`,
+ * `git config alias...`): aprovar `pnpm exec prisma` não pode aprovar `pnpm exec rm`. Para eles, só regra exata.
+ */
+const SUBCOMANDOS_EXECUTORES = new Set([
+  'exec', 'dlx', 'x', 'run', 'run-script', 'create', 'init', 'config', 'eval', 'sh', 'shell', 'start', 'node', 'tool', 'install-script',
+]);
+
+/** `/usr/local/bin/python3.12` → `python`; `node22` → `node`. */
+function comandoBase(palavra: string): string {
+  return (palavra.split('/').at(-1) ?? palavra).replace(/[\d.]+$/, '').toLowerCase();
+}
+
 /** Ferramentas de arquivo só pedem permissão fora da pasta do projeto: essa permissão nunca é lembrada. */
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS']);
 
@@ -61,7 +74,8 @@ const FERRAMENTAS_DE_ARQUIVO = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'N
  * Regra a guardar em "permitir sempre", calculada da entrada original; `null` quando a permissão não deve
  * ser lembrada (caminho bloqueado, ferramenta de arquivo, URL inválida).
  * - Bash: comandos simples viram prefixo das duas primeiras palavras (`pnpm test --run` → `pnpm test:*`);
- *   interpretadores, opções na segunda palavra e comandos compostos viram regra exata.
+ *   interpretadores (com caminho ou versão), subcomandos que executam código, opções na segunda palavra
+ *   e comandos compostos viram regra exata.
  * - WebFetch: o domínio (`domain:exemplo.com`).
  * - Outras: a ferramenta toda.
  */
@@ -74,7 +88,8 @@ export function regraPara(ferramenta: string, entrada: Record<string, unknown>, 
     const prefixoSeguro =
       !COMPOSTO.test(comando) &&
       palavras.length >= 2 &&
-      !EXECUTORES.has(palavras[0]!) &&
+      !EXECUTORES.has(comandoBase(palavras[0]!)) &&
+      !SUBCOMANDOS_EXECUTORES.has(palavras[1]!.toLowerCase()) &&
       !palavras[1]!.startsWith('-') &&
       /^[\w@./:=+-]+$/.test(palavras[0]!) &&
       /^[\w@./:=+-]+$/.test(palavras[1]!);
@@ -110,11 +125,4 @@ export function regraCobre(regra: RegraPermissao, ferramenta: string, entrada: R
     return comando === prefixo || comando.startsWith(`${prefixo} `);
   }
   return comando === regra.conteudo;
-}
-
-/** Como a regra aparece no botão "Permitir sempre nesta tarefa". */
-export function descreverRegra(regra: RegraPermissao): string {
-  if (!regra.conteudo) return regra.ferramenta;
-  if (regra.conteudo.startsWith('domain:')) return `${regra.ferramenta} em ${regra.conteudo.slice('domain:'.length)}`;
-  return regra.conteudo.endsWith(':*') ? `${regra.conteudo.slice(0, -2)} …` : regra.conteudo;
 }

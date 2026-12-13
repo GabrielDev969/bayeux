@@ -1,5 +1,6 @@
 export * from './tipos.js';
 export * from './permissoes.js';
+export { descreverRegra } from '@bayeux/core';
 export { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';
 export { ClaudeCodeProvider } from './claude-code.js';
 export { FakeProvider, ROTEIRO_PADRAO, type ChamadaFake, type PassoRoteiro, type Roteiros } from './fake.js';

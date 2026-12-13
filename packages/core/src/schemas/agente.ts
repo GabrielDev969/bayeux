@@ -47,6 +47,13 @@ export type Sessao = z.infer<typeof Sessao>;
 export const RegraPermissao = z.object({ ferramenta: z.string(), conteudo: z.string().optional() });
 export type RegraPermissao = z.infer<typeof RegraPermissao>;
 
+/** Como a regra aparece no botão "Permitir sempre nesta tarefa". */
+export function descreverRegra(regra: RegraPermissao): string {
+  if (!regra.conteudo) return regra.ferramenta;
+  if (regra.conteudo.startsWith('domain:')) return `${regra.ferramenta} em ${regra.conteudo.slice('domain:'.length)}`;
+  return regra.conteudo.endsWith(':*') ? `${regra.conteudo.slice(0, -2)} …` : regra.conteudo;
+}
+
 export const OpcaoEscolha = z.object({ rotulo: z.string(), descricao: z.string().default('') });
 export type OpcaoEscolha = z.infer<typeof OpcaoEscolha>;
 

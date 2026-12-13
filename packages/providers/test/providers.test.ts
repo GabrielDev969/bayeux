@@ -44,12 +44,33 @@ describe('permissões', () => {
   });
 
   it('interpretadores, opções e comandos compostos viram regra exata', () => {
-    for (const command of ['node -e "process.exit()"', 'node script.js', 'npx prisma migrate', 'python3 x.py', 'env FOO=1 pnpm test', 'xargs rm', 'git -c core.x=y status', 'cd a && pnpm test']) {
+    for (const command of [
+      'node -e "process.exit()"',
+      'node script.js',
+      '/usr/local/bin/node script.js',
+      'python3.12 x.py',
+      'npx prisma migrate',
+      'pnpm exec prisma migrate',
+      'pnpm dlx create-x',
+      'npm run build',
+      'yarn x foo',
+      'go run main.go',
+      'git config alias.x !rm',
+      'env FOO=1 pnpm test',
+      'xargs rm',
+      'git -c core.x=y status',
+      'cd a && pnpm test',
+    ]) {
       const regra = regraPara('Bash', { command })!;
       expect(regra).toEqual({ ferramenta: 'Bash', conteudo: command });
       expect(regraCobre(regra, 'Bash', { command })).toBe(true);
       expect(regraCobre(regra, 'Bash', { command: `${command} x` })).toBe(false);
     }
+  });
+
+  it('comandos comuns continuam com prefixo', () => {
+    expect(regraPara('Bash', { command: 'git status --short' })).toEqual({ ferramenta: 'Bash', conteudo: 'git status:*' });
+    expect(regraPara('Bash', { command: 'pnpm lint' })).toEqual({ ferramenta: 'Bash', conteudo: 'pnpm lint:*' });
   });
 
   it('WebFetch fica restrito ao domínio; arquivos e caminhos bloqueados nunca são lembrados', () => {
