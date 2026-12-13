@@ -82,7 +82,10 @@ function ItemAba({ aba, indice, total, vertical }: { aba: Aba; indice: number; t
           aria-label={`${aba.titulo}${aba.fixada ? ' (fixada)' : ''}${dividida ? ' (ao lado)' : ''}`}
           tabIndex={0}
           style={{ transform: CSS.Translate.toString(arrastar.transform) }}
-          onClick={() => despacharAbas({ tipo: 'ativar', id: aba.id })}
+          onClick={(e) => {
+            // Cliques nos menus da aba (num portal) também sobem até aqui pelo React: só valem os de dentro da aba.
+            if (e.currentTarget.contains(e.target as Node)) despacharAbas({ tipo: 'ativar', id: aba.id });
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') despacharAbas({ tipo: 'ativar', id: aba.id });
           }}
