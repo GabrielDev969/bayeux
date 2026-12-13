@@ -225,3 +225,27 @@ O `rate_limit_event` trouxe `rate_limit_info` com `status`, `rateLimitType` e `r
 **Risco aceito**
 
 No terminal, o Claude Code pergunta se o usuário confia na pasta antes de aplicar as configurações do projeto (hooks, regras de permissão). O Agent SDK não faz essa pergunta. No Bayeux, abrir a pasta no app é o gesto de confiança; para um repositório de terceiros com `.claude/settings.json` (hooks), isso pode rodar comandos do repositório sem aviso. Fica como ideia para depois um aviso de confiança na primeira sessão de um projeto com hooks ou regras de permissão próprias.
+
+## D-010 — Contas: um perfil do Claude Code por conta, login no terminal embutido
+
+- **Data:** 2026-12-13
+- **Versão:** v0.5.1
+- **Status:** aceita
+
+**Verificação (macOS, Claude Code 2.1.346)**
+
+- Duas contas reais (uma Team, uma Pro) logadas em perfis diferentes com `CLAUDE_CONFIG_DIR`, ao mesmo tempo que o login padrão (`~/.claude`). Cada perfil ganha o seu item no Keychain, `Claude Code-credentials-<código da pasta>`; o login padrão segue em `Claude Code-credentials`. Os três ficaram logados juntos.
+- `claude auth logout` num perfil apaga só o item dele: o outro perfil e o login padrão continuaram logados.
+- `claude auth status --json` informa, por perfil, se está logado, o tipo de assinatura e o email, sem chamar o modelo. A conferência foi feita só pelos nomes dos itens do Keychain, sem ler segredo.
+- `node-pty` 1.1.0 (N-API, com binários prontos para macOS e Windows) roda no Node 24 e no Electron 45. O executável auxiliar `spawn-helper` vem sem permissão de execução quando os scripts de instalação ficam bloqueados (política do pnpm); o Bayeux acerta a permissão ao iniciar e no empacotamento.
+- O Agent SDK aceita agentes pela opção `agents` e skills por um plugin local (`plugins: [{ type: 'local', path }]`) fora do repositório; as skills aparecem como `<plugin>:<skill>`.
+
+**Decisão**
+
+- Cada conta de assinatura é uma pasta `~/.bayeux/contas/<slug>/claude` (permissão só do usuário), usada como `CLAUDE_CONFIG_DIR` na sessão; o login padrão continua sendo uma conta, sem a variável.
+- Login, verificação e logout pelo próprio binário do Claude Code que vai com o Agent SDK (`auth login`, `auth status --json`, `auth logout`). O login roda num PTY do daemon, mostrado num terminal na tela; o terminal só executa esse comando.
+- O Bayeux nunca lê, copia nem envia a credencial; a chave de API (conta do tipo API) fica no cofre do sistema e só vai para o processo da sessão daquela conta.
+
+**Consequência**
+
+- Um perfil novo começa vazio: sem os plugins, servidores MCP, memórias e skills do `~/.claude`. O app avisa ao conectar a conta.

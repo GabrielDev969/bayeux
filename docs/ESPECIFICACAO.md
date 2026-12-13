@@ -892,7 +892,7 @@ Cada conta tem uma finalidade própria (por exemplo, uma para os projetos pessoa
 
 - **Skills e agentes de usuário** (`~/.claude`) são separados por perfil. Os itens do projeto (`.claude/` gerado) funcionam em qualquer conta; para itens globais, o Bayeux copia a biblioteca para cada perfil.
 - **Hooks e scripts** gerados pelo Bayeux devem ler `CLAUDE_CONFIG_DIR` em vez de usar `~/.claude` fixo, para não misturar perfis.
-- **macOS:** verificar na v0.5.1 como o Claude Code guarda as credenciais no Keychain quando há vários perfis.
+- **macOS:** cada perfil tem o seu item no Keychain (`Claude Code-credentials-<código>`), independente dos outros e do login padrão (D-010).
 - **Regras de uso:** o usuário pode ter várias contas e escolher qual usar em cada projeto, tarefa ou agente, inclusive mais de uma no mesmo projeto. O que o Bayeux não faz é alternar contas automaticamente para nunca bater no limite: os termos da Anthropic proíbem burlar sistemas ou medidas de proteção, e os limites dos planos pressupõem uso individual comum. A escolha da conta é sempre manual.
 
 ## Roadmap por versões
@@ -1220,11 +1220,10 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 ## Decisões em aberto
 
-Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2) e limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5).
+Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2) limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5) e credenciais de vários perfis no Keychain (um item por perfil, D-010, na v0.5.1).
 
 | Questão | Resolver na | Como decidir |
 | --- | --- | --- |
-| Credenciais de vários perfis do Claude Code no Keychain do macOS | v0.5.1 | Testar com duas contas logadas ao mesmo tempo |
 | Busca nos pacotes de docs só com SQLite FTS5 ou também com embeddings | v0.8 | Começar com FTS5; acrescentar embeddings só se a busca ficar ruim |
 | Transcrição: whisper.cpp ou faster-whisper | v1.1 | Comparar velocidade e qualidade em português no Mac |
 | Nome `bayeux` livre no npm | antes de publicar pacotes | Verificar com `npm view bayeux` |
