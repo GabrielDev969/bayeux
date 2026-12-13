@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Alterados, EstadoIndexacao } from './grafo.js';
 import { Projeto } from './projeto.js';
+import { StatusTarefa, Tarefa } from './tarefas.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
 export type StatusDaemon = z.infer<typeof StatusDaemon>;
@@ -30,6 +31,16 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('grafo.nos.atualizados'), projetoId: z.uuid(), alterados: Alterados }),
   /** Instruções para IA geradas, salvas ou trazidas para a fonte. */
   z.object({ tipo: z.literal('instrucoes.atualizadas'), projetoId: z.uuid(), caminhos: z.array(z.string()) }),
+  z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
+  /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */
+  z.object({ tipo: z.literal('tarefa.atualizada'), projetoId: z.uuid(), tarefa: Tarefa }),
+  z.object({
+    tipo: z.literal('tarefa.status'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    de: StatusTarefa,
+    para: StatusTarefa,
+  }),
 ]);
 export type Evento = z.infer<typeof Evento>;
 
