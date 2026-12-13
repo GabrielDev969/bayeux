@@ -1,0 +1,125 @@
+import { expect, test } from '@playwright/test';
+import { access, cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { abrirApp, simularEscolhaDePasta } from './app';
+
+const EXEMPLO = join(__dirname, '..', '..', '..', 'packages', 'indexer', 'test', 'exemplos', 'next-loja');
+
+/**
+ * Pronto quando da v0.4 (parte automática): uma tarefa de bug criada pelo formulário gera a pasta
+ * e um prompt que cita notas e arquivos reais do grafo; o status muda à mão no Kanban.
+ * A parte manual (colar o prompt no Claude Code do terminal) está em docs/roteiros/v0.4.md.
+ */
+test.describe('v0.4 — gerador de prompt e tarefas', () => {
+  let raiz: string;
+  let pasta: string;
+
+  test.beforeEach(async () => {
+    raiz = await mkdtemp(join(tmpdir(), 'bayeux-e2e-tarefas-'));
+    pasta = join(raiz, 'next-loja');
+    await cp(EXEMPLO, pasta, { recursive: true });
+  });
+
+  test.afterEach(async () => {
+    await rm(raiz, { recursive: true, force: true });
+  });
+
+  test('cria uma tarefa de bug pelo formulário e muda o status no Kanban', async () => {
+    const { app, janela } = await abrirApp(join(raiz, 'home'));
+    await simularEscolhaDePasta(app, pasta);
+    await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
+    await expect(janela.getByRole('heading', { name: 'next-loja' })).toBeVisible();
+
+    // O grafo precisa existir para o seletor "Onde".
+    await janela.getByRole('button', { name: 'Ver grafo' }).click();
+    await expect(janela.getByRole('group', { name: 'Filtrar por tipo' }).getByRole('button', { name: /Tela/ })).toBeVisible();
+
+    // 1. Tipo e título.
+    await janela.getByRole('button', { name: 'Nova tarefa em next-loja' }).click();
+    await expect(janela.getByRole('tab', { name: /Nova tarefa · next-loja/ })).toBeVisible();
+    await janela.getByRole('radio', { name: 'Bug' }).click();
+    await janela.getByLabel('Título').fill('Total do carrinho errado com cupom');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+
+    // 2. Onde: a tela do checkout e um componente dela.
+    const telas = janela.getByRole('list', { name: 'Telas do projeto' });
+    await telas.getByRole('checkbox', { name: '/checkout' }).check();
+    await telas.getByRole('button', { name: 'Expandir /checkout' }).click();
+    await telas.getByRole('checkbox', { name: /BotaoPagar/ }).check();
+    await expect(janela.getByRole('list', { name: 'Lugares escolhidos' }).getByRole('listitem')).toHaveCount(2);
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+
+    // 3. Detalhes: sem os obrigatórios não avança.
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await expect(janela.getByRole('alert').filter({ hasText: 'O que acontece' })).toBeVisible();
+    await janela.getByLabel(/O que acontece/).fill('O total ignora o cupom');
+    await janela.getByLabel(/Como deveria funcionar/).fill('O total aplica o desconto');
+    await janela.getByLabel('Passos para reproduzir').fill('1. Adicione um produto\n2. Aplique o cupom DEZ');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+
+    // 4. Complexidade sugerida, com motivos.
+    await expect(janela.getByText(/Sugestão do Bayeux:/)).toBeVisible();
+    await janela.getByRole('radio', { name: /média/ }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+
+    // 5. Prompt gerado e criar.
+    const editor = janela.getByRole('textbox', { name: 'Prompt gerado' });
+    await expect(editor).toContainText('# Tarefa T-001 — Bug: Total do carrinho errado com cupom');
+    await expect(editor).toContainText('Contexto: leia .bayeux/grafo/telas/tela-checkout.md');
+    await expect(editor).toContainText('Complexidade: média');
+    await janela.getByRole('button', { name: 'Criar tarefa' }).click();
+
+    // Aba da tarefa com o ponto de status.
+    const abaTarefa = janela.getByRole('tab', { name: /T-001 · Na fila/ });
+    await expect(abaTarefa).toBeVisible();
+    await expect(abaTarefa.getByRole('img', { name: 'Na fila' })).toBeVisible();
+
+    // Pasta e prompt no disco, citando arquivos que existem.
+    const tarefas = await readdir(join(pasta, '.bayeux', 'tarefas'));
+    expect(tarefas).toEqual(['T-001-total-do-carrinho-errado-com-cupom']);
+    const dir = join(pasta, '.bayeux', 'tarefas', tarefas[0]!);
+    expect((await readdir(dir)).sort()).toEqual(['estudo.md', 'execucao.md', 'pedido.md', 'revisao.md', 'testes.md']);
+    const pedido = await readFile(join(dir, 'pedido.md'), 'utf8');
+    const citados = [
+      ...(/^Contexto: leia (.+)$/m.exec(pedido)?.[1]?.split(/, | e /) ?? []),
+      ...(/^Arquivos prováveis: (.+)$/m.exec(pedido)?.[1]?.split(', ') ?? []),
+    ];
+    expect(citados.length).toBeGreaterThanOrEqual(2);
+    for (const c of citados) await access(join(pasta, c));
+    expect(await readdir(join(pasta, '.bayeux', 'prompts'))).toHaveLength(1);
+
+    // Kanban: mover pelo menu e arrastando.
+    await janela.getByRole('button', { name: 'Tarefas', exact: true }).click();
+    const quadro = janela.getByRole('main');
+    const cartao = quadro.getByRole('article', { name: /T-001/ });
+    await expect(quadro.getByRole('region', { name: 'Na fila' }).getByRole('article')).toHaveCount(1);
+    await cartao.hover();
+    await quadro.getByRole('button', { name: 'Mover T-001' }).click();
+    await janela.getByRole('menuitem', { name: 'Estudando' }).click();
+    await expect(quadro.getByRole('region', { name: 'Estudando' }).getByRole('article')).toHaveCount(1);
+    await expect(janela.getByRole('tab', { name: /T-001 · Estudando/ })).toBeVisible();
+
+    const alca = quadro.getByRole('button', { name: 'Arrastar T-001' });
+    // Coluna vizinha, visível sem rolar o quadro.
+    const destino = quadro.getByRole('region', { name: 'Trabalhando' });
+    const de = (await alca.boundingBox())!;
+    const para = (await destino.boundingBox())!;
+    await janela.mouse.move(de.x + de.width / 2, de.y + de.height / 2);
+    await janela.mouse.down();
+    await janela.mouse.move(de.x + 30, de.y + 10, { steps: 5 });
+    await janela.mouse.move(para.x + para.width / 2, para.y + 60, { steps: 15 });
+    await janela.mouse.up();
+    await expect(destino.getByRole('article')).toHaveCount(1);
+    await expect(janela.getByRole('tab', { name: /T-001 · Trabalhando/ })).toBeVisible();
+
+    // Paleta de comandos.
+    await janela.keyboard.press('ControlOrMeta+k');
+    const paleta = janela.getByRole('dialog', { name: 'Paleta de comandos' });
+    await paleta.getByRole('combobox').fill('checkout');
+    await paleta.getByRole('option', { name: /\/checkout/ }).first().click();
+    await expect(janela.getByRole('tab', { name: /Grafo · next-loja/ })).toHaveAttribute('aria-selected', 'true');
+
+    await app.close();
+  });
+});
