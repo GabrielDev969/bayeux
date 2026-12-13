@@ -616,7 +616,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
     return {
       ambiente: await this.contas.ambiente(contaId),
-      ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin] } : {}),
+      ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
       cwd: raiz,
       pastaTarefa: tarefa.pasta,
       promptSistema: promptDoFluxo(tarefa),

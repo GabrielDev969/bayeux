@@ -25,6 +25,8 @@ export interface OpcoesSessao {
   agentes?: Record<string, { description: string; prompt: string; tools?: string[]; model?: string }>;
   /** Pastas de plugins locais (as skills do projeto sem arquivos gerados). */
   plugins?: string[];
+  /** Configurações extras da sessão (o `settings.json` do projeto sem arquivos gerados: regras de negação e hook). */
+  configuracoes?: Record<string, unknown>;
 }
 
 export interface Custo {

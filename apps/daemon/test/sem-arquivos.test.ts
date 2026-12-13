@@ -58,6 +58,12 @@ describe('opção "não gerar arquivos"', () => {
     expect(plugin.startsWith(amb.dirBase)).toBe(true);
     expect(existsSync(join(plugin, '.claude-plugin/plugin.json'))).toBe(true);
     expect(existsSync(join(plugin, 'skills/memoria-do-projeto/SKILL.md'))).toBe(true);
+    // As regras de segurança do settings.json continuam valendo, com o hook apontando para o plugin.
+    const config = JSON.stringify(opcoes?.configuracoes);
+    expect(config).toContain('Read(.env)');
+    expect(config).toContain(join(plugin, 'hooks', 'bayeux-arquivo-alterado.mjs'));
+    expect(config).not.toContain('CLAUDE_PROJECT_DIR');
+    expect(existsSync(join(plugin, 'hooks', 'bayeux-arquivo-alterado.mjs'))).toBe(true);
 
     // Ligar de novo recria os arquivos e as sessões voltam a lê-los do projeto.
     await http.put(`${rota}/gerar-arquivos`).set(amb.auth).send({ gerarArquivos: true }).expect(200);

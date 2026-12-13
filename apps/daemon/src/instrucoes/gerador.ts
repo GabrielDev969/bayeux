@@ -448,8 +448,13 @@ export class GeradorInstrucoes {
    * Agentes e skills do projeto como o Claude Code os veria, para passar às sessões do app quando
    * não há arquivos no projeto. Fontes com erro ficam de fora.
    */
-  async artefatosDaSessao(): Promise<{ agentes: Record<string, AgenteDaSessao>; skills: Map<string, Buffer> }> {
+  async artefatosDaSessao(): Promise<{ agentes: Record<string, AgenteDaSessao>; skills: Map<string, Buffer>; settings: Record<string, unknown> }> {
     const plano = await this.planejar(true);
+    // As regras de segurança do settings.json (leitura negada aos ignorados, hook do grafo) valem também
+    // sem o arquivo no projeto. Com os extras inválidos, ficam ao menos as regras do Bayeux.
+    const settingsTexto =
+      plano.esperados.get('.claude/settings.json')?.toString('utf8') ?? paraSettings(null, await lerTexto(this.raiz, EXTRAS_IGNORE));
+    const settings = JSON.parse(settingsTexto) as Record<string, unknown>;
     const agentes: Record<string, AgenteDaSessao> = {};
     const skills = new Map<string, Buffer>();
     for (const [caminho, conteudo] of plano.esperados) {
@@ -467,7 +472,7 @@ export class GeradorInstrucoes {
         skills.set(caminho.slice('.claude/'.length), conteudo);
       }
     }
-    return { agentes, skills };
+    return { agentes, skills, settings };
   }
 
   async listar(): Promise<ListaInstrucoes> {

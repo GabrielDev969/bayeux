@@ -17,11 +17,25 @@ import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { coletarContexto } from './contexto';
 import { GeradorInstrucoes, type AgenteDaSessao } from './gerador';
+import { COMANDO_HOOK, SCRIPT_HOOK_CONTEUDO } from './claude-code';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { DadosModelos } from './modelos';
 
+
+/** Aspas simples de shell (o caminho vem do diretório base, mas pode ter espaços). */
+function aspasShell(texto: string): string {
+  return `'${texto.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Troca o comando do hook do Bayeux (que aponta para o .claude/hooks do projeto) por outro. */
+function trocarComandoDoHook(settings: Record<string, unknown>, comando: string): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(settings), (chave, valor: unknown) => (chave === 'command' && valor === COMANDO_HOOK ? comando : valor)) as Record<
+    string,
+    unknown
+  >;
+}
 
 /** Instruções para IA de cada projeto. As operações de um mesmo projeto rodam uma de cada vez. */
 @Injectable()
@@ -72,10 +86,12 @@ export class InstrucoesService {
    * pela opção `agents` e as skills por um plugin local em `<base>/projetos/<id>/plugin` (fora do
    * repositório). `null` quando o projeto tem os arquivos (o Claude Code os lê do projeto).
    */
-  async paraSessao(id: string): Promise<{ agentes: Record<string, AgenteDaSessao>; plugin: string } | null> {
+  async paraSessao(
+    id: string,
+  ): Promise<{ agentes: Record<string, AgenteDaSessao>; plugin: string; settings: Record<string, unknown> } | null> {
     const gerador = this.gerador(id);
     if (await gerador.gerarArquivos()) return null;
-    const { agentes, skills } = await gerador.artefatosDaSessao();
+    const { agentes, skills, settings } = await gerador.artefatosDaSessao();
     const plugin = join(this.opcoes.dirBase, 'projetos', id, 'plugin');
     await rm(plugin, { recursive: true, force: true });
     await mkdir(join(plugin, '.claude-plugin'), { recursive: true, mode: 0o700 });
@@ -88,7 +104,11 @@ export class InstrucoesService {
       await mkdir(dirname(destino), { recursive: true });
       await writeFile(destino, conteudo);
     }
-    return { agentes, plugin };
+    // O hook do grafo roda o script de dentro da pasta do plugin (o projeto não tem o .claude/hooks).
+    const script = join(plugin, 'hooks', 'bayeux-arquivo-alterado.mjs');
+    await mkdir(dirname(script), { recursive: true });
+    await writeFile(script, SCRIPT_HOOK_CONTEUDO, { mode: 0o700 });
+    return { agentes, plugin, settings: trocarComandoDoHook(settings, `node ${aspasShell(script)}`) };
   }
 
   trazerParaFonte(id: string, caminho: string): Promise<RelatorioGeracao> {
