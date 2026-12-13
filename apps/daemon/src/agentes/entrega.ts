@@ -46,6 +46,8 @@ function executarGit(raiz: string, args: string[]): Promise<{ codigo: number; sa
  * Filtros (`filter.<nome>.clean/smudge/process`) rodam programas no `git status` e no `git diff`. Ler a
  * configuração não executa nada; cada filtro encontrado é anulado (comando vazio = sem filtro).
  */
+class FiltroSuspeito extends Error {}
+
 async function semFiltros(raiz: string): Promise<string[]> {
   const { saida } = await executarGit(raiz, ['config', '--null', '--get-regexp', '^filter\\.']);
   const nomes = new Set<string>();
@@ -53,12 +55,22 @@ async function semFiltros(raiz: string): Promise<string[]> {
     const chave = entrada.split('\n')[0] ?? '';
     const m = /^filter\.(.+)\.[^.]+$/.exec(chave);
     if (m) nomes.add(m[1]!);
+    // Um nome com `=` (ou outro caractere estranho) não seria anulado por `-c`: melhor não rodar o git.
+    else if (chave.startsWith('filter.')) throw new FiltroSuspeito(chave);
   }
+  for (const n of nomes) if (!/^[\w.-]+$/.test(n)) throw new FiltroSuspeito(n);
   return [...nomes].flatMap((n) => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`]);
 }
 
 async function git(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
-  return executarGit(raiz, [...(await semFiltros(raiz)), ...args]);
+  let anular: string[];
+  try {
+    anular = await semFiltros(raiz);
+  } catch (erro) {
+    if (erro instanceof FiltroSuspeito) return { codigo: -1, saida: '' };
+    throw erro;
+  }
+  return executarGit(raiz, [...anular, ...args]);
 }
 
 function situacao(xy: string): SituacaoArquivo {

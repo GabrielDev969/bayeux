@@ -12,6 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
+import { arquivosAlterados } from '../src/agentes/entrega';
 import { inserirEntrada, registrarMemoria } from '../src/agentes/memoria';
 import { BANCO, type Banco } from '../src/banco/banco';
 import { sessoes } from '../src/banco/schema';
@@ -420,6 +421,7 @@ describe('agente na tarefa (FakeProvider)', () => {
     await writeFile(join(c.pasta, '.gitattributes'), '*.ts filter=mal\n');
     git('config', 'filter.mal.clean', `touch '${marca}'; cat`);
     git('config', 'filter.mal.process', `sh -c "touch '${marca}'"`);
+    git('config', 'filter.ok-1.clean', 'cat');
 
     await c.http.post(c.rota).set(c.amb.auth).expect(201);
     const entrega = await proximaPergunta(c, new Set());
@@ -442,6 +444,11 @@ describe('agente na tarefa (FakeProvider)', () => {
     expect((await diff('src/novo.ts')).body.diff).toMatch(/\+export const b = 1;/);
     await diff('.bayeux/projeto.json', 404);
     await diff('../fora.txt', 404);
+    await expect(readFile(marca)).rejects.toThrow();
+
+    // Filtro com nome que `-c` não anularia: o daemon não roda o git (entrega sem lista de arquivos).
+    git('config', 'filter.x=y.clean', `touch '${marca}'; cat`);
+    expect(await arquivosAlterados(c.pasta)).toEqual({ arquivos: [], semGit: true });
     await expect(readFile(marca)).rejects.toThrow();
   });
 
