@@ -63,7 +63,8 @@ export const Sessao = z.object({
   /** ID da sessão no provedor (no Claude Code, o `session_id`), usado para retomar. */
   sessaoExterna: z.string(),
   estado: EstadoSessao,
-  modo: ModoPermissao,
+  /** Com padrão: um daemon de antes do modo (ainda rodando em dev) não quebra a tela. */
+  modo: ModoPermissao.default(MODO_PADRAO),
   custoUsd: z.number().nonnegative(),
   tokensEntrada: z.number().int().nonnegative(),
   tokensSaida: z.number().int().nonnegative(),

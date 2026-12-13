@@ -1,4 +1,4 @@
-import type { Mensagem, Pergunta, Sessao } from '@bayeux/core';
+import { Sessao as SchemaSessao, type Mensagem, type Pergunta, type Sessao } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
 import { aplicarEvento, eventoDaTarefa, formatarCusto, type Conversa } from '@/chat/conversa';
 import { ESTADO_INICIAL, novaAba, reduzirAbas } from '@/estado/abas';
@@ -84,6 +84,11 @@ describe('conversa do chat', () => {
     expect(eventoDaTarefa({ tipo: 'sessao.atualizada', projetoId: P, sessao }, OUTRA)).toBe(false);
     expect(eventoDaTarefa({ tipo: 'sessao.pergunta', projetoId: P, codigo: 'T-001', titulo: 't', pergunta }, T)).toBe(true);
     expect(eventoDaTarefa({ tipo: 'daemon.status', versao: '0.5.0' } as never, T)).toBe(false);
+  });
+
+  it('sessão de um daemon anterior ao modo (dev) ainda abre, em "aceitar edições"', () => {
+    const { modo: _, ...antiga } = sessao;
+    expect(SchemaSessao.parse(antiga).modo).toBe('aceitar-edicoes');
   });
 
   it('formata o custo', () => {

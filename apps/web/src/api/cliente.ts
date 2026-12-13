@@ -247,6 +247,11 @@ export class ClienteDaemon {
       throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
     }
     if (schema === null || resposta.status === 204) return undefined;
-    return schema.parse(await resposta.json());
+    const dados = schema.safeParse(await resposta.json().catch(() => null));
+    if (!dados.success) {
+      // Em dev, o daemon só reinicia ao reabrir o Electron e pode estar numa versão anterior à da tela.
+      throw new ErroDaemon('O daemon respondeu num formato que esta tela não conhece. Feche e abra o app para atualizar o daemon.', 0);
+    }
+    return dados.data;
   }
 }
