@@ -6,7 +6,6 @@ import { Dialog } from 'radix-ui';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { PontoStatus } from '@/componentes/PontoStatus';
 import { useApp } from '@/estado/AppContexto';
-import { projetoDaAba } from '@/estado/abas';
 import { cn } from '@/lib/utils';
 import { filtrarComandos, type Comando } from './comandos';
 import { useAcoesProjeto } from './useAcoesProjeto';
@@ -15,19 +14,17 @@ const MAX_NOS = 8;
 
 /**
  * Paleta de comandos (Cmd/Ctrl+K): abrir projeto, criar tarefa, gerar prompt, trocar de aba e buscar no grafo.
+ * As ações e a busca valem para o projeto em foco nesta janela.
  * Setas escolhem, Enter executa, Esc fecha.
  */
 export function PaletaComandos({ aberta, aoMudarAberta }: { aberta: boolean; aoMudarAberta: (aberta: boolean) => void }) {
-  const { cliente, projetos, abas, abrirDestino, despacharAbas } = useApp();
-  const { abrirPasta, abrirProjeto } = useAcoesProjeto();
+  const { cliente, projetos, projetoAtivo: projeto, abas, ir, focarProjeto, novaJanela, despacharAbas } = useApp();
+  const { abrirPasta } = useAcoesProjeto();
   const [termo, setTermo] = useState('');
   const [indice, setIndice] = useState(0);
   const [nos, setNos] = useState<NoResumo[]>([]);
   const idLista = useId();
   const lista = useRef<HTMLUListElement>(null);
-
-  const idAtivo = projetoDaAba(abas.abas.find((a) => a.id === abas.ativa));
-  const projeto = projetos.find((p) => p.id === idAtivo) ?? projetos[0];
 
   useEffect(() => {
     if (!aberta) {
@@ -58,45 +55,44 @@ export function PaletaComandos({ aberta, aoMudarAberta }: { aberta: boolean; aoM
 
   const comandos = useMemo<Comando[]>(() => {
     const lista: Comando[] = [];
+    // Sem projeto em foco, "Criar tarefa" pergunta o projeto.
+    const novaTarefa = () => ir({ tipo: 'nova-tarefa' });
+    lista.push(
+      { id: 'nova-tarefa', grupo: 'Ações', rotulo: 'Criar tarefa', detalhe: projeto?.nome, palavras: 'nova tarefa pedido', executar: novaTarefa },
+      { id: 'gerar-prompt', grupo: 'Ações', rotulo: 'Gerar prompt', detalhe: projeto?.nome, palavras: 'formulario pedido', executar: novaTarefa },
+    );
     if (projeto) {
-      const novaTarefa = () => abrirDestino({ tipo: 'nova-tarefa', projetoId: projeto.id }, `Nova tarefa · ${projeto.nome}`);
       lista.push(
-        { id: 'nova-tarefa', grupo: 'Ações', rotulo: 'Criar tarefa', detalhe: projeto.nome, palavras: 'nova tarefa pedido', executar: novaTarefa },
-        { id: 'gerar-prompt', grupo: 'Ações', rotulo: 'Gerar prompt', detalhe: projeto.nome, palavras: 'formulario pedido', executar: novaTarefa },
-        {
-          id: 'tarefas',
-          grupo: 'Ações',
-          rotulo: 'Ver tarefas',
-          detalhe: projeto.nome,
-          palavras: 'kanban quadro',
-          executar: () => abrirDestino({ tipo: 'tarefas', projetoId: projeto.id }, `Tarefas · ${projeto.nome}`),
-        },
-        {
-          id: 'grafo',
-          grupo: 'Ações',
-          rotulo: 'Ver grafo',
-          detalhe: projeto.nome,
-          palavras: 'mapa',
-          executar: () => abrirDestino({ tipo: 'grafo', projetoId: projeto.id }, `Grafo · ${projeto.nome}`),
-        },
+        { id: 'tarefas', grupo: 'Ações', rotulo: 'Ver tarefas', detalhe: projeto.nome, palavras: 'kanban quadro', executar: () => ir({ tipo: 'tarefas' }) },
+        { id: 'grafo', grupo: 'Ações', rotulo: 'Ver grafo', detalhe: projeto.nome, palavras: 'mapa', executar: () => ir({ tipo: 'grafo' }) },
+        { id: 'instrucoes', grupo: 'Ações', rotulo: 'Ver instruções para IA', detalhe: projeto.nome, palavras: 'claude md skills', executar: () => ir({ tipo: 'instrucoes' }) },
       );
     }
-    lista.push({ id: 'abrir-pasta', grupo: 'Projetos', rotulo: 'Abrir pasta…', palavras: 'abrir projeto', executar: () => void abrirPasta() });
+    lista.push(
+      { id: 'abrir-pasta', grupo: 'Projetos', rotulo: 'Abrir pasta…', palavras: 'abrir projeto', executar: () => void abrirPasta() },
+      { id: 'todos', grupo: 'Projetos', rotulo: 'Todos os projetos', palavras: 'lista', executar: () => ir({ tipo: 'projetos' }) },
+    );
     for (const p of projetos) {
-      lista.push({ id: `projeto:${p.id}`, grupo: 'Projetos', rotulo: `Abrir projeto ${p.nome}`, detalhe: p.caminho, executar: () => abrirProjeto(p.id, p.nome) });
+      if (p.id === projeto?.id) continue;
+      lista.push({ id: `projeto:${p.id}`, grupo: 'Projetos', rotulo: `Focar em ${p.nome}`, detalhe: p.caminho, palavras: 'abrir projeto trocar', executar: () => focarProjeto(p.id) });
+    }
+    lista.push({ id: 'nova-janela', grupo: 'Janelas', rotulo: 'Nova janela', palavras: 'janela', executar: () => novaJanela() });
+    for (const p of projetos) {
+      if (p.id === projeto?.id) continue;
+      lista.push({ id: `janela:${p.id}`, grupo: 'Janelas', rotulo: `Abrir ${p.nome} em nova janela`, detalhe: p.caminho, palavras: 'janela projeto', executar: () => novaJanela(p.id) });
     }
     for (const a of abas.abas) {
       if (a.id === abas.ativa) continue;
       lista.push({
         id: `aba:${a.id}`,
-        grupo: 'Abas',
+        grupo: 'Agentes',
         rotulo: `Ir para ${a.titulo}`,
-        palavras: 'trocar aba',
+        palavras: 'trocar aba agente',
         executar: () => despacharAbas({ tipo: 'ativar', id: a.id }),
       });
     }
     return lista;
-  }, [projeto, projetos, abas, abrirDestino, abrirPasta, abrirProjeto, despacharAbas]);
+  }, [projeto, projetos, abas, ir, focarProjeto, novaJanela, abrirPasta, despacharAbas]);
 
   const visiveis = useMemo(() => {
     const filtrados = filtrarComandos(comandos, termo);
@@ -106,10 +102,10 @@ export function PaletaComandos({ aberta, aoMudarAberta }: { aberta: boolean; aoM
       grupo: 'Grafo',
       rotulo: no.nome,
       detalhe: ROTULO_DO_TIPO[no.tipo],
-      executar: () => abrirDestino({ tipo: 'grafo', projetoId: projeto.id, noId: no.id }, `Grafo · ${projeto.nome}`),
+      executar: () => ir({ tipo: 'grafo', noId: no.id }),
     }));
     return [...filtrados, ...doGrafo];
-  }, [comandos, termo, nos, projeto, abrirDestino]);
+  }, [comandos, termo, nos, projeto, ir]);
 
   useEffect(() => setIndice(0), [termo, nos]);
 

@@ -33,8 +33,10 @@ test.describe('v0.3 — instruções para IA', () => {
     await expect(janela.getByRole('heading', { name: 'next-loja' })).toBeVisible();
 
     // Gerar.
-    await janela.getByRole('button', { name: 'Instruções para IA' }).click();
-    await expect(janela.getByRole('tab', { name: /Instruções · next-loja/ })).toBeVisible();
+    await janela.getByRole('main').getByRole('button', { name: 'Instruções para IA' }).click();
+    await expect(
+      janela.getByRole('navigation', { name: 'Projeto next-loja' }).getByRole('button', { name: 'Instruções para IA' }),
+    ).toHaveAttribute('aria-current', 'page');
     await janela.getByRole('button', { name: 'Gerar instruções' }).click();
     await expect(janela.getByRole('status', { name: 'Resultado da geração' })).toContainText('criados');
     const lista = janela.getByRole('navigation', { name: 'Arquivos de instruções' });

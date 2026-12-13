@@ -37,7 +37,7 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
 
     // 1. Tipo e título.
     await janela.getByRole('button', { name: 'Nova tarefa em next-loja' }).click();
-    await expect(janela.getByRole('tab', { name: /Nova tarefa · next-loja/ })).toBeVisible();
+    await expect(janela.getByRole('heading', { name: 'Nova tarefa · next-loja' })).toBeVisible();
     await janela.getByRole('radio', { name: 'Bug' }).click();
     await janela.getByLabel('Título').fill('Total do carrinho errado com cupom');
     await janela.getByRole('button', { name: 'Continuar' }).click();
@@ -70,10 +70,10 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await expect(editor).toContainText('Complexidade: média');
     await janela.getByRole('button', { name: 'Criar tarefa' }).click();
 
-    // Aba da tarefa com o ponto de status.
-    const abaTarefa = janela.getByRole('tab', { name: /T-001 · Na fila/ });
-    await expect(abaTarefa).toBeVisible();
-    await expect(abaTarefa.getByRole('img', { name: 'Na fila' })).toBeVisible();
+    // A página da tarefa abre no centro, com o status (as abas ficam para os agentes).
+    await expect(janela.getByRole('heading', { name: 'Total do carrinho errado com cupom' })).toBeVisible();
+    await expect(janela.getByRole('button', { name: 'Status: Na fila. Mudar status' })).toBeVisible();
+    await expect(janela.getByRole('tablist')).toHaveCount(0);
 
     // Pasta e prompt no disco, citando arquivos que existem.
     const tarefas = await readdir(join(pasta, '.bayeux', 'tarefas'));
@@ -90,7 +90,7 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     expect(await readdir(join(pasta, '.bayeux', 'prompts'))).toHaveLength(1);
 
     // Kanban: mover pelo menu e arrastando.
-    await janela.getByRole('button', { name: 'Tarefas', exact: true }).click();
+    await janela.getByRole('button', { name: 'Voltar para as tarefas' }).click();
     const quadro = janela.getByRole('main');
     const cartao = quadro.getByRole('article', { name: /T-001/ });
     await expect(quadro.getByRole('region', { name: 'Na fila' }).getByRole('article')).toHaveCount(1);
@@ -98,7 +98,6 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await quadro.getByRole('button', { name: 'Mover T-001' }).click();
     await janela.getByRole('menuitem', { name: 'Estudando' }).click();
     await expect(quadro.getByRole('region', { name: 'Estudando' }).getByRole('article')).toHaveCount(1);
-    await expect(janela.getByRole('tab', { name: /T-001 · Estudando/ })).toBeVisible();
 
     const alca = quadro.getByRole('button', { name: 'Arrastar T-001' });
     // Coluna vizinha, visível sem rolar o quadro.
@@ -111,14 +110,59 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await janela.mouse.move(para.x + para.width / 2, para.y + 60, { steps: 15 });
     await janela.mouse.up();
     await expect(destino.getByRole('article')).toHaveCount(1);
-    await expect(janela.getByRole('tab', { name: /T-001 · Trabalhando/ })).toBeVisible();
+
+    // O cartão abre a página da tarefa com o status novo.
+    await destino.getByRole('button', { name: /^T-001 Total do carrinho/ }).click();
+    await expect(janela.getByRole('button', { name: 'Status: Trabalhando. Mudar status' })).toBeVisible();
 
     // Paleta de comandos.
     await janela.keyboard.press('ControlOrMeta+k');
     const paleta = janela.getByRole('dialog', { name: 'Paleta de comandos' });
     await paleta.getByRole('combobox').fill('checkout');
     await paleta.getByRole('option', { name: /\/checkout/ }).first().click();
-    await expect(janela.getByRole('tab', { name: /Grafo · next-loja/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(janela.getByRole('navigation', { name: 'Projeto next-loja' }).getByRole('button', { name: 'Grafo' })).toHaveAttribute('aria-current', 'page');
+    await expect(janela.getByRole('complementary', { name: 'Nota do nó' }).getByRole('heading', { name: '/checkout' })).toBeVisible();
+
+    await app.close();
+  });
+
+  test('sem projeto em foco, "Nova tarefa" pergunta o projeto; cada janela fica com o seu', async () => {
+    const outra = join(raiz, 'outra-loja');
+    await cp(EXEMPLO, outra, { recursive: true });
+    const { app, janela } = await abrirApp(join(raiz, 'home'));
+
+    // Dois projetos abertos; volta para a lista, sem foco.
+    for (const p of [pasta, outra]) {
+      await simularEscolhaDePasta(app, p);
+      await janela.getByRole('button', { name: 'Abrir pasta' }).first().click();
+      await expect(janela.getByRole('main').getByRole('heading', { level: 1 })).toHaveText(p === pasta ? 'next-loja' : 'outra-loja');
+      await janela.getByRole('button', { name: 'Todos os projetos' }).click();
+    }
+
+    // O projeto em foco continua o último; ao trocar, a página segue no outro projeto.
+    await expect(janela.getByRole('button', { name: 'Projeto em foco: outra-loja. Trocar projeto' })).toBeVisible();
+    await janela.getByRole('button', { name: 'Projeto em foco: outra-loja. Trocar projeto' }).click();
+    await janela.getByRole('menuitem', { name: 'next-loja', exact: true }).click();
+    await expect(janela).toHaveTitle('next-loja — Bayeux');
+
+    // Outra janela, já com o outro projeto em foco.
+    await janela.getByRole('button', { name: 'Projeto em foco: next-loja. Trocar projeto' }).click();
+    const [segunda] = await Promise.all([app.waitForEvent('window'), janela.getByRole('menuitem', { name: 'Abrir outra-loja em nova janela' }).click()]);
+    await expect(segunda.getByRole('button', { name: 'Projeto em foco: outra-loja. Trocar projeto' })).toBeVisible();
+    await expect(segunda.getByRole('heading', { name: 'outra-loja' })).toBeVisible();
+    await expect(segunda).toHaveTitle('outra-loja — Bayeux');
+    // A primeira janela não mudou.
+    await expect(janela.getByRole('button', { name: 'Projeto em foco: next-loja. Trocar projeto' })).toBeVisible();
+
+    // Janela nova, sem foco: "Nova tarefa" pergunta o projeto antes do formulário.
+    const [terceira] = await Promise.all([app.waitForEvent('window'), janela.keyboard.press('ControlOrMeta+Shift+n')]);
+    await expect(terceira.getByRole('status').getByText('Daemon conectado')).toBeVisible();
+    await expect(terceira.getByRole('button', { name: 'Escolher projeto' })).toBeVisible();
+    await terceira.getByRole('button', { name: 'Nova tarefa', exact: true }).click();
+    await expect(terceira.getByRole('heading', { name: 'Para qual projeto é a tarefa?' })).toBeVisible();
+    await terceira.getByRole('list', { name: 'Escolher projeto' }).getByRole('button', { name: /outra-loja/ }).click();
+    await expect(terceira.getByRole('heading', { name: 'Nova tarefa · outra-loja' })).toBeVisible();
+    await expect(terceira.getByRole('button', { name: 'Projeto em foco: outra-loja. Trocar projeto' })).toBeVisible();
 
     await app.close();
   });

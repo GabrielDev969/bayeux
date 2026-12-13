@@ -8,7 +8,7 @@ import {
   type StatusTarefa,
   type TarefaDetalhe,
 } from '@bayeux/core';
-import { Check, ChevronDown, Copy, Save } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, Copy, Save } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -26,9 +26,9 @@ const ROTULO_ETAPA = { estudo: 'Estudo', execucao: 'Execução', revisao: 'Revis
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
-/** Aba de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
+/** Página de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
 export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
-  const { cliente, ouvirEventos, despacharAbas } = useApp();
+  const { cliente, ouvirEventos, despacharAbas, ir } = useApp();
   const [detalhe, setDetalhe] = useState<TarefaDetalhe | null>(null);
   const [rascunho, setRascunho] = useState<string | null>(null);
   const [versao, setVersao] = useState(0);
@@ -46,7 +46,7 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
         setVersao((v) => v + 1);
       }
       setDetalhe(d);
-      despacharAbas({ tipo: 'status', id: `tarefa:${d.tarefa.id}`, titulo: tituloDaTarefa(d.tarefa), status: d.tarefa.status });
+      despacharAbas({ tipo: 'status', id: `agente:${d.tarefa.id}`, titulo: tituloDaTarefa(d.tarefa), status: d.tarefa.status });
     },
     [despacharAbas],
   );
@@ -105,6 +105,10 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
+        <Botao tamanho="pequeno" variante="fantasma" onClick={() => ir({ tipo: 'tarefas' })} aria-label="Voltar para as tarefas">
+          <ChevronLeft strokeWidth={1.5} />
+          Tarefas
+        </Botao>
         <span className="font-mono text-[12px] text-texto-2">{tarefa.codigo}</span>
         <h1 className="min-w-0 truncate text-sm font-semibold text-texto">{tarefa.titulo}</h1>
         <div className="flex-1" />

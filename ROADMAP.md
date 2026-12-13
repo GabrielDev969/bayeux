@@ -294,8 +294,10 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 - [x] Seletor "Onde" alimentado pelo grafo (tela → componente → rota), com seleção múltipla
 - [x] Prompt gerado editável, com botões "Copiar" e "Criar tarefa"
 - [x] Quadro Kanban com as cores de status e mudança manual (arrastar com dnd-kit)
-- [x] Tarefa abre em aba com o ponto de status
+- [x] Tarefa abre no centro com o status (as abas ficam para os agentes, a partir da v0.5; decisão do usuário, 2026-12-13)
 - [x] Paleta de comandos (Cmd/Ctrl+K): abrir projeto, criar tarefa, gerar prompt, trocar de aba, buscar no grafo
+- [x] Projeto em foco por janela: seletor na barra lateral, páginas e "Nova tarefa" do projeto em foco, pergunta o projeto quando não há foco (pedido do usuário na validação, 2026-12-13)
+- [x] Uma janela por projeto: "Abrir em nova janela" e Cmd/Ctrl+Shift+N
 
 **Testes e entrega**
 

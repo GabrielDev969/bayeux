@@ -7,12 +7,10 @@ import { useApp } from '@/estado/AppContexto';
 
 /** Ações de projeto compartilhadas pela barra lateral e pela tela de projetos. */
 export function useAcoesProjeto() {
-  const { cliente, abrirDestino, mostrarAviso } = useApp();
+  const { cliente, focarProjeto, mostrarAviso, recarregarProjetos } = useApp();
 
-  const abrirProjeto = useCallback(
-    (id: string, nome: string) => abrirDestino({ tipo: 'projeto', projetoId: id }, nome),
-    [abrirDestino],
-  );
+  /** Põe o projeto em foco nesta janela e mostra a visão geral dele. */
+  const abrirProjeto = useCallback((id: string) => focarProjeto(id, { tipo: 'projeto' }), [focarProjeto]);
 
   const abrirPasta = useCallback(async () => {
     const ponte = obterPonte();
@@ -22,11 +20,12 @@ export function useAcoesProjeto() {
     try {
       const { projeto } = await cliente.abrirProjeto(pasta);
       mostrarAviso(null);
-      abrirProjeto(projeto.id, projeto.nome);
+      await recarregarProjetos();
+      abrirProjeto(projeto.id);
     } catch (e) {
       mostrarAviso(e instanceof ErroDaemon ? e.message : 'Não foi possível abrir a pasta.');
     }
-  }, [cliente, abrirProjeto, mostrarAviso]);
+  }, [cliente, abrirProjeto, mostrarAviso, recarregarProjetos]);
 
   return { abrirPasta, abrirProjeto };
 }

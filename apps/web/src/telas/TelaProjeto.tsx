@@ -11,7 +11,7 @@ import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
 
 export function TelaProjeto({ id }: { id: string }) {
-  const { cliente, projetos, despacharAbas, abrirDestino } = useApp();
+  const { cliente, projetos, despacharAbas, ir } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -36,6 +36,7 @@ export function TelaProjeto({ id }: { id: string }) {
       await cliente.removerProjeto(id);
       setConfirmando(false);
       despacharAbas({ tipo: 'fecharDoProjeto', projetoId: id });
+      ir({ tipo: 'projetos' });
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível remover.');
       setConfirmando(false);
@@ -64,15 +65,15 @@ export function TelaProjeto({ id }: { id: string }) {
           </p>
         </div>
         <div className="flex gap-2">
-          <Botao variante="primaria" tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'grafo', projetoId: id }, `Grafo · ${projeto.nome}`)}>
+          <Botao variante="primaria" tamanho="pequeno" onClick={() => ir({ tipo: 'grafo' })}>
             <Waypoints strokeWidth={1.5} />
             Ver grafo
           </Botao>
-          <Botao tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'tarefas', projetoId: id }, `Tarefas · ${projeto.nome}`)}>
+          <Botao tamanho="pequeno" onClick={() => ir({ tipo: 'tarefas' })}>
             <ListTodo strokeWidth={1.5} />
             Tarefas
           </Botao>
-          <Botao tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'instrucoes', projetoId: id }, `Instruções · ${projeto.nome}`)}>
+          <Botao tamanho="pequeno" onClick={() => ir({ tipo: 'instrucoes' })}>
             <BookText strokeWidth={1.5} />
             Instruções para IA
           </Botao>

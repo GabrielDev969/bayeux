@@ -28,7 +28,6 @@ import { Aviso } from '@/componentes/Aviso';
 import { PontoStatus, ROTULO_STATUS } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
-import { destinoDaTarefa, tituloDaTarefa } from '@/estado/tarefas';
 import { cn } from '@/lib/utils';
 import { FUNDO_STATUS } from './EtiquetaStatus';
 import { MenuStatus } from './MenuStatus';
@@ -106,9 +105,9 @@ function Coluna({ status, children, total }: { status: StatusTarefa; children: R
   );
 }
 
-/** Aba "Tarefas": quadro Kanban com as cores de status; o status muda à mão (arrastar ou "Mover para…"). */
+/** Página "Tarefas": quadro Kanban com as cores de status; o status muda à mão (arrastar ou "Mover para…"). */
 export function Kanban({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, abrirDestino, ouvirEventos } = useApp();
+  const { cliente, projetos, ir, ouvirEventos } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [tarefas, setTarefas] = useState<Tarefa[] | null>(null);
   const [arrastando, setArrastando] = useState<Tarefa | null>(null);
@@ -168,7 +167,7 @@ export function Kanban({ projetoId }: { projetoId: string }) {
     onDragCancel: ({ active }) => `Movimento de ${codigo(active.id)} cancelado.`,
   };
 
-  const novaTarefa = () => abrirDestino({ tipo: 'nova-tarefa', projetoId }, `Nova tarefa${projeto ? ` · ${projeto.nome}` : ''}`);
+  const novaTarefa = () => ir({ tipo: 'nova-tarefa' });
   const grupos = agruparPorStatus(tarefas ?? []);
 
   return (
@@ -213,7 +212,7 @@ export function Kanban({ projetoId }: { projetoId: string }) {
                   <Cartao
                     key={t.id}
                     tarefa={t}
-                    aoAbrir={() => abrirDestino(destinoDaTarefa(t), tituloDaTarefa(t), t.status)}
+                    aoAbrir={() => ir({ tipo: 'tarefa', tarefaId: t.id })}
                     aoMover={(s) => void mover(t.id, s)}
                   />
                 ))}

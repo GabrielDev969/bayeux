@@ -3,16 +3,12 @@ import type { StatusTarefa } from '@bayeux/core';
 /** Status mostrado no ponto colorido da aba (cores na especificação). */
 export type StatusAba = StatusTarefa;
 
-export type DestinoAba =
-  | { tipo: 'projetos' }
-  | { tipo: 'configuracoes' }
-  | { tipo: 'projeto'; projetoId: string }
-  /** `noId`: nó a selecionar ao abrir (paleta de comandos). */
-  | { tipo: 'grafo'; projetoId: string; noId?: string }
-  | { tipo: 'instrucoes'; projetoId: string }
-  | { tipo: 'tarefas'; projetoId: string }
-  | { tipo: 'nova-tarefa'; projetoId: string }
-  | { tipo: 'tarefa'; projetoId: string; tarefaId: string };
+/**
+ * As abas, como as de um navegador, são dos agentes: uma aba por agente trabalhando numa tarefa
+ * (especificação, "Abas"). As telas do projeto (grafo, tarefas, instruções) abrem no centro, sem aba
+ * (ver `navegacao.ts`). Na v0.4 ainda não há agentes, então nada abre aba; o agente chega na v0.5.
+ */
+export type DestinoAba = { tipo: 'agente'; projetoId: string; tarefaId: string };
 
 export interface Aba {
   id: string;
@@ -30,31 +26,27 @@ export type AcaoAbas =
   | { tipo: 'abrir'; aba: Aba }
   | { tipo: 'fechar'; id: string }
   | { tipo: 'ativar'; id: string }
-  | { tipo: 'renomear'; id: string; titulo: string }
+  /** Volta para a página da janela, deixando as abas abertas. */
+  | { tipo: 'desativar' }
   | { tipo: 'status'; id: string; titulo: string; status: StatusAba }
   /** Fecha todas as abas ligadas ao projeto (quando ele sai da lista). */
   | { tipo: 'fecharDoProjeto'; projetoId: string };
 
 export function idDaAba(destino: DestinoAba): string {
-  if (destino.tipo === 'tarefa') return `tarefa:${destino.tarefaId}`;
-  return 'projetoId' in destino ? `${destino.tipo}:${destino.projetoId}` : destino.tipo;
+  return `${destino.tipo}:${destino.tarefaId}`;
 }
 
-/** Projeto da aba, se ela for de um projeto. */
 export function projetoDaAba(aba: Aba | undefined): string | null {
-  return aba && 'projetoId' in aba.destino ? aba.destino.projetoId : null;
+  return aba?.destino.projetoId ?? null;
 }
 
 export function novaAba(destino: DestinoAba, titulo: string, status?: StatusAba): Aba {
   return { id: idDaAba(destino), titulo, destino, ...(status ? { status } : {}) };
 }
 
-export const ESTADO_INICIAL: EstadoAbas = {
-  abas: [novaAba({ tipo: 'projetos' }, 'Projetos')],
-  ativa: 'projetos',
-};
+export const ESTADO_INICIAL: EstadoAbas = { abas: [], ativa: null };
 
-/** Abrir uma aba que já existe só a ativa (e atualiza o título). */
+/** Abrir uma aba que já existe só a ativa (e atualiza o título). `ativa: null` mostra a página da janela. */
 export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {
   switch (acao.tipo) {
     case 'abrir': {
@@ -78,13 +70,10 @@ export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {
       }
       return { abas, ativa };
     }
+    case 'desativar':
+      return estado.ativa === null ? estado : { ...estado, ativa: null };
     case 'ativar':
       return estado.abas.some((a) => a.id === acao.id) ? { ...estado, ativa: acao.id } : estado;
-    case 'renomear':
-      return {
-        ...estado,
-        abas: estado.abas.map((a) => (a.id === acao.id ? { ...a, titulo: acao.titulo } : a)),
-      };
     case 'status':
       return {
         ...estado,

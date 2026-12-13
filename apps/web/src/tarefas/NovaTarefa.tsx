@@ -14,7 +14,6 @@ import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto, Entrada, Rotulo } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
-import { destinoDaTarefa, tituloDaTarefa } from '@/estado/tarefas';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { CAMPOS_DO_TIPO, PASSOS, RASCUNHO_INICIAL, ROTULO_PASSO, erroDoPasso, paraFormulario, type Rascunho } from './formulario';
@@ -23,9 +22,9 @@ import { useCopiar } from './useCopiar';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
-/** Aba "Nova tarefa": tipo → onde → detalhes → complexidade → prompt. */
+/** Página "Nova tarefa": tipo → onde → detalhes → complexidade → prompt. */
 export function NovaTarefa({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, abrirDestino, despacharAbas } = useApp();
+  const { cliente, projetos, ir } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [passo, setPasso] = useState(0);
   const [r, setR] = useState<Rascunho>(RASCUNHO_INICIAL);
@@ -79,8 +78,7 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
     setErro(null);
     try {
       const { tarefa } = await cliente.criarTarefa(projetoId, { ...paraFormulario(r), prompt });
-      despacharAbas({ tipo: 'fechar', id: `nova-tarefa:${projetoId}` });
-      abrirDestino(destinoDaTarefa(tarefa), tituloDaTarefa(tarefa), tarefa.status);
+      ir({ tipo: 'tarefa', tarefaId: tarefa.id });
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível criar a tarefa.'));
     } finally {

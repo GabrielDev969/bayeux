@@ -17,16 +17,19 @@ Pedidos organizados antes de irem para a IA: um formulário em etapas vira um pr
   - árvore do seletor "Onde": telas com os componentes e as rotas de API alcançadas pelas arestas.
 - **API**: `GET /projetos/:id/grafo/arvore-local`, `POST /projetos/:id/tarefas/prompt` (prévia), `POST`/`GET /projetos/:id/tarefas`, `GET /projetos/:id/tarefas/:tarefaId`, `PATCH .../status`, `PUT .../prompt` e os eventos `tarefa.criada`, `tarefa.atualizada` e `tarefa.status`.
 - **Interface**:
-  - aba "Nova tarefa" com o formulário em etapas (tipo → onde → detalhes → complexidade → prompt), seletor "Onde" em árvore com busca no grafo e seleção múltipla, prompt editável no CodeMirror com "Copiar" e "Criar tarefa";
-  - aba "Tarefas" com o quadro Kanban: nove colunas com as cores de status, arrastar e soltar (dnd-kit) e, pelo teclado, "Mover para…" em cada cartão;
-  - aba da tarefa (`T-001 · Na fila`) com o ponto de status, que acompanha as mudanças ao vivo; prompt editável (salva com Cmd/Ctrl+S), lugares, entregáveis e histórico;
-  - paleta de comandos com Cmd/Ctrl+K (ou P): criar tarefa, gerar prompt, ver tarefas e grafo, abrir projeto ou pasta, trocar de aba e buscar no grafo (abre o nó na aba do grafo);
-  - botão destacado "Nova tarefa" e item "Tarefas" na barra lateral; botão "Tarefas" na tela do projeto;
+  - **projeto em foco por janela**: seletor no topo da barra lateral; tarefas, grafo, instruções, "Nova tarefa" e a busca da paleta valem só para ele, e o título da janela mostra o nome. Sem foco, "Nova tarefa" pergunta o projeto;
+  - **várias janelas**: "Abrir X em nova janela" (seletor e paleta) e Cmd/Ctrl+Shift+N; cada janela guarda o seu foco (`#projeto=<id>`);
+  - página "Nova tarefa" com o formulário em etapas (tipo → onde → detalhes → complexidade → prompt), seletor "Onde" em árvore com busca no grafo e seleção múltipla, prompt editável no CodeMirror com "Copiar" e "Criar tarefa";
+  - página "Tarefas" com o quadro Kanban: nove colunas com as cores de status, arrastar e soltar (dnd-kit) e, pelo teclado, "Mover para…" em cada cartão;
+  - página da tarefa com o status, que acompanha as mudanças ao vivo; prompt editável (salva com Cmd/Ctrl+S), lugares, entregáveis e histórico;
+  - paleta de comandos com Cmd/Ctrl+K (ou P): criar tarefa, gerar prompt, ver tarefas e grafo, abrir projeto ou pasta, focar em outro projeto ou abri-lo em nova janela e buscar no grafo (abre o nó no grafo);
+  - botão destacado "Nova tarefa" e a seção do projeto na barra lateral (Visão geral, Tarefas, Grafo, Instruções para IA); botão "Tarefas" na tela do projeto;
   - tokens `--status-na-fila` (`#94A3B8`) e `--status-bloqueado` (`#64748B`), e etiquetas de status com fundo a 15% e contraste testado nos dois temas.
-- **Testes**: 29 no core, 99 no daemon (prompt por tipo, complexidade, entregáveis, endpoints, numeração, transições e eventos), 127 no web, 44 no indexador e 5 de ponta a ponta no Electron (inclui o fluxo da v0.4). Roteiro manual com o Claude Code em `docs/roteiros/v0.4.md`.
+- **Testes**: 29 no core, 99 no daemon (prompt por tipo, complexidade, entregáveis, endpoints, numeração, transições e eventos), 133 no web, 44 no indexador e 6 de ponta a ponta no Electron (inclui o fluxo da v0.4 e as janelas com projetos diferentes). Roteiro manual com o Claude Code em `docs/roteiros/v0.4.md`.
 
 ### Alterado
 
+- **Abas são dos agentes** (decisão do usuário): projetos, grafo, instruções, tarefas e configurações deixaram de abrir em abas e viram páginas no centro, trocadas pela barra lateral. A barra de abas só aparece quando houver agente trabalhando (v0.5). A lista "Recentes" da barra lateral foi para o seletor de projeto.
 - Ajudantes de arquivo seguro (sem `..` e sem links simbólicos) e a busca de projeto foram para `apps/daemon/src/comum/`, compartilhados por instruções e tarefas.
 - A especificação ganhou as cores de Na fila e Bloqueado, os campos de documentação/outro, o que é "componente" no seletor, a seção "API da v0.4" e a troca da @-menção por caminhos simples.
 

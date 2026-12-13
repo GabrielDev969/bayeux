@@ -8,23 +8,30 @@ import { useApp } from '@/estado/AppContexto';
 import { Abas } from './Abas';
 import { BarraLateral } from './BarraLateral';
 import { BarraStatus } from './BarraStatus';
-import { ConteudoAba } from './ConteudoAba';
+import { Conteudo } from './Conteudo';
 import { PainelDireito } from './PainelDireito';
 import { PaletaComandos } from './PaletaComandos';
 import { TelaSemPonte } from './TelaSemPonte';
 
 export function Shell() {
-  const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso } = useApp();
+  const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso, abas, novaJanela } = useApp();
   const [painelAberto, setPainelAberto] = useState(true);
   const [criandoProjeto, setCriandoProjeto] = useState(false);
   const [paletaAberta, setPaletaAberta] = useState(false);
   const recolhida = configuracoes.barraLateralRecolhida;
 
-  // Cmd/Ctrl+B abre e fecha a barra lateral; Cmd/Ctrl+K (ou P) abre a paleta de comandos.
+  // Cmd/Ctrl+B abre e fecha a barra lateral; Cmd/Ctrl+K (ou P) abre a paleta; Cmd/Ctrl+Shift+N abre outra janela.
   useEffect(() => {
     const aoTeclar = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const tecla = e.key.toLowerCase();
+      if (e.shiftKey) {
+        if (tecla === 'n') {
+          e.preventDefault();
+          novaJanela();
+        }
+        return;
+      }
       if (tecla === 'b') {
         e.preventDefault();
         atualizarConfiguracoes({ barraLateralRecolhida: !recolhida }).catch(() => undefined);
@@ -35,7 +42,7 @@ export function Shell() {
     };
     window.addEventListener('keydown', aoTeclar);
     return () => window.removeEventListener('keydown', aoTeclar);
-  }, [recolhida, atualizarConfiguracoes]);
+  }, [recolhida, atualizarConfiguracoes, novaJanela]);
 
   if (statusDaemon === 'sem-ponte') return <TelaSemPonte />;
 
@@ -47,7 +54,8 @@ export function Shell() {
       <div className="flex min-h-0 flex-1">
         <BarraLateral recolhida={recolhida} aoCriarProjeto={() => setCriandoProjeto(true)} />
         <main className={vertical ? 'flex min-w-0 flex-1' : 'flex min-w-0 flex-1 flex-col'}>
-          <Abas vertical={vertical} />
+          {/* As abas são dos agentes: só aparecem quando há alguma aberta. */}
+          {abas.abas.length > 0 && <Abas vertical={vertical} />}
           <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-superficie">
             {aviso && (
               <div className="flex items-start gap-2 p-3 pb-0">
@@ -60,7 +68,7 @@ export function Shell() {
               </div>
             )}
             <div className="min-h-0 flex-1">
-              <ConteudoAba aoCriarProjeto={() => setCriandoProjeto(true)} />
+              <Conteudo aoCriarProjeto={() => setCriandoProjeto(true)} />
             </div>
           </section>
         </main>

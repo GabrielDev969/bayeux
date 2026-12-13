@@ -30,9 +30,9 @@ test.describe('v0.2 — grafo do projeto', () => {
     await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
     await expect(janela.getByRole('heading', { name: 'next-loja' })).toBeVisible();
 
-    // Abre a aba do grafo: o projeto nunca foi indexado, então indexa sozinho.
+    // Abre o grafo do projeto em foco: ele nunca foi indexado, então indexa sozinho.
     await janela.getByRole('button', { name: 'Ver grafo' }).click();
-    await expect(janela.getByRole('tab', { name: /Grafo · next-loja/ })).toBeVisible();
+    await expect(janela.getByRole('navigation', { name: 'Projeto next-loja' }).getByRole('button', { name: 'Grafo' })).toHaveAttribute('aria-current', 'page');
     await expect(janela.getByText(/^\d+ nós · indexado/)).toBeVisible({ timeout: 30_000 });
     await expect(janela.getByTestId('visao-grafo').locator('canvas').first()).toBeVisible();
     await expect(janela.getByRole('group', { name: 'Filtrar por tipo' }).getByRole('button', { name: /Tela/ })).toBeVisible();

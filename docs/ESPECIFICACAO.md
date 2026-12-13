@@ -76,13 +76,21 @@ A interface segue a lógica do Obsidian (navegação lateral, notas e grafo no c
 
 &#91;embedded content: layout da janela principal · desktop e web\]
 
-*Descrição do diagrama:* no topo, as abas (Grafo do projeto, T-012 · Trabalhando, T-015 · Revisando, +); à esquerda, a barra lateral com os atalhos principais no topo (Projetos, com frontend, backend e infra; Tarefas; Biblioteca, com Docs instaladas); no centro, o grafo ou a nota aberta; à direita, o chat do agente com status e campo de mensagem; embaixo, a barra de status (agentes ativos, aguardando você, custo de hoje).
+*Descrição do diagrama:* no topo, as abas dos agentes (T-012 · Trabalhando, T-015 · Revisando); à esquerda, a barra lateral com os atalhos principais no topo (Projetos, com frontend, backend e infra; Tarefas; Biblioteca, com Docs instaladas); no centro, o grafo ou a nota aberta; à direita, o chat do agente com status e campo de mensagem; embaixo, a barra de status (agentes ativos, aguardando você, custo de hoje).
 
-A barra lateral à esquerda reúne os atalhos principais (no topo), projetos, tarefas e biblioteca; recolhida, vira uma barra fina só de ícones. O centro abre grafo, notas, diffs e tarefas em abas. O painel da direita é o chat do agente da aba ativa.
+A barra lateral à esquerda reúne os atalhos principais (no topo), projetos, tarefas e biblioteca; recolhida, vira uma barra fina só de ícones. O centro mostra a página escolhida na barra lateral (grafo, notas, tarefas, instruções) do projeto em foco. O painel da direita é o chat do agente da aba ativa.
+
+**Projeto em foco e janelas** (decisão do usuário, 2026-12-13)
+
+- Cada janela tem um projeto em foco, escolhido no seletor do topo da barra lateral. Tarefas, grafo, instruções, "Nova tarefa" e a busca da paleta valem só para ele; o título da janela mostra o nome.
+- Vários projetos ao mesmo tempo: cada um na sua janela ("Abrir X em nova janela" no seletor ou na paleta; Cmd/Ctrl+Shift+N abre uma janela vazia). A janela guarda o foco no endereço (`#projeto=<id>`), então recarregar mantém o projeto.
+- Sem projeto em foco, as páginas de projeto perguntam qual ("Para qual projeto é a tarefa?") e a escolha vira o foco da janela.
+- Projetos de qualquer linguagem e framework entram na lista; o que depende do grafo (seletor "Onde", contexto do prompt) só tem conteúdo nas linguagens que o indexador entende.
 
 **Abas**
 
-- Cada agente trabalhando, nota ou tarefa abre em uma aba com o nome e um indicador de status (ponto colorido: estudando, trabalhando, revisando, testando, pronto, aguardando você).
+- As abas, como as de um navegador, são dos agentes: cada agente trabalhando numa tarefa abre em uma aba com o nome e um indicador de status (ponto colorido: estudando, trabalhando, revisando, testando, pronto, aguardando você). Grafo, notas, tarefas e o Kanban abrem no centro, sem aba (decisão do usuário, 2026-12-13).
+- Sem agente trabalhando, a barra de abas não aparece.
 - O usuário escolhe nas configurações: abas no topo, como no Chrome, ou na vertical, na lateral. A posição vertical funciona melhor com muitos agentes ao mesmo tempo.
 - As abas podem ser fixadas, arrastadas, divididas lado a lado (split view) e reabertas depois de fechar.
 

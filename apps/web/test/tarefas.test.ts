@@ -1,6 +1,5 @@
 import type { Tarefa } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
-import { ESTADO_INICIAL, idDaAba, novaAba, projetoDaAba, reduzirAbas } from '@/estado/abas';
 import { tituloDaTarefa } from '@/estado/tarefas';
 import { filtrarComandos, type Comando } from '@/layout/comandos';
 import { RASCUNHO_INICIAL, alternarLocal, criteriosDe, erroDoPasso, paraFormulario } from '@/tarefas/formulario';
@@ -24,43 +23,9 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   atualizadaEm: '2026-12-13T10:00:00.000Z',
 });
 
-describe('abas de tarefa', () => {
-  it('id por tarefa e título com código e status', () => {
-    const t = tarefa(1, 'trabalhando');
-    expect(idDaAba({ tipo: 'tarefa', projetoId: t.projetoId, tarefaId: t.id })).toBe(`tarefa:${t.id}`);
-    expect(idDaAba({ tipo: 'tarefas', projetoId: 'p' })).toBe('tarefas:p');
-    expect(tituloDaTarefa(t)).toBe('T-001 · Trabalhando');
-  });
-
-  it('abre com status e atualiza título e ponto', () => {
-    const t = tarefa(1);
-    let e = reduzirAbas(ESTADO_INICIAL, { tipo: 'abrir', aba: novaAba({ tipo: 'tarefa', projetoId: 'p', tarefaId: t.id }, 'T-001 · Na fila', 'na-fila') });
-    expect(e.abas[1]).toMatchObject({ titulo: 'T-001 · Na fila', status: 'na-fila' });
-    e = reduzirAbas(e, { tipo: 'status', id: `tarefa:${t.id}`, titulo: 'T-001 · Pronto', status: 'pronto' });
-    expect(e.abas[1]).toMatchObject({ titulo: 'T-001 · Pronto', status: 'pronto' });
-  });
-
-  it('abrir de novo troca o destino (nó pedido pela paleta)', () => {
-    let e = reduzirAbas(ESTADO_INICIAL, { tipo: 'abrir', aba: novaAba({ tipo: 'grafo', projetoId: 'p' }, 'Grafo') });
-    e = reduzirAbas(e, { tipo: 'abrir', aba: novaAba({ tipo: 'grafo', projetoId: 'p', noId: 'tela-x' }, 'Grafo') });
-    expect(e.abas).toHaveLength(2);
-    expect(e.abas[1]?.destino).toEqual({ tipo: 'grafo', projetoId: 'p', noId: 'tela-x' });
-  });
-
-  it('fecha todas as abas do projeto removido', () => {
-    let e = ESTADO_INICIAL;
-    for (const aba of [
-      novaAba({ tipo: 'projeto', projetoId: 'p' }, 'P'),
-      novaAba({ tipo: 'tarefas', projetoId: 'p' }, 'Tarefas'),
-      novaAba({ tipo: 'tarefa', projetoId: 'p', tarefaId: 't1' }, 'T-001'),
-      novaAba({ tipo: 'grafo', projetoId: 'q' }, 'Grafo Q'),
-    ]) {
-      e = reduzirAbas(e, { tipo: 'abrir', aba });
-    }
-    e = reduzirAbas(e, { tipo: 'fecharDoProjeto', projetoId: 'p' });
-    expect(e.abas.map((a) => a.id)).toEqual(['projetos', 'grafo:q']);
-    expect(projetoDaAba(e.abas[1])).toBe('q');
-    expect(projetoDaAba(e.abas[0])).toBeNull();
+describe('título da tarefa', () => {
+  it('código e status', () => {
+    expect(tituloDaTarefa(tarefa(1, 'trabalhando'))).toBe('T-001 · Trabalhando');
   });
 });
 

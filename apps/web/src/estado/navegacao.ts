@@ -1,0 +1,82 @@
+/**
+ * Navegação da janela: um projeto em foco e uma página no centro.
+ * Cada janela do app tem o seu projeto (o foco fica no endereço, `#projeto=<id>`).
+ * As abas ficam para os agentes (especificação, "Abas").
+ */
+
+export type Pagina =
+  | { tipo: 'projetos' }
+  | { tipo: 'configuracoes' }
+  /** Visão geral do projeto em foco. */
+  | { tipo: 'projeto' }
+  /** `noId`: nó a selecionar ao abrir (paleta de comandos). */
+  | { tipo: 'grafo'; noId?: string }
+  | { tipo: 'instrucoes' }
+  | { tipo: 'tarefas' }
+  | { tipo: 'nova-tarefa' }
+  | { tipo: 'tarefa'; tarefaId: string };
+
+export type TipoPagina = Pagina['tipo'];
+
+/** Páginas que só existem dentro de um projeto. */
+export const PAGINAS_DE_PROJETO: ReadonlySet<TipoPagina> = new Set(['projeto', 'grafo', 'instrucoes', 'tarefas', 'nova-tarefa', 'tarefa']);
+
+export const exigeProjeto = (pagina: Pagina): boolean => PAGINAS_DE_PROJETO.has(pagina.tipo);
+
+export interface Navegacao {
+  projetoId: string | null;
+  pagina: Pagina;
+}
+
+export type AcaoNavegacao =
+  /** Vai para uma página, mantendo o projeto em foco. */
+  | { tipo: 'ir'; pagina: Pagina }
+  /** Põe um projeto em foco; sem página, mantém a atual quando ela faz sentido no outro projeto. */
+  | { tipo: 'focar'; projetoId: string; pagina?: Pagina }
+  /** Tira o projeto do foco (ex.: removido da lista) e volta para a lista de projetos. */
+  | { tipo: 'sair'; projetoId: string };
+
+export const NAVEGACAO_INICIAL: Navegacao = { projetoId: null, pagina: { tipo: 'projetos' } };
+
+/** Página equivalente ao trocar de projeto: uma tarefa ou um nó não existem no outro. */
+function paginaAoTrocar(pagina: Pagina): Pagina {
+  switch (pagina.tipo) {
+    case 'tarefa':
+      return { tipo: 'tarefas' };
+    case 'grafo':
+      return { tipo: 'grafo' };
+    case 'tarefas':
+    case 'instrucoes':
+    case 'nova-tarefa':
+    case 'projeto':
+      return pagina;
+    default:
+      return { tipo: 'projeto' };
+  }
+}
+
+export function reduzirNavegacao(estado: Navegacao, acao: AcaoNavegacao): Navegacao {
+  switch (acao.tipo) {
+    case 'ir':
+      return { ...estado, pagina: acao.pagina };
+    case 'focar': {
+      if (acao.pagina) return { projetoId: acao.projetoId, pagina: acao.pagina };
+      if (acao.projetoId === estado.projetoId) return estado;
+      return { projetoId: acao.projetoId, pagina: paginaAoTrocar(estado.pagina) };
+    }
+    case 'sair':
+      return estado.projetoId === acao.projetoId ? NAVEGACAO_INICIAL : estado;
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Lê o projeto em foco do endereço da janela (`#projeto=<id>`). */
+export function projetoDoEndereco(hash: string): string | null {
+  const id = new URLSearchParams(hash.replace(/^#/, '')).get('projeto');
+  return id && UUID.test(id) ? id : null;
+}
+
+export function enderecoDoProjeto(projetoId: string | null): string {
+  return projetoId ? `#projeto=${projetoId}` : '';
+}

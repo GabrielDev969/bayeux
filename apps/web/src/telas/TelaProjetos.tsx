@@ -42,7 +42,7 @@ export function TelaProjetos({ aoCriarProjeto }: { aoCriarProjeto: () => void })
             <li key={p.id}>
               <button
                 type="button"
-                onClick={() => abrirProjeto(p.id, p.nome)}
+                onClick={() => abrirProjeto(p.id)}
                 className="flex w-full items-center gap-3 px-4 py-3 text-left transicao transition-colors hover:bg-superficie-2"
               >
                 <FolderClosed size={16} strokeWidth={1.5} className="shrink-0 text-texto-2" />
