@@ -35,6 +35,12 @@ import {
   type NoResumo,
   type Projeto,
   type TipoNo,
+  Conta,
+  ListaContas,
+  Projeto as EsquemaProjeto,
+  TerminalAberto,
+  type AtualizarConta,
+  type CriarConta,
 } from '@bayeux/core';
 import type { z } from 'zod';
 
@@ -131,8 +137,11 @@ export class ClienteDaemon {
     return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
   }
 
-  iniciarSessao(projetoId: string, tarefaId: string, modo?: ModoPermissao): Promise<SessaoDetalhe> {
-    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe, modo ? { modo } : {});
+  iniciarSessao(projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe, {
+      ...(modo ? { modo } : {}),
+      ...(contaId ? { contaId } : {}),
+    });
   }
 
   mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {
@@ -227,6 +236,45 @@ export class ClienteDaemon {
 
   gravarProjetoMd(projetoId: string, form: FormularioProjeto): Promise<DadosProjetoMd> {
     return this.req('PUT', this.rotaInstrucoes(projetoId, '/projeto'), DadosProjetoMd, form);
+  }
+
+  // ── Contas ──────────────────────────────────────────────────────────────────
+
+  listarContas(): Promise<ListaContas> {
+    return this.req('GET', '/contas', ListaContas);
+  }
+
+  criarConta(dados: CriarConta): Promise<Conta> {
+    return this.req('POST', '/contas', Conta, dados);
+  }
+
+  atualizarConta(id: string, dados: AtualizarConta): Promise<Conta> {
+    return this.req('PATCH', `/contas/${encodeURIComponent(id)}`, Conta, dados);
+  }
+
+  trocarChaveConta(id: string, chave: string): Promise<Conta> {
+    return this.req('PUT', `/contas/${encodeURIComponent(id)}/chave`, Conta, { chave });
+  }
+
+  verificarConta(id: string): Promise<Conta> {
+    return this.req('POST', `/contas/${encodeURIComponent(id)}/verificar`, Conta);
+  }
+
+  /** Abre o terminal do login oficial; a tela conecta em `/terminal/<terminalId>`. */
+  loginConta(id: string): Promise<TerminalAberto> {
+    return this.req('POST', `/contas/${encodeURIComponent(id)}/login`, TerminalAberto);
+  }
+
+  async removerConta(id: string): Promise<void> {
+    await this.req('DELETE', `/contas/${encodeURIComponent(id)}`, null);
+  }
+
+  mudarContaProjeto(projetoId: string, contaId: string | null): Promise<Projeto> {
+    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/conta`, EsquemaProjeto, { contaId });
+  }
+
+  mudarContaTarefa(projetoId: string, tarefaId: string, contaId: string | null): Promise<TarefaDetalhe> {
+    return this.req('PATCH', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/conta`), TarefaDetalhe, { contaId });
   }
 
   obterConfiguracoes(): Promise<Configuracoes> {

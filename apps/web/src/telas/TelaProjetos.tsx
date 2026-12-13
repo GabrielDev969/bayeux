@@ -7,7 +7,7 @@ import { useAcoesProjeto } from '@/layout/useAcoesProjeto';
 import { formatarData } from '@/lib/utils';
 
 export function TelaProjetos({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
-  const { projetos, cliente } = useApp();
+  const { projetosVisiveis: projetos, cliente } = useApp();
   const { abrirPasta, abrirProjeto } = useAcoesProjeto();
   const pronto = cliente !== null;
 

@@ -18,7 +18,7 @@ const inicial = (nome: string) => nome.trim().charAt(0).toUpperCase() || '?';
  * outra janela pode ficar com outro projeto ao mesmo tempo.
  */
 export function SeletorProjeto({ recolhida }: { recolhida: boolean }) {
-  const { projetos, projetoAtivo, focarProjeto, ir, novaJanela } = useApp();
+  const { projetosVisiveis: projetos, projetoAtivo, focarProjeto, ir, novaJanela } = useApp();
   const atalhoJanela = ehMac() ? '⇧⌘N' : 'Ctrl+Shift+N';
   const rotulo = projetoAtivo ? `Projeto em foco: ${projetoAtivo.nome}. Trocar projeto` : 'Escolher projeto';
 

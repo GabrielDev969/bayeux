@@ -1,7 +1,7 @@
 'use client';
 
 import { ESTADOS_VIVOS, MODO_PADRAO, type EstadoSessao, type Evento, type Mensagem, type ModoPermissao, type RespostaPergunta, type Tarefa } from '@bayeux/core';
-import { Bot, ChevronDown, ChevronUp, Info, Play, Send, Square, TriangleAlert, Wrench } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, Info, Play, Send, Square, TriangleAlert, UserRound, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { ErroDaemon } from '@/api/cliente';
@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
 import { SeletorModo } from './SeletorModo';
+import { SeletorConta } from '@/contas/SeletorConta';
+import { contaDaTarefa, nomeDaConta } from '@/estado/contas';
 import { aplicarEvento, eventoDaTarefa, formatarCusto, juntarDetalhe, LIMITE_RECOLHER, type Conversa } from './conversa';
 
 const ROTULO_ESTADO: Record<EstadoSessao, string> = {
@@ -96,7 +98,7 @@ function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conve
  * campo de mensagem e interrupção. Sem conversa ainda, oferece iniciar o agente.
  */
 export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
-  const { cliente, ouvirEventos, iniciarAgente } = useApp();
+  const { cliente, ouvirEventos, iniciarAgente, contas, projetos } = useApp();
   const [conversa, setConversa] = useState<Conversa | null>(null);
   const [semSessao, setSemSessao] = useState(false);
   const [tarefa, setTarefa] = useState<Tarefa | null>(null);
@@ -104,6 +106,8 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [modoInicial, setModoInicial] = useState<ModoPermissao>(MODO_PADRAO);
+  /** Conta da conversa nova; `null` usa a da tarefa (ou do projeto). */
+  const [contaInicial, setContaInicial] = useState<string | null>(null);
   const lista = useRef<HTMLDivElement>(null);
   const noFim = useRef(true);
   // Eventos que chegam antes da primeira leitura (ex.: logo depois de iniciar) não podem se perder.
@@ -196,11 +200,13 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
   const iniciar = () =>
     void acao(async () => {
-      await iniciarAgente(projetoId, tarefaId, modoInicial);
+      await iniciarAgente(projetoId, tarefaId, modoInicial, contaInicial ?? undefined);
       await carregar();
     }, 'Não foi possível iniciar o agente.');
 
   const sessao = conversa?.detalhe.sessao;
+  const projeto = projetos.find((p) => p.id === projetoId);
+  const contaHerdada = tarefa && projeto ? contaDaTarefa(tarefa, projeto, contas) : null;
   const vivo = sessao ? ESTADOS_VIVOS.includes(sessao.estado) : false;
 
   return (
@@ -208,6 +214,12 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-borda px-3 py-2">
         <span className="font-mono text-[12px] text-texto-2">{tarefa?.codigo}</span>
         {tarefa && <EtiquetaStatus status={tarefa.status} />}
+        {sessao && contas && contas.contas.length > 1 && (
+          <span className="flex min-w-0 items-center gap-1 text-[11px] text-texto-2" title="Conta desta conversa" data-testid="conta-da-conversa">
+            <UserRound size={12} strokeWidth={1.5} className="shrink-0" />
+            <span className="truncate">{nomeDaConta(sessao.contaId, contas)}</span>
+          </span>
+        )}
         {sessao && (
           <span className="ml-auto flex items-center gap-1.5 text-[11px] text-texto-2" aria-live="polite">
             {vivo && <span className="size-1.5 animate-pulse rounded-full bg-primaria" aria-hidden="true" />}
@@ -229,7 +241,17 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
           <p className="max-w-60 text-[13px] text-texto-2">
             O agente do Claude Code faz esta tarefa com o prompt dela, muda o status sozinho e pergunta aqui quando precisar.
           </p>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            {contaHerdada && contas && contas.contas.length > 1 && (
+              <SeletorConta
+                valor={contaInicial}
+                herdada={{ contaId: contaHerdada, origem: tarefa?.contaId ? 'A da tarefa' : 'A do projeto' }}
+                aoEscolher={setContaInicial}
+                desativado={ocupado}
+                lado="top"
+                rotulo="Conta da conversa"
+              />
+            )}
             <SeletorModo modo={modoInicial} aoEscolher={setModoInicial} desativado={ocupado} />
             <Botao variante="primaria" tamanho="pequeno" disabled={ocupado} onClick={iniciar}>
               <Play strokeWidth={1.5} />

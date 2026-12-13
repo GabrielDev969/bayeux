@@ -28,6 +28,7 @@ import { Aviso } from '@/componentes/Aviso';
 import { PontoStatus, ROTULO_STATUS } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
+import { contaDaTarefa, noEspaco } from '@/estado/contas';
 import { cn } from '@/lib/utils';
 import { FUNDO_STATUS } from './EtiquetaStatus';
 import { MenuStatus, type AcaoMenu } from './MenuStatus';
@@ -109,7 +110,7 @@ function Coluna({ status, children, total }: { status: StatusTarefa; children: R
 
 /** Página "Tarefas": quadro Kanban com as cores de status; o status muda à mão (arrastar ou "Mover para…"). */
 export function Kanban({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, ir, ouvirEventos, sessoes, iniciarAgente, abrirAgente } = useApp();
+  const { cliente, projetos, ir, ouvirEventos, sessoes, iniciarAgente, abrirAgente, contas, espaco } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [tarefas, setTarefas] = useState<Tarefa[] | null>(null);
   const [arrastando, setArrastando] = useState<Tarefa | null>(null);
@@ -193,7 +194,8 @@ export function Kanban({ projetoId }: { projetoId: string }) {
       },
     ];
   };
-  const grupos = agruparPorStatus(tarefas ?? []);
+  const noEspacoAtual = (t: Tarefa) => !projeto || noEspaco(contaDaTarefa(t, projeto, contas), espaco);
+  const grupos = agruparPorStatus((tarefas ?? []).filter(noEspacoAtual));
 
   return (
     <div className="flex h-full min-h-0 flex-col">

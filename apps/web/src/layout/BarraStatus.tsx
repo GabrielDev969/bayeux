@@ -24,7 +24,7 @@ const COR: Record<StatusDaemon, string> = {
 
 /** Agentes trabalhando e esperando resposta; clicar abre o primeiro que espera (ou o primeiro ativo). */
 function Agentes() {
-  const { sessoes, abrirAgente } = useApp();
+  const { sessoesVisiveis: sessoes, abrirAgente } = useApp();
   const ativos = sessoes.filter((s) => s.sessao.estado === 'rodando' || s.sessao.estado === 'aguardando');
   const aguardando = sessoes.filter((s) => s.perguntasPendentes > 0);
   if (ativos.length === 0 && aguardando.length === 0) return null;
