@@ -31,7 +31,7 @@ import {
 import type { AmbienteConta } from './contas.js';
 
 /** Identificação do Bayeux nas chamadas do Agent SDK. */
-const CLIENTE = 'bayeux/0.6.0';
+const CLIENTE = 'bayeux/0.7.0';
 
 /** Uso de uma chamada avulsa (sem sessão salva): o acumulado dela inteiro. */
 function usoAvulso(m: Extract<SDKMessage, { type: 'result' }>): UsoModelo[] {

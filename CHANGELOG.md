@@ -4,6 +4,21 @@ Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](http
 
 ## [Não publicado]
 
+## [0.7.0] — 2026-12-13
+
+A biblioteca global: agentes, skills, padrões e equipes criados uma vez só e copiados, com versão, para cada projeto que combina com a stack. O agente "revisor-js" aparece como sugestão num projeto JS e não num projeto Java.
+
+### Adicionado
+
+- **`packages/library`** (ESM, usado pelo daemon): itens em pasta (`<tipo>/<id>/bayeux.item.json` + conteúdo, cada versão publicada guardada em `.versoes/<versao>/`), detecção de linguagens (`package.json` → JS e, com `typescript` ou `tsconfig.json`, TS; `pom.xml` → Java; `requirements.txt` → Python; raiz e subpastas de 1º nível), filtro por stack, herança Global → Perfil de stack → Projeto, semver e diff de linhas.
+- **Biblioteca no daemon** (D-012): separada por conta (padrão, em `~/.bayeux/contas/<pasta>/biblioteca/`; o login padrão usa `~/.bayeux/biblioteca/`) ou compartilhada (Configurações → Biblioteca). Tabela `itens_biblioteca` (migração `0008_biblioteca`) como índice da pasta. O conteúdo é conferido antes de gravar: agente no formato neutro, skill com `name` igual ao id, padrão no formato de regra e equipe com nome e etapas.
+- **Itens no perfil das contas**: agentes e skills marcados "Instalar no perfil das contas" são copiados, já no formato do Claude Code, para o perfil de cada conta. O Bayeux só apaga o que ele mesmo copiou e ninguém editou, e não escreve no `~/.claude` do login padrão.
+- **No projeto**: sugestões pela stack (frameworks em comum vêm primeiro); **Adicionar** copia para a fonte em `.bayeux/` (padrão → `.bayeux/regras/`, equipe → `.bayeux/equipes/`), registra `id@versao` no `bayeux.json` e regenera o `.claude/` se as instruções já foram geradas. Versão nova na biblioteca vira aviso, com diff e **Aplicar**, que avisa quando a cópia do projeto foi editada. Um item com o mesmo nome que o projeto já tem por conta própria não é sugerido (o projeto vence).
+- **Interface**: página **Biblioteca** (barra lateral e paleta de comandos) com busca, filtro por tipo, criar, publicar nova versão (correção, melhoria ou grande), histórico, remover, copiar para outra conta e perfis de stack; faixa **Da biblioteca** nas Instruções para IA com sugestões, adicionados e versões novas.
+- **API**: `/biblioteca` (listar, itens, nova versão, versões, copiar, perfis) e `/projetos/:id/biblioteca` (estado, adicionar, diff, atualizar, tirar). Eventos novos: `biblioteca.atualizada` e `projeto.biblioteca`.
+- `bayeux.json` ganha `biblioteca.equipes` (manifestos antigos continuam válidos) e as configurações ganham `bibliotecaPorConta`.
+- **Testes**: 46 no core, 17 na biblioteca (novo), 30 nos provedores, 145 no daemon (11 novos: Pronto quando, cópia para fonte e adaptador, projeto nunca gerado, padrão/skill/equipe, aviso, diff e aplicar, herança e item próprio, separada × compartilhada, cópia para o perfil), 190 no web, 45 no indexador e 12 de ponta a ponta (novo: `biblioteca.spec.ts`). Roteiro manual em `docs/roteiros/v0.7.md`.
+
 ## [0.6.0] — 2026-12-13
 
 O Bayeux passa a medir e mostrar quanto cada conta já usou (janelas de 5 horas e semanal, conferidas com o uso do Claude) e a economizar por padrão. Uma tarefa simples roda sozinha com Sonnet e esforço baixo, e as complexas com Opus.

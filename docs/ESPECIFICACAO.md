@@ -1316,6 +1316,44 @@ A v0.6 mede o uso, mostra os limites de cada conta e economiza por padrão, no m
 
 **Eventos**: `limites.atualizados` (as janelas de uma conta) e `limites.alerta` (conta, janela, limiar, utilização e renovação). O `sessao.atualizada` passa a levar o modelo, o esforço e o contexto ocupado.
 
+## API da v0.7
+
+A v0.7 cria a biblioteca global, no mesmo padrão (token, zod e Swagger). Decisões em `docs/DECISOES.md` (D-012).
+
+**Onde fica**
+
+- Separada por conta (padrão): `~/.bayeux/contas/<pasta>/biblioteca/`; a conta do login padrão usa `~/.bayeux/biblioteca/`. Compartilhada (`bibliotecaPorConta: false` nas configurações): todas as contas usam `~/.bayeux/biblioteca/`.
+- Cada item é uma pasta `<padroes|skills|agentes|equipes>/<id>/` com `bayeux.item.json` e o conteúdo: `padrao.md` (formato de regra: `descricao` e `caminhos`), `SKILL.md` (e outros arquivos da skill), `agente.md` (formato neutro do `.bayeux/agentes/`) ou `equipe.yaml`. Cada versão publicada fica em `.versoes/<versao>/`.
+- Perfis de stack: `perfis/<nome>/bayeux.perfil.json` (`nome`, `linguagens`) com as mesmas pastas de tipo. Um item do perfil sobrescreve o global de mesmo id nos projetos dessas linguagens; o item do próprio projeto vence os dois.
+- A tabela `itens_biblioteca` (migração `0008_biblioteca`) é o índice da pasta, refeito a cada leitura.
+
+**Metadados** (`bayeux.item.json`): `id`, `tipo` (`padrao`, `skill`, `agente`, `equipe`), `versao` (semver), `papel`, `linguagens` (`js`, `ts`, `java`, `python`; vazio vale para qualquer projeto), `frameworks` (ordenam as sugestões, não filtram), `tags`, `autor`, `descricao` e `noPerfil` (copiar agente ou skill para o perfil do Claude Code das contas).
+
+**No projeto**
+
+- Linguagens pela raiz e pelas subpastas de 1º nível. Projeto TypeScript também conta como JavaScript.
+- Adicionar copia para a fonte em `.bayeux/` (agente → `.bayeux/agentes/<id>.md`, skill → `.bayeux/skills/<id>/`, padrão → `.bayeux/regras/<id>.md`, equipe → `.bayeux/equipes/<id>.yaml`), registra `id@versao` em `biblioteca.<padroes|skills|agentes|equipes>` do `bayeux.json` e regenera o adaptador se as instruções já foram geradas. O manifesto ganha `biblioteca.equipes`.
+- Versão disponível maior que a instalada vira aviso. O diff compara a cópia do projeto com a versão nova; "editado no projeto" compara a cópia com a versão instalada guardada em `.versoes/`. Aplicar sobrescreve a cópia.
+- A conta do projeto decide qual biblioteca vale.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /biblioteca?contaId=&tipo=&busca=` | Itens e perfis de stack da biblioteca da conta (sem conta, a padrão geral) |
+| `POST /biblioteca/itens` | Cria um item (`{ contaId?, perfil?, metadados, arquivos }`) |
+| `GET`, `PUT`, `DELETE /biblioteca/itens/:tipo/:id?contaId=&perfil=` | Detalhe; nova versão (`subir: patch\|minor\|major`); remove (as cópias nos projetos ficam) |
+| `GET /biblioteca/itens/:tipo/:id/versoes` | Versões publicadas |
+| `POST /biblioteca/itens/:tipo/:id/copiar` | `{ paraContaId }`: copia para a biblioteca de outra conta |
+| `POST /biblioteca/perfis` | Cria um perfil de stack |
+| `GET /projetos/:id/biblioteca` | Linguagens, sugestões, instalados (com aviso de versão nova) e itens próprios do projeto |
+| `POST /projetos/:id/biblioteca` | `{ tipo, id }`: adiciona ao projeto |
+| `GET /projetos/:id/biblioteca/:tipo/:itemId/diff` | Diff entre a cópia do projeto e a versão nova |
+| `POST /projetos/:id/biblioteca/:tipo/:itemId/atualizar` | Aplica a versão nova |
+| `DELETE /projetos/:id/biblioteca/:tipo/:itemId` | Tira o item do projeto (cópia e registro) |
+
+**Eventos**: `biblioteca.atualizada` (`contaId`, `null` com a biblioteca compartilhada) e `projeto.biblioteca` (`projetoId`).
+
 ## Decisões em aberto
 
 Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2) limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5) e credenciais de vários perfis no Keychain (um item por perfil, D-010, na v0.5.1).

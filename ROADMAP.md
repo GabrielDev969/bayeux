@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.7 — Biblioteca global** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.7 — Biblioteca global** · status: implementada, aguardando a validação do usuário no app (roteiro em `docs/roteiros/v0.7.md`)
 
 ## Regras do roadmap
 
@@ -26,7 +26,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
-| [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
+| [v0.7](#v07--biblioteca-global) | Biblioteca global | em validação |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
 | [v0.9](#v09--git-e-github) | Git e GitHub | — |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
@@ -548,17 +548,17 @@ As skills e agentes gerados na v0.3 são por projeto. Esta versão cria o lugar 
 
 ### Tarefas
 
-- [ ] `packages/library` e estrutura `~/.bayeux/biblioteca/` (padrões, skills, agentes, equipes, docs)
-- [ ] Metadados `bayeux.item.json` validados por schema; tabela `itens_biblioteca` com versão e tags
-- [ ] Detecção de stack: `package.json` → JS/TS, `pom.xml` → Java, `requirements.txt` → Python
-- [ ] Sugestão filtrada pela stack do projeto
-- [ ] Adicionar item: cópia com versão para a fonte do projeto (`.bayeux/`), adaptador para `.claude/`, registro em `bayeux.json`
-- [ ] Herança Global → Perfil de stack → Projeto, com o nível mais específico vencendo
-- [ ] Aviso de nova versão global, com diff e aplicação opcional
-- [ ] Biblioteca separada por conta (padrão) ou compartilhada, conforme configuração; cópia dos itens globais para cada perfil
-- [ ] Telas: Biblioteca (listar, criar, editar, versionar itens) e sugestões no projeto
-- [ ] Testes: filtro por stack, herança, cópia versionada, aviso de atualização
-- [ ] `CHANGELOG.md` e tag `v0.7.0`
+- [x] `packages/library` e estrutura `~/.bayeux/biblioteca/` (padrões, skills, agentes, equipes; `docs/` entra na v0.8). Separada por conta, cada uma fica em `~/.bayeux/contas/<pasta>/biblioteca/` (D-012)
+- [x] Metadados `bayeux.item.json` validados por schema; tabela `itens_biblioteca` com versão e tags (índice refeito a cada leitura da pasta)
+- [x] Detecção de stack: `package.json` → JS/TS, `pom.xml` → Java, `requirements.txt` → Python (raiz e subpastas de 1º nível)
+- [x] Sugestão filtrada pela stack do projeto (linguagens filtram; frameworks só ordenam)
+- [x] Adicionar item: cópia com versão para a fonte do projeto (`.bayeux/`), adaptador para `.claude/`, registro em `bayeux.json`. Padrão vira regra em `.bayeux/regras/`; equipe vai para `.bayeux/equipes/` e para `biblioteca.equipes`
+- [x] Herança Global → Perfil de stack → Projeto, com o nível mais específico vencendo (perfis em `perfis/<nome>/`)
+- [x] Aviso de nova versão global, com diff e aplicação opcional (avisa quando a cópia do projeto foi editada)
+- [x] Biblioteca separada por conta (padrão) ou compartilhada, conforme configuração; itens marcados "no perfil" copiados para o perfil do Claude Code de cada conta (o login padrão fica de fora: o Bayeux não escreve no `~/.claude`)
+- [x] Telas: Biblioteca (listar, criar, publicar nova versão, histórico, remover, copiar para outra conta, perfis de stack) e sugestões no projeto (faixa "Da biblioteca" nas Instruções para IA)
+- [x] Testes: filtro por stack, herança, cópia versionada, aviso de atualização
+- [ ] `CHANGELOG.md` e tag `v0.7.0` (CHANGELOG pronto; a tag sai depois da validação do usuário)
 
 ### Fora de escopo
 
@@ -570,8 +570,8 @@ As skills e agentes gerados na v0.3 são por projeto. Esta versão cria o lugar 
 
 > crio o agente "revisor-js" uma vez, ele aparece como sugestão em um projeto JS e não aparece em um projeto Java.
 
-- [ ] "revisor-js" criado na biblioteca aparece como sugestão num projeto JS (teste automatizado + manual)
-- [ ] "revisor-js" não aparece num projeto Java (teste automatizado)
+- [ ] "revisor-js" criado na biblioteca aparece como sugestão num projeto JS (teste automatizado passa: `apps/daemon/test/biblioteca.test.ts` e `apps/desktop/e2e/biblioteca.spec.ts`; falta a verificação manual do usuário)
+- [x] "revisor-js" não aparece num projeto Java (teste automatizado)
 
 ---
 
