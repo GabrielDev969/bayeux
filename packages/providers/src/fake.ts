@@ -1,12 +1,29 @@
 import type { AmbienteConta } from './contas.js';
-import type { ConteudoPergunta, ModoPermissao, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, JanelaLimite, ModoPermissao, RespostaPergunta } from '@bayeux/core';
 import { executarFerramenta } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
-import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesResumo, type OpcoesSessao, type Resumo, type SessaoProvedor } from './tipos.js';
+import { somarUso, zerado, type UsoAcumulado, type UsoModelo } from './uso.js';
+import {
+  ErroProvedor,
+  type AIProvider,
+  type Custo,
+  type EventoAgente,
+  type OpcoesResumo,
+  type OpcoesSessao,
+  type Resumo,
+  type SessaoProvedor,
+  type VerificacaoLimites,
+} from './tipos.js';
+
+/** Janela de contexto simulada. */
+export const JANELA_CONTEXTO_FAKE = 200_000;
+
+/** Modelo do uso simulado quando a sessão não fixou um. */
+export const MODELO_FAKE = 'modelo-fake';
 
 /** Um passo do agente simulado. */
 export type PassoRoteiro =
@@ -92,6 +109,8 @@ interface Registro {
   opts: OpcoesSessao;
   vezes: number;
   custo: Custo;
+  /** Acumulado como o do Claude Code: a sessão retomada continua do total salvo. */
+  usoAcumulado: UsoAcumulado;
   rodando: { canal: Canal<EventoAgente>; interrompido: boolean; acordar: () => void } | null;
   perguntas: Map<string, (r: RespostaPergunta | null) => void>;
 }
@@ -126,6 +145,32 @@ export class FakeProvider implements AIProvider {
 
   /** Pedidos de resumo recebidos, na ordem. */
   readonly resumos: OpcoesResumo[] = [];
+  /** Limites que o agente simulado informa a cada vez e no "Atualizar agora" (`null` = não informa). */
+  limites: JanelaLimite[] | null = null;
+  /** Servidores MCP que a sessão simulada "carrega" (além do Bayeux). */
+  mcps: string[] = [];
+  /** Verificações de limite pedidas (o teste confere a conta). */
+  readonly verificacoes: { cwd: string; ambiente?: Record<string, string | undefined> }[] = [];
+  /** Sessões compactadas, na ordem. */
+  readonly compactacoes: string[] = [];
+
+  verificarLimites(opts: { cwd: string; ambiente?: Record<string, string | undefined> }): Promise<VerificacaoLimites> {
+    this.verificacoes.push(opts);
+    if (opts.ambiente?.ANTHROPIC_API_KEY) return Promise.resolve({ janelas: [], uso: [], semLimites: true });
+    const uso = [{ modelo: 'haiku', tokensEntrada: 10, tokensSaida: 1, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.0003, estimado: false }];
+    return Promise.resolve({ janelas: this.limites ?? [], uso, semLimites: false });
+  }
+
+  compactar(sessaoId: string): Promise<{ resumo: string; uso: UsoModelo[]; acumulado: UsoAcumulado }> {
+    const r = this.sessoes.get(sessaoId);
+    if (!r) return Promise.reject(new ErroProvedor('Sessão desconhecida.'));
+    if (r.rodando) return Promise.reject(new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.'));
+    if (r.vezes === 0) return Promise.reject(new ErroProvedor('A conversa ainda não começou: não há o que compactar.'));
+    this.compactacoes.push(sessaoId);
+    const evento = this.uso(r);
+    if (evento.tipo !== 'uso') throw new Error('inesperado');
+    return Promise.resolve({ resumo: `Resumo simulado da conversa (${r.vezes} vezes).`, uso: evento.uso, acumulado: evento.acumulado });
+  }
 
   /** Resumo determinístico: o modelo e o nome do primeiro arquivo citado no prompt. */
   resumir(opts: OpcoesResumo): Promise<Resumo> {
@@ -165,9 +210,13 @@ export class FakeProvider implements AIProvider {
 
     const rodar = (async () => {
       try {
+        const desligados = new Set(r.opts.mcpsDesligados ?? []);
+        canal.enviar({ tipo: 'mcps', servidores: ['bayeux', ...this.mcps.filter((m) => !desligados.has(m))] });
+        if (this.limites) canal.enviar({ tipo: 'limites', janelas: this.limites });
         const fim = await this.executar(r, roteiro, mensagem, execucao);
-        canal.enviar({ tipo: 'custo', custo: { tokensEntrada: 100, tokensSaida: 20, usd: 0.001 } });
-        r.custo = { tokensEntrada: r.custo.tokensEntrada + 100, tokensSaida: r.custo.tokensSaida + 20, usd: r.custo.usd + 0.001 };
+        canal.enviar({ tipo: 'resposta', peso: 1 });
+        canal.enviar(this.uso(r));
+        canal.enviar({ tipo: 'contexto', tokens: 5_000 * r.vezes, janela: JANELA_CONTEXTO_FAKE });
         canal.enviar(fim);
       } catch (erro) {
         canal.enviar({ tipo: 'fim', resultado: 'erro', mensagem: (erro as Error).message });
@@ -226,7 +275,35 @@ export class FakeProvider implements AIProvider {
   }
 
   private novoRegistro(opts: OpcoesSessao, vezes: number): Registro {
-    return { opts, vezes, custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 }, rodando: null, perguntas: new Map() };
+    return {
+      opts,
+      vezes,
+      custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 },
+      usoAcumulado: { ...(opts.usoAcumulado ?? {}) },
+      rodando: null,
+      perguntas: new Map(),
+    };
+  }
+
+  /** Uso simulado de uma vez: 100 tokens de entrada, 20 de saída e US$ 0,001 no modelo da sessão. */
+  private uso(r: Registro): EventoAgente {
+    const modelo = r.opts.modelo ?? MODELO_FAKE;
+    const antes = r.usoAcumulado[modelo] ?? zerado();
+    const vez = { tokensEntrada: 100, tokensSaida: 20, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.001 };
+    r.usoAcumulado = {
+      ...r.usoAcumulado,
+      [modelo]: {
+        tokensEntrada: antes.tokensEntrada + vez.tokensEntrada,
+        tokensSaida: antes.tokensSaida + vez.tokensSaida,
+        tokensCacheLido: 0,
+        tokensCacheCriado: 0,
+        usd: antes.usd + vez.usd,
+      },
+    };
+    const uso = [{ modelo, ...vez, estimado: false }];
+    const c = somarUso(uso);
+    r.custo = { tokensEntrada: r.custo.tokensEntrada + c.tokensEntrada, tokensSaida: r.custo.tokensSaida + c.tokensSaida, usd: r.custo.usd + c.usd };
+    return { tipo: 'uso', uso, acumulado: r.usoAcumulado };
   }
 
   private async executar(
@@ -258,6 +335,8 @@ export class FakeProvider implements AIProvider {
           break;
         }
         case 'bayeux': {
+          // Como no Claude Code: a resposta que pede a ferramenta chega antes de ela rodar.
+          canal.enviar({ tipo: 'resposta', peso: 1 });
           const ferramenta = r.opts.ferramentas.find((f) => f.nome === passo.nome);
           if (!ferramenta) throw new ErroProvedor(`Ferramenta do Bayeux desconhecida: ${passo.nome}`);
           // Mesma regra do Claude Code: no modo plano, nada que mexa no projeto.

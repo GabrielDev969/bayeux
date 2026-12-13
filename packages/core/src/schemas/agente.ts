@@ -77,6 +77,12 @@ export const Sessao = z.object({
   custoUsd: z.number().nonnegative(),
   tokensEntrada: z.number().int().nonnegative(),
   tokensSaida: z.number().int().nonnegative(),
+  /** Modelo e esforço fixados no início (v0.6); `null` = padrão do Claude Code (conversas anteriores). */
+  modelo: z.string().nullable().default(null),
+  esforco: z.string().nullable().default(null),
+  /** Contexto ocupado na última resposta e o tamanho da janela (anel interno do chat); 0 = sem dado. */
+  contextoTokens: z.number().int().nonnegative().default(0),
+  contextoJanela: z.number().int().nonnegative().default(0),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });

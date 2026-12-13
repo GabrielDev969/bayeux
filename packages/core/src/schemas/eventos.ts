@@ -4,6 +4,7 @@ import { Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
+import { LimitesConta } from './uso.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
 export type StatusDaemon = z.infer<typeof StatusDaemon>;
@@ -67,6 +68,18 @@ export const Evento = z.discriminatedUnion('tipo', [
     codigo: z.string(),
     titulo: z.string(),
     pergunta: Pergunta,
+  }),
+  /** Limites de uma conta mudaram (amostra nova de uma conversa ou do "Atualizar agora"). */
+  z.object({ tipo: z.literal('limites.atualizados'), limites: LimitesConta }),
+  /** Uma janela passou de 80% ou de 95% (uma vez por ciclo); o desktop mostra a notificação. */
+  z.object({
+    tipo: z.literal('limites.alerta'),
+    contaId: z.string(),
+    nome: z.string(),
+    janela: z.string(),
+    limiar: z.number().int(),
+    utilizacao: z.number(),
+    renovaEm: z.iso.datetime().nullable(),
   }),
   /** Pergunta respondida ou expirada. */
   z.object({ tipo: z.literal('sessao.pergunta.atualizada'), projetoId: z.uuid(), pergunta: Pergunta }),

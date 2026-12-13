@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { NoResumo, Linhas, TipoNo } from './grafo.js';
+import { Esforco } from './instrucoes.js';
+import { ModeloAgente } from './uso.js';
 
 // ── Tipos, status e complexidade ──────────────────────────────────────────────
 
@@ -155,6 +157,10 @@ export type PromptGerado = z.infer<typeof PromptGerado>;
 export const CriarTarefa = FormularioTarefa.extend({
   /** Prompt como o usuário deixou na saída do formulário. */
   prompt: z.string().trim().min(1, 'O prompt está vazio.').max(100_000),
+  /** Modelo, esforço e servidores MCP escolhidos no formulário; ausente = automático ou padrão do projeto (v0.6). */
+  modelo: ModeloAgente.nullable().optional(),
+  esforco: Esforco.nullable().optional(),
+  mcps: z.array(z.string().min(1)).nullable().optional(),
 });
 export type CriarTarefa = z.infer<typeof CriarTarefa>;
 
@@ -193,6 +199,11 @@ export const Tarefa = z.object({
   pasta: z.string(),
   /** Conta escolhida para a tarefa; `null` usa a do projeto. */
   contaId: z.uuid().nullable().default(null),
+  /** Modelo e esforço escolhidos à mão; `null` segue a complexidade (v0.6). */
+  modelo: ModeloAgente.nullable().default(null),
+  esforco: Esforco.nullable().default(null),
+  /** Servidores MCP ligados na tarefa; `null` usa o padrão do projeto (v0.6). */
+  mcps: z.array(z.string()).nullable().default(null),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });
@@ -206,6 +217,8 @@ export const Etapa = z.object({
   /** Entregável relativo à raiz do projeto. */
   arquivo: z.string(),
   status: StatusEtapa,
+  /** Quantas vezes o agente entrou na etapa (1 = feita de primeira; v0.6). */
+  tentativas: z.number().int().nonnegative().default(0),
   atualizadaEm: z.iso.datetime(),
 });
 export type Etapa = z.infer<typeof Etapa>;

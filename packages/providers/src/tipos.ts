@@ -1,8 +1,12 @@
-import type { ConteudoPergunta, ModoPermissao, ProvedorId, RegraPermissao, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, JanelaLimite, ModoPermissao, ProvedorId, RegraPermissao, RespostaPergunta } from '@bayeux/core';
 import type { FerramentaBayeux } from '@bayeux/mcp-server';
 
 export type { RegraPermissao } from '@bayeux/core';
 import type { AmbienteConta } from './contas.js';
+import type { UsoAcumulado, UsoModelo } from './uso.js';
+
+/** Esforço do Claude Code (`effort`). */
+export type EsforcoProvedor = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface OpcoesSessao {
   /** Pasta do projeto: o agente trabalha nela. */
@@ -17,8 +21,17 @@ export interface OpcoesSessao {
   regrasPermissao: RegraPermissao[];
   /** Modo de permissão (como o Shift+Tab do Claude Code). */
   modo: ModoPermissao;
-  /** Sem modelo, vale o padrão do provedor (o roteamento por complexidade chega na v0.6). */
+  /** Apelido do modelo (`sonnet`, `opus`), fixado no início da sessão; sem ele, vale o padrão do provedor. */
   modelo?: string;
+  /** Esforço, fixado no início da sessão junto com o modelo (trocar no meio invalida o cache). */
+  esforco?: EsforcoProvedor;
+  /** Último acumulado de uso visto nesta sessão (retomada): o provedor emite só a diferença. */
+  usoAcumulado?: UsoAcumulado;
+  /**
+   * Servidores MCP a desligar nesta sessão (os vistos no projeto que a tarefa não liga). O servidor do
+   * Bayeux nunca é desligado. Ausente = todos ligados.
+   */
+  mcpsDesligados?: string[];
   /** Variáveis da conta da sessão (`CLAUDE_CONFIG_DIR`, chave de API); ver `ambienteDaConta`. */
   ambiente?: AmbienteConta;
   /** Agentes passados na hora (projeto sem arquivos gerados; opção `agents` do Agent SDK). */
@@ -55,8 +68,16 @@ export type EventoAgente =
   | { tipo: 'regra-permissao'; regra: RegraPermissao }
   /** O modo mudou pelo próprio agente (plano aprovado) ou o provedor confirmou outro modo ao começar. */
   | { tipo: 'modo'; modo: ModoPermissao }
-  /** Custo deste `enviar` (não acumulado). */
-  | { tipo: 'custo'; custo: Custo }
+  /** Uso deste `enviar` por modelo (diferença) e o novo acumulado da sessão, para o daemon guardar. */
+  | { tipo: 'uso'; uso: UsoModelo[]; acumulado: UsoAcumulado }
+  /** Uma resposta do laço principal: o peso dela, para dividir o uso da vez entre as etapas. */
+  | { tipo: 'resposta'; peso: number }
+  /** Limites da conta informados pelo provedor (`rate_limit_event`). */
+  | { tipo: 'limites'; janelas: JanelaLimite[] }
+  /** Contexto ocupado; `janela` 0 = tamanho ainda não informado. */
+  | { tipo: 'contexto'; tokens: number; janela: number }
+  /** Servidores MCP da sessão, como o provedor os carregou. */
+  | { tipo: 'mcps'; servidores: string[] }
   | { tipo: 'fim'; resultado: 'sucesso' | 'erro' | 'interrompida'; mensagem?: string };
 
 /**
@@ -78,6 +99,13 @@ export interface AIProvider {
   encerrar(sessaoId: string): Promise<void>;
   /** Uma resposta só, sem ferramentas nem sessão salva (resumos do grafo). */
   resumir(opts: OpcoesResumo): Promise<Resumo>;
+  /** Chamada mínima só para ler os limites da conta ("Atualizar agora"). */
+  verificarLimites(opts: { cwd: string; ambiente?: AmbienteConta }): Promise<VerificacaoLimites>;
+  /**
+   * Compacta a conversa (`/compact`) e devolve o resumo que o provedor escreveu. Só com o agente parado.
+   * Também emite o uso da compactação pelo retorno.
+   */
+  compactar(sessaoId: string): Promise<{ resumo: string; uso: UsoModelo[]; acumulado: UsoAcumulado }>;
 }
 
 export interface OpcoesResumo {
@@ -96,6 +124,16 @@ export interface OpcoesResumo {
 export interface Resumo {
   texto: string;
   usd: number;
+  /** Uso por modelo da chamada (registro de uso). */
+  uso?: UsoModelo[];
+}
+
+/** Resultado do "Atualizar agora": os limites lidos e o uso da chamada mínima. */
+export interface VerificacaoLimites {
+  janelas: JanelaLimite[];
+  uso: UsoModelo[];
+  /** A conta não informa limites (chave de API): só o custo estimado vale. */
+  semLimites: boolean;
 }
 
 export class ErroProvedor extends Error {}
