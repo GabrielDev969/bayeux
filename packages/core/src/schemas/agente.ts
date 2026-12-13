@@ -22,6 +22,39 @@ export type EstadoSessao = z.infer<typeof EstadoSessao>;
 /** Estados em que o agente está vivo (há uma consulta aberta no provedor). */
 export const ESTADOS_VIVOS: readonly EstadoSessao[] = ['rodando', 'aguardando'];
 
+/**
+ * Modo de permissão do agente, como no Claude Code (Shift+Tab):
+ * - `perguntar`: edições e comandos pedem permissão;
+ * - `aceitar-edicoes`: edita arquivos do projeto sem perguntar; terminal, web e fora do projeto perguntam (padrão);
+ * - `plano`: só lê e propõe um plano; nada muda até o usuário aprovar;
+ * - `auto`: um classificador do Claude Code aprova ou nega; pergunta quando não tem certeza.
+ * "Pular todas as permissões" fica de fora: o agente lê conteúdo externo.
+ */
+export const MODOS_PERMISSAO = ['perguntar', 'aceitar-edicoes', 'plano', 'auto'] as const;
+export const ModoPermissao = z.enum(MODOS_PERMISSAO);
+export type ModoPermissao = z.infer<typeof ModoPermissao>;
+export const MODO_PADRAO: ModoPermissao = 'aceitar-edicoes';
+
+export const ROTULO_MODO: Record<ModoPermissao, string> = {
+  perguntar: 'Perguntar tudo',
+  'aceitar-edicoes': 'Aceitar edições',
+  plano: 'Plano',
+  auto: 'Auto',
+};
+
+export const DESCRICAO_MODO: Record<ModoPermissao, string> = {
+  perguntar: 'Edições e comandos pedem permissão.',
+  'aceitar-edicoes': 'Edita o projeto sem perguntar; terminal e web perguntam.',
+  plano: 'Só lê e propõe um plano; nada muda até você aprovar.',
+  auto: 'O Claude Code decide cada ação e pergunta quando tem dúvida.',
+};
+
+export const MudarModo = z.object({ modo: ModoPermissao });
+/** Corpo opcional ao iniciar o agente. */
+export const IniciarSessao = z.object({ modo: ModoPermissao.default(MODO_PADRAO) }).prefault({});
+export type IniciarSessao = z.infer<typeof IniciarSessao>;
+export type MudarModo = z.infer<typeof MudarModo>;
+
 export const Sessao = z.object({
   id: z.uuid(),
   tarefaId: z.uuid(),
@@ -30,6 +63,7 @@ export const Sessao = z.object({
   /** ID da sessão no provedor (no Claude Code, o `session_id`), usado para retomar. */
   sessaoExterna: z.string(),
   estado: EstadoSessao,
+  modo: ModoPermissao,
   custoUsd: z.number().nonnegative(),
   tokensEntrada: z.number().int().nonnegative(),
   tokensSaida: z.number().int().nonnegative(),
@@ -85,6 +119,8 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
   }),
   z.object({ tipo: z.literal('escolha'), itens: z.array(ItemEscolha).min(1) }),
   z.object({ tipo: z.literal('ajuda'), texto: z.string() }),
+  /** Fim do modo plano: aprovar (resposta `permissao` com `permitir`) passa para "aceitar edições"; negar continua planejando. */
+  z.object({ tipo: z.literal('plano'), plano: z.string() }),
 ]);
 export type ConteudoPergunta = z.infer<typeof ConteudoPergunta>;
 

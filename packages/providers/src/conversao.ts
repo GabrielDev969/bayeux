@@ -1,5 +1,5 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { nomeVisivel, resumirEntrada } from './permissoes.js';
+import { modoDoSdk, nomeVisivel, resumirEntrada } from './permissoes.js';
 import type { Custo, EventoAgente } from './tipos.js';
 
 /** Mensagens de erro do Claude Code, em português e com a próxima ação. */
@@ -41,6 +41,12 @@ export interface EstadoConversao {
  */
 export function converterMensagem(m: SDKMessage, estado: EstadoConversao): EventoAgente[] {
   switch (m.type) {
+    case 'system': {
+      // O Claude Code confirma o modo ao começar (ex.: "auto" indisponível na conta vira "perguntar").
+      if (m.subtype !== 'init') return [];
+      const modo = modoDoSdk(m.permissionMode);
+      return modo ? [{ tipo: 'modo', modo }] : [];
+    }
     case 'stream_event': {
       if (m.parent_tool_use_id) return [];
       const e = m.event;

@@ -21,6 +21,7 @@ import {
   ListaSessoes,
   SessaoDetalhe,
   type EstadoSessao,
+  type ModoPermissao,
   type RespostaPergunta,
   type SessaoResumo,
   type ConfiguracoesPatch,
@@ -128,8 +129,12 @@ export class ClienteDaemon {
     return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
   }
 
-  iniciarSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
-    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe);
+  iniciarSessao(projetoId: string, tarefaId: string, modo?: ModoPermissao): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe, modo ? { modo } : {});
+  }
+
+  mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/modo'), SessaoDetalhe, { modo });
   }
 
   /** `null` quando a tarefa ainda não tem conversa com o agente. */

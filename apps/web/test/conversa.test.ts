@@ -16,6 +16,7 @@ const sessao: Sessao = {
   provedor: 'fake',
   sessaoExterna: 'x',
   estado: 'rodando',
+  modo: 'aceitar-edicoes',
   custoUsd: 0,
   tokensEntrada: 0,
   tokensSaida: 0,

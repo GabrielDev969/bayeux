@@ -1,4 +1,4 @@
-import type { ConteudoPergunta, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, ModoPermissao, RespostaPergunta } from '@bayeux/core';
 import { executarFerramenta } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -16,6 +16,8 @@ export type PassoRoteiro =
   | { tipo: 'escrever'; arquivo: string; texto: string }
   /** Pede permissão para rodar um comando no terminal; negado, o roteiro segue com um aviso. */
   | { tipo: 'permissao'; comando: string }
+  /** No modo plano, apresenta o plano (como o `ExitPlanMode`); fora dele, não faz nada. */
+  | { tipo: 'plano'; plano: string }
   /** Para de vez com erro, como uma falha do provedor. */
   | { tipo: 'falhar'; mensagem: string }
   /** Fica parado até ser interrompido (para testar a retomada). */
@@ -38,6 +40,7 @@ export const ROTEIRO_PADRAO: Roteiros = {
   inicial: [
     { tipo: 'texto', texto: 'Vou estudar a tarefa e o grafo antes de mexer no código.' },
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'estudando', motivo: 'Lendo o pedido e as notas do grafo.' } },
+    { tipo: 'plano', plano: '1. Mostrar a mensagem de cupom vencido no checkout.\n2. Cobrir o caso com um teste.' },
     ...entregavel('Estudo', 'estudo.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
     { tipo: 'permissao', comando: 'pnpm test' },
@@ -76,6 +79,8 @@ export interface ChamadaFake {
 export class FakeProvider implements AIProvider {
   readonly id = 'fake' as const;
   readonly chamadas: ChamadaFake[] = [];
+  /** Modos pedidos pelo daemon, na ordem. */
+  readonly modos: ModoPermissao[] = [];
   private readonly sessoes = new Map<string, Registro>();
 
   constructor(
@@ -153,6 +158,14 @@ export class FakeProvider implements AIProvider {
     return Promise.resolve();
   }
 
+  mudarModo(sessaoId: string, modo: ModoPermissao): Promise<void> {
+    const r = this.sessoes.get(sessaoId);
+    if (!r) return Promise.reject(new ErroProvedor('Sessão desconhecida.'));
+    r.opts.modo = modo;
+    this.modos.push(modo);
+    return Promise.resolve();
+  }
+
   custo(sessaoId: string): Promise<Custo> {
     const r = this.sessoes.get(sessaoId);
     if (!r) return Promise.reject(new ErroProvedor('Sessão desconhecida.'));
@@ -213,7 +226,8 @@ export class FakeProvider implements AIProvider {
         }
         case 'permissao': {
           const entrada = { command: passo.comando };
-          if (r.opts.regrasPermissao.some((regra) => regraCobre(regra, 'Bash', entrada))) {
+          // "Auto": o classificador aprova sem perguntar (no simulado, sempre).
+          if (r.opts.modo === 'auto' || r.opts.regrasPermissao.some((regra) => regraCobre(regra, 'Bash', entrada))) {
             canal.enviar({ tipo: 'ferramenta', nome: 'Bash', resumo: passo.comando });
             break;
           }
@@ -235,6 +249,19 @@ export class FakeProvider implements AIProvider {
             canal.enviar({ tipo: 'ferramenta', nome: 'Bash', resumo: passo.comando });
           } else {
             canal.enviar({ tipo: 'texto', texto: `Sem permissão para rodar \`${passo.comando}\`; sigo sem ele.` });
+          }
+          break;
+        }
+        case 'plano': {
+          if (r.opts.modo !== 'plano') break;
+          const resposta = await this.perguntar(r, canal, { tipo: 'plano', plano: passo.plano });
+          if (!resposta) return { tipo: 'fim', resultado: 'interrompida' };
+          if (resposta.tipo === 'permissao' && resposta.decisao !== 'negar') {
+            r.opts.modo = 'aceitar-edicoes';
+            canal.enviar({ tipo: 'modo', modo: r.opts.modo });
+          } else {
+            canal.enviar({ tipo: 'texto', texto: 'Certo, continuo planejando.' });
+            return { tipo: 'fim', resultado: 'sucesso' };
           }
           break;
         }

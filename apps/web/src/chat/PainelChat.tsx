@@ -1,6 +1,6 @@
 'use client';
 
-import { ESTADOS_VIVOS, type EstadoSessao, type Evento, type Mensagem, type RespostaPergunta, type Tarefa } from '@bayeux/core';
+import { ESTADOS_VIVOS, MODO_PADRAO, type EstadoSessao, type Evento, type Mensagem, type ModoPermissao, type RespostaPergunta, type Tarefa } from '@bayeux/core';
 import { Bot, ChevronDown, ChevronUp, Info, Play, Send, Square, TriangleAlert, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
@@ -11,6 +11,7 @@ import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
+import { SeletorModo } from './SeletorModo';
 import { aplicarEvento, eventoDaTarefa, formatarCusto, LIMITE_RECOLHER, type Conversa } from './conversa';
 
 const ROTULO_ESTADO: Record<EstadoSessao, string> = {
@@ -102,6 +103,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const [texto, setTexto] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [modoInicial, setModoInicial] = useState<ModoPermissao>(MODO_PADRAO);
   const lista = useRef<HTMLDivElement>(null);
   const noFim = useRef(true);
   // Eventos que chegam antes da primeira leitura (ex.: logo depois de iniciar) não podem se perder.
@@ -189,9 +191,12 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const interromper = () =>
     cliente && void acao(async () => aplicarDetalhe(await cliente.interromperSessao(projetoId, tarefaId)), 'Não foi possível interromper.');
 
+  const mudarModo = (modo: ModoPermissao) =>
+    cliente && void acao(async () => aplicarDetalhe(await cliente.mudarModo(projetoId, tarefaId, modo)), 'Não foi possível trocar o modo.');
+
   const iniciar = () =>
     void acao(async () => {
-      await iniciarAgente(projetoId, tarefaId);
+      await iniciarAgente(projetoId, tarefaId, modoInicial);
       await carregar();
     }, 'Não foi possível iniciar o agente.');
 
@@ -224,10 +229,13 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
           <p className="max-w-60 text-[13px] text-texto-2">
             O agente do Claude Code faz esta tarefa com o prompt dela, muda o status sozinho e pergunta aqui quando precisar.
           </p>
-          <Botao variante="primaria" tamanho="pequeno" disabled={ocupado} onClick={iniciar}>
-            <Play strokeWidth={1.5} />
-            {ocupado ? 'Iniciando…' : 'Iniciar com agente'}
-          </Botao>
+          <div className="flex items-center gap-1">
+            <SeletorModo modo={modoInicial} aoEscolher={setModoInicial} desativado={ocupado} />
+            <Botao variante="primaria" tamanho="pequeno" disabled={ocupado} onClick={iniciar}>
+              <Play strokeWidth={1.5} />
+              {ocupado ? 'Iniciando…' : 'Iniciar com agente'}
+            </Botao>
+          </div>
         </div>
       ) : !conversa ? (
         <p className="p-4 text-[13px] text-texto-2">Carregando…</p>
@@ -274,13 +282,12 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
               placeholder={vivo ? 'O agente está trabalhando; a mensagem vai na próxima vez dele.' : 'Mensagem para o agente…'}
               className="max-h-40 min-h-14 w-full resize-none rounded-lg border border-borda bg-superficie px-3 py-2 text-[13px] text-texto placeholder:text-texto-2 focus-visible:border-primaria"
             />
-            <div className="mt-1.5 flex items-center gap-2">
-              <span className="text-[11px] text-texto-2">Enter envia · Shift+Enter quebra a linha</span>
+            <div className="mt-1.5 flex items-center gap-1">
+              {sessao && <SeletorModo modo={sessao.modo} aoEscolher={mudarModo} desativado={ocupado} />}
               <div className="flex-1" />
               {vivo && (
-                <Botao tamanho="pequeno" variante="fantasma" disabled={ocupado} onClick={interromper}>
+                <Botao tamanho="icone" variante="fantasma" disabled={ocupado} onClick={interromper} aria-label="Interromper o agente" title="Interromper">
                   <Square strokeWidth={1.5} />
-                  Interromper
                 </Botao>
               )}
               <Botao type="submit" tamanho="pequeno" variante="primaria" disabled={ocupado || !texto.trim()} aria-label="Enviar mensagem">
@@ -288,6 +295,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
                 Enviar
               </Botao>
             </div>
+            <p className="mt-1 text-[11px] text-texto-2">Enter envia · Shift+Enter quebra a linha</p>
           </form>
         </>
       )}

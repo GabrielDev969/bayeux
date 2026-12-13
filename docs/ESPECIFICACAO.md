@@ -1177,7 +1177,13 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 - Uma conversa por tarefa (`sessoes`), com o ID da sessão do Claude Code para retomar, o estado (`rodando`, `aguardando`, `ociosa`, `interrompida`, `erro`), as regras "permitir sempre" da tarefa, o custo e os tokens. As mensagens (`mensagens`) e as perguntas (`perguntas`) ficam no SQLite.
 - O prompt da tarefa (o `pedido.md`) é a primeira mensagem; o prompt de sistema do Claude Code ganha o fluxo do Bayeux: estudo → execução → revisão → testes, com o entregável de cada etapa, `atualizar_status` ao entrar em cada uma, `concluir_etapa` ao terminar, `pedir_ajuda` quando faltar informação, `registrar_memoria` para decisões e `atualizar_status('pronto')` no fim.
-- Permissões (`permissionMode: 'acceptEdits'`): ler e editar arquivos do projeto não pergunta; terminal, web e arquivos fora do projeto viram pedido de permissão (status Aguardando você) com "Permitir", "Permitir sempre nesta tarefa" e "Negar". "Sempre" guarda uma regra estreita: prefixo de duas palavras para comandos simples (`pnpm test:*`), o comando exato para interpretadores, subcomandos que executam código e comandos compostos, e o domínio no `WebFetch`. Ferramentas de arquivo fora do projeto nunca viram regra.
+- **Modo de permissão** por conversa, como o Shift+Tab do Claude Code, escolhido ao iniciar e trocado a qualquer momento pelo chat (vale a partir da próxima ação do agente):
+  - **Aceitar edições** (padrão, `acceptEdits`): ler e editar arquivos do projeto não pergunta; terminal, web e arquivos fora do projeto viram pedido de permissão;
+  - **Perguntar tudo** (`default`): edições também pedem permissão;
+  - **Plano** (`plan`): o agente só lê e apresenta um plano (cartão "Plano do agente"); "Aprovar e executar" passa para Aceitar edições, "Ajustar" manda o pedido de ajuste e ele continua planejando. `atualizar_status`, `concluir_etapa` e `pedir_ajuda` funcionam no modo plano; `registrar_memoria`, que grava arquivo, não;
+  - **Auto** (`auto`): um classificador do Claude Code aprova ou nega cada ação e só pergunta quando tem dúvida; em conta sem esse modo, o Claude Code começa em Perguntar tudo e o app mostra o modo real.
+  - "Pular todas as permissões" (`bypassPermissions`) não é oferecido: o agente lê conteúdo externo.
+- Pedidos de permissão (status Aguardando você) têm "Permitir", "Negar" e "Permitir sempre nesta tarefa". "Sempre" guarda uma regra estreita: prefixo de duas palavras para comandos simples (`pnpm test:*`), o comando exato para interpretadores e subcomandos que executam código, e o domínio no `WebFetch`. Comandos compostos (`&&`, `;`, `|`) e ferramentas de arquivo fora do projeto não oferecem "sempre".
 - As ferramentas MCP do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`) rodam num servidor MCP em processo, ligado em toda sessão do app e liberado sem pergunta.
 - `AskUserQuestion` do Claude Code vira um cartão de escolha no chat; `pedir_ajuda` vira um cartão com resposta livre.
 - **Quem muda o status na v0.5**: o agente põe `estudando`, `trabalhando`, `revisando`, `testando` e também `pronto` (ainda não há orquestrador; a tabela "Ciclo de status" diz Sistema para Pronto, e isso volta a valer quando a orquestração chegar); uma pergunta pendente põe `aguardando` e a resposta volta ao status anterior; erro do provedor põe `falhou`. O usuário continua podendo mudar à mão. O histórico guarda a origem (`usuario`, `agente`, `sistema`).
@@ -1188,16 +1194,17 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 | Método e rota | Faz |
 | --- | --- |
-| `POST /projetos/:id/tarefas/:tarefaId/sessao` | Inicia o agente na tarefa (409 se ela já tiver conversa) |
+| `POST /projetos/:id/tarefas/:tarefaId/sessao` | Inicia o agente na tarefa (`{ modo? }`, padrão `aceitar-edicoes`; 409 se ela já tiver conversa) |
 | `GET /projetos/:id/tarefas/:tarefaId/sessao` | Sessão, mensagens e perguntas (404 sem conversa) |
 | `POST .../sessao/mensagens` | Envia uma mensagem (`{ texto }`); com o agente trabalhando, entra na fila; parado, retoma a sessão |
-| `POST .../sessao/perguntas/:perguntaId` | Responde uma pergunta ou permissão (`permissao` com `decisao`, `escolha` com `respostas`, `ajuda` com `texto`) |
+| `POST .../sessao/perguntas/:perguntaId` | Responde uma pergunta ou permissão (`permissao` com `decisao`, `escolha` com `respostas`, `ajuda` com `texto`; o plano se responde como `permissao`: permitir aprova, negar com `motivo` pede ajuste) |
+| `POST .../sessao/modo` | Troca o modo (`{ modo }`: `perguntar`, `aceitar-edicoes`, `plano` ou `auto`) |
 | `POST .../sessao/interromper` | Interrompe o agente; a sessão fica `interrompida` e o status da tarefa não muda |
 | `GET /sessoes?estado=&projetoId=` | Conversas com código, título, status da tarefa e perguntas pendentes (abas e barra de status) |
 
 **Eventos (WebSocket `/eventos`)**
 
-- `sessao.atualizada` (estado, custo e tokens), `sessao.mensagem` (mensagem gravada), `sessao.delta` (texto parcial do agente, não gravado).
+- `sessao.atualizada` (estado, modo, custo e tokens), `sessao.mensagem` (mensagem gravada), `sessao.delta` (texto parcial do agente, não gravado).
 - `sessao.pergunta` (pergunta nova, com código e título da tarefa, para a notificação) e `sessao.pergunta.atualizada` (respondida ou expirada).
 - `tarefa.status` ganhou `origem`.
 

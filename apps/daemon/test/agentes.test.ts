@@ -281,6 +281,63 @@ describe('agente na tarefa (FakeProvider)', () => {
     expect(d.tarefa.status).toBe('na-fila');
   });
 
+  it('modo plano: inicia planejando, aprovar o plano passa para aceitar edições e segue até Pronto', async () => {
+    const c = await cenario();
+    const inicio = SessaoDetalhe.parse((await c.http.post(c.rota).set(c.amb.auth).send({ modo: 'plano' }).expect(201)).body);
+    expect(inicio.sessao.modo).toBe('plano');
+    const vistas = new Set<string>();
+    const plano = await proximaPergunta(c, vistas);
+    expect(plano.conteudo).toEqual({ tipo: 'plano', plano: expect.stringMatching(/cupom vencido/) });
+    expect((await tarefa(c)).tarefa.status).toBe('aguardando');
+    // "Sempre" não vale para plano; a resposta é uma permissão.
+    await responder(c, plano.id, { tipo: 'permissao', decisao: 'permitir-sempre', motivo: '' }, 400);
+    await responder(c, plano.id, { tipo: 'ajuda', texto: 'ok' }, 400);
+    await responder(c, plano.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    await esperar(() => c.eventos.some((e) => e.tipo === 'sessao.atualizada' && e.sessao.modo === 'aceitar-edicoes'));
+
+    // O resto do roteiro: permissão do terminal e pedir_ajuda.
+    await responder(c, (await proximaPergunta(c, vistas)).id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    await responder(c, (await proximaPergunta(c, vistas)).id, { tipo: 'ajuda', texto: 'Cupom vencido' });
+    await estadoSessao(c, 'ociosa');
+    expect((await tarefa(c)).tarefa.status).toBe('pronto');
+    const s = await sessao(c);
+    expect(s.sessao.modo).toBe('aceitar-edicoes');
+    expect(s.mensagens.map((m) => m.conteudo)).toContainEqual({ papel: 'sistema', nivel: 'info', texto: 'Modo: Aceitar edições.' });
+  });
+
+  it('trocar o modo com o agente trabalhando vale na hora; auto não pergunta o terminal', async () => {
+    const c = await cenario({
+      inicial: [{ tipo: 'bayeux', nome: 'pedir_ajuda', args: { pergunta: 'Posso seguir?' } }, { tipo: 'permissao', comando: 'pnpm test' }],
+      seguinte: [],
+    });
+    await c.http.post(c.rota).set(c.amb.auth).expect(201);
+    const p = await proximaPergunta(c, new Set());
+    const s = SessaoDetalhe.parse((await c.http.post(`${c.rota}/modo`).set(c.amb.auth).send({ modo: 'auto' }).expect(200)).body);
+    expect(s.sessao.modo).toBe('auto');
+    expect(c.fake.modos).toEqual(['auto']);
+    await c.http.post(`${c.rota}/modo`).set(c.amb.auth).send({ modo: 'pular' }).expect(400);
+    await responder(c, p.id, { tipo: 'ajuda', texto: 'pode' });
+    await estadoSessao(c, 'ociosa');
+    expect((await sessao(c)).perguntas).toHaveLength(1);
+  });
+
+  it('plano aprovado depois de reiniciar: o agente volta fora do modo plano', async () => {
+    const roteiros: Roteiros = { inicial: [{ tipo: 'plano', plano: 'Passo 1' }], seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }] };
+    const c = await cenario(roteiros);
+    await c.http.post(c.rota).set(c.amb.auth).send({ modo: 'plano' }).expect(201);
+    const plano = await proximaPergunta(c, new Set());
+    await c.amb.fecharApp();
+
+    const fake2 = new FakeProvider(roteiros);
+    const reaberto = await abrir(fake2, c.amb);
+    ambientes.push(reaberto.amb);
+    const c2 = { ...reaberto, rota: c.rota };
+    await responder(c2, plano.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    await estadoSessao(reaberto, 'ociosa');
+    expect((await sessao(c2)).sessao.modo).toBe('aceitar-edicoes');
+    expect(fake2.chamadas[0]?.mensagem).toMatch(/aprovou este plano:\n\nPasso 1/);
+  });
+
   it('valida a API', async () => {
     const c = await cenario();
     await c.http.post(`${c.rota}/mensagens`).set(c.amb.auth).send({ texto: 'oi' }).expect(404);

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { EnviarMensagem, FiltroSessoes, RespostaPergunta, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
+import { EnviarMensagem, FiltroSessoes, IniciarSessao, MudarModo, RespostaPergunta, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { SessoesService } from './sessoes.service';
@@ -12,8 +12,13 @@ export class SessaoTarefaController {
 
   @Post()
   @ApiOperation({ summary: 'Inicia o agente na tarefa: sessão nova com o prompt da tarefa (409 se a tarefa já tiver conversa)' })
-  iniciar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<SessaoDetalhe> {
-    return this.sessoes.iniciar(id, tarefaId);
+  @ApiBody({ schema: esquemaOpenApi(IniciarSessao), required: false })
+  iniciar(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(IniciarSessao)) corpo: z.infer<typeof IniciarSessao>,
+  ): Promise<SessaoDetalhe> {
+    return this.sessoes.iniciar(id, tarefaId, corpo.modo);
   }
 
   @Get()
@@ -45,6 +50,18 @@ export class SessaoTarefaController {
     @Body(new ZodPipe(RespostaPergunta)) corpo: z.infer<typeof RespostaPergunta>,
   ): Promise<SessaoDetalhe> {
     return this.sessoes.responder(id, tarefaId, perguntaId, corpo);
+  }
+
+  @Post('modo')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Troca o modo de permissão (perguntar, aceitar-edicoes, plano, auto); com o agente trabalhando, vale a partir da próxima ação' })
+  @ApiBody({ schema: esquemaOpenApi(MudarModo) })
+  mudarModo(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(MudarModo)) corpo: z.infer<typeof MudarModo>,
+  ): Promise<SessaoDetalhe> {
+    return this.sessoes.mudarModo(id, tarefaId, corpo.modo);
   }
 
   @Post('interromper')

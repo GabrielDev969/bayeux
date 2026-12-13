@@ -152,6 +152,8 @@ export const sessoes = sqliteTable(
     estado: text('estado').notNull(),
     /** JSON: `RegraPermissao[]` ("permitir sempre nesta tarefa"). */
     regrasPermissao: text('regras_permissao').notNull().default('[]'),
+    /** `ModoPermissao` (como o Shift+Tab do Claude Code). */
+    modo: text('modo').notNull().default('aceitar-edicoes'),
     custoUsd: real('custo_usd').notNull().default(0),
     tokensEntrada: integer('tokens_entrada').notNull().default(0),
     tokensSaida: integer('tokens_saida').notNull().default(0),

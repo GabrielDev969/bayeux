@@ -7,12 +7,12 @@ import {
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { ConteudoPergunta, ItemEscolha, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, ItemEscolha, ModoPermissao, RespostaPergunta } from '@bayeux/core';
 import { executarFerramenta, NOME_SERVIDOR, type FerramentaBayeux } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { Canal } from './canal.js';
 import { converterMensagem, type EstadoConversao } from './conversao.js';
-import { nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
+import { MODO_SDK, nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
 import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesSessao, type SessaoProvedor } from './tipos.js';
 
 interface PerguntaAberta {
@@ -43,10 +43,17 @@ function servidorMcp(ferramentas: FerramentaBayeux[]) {
     name: NOME_SERVIDOR,
     version: '0.5.0',
     tools: ferramentas.map((f) =>
-      tool(f.nome, f.descricao, f.entrada, async (args) => {
-        const r = await executarFerramenta(f, args as Record<string, unknown>);
-        return { content: [{ type: 'text' as const, text: r.texto }], isError: r.erro };
-      }),
+      tool(
+        f.nome,
+        f.descricao,
+        f.entrada,
+        async (args) => {
+          const r = await executarFerramenta(f, args as Record<string, unknown>);
+          return { content: [{ type: 'text' as const, text: r.texto }], isError: r.erro };
+        },
+        // As que não mexem nos arquivos do projeto (status, pergunta) funcionam também no modo plano.
+        { annotations: { readOnlyHint: !f.alteraProjeto } },
+      ),
     ),
   });
 }
@@ -130,6 +137,19 @@ export class ClaudeCodeProvider implements AIProvider {
       if (mcpServer?.source === 'sdk' && mcpServer.name === NOME_SERVIDOR) return { behavior: 'allow' };
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
 
+      // Fim do modo plano: aprovar passa a "aceitar edições"; negar, com o motivo, continua planejando.
+      if (ferramenta === 'ExitPlanMode') {
+        const r = await perguntar({ tipo: 'plano', plano: typeof input.plan === 'string' ? input.plan : '' }, signal);
+        if (!r) return negadoPorInterrupcao;
+        if (r.tipo !== 'permissao' || r.decisao === 'negar') {
+          const porque = r.tipo === 'permissao' && r.motivo ? ` Ajuste pedido: ${r.motivo}` : '';
+          return { behavior: 'deny', message: `O usuário quer continuar planejando.${porque}` };
+        }
+        opts.modo = 'aceitar-edicoes';
+        canal.enviar({ tipo: 'modo', modo: opts.modo });
+        return { behavior: 'allow', updatedPermissions: [{ type: 'setMode', mode: MODO_SDK[opts.modo], destination: 'session' }] };
+      }
+
       if (ferramenta === 'AskUserQuestion') {
         const itens = itensDeEscolha(input);
         if (itens.length === 0) return { behavior: 'allow' };
@@ -173,7 +193,7 @@ export class ClaudeCodeProvider implements AIProvider {
         cwd: opts.cwd,
         abortController: abortar,
         includePartialMessages: true,
-        permissionMode: 'acceptEdits',
+        permissionMode: MODO_SDK[opts.modo],
         systemPrompt: { type: 'preset', preset: 'claude_code', append: opts.promptSistema },
         // Mesmo comportamento do terminal: CLAUDE.md, agentes e skills do projeto e as configurações do usuário.
         settingSources: ['user', 'project', 'local'],
@@ -247,6 +267,16 @@ export class ClaudeCodeProvider implements AIProvider {
       if (r === 'tempo') execucao.abortar.abort();
     } catch {
       execucao.abortar.abort();
+    }
+  }
+
+  async mudarModo(sessaoId: string, modo: ModoPermissao): Promise<void> {
+    const registro = this.registro(sessaoId);
+    registro.opts.modo = modo;
+    try {
+      await registro.execucao?.consulta.setPermissionMode(MODO_SDK[modo]);
+    } catch (erro) {
+      throw new ErroProvedor(`O Claude Code não aceitou o modo: ${(erro as Error).message}`);
     }
   }
 

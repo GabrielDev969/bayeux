@@ -35,6 +35,8 @@ export interface FerramentaBayeux {
   descricao: string;
   /** Formato de entrada (zod raw shape), usado pelo provedor para gerar o JSON Schema. */
   entrada: z.ZodRawShape;
+  /** Mexe nos arquivos do projeto; as que não mexem funcionam também no modo plano. */
+  alteraProjeto: boolean;
   executar(args: Record<string, unknown>): Promise<string>;
 }
 
@@ -67,6 +69,7 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
   return [
     {
       nome: 'atualizar_status',
+      alteraProjeto: false,
       descricao:
         'Muda o status da tarefa atual no quadro do Bayeux. Chame ao começar cada etapa ' +
         '(estudando, trabalhando, revisando, testando) e "pronto" quando todos os critérios de aceite estiverem atendidos.',
@@ -78,6 +81,7 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
     },
     {
       nome: 'concluir_etapa',
+      alteraProjeto: false,
       descricao:
         'Entrega uma etapa da tarefa. Antes, escreva o entregável na pasta da tarefa ' +
         '(estudo.md, execucao.md, revisao.md ou testes.md); ele não pode ficar vazio.',
@@ -86,6 +90,7 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
     },
     {
       nome: 'pedir_ajuda',
+      alteraProjeto: false,
       descricao:
         'Pausa e pergunta ao usuário quando faltar uma informação ou decisão que só ele pode dar. ' +
         'A tarefa fica "Aguardando você" e a resposta volta como resultado desta ferramenta.',
@@ -94,6 +99,7 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
     },
     {
       nome: 'registrar_memoria',
+      alteraProjeto: true,
       descricao:
         'Acrescenta uma decisão, convenção ou bug conhecido à memória do projeto (.bayeux/memoria/<assunto>.md), com data.',
       entrada: memoriaEntrada,

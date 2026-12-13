@@ -29,6 +29,13 @@
       "when": 1797182995833,
       "tag": "0003_sessoes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797185580451,
+      "tag": "0004_modo_permissao",
+      "breakpoints": true
     }
   ]
 }

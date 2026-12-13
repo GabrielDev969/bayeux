@@ -6,6 +6,7 @@ import {
   type ConfiguracoesPatch,
   type EstadoSessao,
   type Evento,
+  type ModoPermissao,
   type Projeto,
   type SessaoResumo,
   type Tarefa,
@@ -70,8 +71,8 @@ interface ValorApp {
     alvo: { projetoId: string; tarefaId: string },
     tarefa?: Pick<Tarefa, 'codigo' | 'status'>,
   ) => Promise<void>;
-  /** Inicia o agente na tarefa e abre a aba dele. */
-  iniciarAgente: (projetoId: string, tarefaId: string) => Promise<void>;
+  /** Inicia o agente na tarefa (no modo escolhido; sem modo, "aceitar edições") e abre a aba dele. */
+  iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao) => Promise<void>;
   /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
   ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
@@ -294,9 +295,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const iniciarAgente = useCallback(
-    async (projetoId: string, tarefaId: string) => {
+    async (projetoId: string, tarefaId: string, modo?: ModoPermissao) => {
       if (!cliente) return;
-      await cliente.iniciarSessao(projetoId, tarefaId);
+      await cliente.iniciarSessao(projetoId, tarefaId, modo);
       await abrirAgente({ projetoId, tarefaId });
       recarregarSessoes().catch(() => undefined);
     },

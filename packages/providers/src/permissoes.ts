@@ -1,4 +1,4 @@
-import type { RegraPermissao } from '@bayeux/core';
+import type { ModoPermissao, RegraPermissao } from '@bayeux/core';
 
 const LIMITE_RESUMO = 200;
 
@@ -72,10 +72,10 @@ const FERRAMENTAS_DE_ARQUIVO = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'N
 
 /**
  * Regra a guardar em "permitir sempre", calculada da entrada original; `null` quando a permissão não deve
- * ser lembrada (caminho bloqueado, ferramenta de arquivo, URL inválida).
+ * ser lembrada (caminho bloqueado, ferramenta de arquivo, URL inválida, comando composto).
  * - Bash: comandos simples viram prefixo das duas primeiras palavras (`pnpm test --run` → `pnpm test:*`);
- *   interpretadores (com caminho ou versão), subcomandos que executam código, opções na segunda palavra
- *   e comandos compostos viram regra exata.
+ *   interpretadores (com caminho ou versão), subcomandos que executam código e opções na segunda palavra
+ *   viram regra exata; comandos compostos não viram regra.
  * - WebFetch: o domínio (`domain:exemplo.com`).
  * - Outras: a ferramenta toda.
  */
@@ -84,6 +84,8 @@ export function regraPara(ferramenta: string, entrada: Record<string, unknown>, 
   if (ferramenta === 'Bash') {
     const comando = texto(entrada.command)?.trim();
     if (!comando) return null;
+    // Comando composto (`a && b; c | d`): a regra exata quase nunca se repete e mostraria um texto enorme.
+    if (COMPOSTO.test(comando)) return null;
     const palavras = comando.split(/\s+/);
     const prefixoSeguro =
       !COMPOSTO.test(comando) &&
@@ -125,4 +127,18 @@ export function regraCobre(regra: RegraPermissao, ferramenta: string, entrada: R
     return comando === prefixo || comando.startsWith(`${prefixo} `);
   }
   return comando === regra.conteudo;
+}
+
+/** Modo do Bayeux → modo do Claude Code. */
+export const MODO_SDK = {
+  perguntar: 'default',
+  'aceitar-edicoes': 'acceptEdits',
+  plano: 'plan',
+  auto: 'auto',
+} as const satisfies Record<ModoPermissao, string>;
+
+/** Modo do Claude Code → modo do Bayeux (`null` para modos que o app não oferece). */
+export function modoDoSdk(modo: string | undefined): ModoPermissao | null {
+  const par = Object.entries(MODO_SDK).find(([, sdk]) => sdk === modo);
+  return par ? (par[0] as ModoPermissao) : null;
 }

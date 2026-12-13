@@ -1,8 +1,9 @@
 'use client';
 
 import { descreverRegra, type ItemEscolha, type Pergunta, type RespostaPergunta } from '@bayeux/core';
-import { Check, CircleHelp, ShieldQuestion, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { Check, CircleHelp, ListChecks, ShieldQuestion, X } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto, Entrada } from '@/componentes/ui/campo';
 import { cn } from '@/lib/utils';
@@ -13,7 +14,9 @@ function Resumo({ pergunta }: { pergunta: Pergunta }) {
   const r = pergunta.resposta;
   if (!r) return null;
   let texto: string;
-  if (r.tipo === 'permissao') {
+  if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'plano') {
+    texto = r.decisao === 'negar' ? `Continuar planejando${r.motivo ? `: ${r.motivo}` : ''}` : 'Plano aprovado';
+  } else if (r.tipo === 'permissao') {
     texto =
       r.decisao === 'negar' ? `Negado${r.motivo ? `: ${r.motivo}` : ''}` : r.decisao === 'permitir-sempre' ? 'Permitido sempre nesta tarefa' : 'Permitido';
   } else if (r.tipo === 'escolha') {
@@ -72,29 +75,103 @@ function Permissao({ pergunta, aberta, responder }: { pergunta: Pergunta; aberta
             </div>
           </form>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            <Botao tamanho="pequeno" variante="primaria" onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}>
-              Permitir
-            </Botao>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex gap-2">
+              <Botao
+                tamanho="pequeno"
+                variante="primaria"
+                className="flex-1"
+                onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}
+              >
+                Permitir
+              </Botao>
+              <Botao tamanho="pequeno" className="flex-1" onClick={() => setNegando(true)}>
+                Negar
+              </Botao>
+            </div>
             {c.podeLembrar && c.regra && (
               <Botao
                 tamanho="pequeno"
+                variante="fantasma"
                 title={`Não pergunta de novo nesta tarefa para: ${descreverRegra(c.regra)}`}
                 onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir-sempre', motivo: '' })}
               >
                 Permitir sempre nesta tarefa
               </Botao>
             )}
-            <Botao tamanho="pequeno" variante="fantasma" onClick={() => setNegando(true)}>
-              Negar
-            </Botao>
           </div>
         ))}
       {aberta && c.podeLembrar && c.regra && (
-        <p className="text-[11px] text-texto-2">
+        <p className="line-clamp-2 text-[11px] break-all text-texto-2">
           “Sempre” vale para <code className="font-mono">{descreverRegra(c.regra)}</code>.
         </p>
       )}
+    </>
+  );
+}
+
+const SEM_LINKS_NEM_IMAGENS = {
+  a: ({ children }: { children?: ReactNode }) => <span className="underline">{children}</span>,
+  img: ({ alt }: { alt?: string }) => <span>[imagem{alt ? `: ${alt}` : ''}]</span>,
+};
+
+function Plano({ pergunta, aberta, responder }: { pergunta: Pergunta; aberta: boolean; responder: Responder }) {
+  const c = pergunta.conteudo;
+  const [ajustando, setAjustando] = useState(false);
+  const [ajuste, setAjuste] = useState('');
+  if (c.tipo !== 'plano') return null;
+  return (
+    <>
+      <div className="nota-markdown max-h-72 overflow-y-auto rounded-md bg-superficie-2 px-2.5 py-1.5 text-[13px] break-words text-texto">
+        <Markdown urlTransform={() => ''} components={SEM_LINKS_NEM_IMAGENS}>
+          {c.plano || '(plano vazio)'}
+        </Markdown>
+      </div>
+      {aberta &&
+        (ajustando ? (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void responder({ tipo: 'permissao', decisao: 'negar', motivo: ajuste.trim() });
+            }}
+          >
+            <AreaTexto
+              autoFocus
+              aria-label="O que ajustar no plano"
+              placeholder="O que ajustar no plano (opcional)"
+              rows={2}
+              value={ajuste}
+              onChange={(e) => setAjuste(e.target.value)}
+              className="text-[13px]"
+            />
+            <div className="flex gap-2">
+              <Botao type="submit" tamanho="pequeno">
+                Continuar planejando
+              </Botao>
+              <Botao tamanho="pequeno" variante="fantasma" onClick={() => setAjustando(false)}>
+                Voltar
+              </Botao>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              <Botao
+                tamanho="pequeno"
+                variante="primaria"
+                className="flex-1"
+                onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}
+              >
+                Aprovar e executar
+              </Botao>
+              <Botao tamanho="pequeno" className="flex-1" onClick={() => setAjustando(true)}>
+                Ajustar
+              </Botao>
+            </div>
+            <p className="text-[11px] text-texto-2">Aprovar passa o agente para “Aceitar edições”.</p>
+          </>
+        ))}
     </>
   );
 }
@@ -235,8 +312,9 @@ export function CartaoPergunta({ pergunta, responder }: { pergunta: Pergunta; re
       setEnviando(false);
     }
   };
-  const Icone = pergunta.conteudo.tipo === 'permissao' ? ShieldQuestion : CircleHelp;
-  const titulo = pergunta.conteudo.tipo === 'permissao' ? 'Pedido de permissão' : 'Pergunta do agente';
+  const tipo = pergunta.conteudo.tipo;
+  const Icone = tipo === 'permissao' ? ShieldQuestion : tipo === 'plano' ? ListChecks : CircleHelp;
+  const titulo = tipo === 'permissao' ? 'Pedido de permissão' : tipo === 'plano' ? 'Plano do agente' : 'Pergunta do agente';
   return (
     <section
       aria-label={titulo}
@@ -250,6 +328,7 @@ export function CartaoPergunta({ pergunta, responder }: { pergunta: Pergunta; re
       {pergunta.conteudo.tipo === 'permissao' && <Permissao pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'escolha' && <Escolha pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'ajuda' && <Ajuda pergunta={pergunta} aberta={aberta} responder={enviar} />}
+      {pergunta.conteudo.tipo === 'plano' && <Plano pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.estado === 'expirada' && (
         <p className="text-[12px] text-texto-2">O agente parou antes da resposta. Responder agora retoma a conversa com ela.</p>
       )}

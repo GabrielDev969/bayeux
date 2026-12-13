@@ -23,6 +23,7 @@ Regras:
 - Se faltar uma informação ou decisão que só o usuário pode dar, chame \`pedir_ajuda\` com a pergunta e espere a resposta, em vez de supor.
 - Ao tomar uma decisão ou descobrir uma convenção ou bug que valha para as próximas tarefas, chame \`registrar_memoria\`.
 - Comandos no terminal pedem permissão ao usuário pelo app; se ele negar, siga sem o comando e diga o que ficou sem verificar.
+- O usuário pode pôr a conversa em modo plano. Nele você só lê: chame \`atualizar_status\` com \`estudando\`, apresente o plano pela ferramenta de sair do modo plano e espere a aprovação. Aprovado, grave o plano em \`${p}/${ARQUIVO_DA_ETAPA.estudo}\`, conclua o estudo e siga as etapas.
 - Escreva para o usuário em português, com frases curtas.`;
 }
 

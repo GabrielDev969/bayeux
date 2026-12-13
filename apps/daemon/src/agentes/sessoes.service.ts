@@ -15,7 +15,10 @@ import {
   EstadoPergunta,
   EstadoSessao,
   ESTADOS_VIVOS,
+  MODO_PADRAO,
+  ModoPermissao,
   ProvedorId,
+  ROTULO_MODO,
   RespostaPergunta,
   type Mensagem,
   type Pergunta,
@@ -60,6 +63,7 @@ function paraSessao(l: LinhaSessao): Sessao {
     provedor: ProvedorId.parse(l.provedor),
     sessaoExterna: l.sessaoExterna,
     estado: EstadoSessao.parse(l.estado),
+    modo: ModoPermissao.parse(l.modo),
     custoUsd: l.custoUsd,
     tokensEntrada: l.tokensEntrada,
     tokensSaida: l.tokensSaida,
@@ -89,6 +93,11 @@ function respostaComoMensagem(conteudo: ConteudoPergunta, resposta: RespostaPerg
   if (conteudo.tipo === 'escolha' && resposta.tipo === 'escolha') {
     const linhas = Object.entries(resposta.respostas).map(([p, r]) => `- ${p} → ${r}`);
     return `O app foi fechado enquanto você esperava estas respostas:\n${linhas.join('\n')}\n\nContinue a tarefa de onde parou.`;
+  }
+  if (conteudo.tipo === 'plano' && resposta.tipo === 'permissao') {
+    return resposta.decisao !== 'negar'
+      ? `O app foi fechado enquanto você esperava a aprovação do plano. O usuário aprovou este plano:\n\n${conteudo.plano}\n\nExecute-o agora.`
+      : `O app foi fechado enquanto você esperava a aprovação do plano. O usuário quer continuar planejando${resposta.motivo ? `: ${resposta.motivo}` : ''}.`;
   }
   if (conteudo.tipo === 'permissao' && resposta.tipo === 'permissao') {
     const permitido = resposta.decisao !== 'negar';
@@ -184,14 +193,14 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   }
 
   /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem. */
-  async iniciar(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+  async iniciar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO): Promise<SessaoDetalhe> {
     const projeto = buscarProjeto(this.banco, projetoId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
     }
     const id = randomUUID();
-    const opts = this.opcoes(id, projeto.caminho, tarefa, []);
+    const opts = this.opcoes(id, projeto.caminho, tarefa, [], modo);
     const externa = await this.provedor.iniciarSessao(opts);
     const agora = new Date().toISOString();
     try {
@@ -204,6 +213,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
           provedor: this.provedor.id,
           sessaoExterna: externa.id,
           estado: 'ociosa',
+          modo,
           criadaEm: agora,
           atualizadaEm: agora,
         })
@@ -245,10 +255,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (!p) throw new NotFoundException({ mensagem: 'Pergunta não encontrada.' });
     const pergunta = paraPergunta(p);
     if (pergunta.estado === 'respondida') throw new ConflictException({ mensagem: 'Esta pergunta já foi respondida.' });
-    if (pergunta.conteudo.tipo !== resposta.tipo) {
+    // O plano se aprova ou recusa como uma permissão.
+    const tipoEsperado = pergunta.conteudo.tipo === 'plano' ? 'permissao' : pergunta.conteudo.tipo;
+    if (tipoEsperado !== resposta.tipo) {
       throw new BadRequestException({ mensagem: 'A resposta não combina com o tipo da pergunta.' });
     }
-    if (resposta.tipo === 'permissao' && resposta.decisao === 'permitir-sempre' && pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar) {
+    if (
+      resposta.tipo === 'permissao' &&
+      resposta.decisao === 'permitir-sempre' &&
+      (pergunta.conteudo.tipo === 'plano' || (pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar))
+    ) {
       throw new BadRequestException({ mensagem: 'Esta permissão não pode ser lembrada.' });
     }
 
@@ -281,10 +297,28 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         // A regra foi calculada da entrada original quando a pergunta foi criada (nunca do resumo de tela).
         if (pergunta.conteudo.regra) this.guardarRegra(linha.id, pergunta.conteudo.regra);
       }
+      // Plano aprovado depois de reiniciar: o agente volta já fora do modo plano.
+      if (pergunta.conteudo.tipo === 'plano' && resposta.tipo === 'permissao' && resposta.decisao !== 'negar') {
+        this.guardarModo(linha.id, 'aceitar-edicoes');
+      }
       const texto = respostaComoMensagem(pergunta.conteudo, resposta);
       if (viva) viva.fila.push(texto);
       else await this.retomarEComecar(this.linha(linha.id), texto);
     }
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação dele. */
+  async mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    if (linha.modo === modo) return this.detalhe(linha);
+    if (this.registradas.has(linha.sessaoExterna)) {
+      await this.provedor.mudarModo(linha.sessaoExterna, modo).catch((erro: unknown) => {
+        throw new ConflictException({ mensagem: (erro as Error).message });
+      });
+    }
+    this.guardarModo(linha.id, modo);
     return this.detalhe(this.linha(linha.id));
   }
 
@@ -309,7 +343,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       const projeto = buscarProjeto(this.banco, linha.projetoId);
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
-      await this.provedor.retomarSessao(linha.sessaoExterna, this.opcoes(linha.id, projeto.caminho, tarefa, regras));
+      await this.provedor.retomarSessao(
+        linha.sessaoExterna,
+        this.opcoes(linha.id, projeto.caminho, tarefa, regras, ModoPermissao.parse(linha.modo)),
+      );
       this.registradas.add(linha.sessaoExterna);
     }
     this.comecarVez(linha.id, texto);
@@ -400,6 +437,12 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       case 'regra-permissao':
         this.guardarRegra(linha.id, evento.regra);
         return;
+      case 'modo':
+        if (this.linha(linha.id).modo !== evento.modo) {
+          this.guardarModo(linha.id, evento.modo);
+          this.gravarMensagem(linha.id, { papel: 'sistema', texto: `Modo: ${ROTULO_MODO[evento.modo]}.`, nivel: 'info' });
+        }
+        return;
       case 'custo': {
         const atual = this.linha(linha.id);
         this.banco
@@ -464,13 +507,14 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
 
   // ── Ferramentas MCP ─────────────────────────────────────────────────────────
 
-  private opcoes(sessaoId: string, raiz: string, tarefa: Tarefa, regras: RegraPermissao[]): OpcoesSessao {
+  private opcoes(sessaoId: string, raiz: string, tarefa: Tarefa, regras: RegraPermissao[], modo: ModoPermissao): OpcoesSessao {
     return {
       cwd: raiz,
       pastaTarefa: tarefa.pasta,
       promptSistema: promptDoFluxo(tarefa),
       ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
       regrasPermissao: [...regras],
+      modo,
     };
   }
 
@@ -586,6 +630,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const sessao = this.linha(pergunta.sessaoId);
     const atual = paraPergunta(this.banco.select().from(perguntas).where(eq(perguntas.id, pergunta.id)).get()!);
     this.eventos.emitir({ tipo: 'sessao.pergunta.atualizada', projetoId: sessao.projetoId, pergunta: atual });
+  }
+
+  private guardarModo(sessaoId: string, modo: ModoPermissao): void {
+    this.banco.update(sessoes).set({ modo, atualizadaEm: new Date().toISOString() }).where(eq(sessoes.id, sessaoId)).run();
+    this.emitirSessao(sessaoId);
   }
 
   private guardarRegra(sessaoId: string, regra: RegraPermissao): void {

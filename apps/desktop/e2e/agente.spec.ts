@@ -140,4 +140,42 @@ test.describe('v0.5 — agente dentro do app', () => {
     await expect(conversa).toContainText(/Recebi: /);
     await app.close();
   });
+
+  test('modo plano: escolho antes de iniciar, aprovo o plano e o modo muda; troco o modo pelo chat', async () => {
+    const { app, janela } = await abrirApp(join(raiz, 'home'), AMBIENTE);
+    await simularEscolhaDePasta(app, pasta);
+    await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
+    await janela.getByRole('button', { name: 'Nova tarefa em next-loja' }).click();
+    await janela.getByRole('radio', { name: 'Bug' }).click();
+    await janela.getByLabel('Título').fill('Cupom vencido sem mensagem');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByLabel(/O que acontece/).fill('Cupom vencido some sem aviso');
+    await janela.getByLabel(/Como deveria funcionar/).fill('Mostra uma mensagem');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Criar tarefa' }).click();
+
+    // No painel, escolhe "Plano" antes de iniciar.
+    const painel = janela.getByRole('complementary', { name: 'Painel do agente' });
+    await painel.getByRole('button', { name: /^Modo: Aceitar edições/ }).click();
+    await janela.getByRole('menuitem', { name: /^Plano/ }).click();
+    await painel.getByRole('button', { name: 'Iniciar com agente' }).click();
+
+    const conversa = painel.getByRole('log', { name: 'Conversa com o agente' });
+    const plano = conversa.getByRole('region', { name: 'Plano do agente' });
+    await expect(plano).toContainText('Mostrar a mensagem de cupom vencido');
+    await expect(painel.getByRole('button', { name: /^Modo: Plano/ })).toBeVisible();
+    await plano.getByRole('button', { name: 'Aprovar e executar' }).click();
+    await expect(plano).toContainText('Você respondeu: Plano aprovado');
+    await expect(painel.getByRole('button', { name: /^Modo: Aceitar edições/ })).toBeVisible();
+    await expect(conversa).toContainText('Modo: Aceitar edições.');
+
+    // Com o pedido de permissão aberto, troca para Auto pelo seletor.
+    await expect(conversa.getByRole('region', { name: 'Pedido de permissão' })).toContainText('pnpm test');
+    await painel.getByRole('button', { name: /^Modo: Aceitar edições/ }).click();
+    await janela.getByRole('menuitem', { name: /^Auto/ }).click();
+    await expect(painel.getByRole('button', { name: /^Modo: Auto/ })).toBeVisible();
+    await app.close();
+  });
 });

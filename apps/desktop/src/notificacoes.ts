@@ -13,7 +13,8 @@ type EventoNotificavel =
         conteudo:
           | { tipo: 'permissao'; ferramenta: string; resumo: string }
           | { tipo: 'escolha'; itens: { pergunta: string }[] }
-          | { tipo: 'ajuda'; texto: string };
+          | { tipo: 'ajuda'; texto: string }
+          | { tipo: 'plano'; plano: string };
       };
     }
   | { tipo: 'tarefa.status'; projetoId: string; tarefaId: string; para: string; origem?: string };
@@ -41,6 +42,7 @@ export function textoDaPergunta(e: Extract<EventoNotificavel, { tipo: 'sessao.pe
   const titulo = `${e.codigo} · Aguardando você`;
   if (c.tipo === 'permissao') return { titulo, corpo: curto(`Pede permissão para usar ${c.ferramenta}: ${c.resumo}`) };
   if (c.tipo === 'escolha') return { titulo, corpo: curto(c.itens[0]?.pergunta ?? e.titulo) };
+  if (c.tipo === 'plano') return { titulo, corpo: 'O plano está pronto para você aprovar.' };
   return { titulo, corpo: curto(c.texto) };
 }
 

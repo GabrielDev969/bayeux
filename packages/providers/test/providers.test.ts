@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   converterMensagem,
   descreverRegra,
+  modoDoSdk,
+  MODO_SDK,
   FakeProvider,
   regraCobre,
   regraPara,
@@ -43,9 +45,15 @@ describe('permissões', () => {
     }
   });
 
-  it('interpretadores, opções e comandos compostos viram regra exata', () => {
+  it('comando composto não vira regra "sempre"', () => {
+    for (const command of ['cd a && pnpm test', 'ls; rm x', 'cat a | head', 'echo $(id)', 'cd "/x y"\nls']) {
+      expect(regraPara('Bash', { command })).toBeNull();
+    }
+  });
+
+  it('interpretadores, opções e subcomandos que executam código viram regra exata', () => {
     for (const command of [
-      'node -e "process.exit()"',
+      'node -e 1',
       'node script.js',
       '/usr/local/bin/node script.js',
       'python3.12 x.py',
@@ -59,7 +67,6 @@ describe('permissões', () => {
       'env FOO=1 pnpm test',
       'xargs rm',
       'git -c core.x=y status',
-      'cd a && pnpm test',
     ]) {
       const regra = regraPara('Bash', { command })!;
       expect(regra).toEqual({ ferramenta: 'Bash', conteudo: command });
@@ -150,6 +157,20 @@ describe('conversão das mensagens do Agent SDK', () => {
   });
 });
 
+describe('modos de permissão', () => {
+  it('ida e volta entre o Bayeux e o Claude Code; sem "pular permissões"', () => {
+    expect(MODO_SDK).toEqual({ perguntar: 'default', 'aceitar-edicoes': 'acceptEdits', plano: 'plan', auto: 'auto' });
+    for (const [nosso, sdk] of Object.entries(MODO_SDK)) expect(modoDoSdk(sdk)).toBe(nosso);
+    expect(modoDoSdk('bypassPermissions')).toBeNull();
+    expect(modoDoSdk('dontAsk')).toBeNull();
+  });
+
+  it('o init do Claude Code confirma o modo', () => {
+    const init = msg({ type: 'system', subtype: 'init', permissionMode: 'default' });
+    expect(converterMensagem(init, { interrompido: false })).toEqual([{ tipo: 'modo', modo: 'perguntar' }]);
+  });
+});
+
 describe('FakeProvider', () => {
   let pasta: string;
   const chamadas: string[] = [];
@@ -168,6 +189,7 @@ describe('FakeProvider', () => {
     promptSistema: '',
     ferramentas: definirFerramentas(ctx),
     regrasPermissao: [],
+    modo: 'aceitar-edicoes',
   });
 
   beforeEach(async () => {
@@ -232,5 +254,28 @@ describe('FakeProvider', () => {
     await p.interromper(id);
     await pendente;
     for (let r = await primeira.next(); !r.done; r = await primeira.next());
+  });
+
+  it('modo plano: aprovar o plano passa para aceitar edições e segue', async () => {
+    const p = new FakeProvider({ inicial: [{ tipo: 'plano', plano: 'Fazer X' }, { tipo: 'texto', texto: 'Executando.' }], seguinte: [] });
+    const { id } = await p.iniciarSessao({ ...opcoes(), modo: 'plano' });
+    const eventos: EventoAgente[] = [];
+    for await (const e of p.enviar(id, 'x')) {
+      eventos.push(e);
+      if (e.tipo === 'pergunta') await p.responderPergunta(id, e.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    }
+    expect(eventos).toContainEqual(expect.objectContaining({ tipo: 'pergunta', conteudo: { tipo: 'plano', plano: 'Fazer X' } }));
+    expect(eventos).toContainEqual({ tipo: 'modo', modo: 'aceitar-edicoes' });
+    expect(eventos).toContainEqual({ tipo: 'texto', texto: 'Executando.' });
+  });
+
+  it('modo auto não pergunta a permissão; mudarModo vale para a próxima ação', async () => {
+    const p = new FakeProvider({ inicial: [{ tipo: 'permissao', comando: 'pnpm test' }], seguinte: [] });
+    const { id } = await p.iniciarSessao(opcoes());
+    await p.mudarModo(id, 'auto');
+    const tipos: string[] = [];
+    for await (const e of p.enviar(id, 'x')) tipos.push(e.tipo);
+    expect(tipos).not.toContain('pergunta');
+    expect(p.modos).toEqual(['auto']);
   });
 });

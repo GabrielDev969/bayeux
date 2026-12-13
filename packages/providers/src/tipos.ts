@@ -1,4 +1,4 @@
-import type { ConteudoPergunta, ProvedorId, RegraPermissao, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, ModoPermissao, ProvedorId, RegraPermissao, RespostaPergunta } from '@bayeux/core';
 import type { FerramentaBayeux } from '@bayeux/mcp-server';
 
 export type { RegraPermissao } from '@bayeux/core';
@@ -14,6 +14,8 @@ export interface OpcoesSessao {
   ferramentas: FerramentaBayeux[];
   /** Regras "permitir sempre" já dadas nesta tarefa. */
   regrasPermissao: RegraPermissao[];
+  /** Modo de permissão (como o Shift+Tab do Claude Code). */
+  modo: ModoPermissao;
   /** Sem modelo, vale o padrão do provedor (o roteamento por complexidade chega na v0.6). */
   modelo?: string;
 }
@@ -42,6 +44,8 @@ export type EventoAgente =
   | { tipo: 'pergunta-cancelada'; id: string }
   /** O usuário escolheu "permitir sempre": o daemon guarda a regra na sessão. */
   | { tipo: 'regra-permissao'; regra: RegraPermissao }
+  /** O modo mudou pelo próprio agente (plano aprovado) ou o provedor confirmou outro modo ao começar. */
+  | { tipo: 'modo'; modo: ModoPermissao }
   /** Custo deste `enviar` (não acumulado). */
   | { tipo: 'custo'; custo: Custo }
   | { tipo: 'fim'; resultado: 'sucesso' | 'erro' | 'interrompida'; mensagem?: string };
@@ -58,6 +62,8 @@ export interface AIProvider {
   enviar(sessaoId: string, mensagem: string): AsyncIterable<EventoAgente>;
   responderPergunta(sessaoId: string, perguntaId: string, resposta: RespostaPergunta): Promise<void>;
   interromper(sessaoId: string): Promise<void>;
+  /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação. */
+  mudarModo(sessaoId: string, modo: ModoPermissao): Promise<void>;
   custo(sessaoId: string): Promise<Custo>;
   /** Esquece a sessão (fechamento do daemon); interrompe se estiver rodando. */
   encerrar(sessaoId: string): Promise<void>;
