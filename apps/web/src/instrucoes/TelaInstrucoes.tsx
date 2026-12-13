@@ -19,6 +19,7 @@ import {
   ROTULO_GRUPO,
   agruparArquivos,
   linguagemDe,
+  modeloNovaRegra,
   modeloNovaSkill,
   modeloNovoAgente,
   nomeNaLista,
@@ -27,6 +28,12 @@ import {
 } from './modelos';
 
 const PROJETO_MD = '.bayeux/projeto.md';
+
+const NOVO_DO_GRUPO = {
+  agentes: { tipo: 'agente', rotulo: 'Novo agente' },
+  skills: { tipo: 'skill', rotulo: 'Nova skill' },
+  regras: { tipo: 'regra', rotulo: 'Nova regra' },
+} as const;
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
@@ -174,8 +181,10 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
 
   async function criarItem(tipo: TipoItem, nome: string) {
     if (!cliente) return;
-    const caminho = tipo === 'agente' ? `.bayeux/agentes/${nome}.md` : `.bayeux/skills/${nome}/SKILL.md`;
-    const r = await cliente.salvarArquivoInstrucao(projetoId, caminho, tipo === 'agente' ? modeloNovoAgente() : modeloNovaSkill(nome));
+    const caminho =
+      tipo === 'agente' ? `.bayeux/agentes/${nome}.md` : tipo === 'regra' ? `.bayeux/regras/${nome}.md` : `.bayeux/skills/${nome}/SKILL.md`;
+    const conteudo = tipo === 'agente' ? modeloNovoAgente() : tipo === 'regra' ? modeloNovaRegra() : modeloNovaSkill(nome);
+    const r = await cliente.salvarArquivoInstrucao(projetoId, caminho, conteudo);
     if (r.relatorio) setRelatorio(r.relatorio);
     await carregarLista();
     setSelecionado(caminho);
@@ -183,7 +192,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
 
   const titulo = `Instruções para IA${projeto ? ` · ${projeto.nome}` : ''}`;
   const pendentes = lista?.arquivos.filter((a) => a.estado === 'editado-a-mao' || a.estado === 'fonte-mudou' || a.erro).length ?? 0;
-  const existentes = (tipo: 'agentes' | 'skills') => lista?.arquivos.filter((a) => a.grupo === tipo).map(nomeNaLista) ?? [];
+  const existentes = (tipo: 'agentes' | 'skills' | 'regras') => lista?.arquivos.filter((a) => a.grupo === tipo).map(nomeNaLista) ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -315,14 +324,14 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
               <div key={grupo} className="mb-3">
                 <div className="flex items-center justify-between px-2 pb-1">
                   <h2 className="text-[11px] font-medium tracking-wide text-texto-2 uppercase">{ROTULO_GRUPO[grupo]}</h2>
-                  {(grupo === 'agentes' || grupo === 'skills') && (
+                  {(grupo === 'agentes' || grupo === 'skills' || grupo === 'regras') && (
                     <Botao
                       variante="fantasma"
                       tamanho="icone"
                       className="size-6"
-                      aria-label={grupo === 'agentes' ? 'Novo agente' : 'Nova skill'}
-                      title={grupo === 'agentes' ? 'Novo agente' : 'Nova skill'}
-                      onClick={() => setNovoItem(grupo === 'agentes' ? 'agente' : 'skill')}
+                      aria-label={NOVO_DO_GRUPO[grupo].rotulo}
+                      title={NOVO_DO_GRUPO[grupo].rotulo}
+                      onClick={() => setNovoItem(NOVO_DO_GRUPO[grupo].tipo)}
                     >
                       <Plus strokeWidth={1.5} />
                     </Botao>
@@ -368,7 +377,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
 
       <DialogoNovoItem
         tipo={novoItem}
-        existentes={novoItem === 'skill' ? existentes('skills') : existentes('agentes')}
+        existentes={existentes(novoItem === 'skill' ? 'skills' : novoItem === 'regra' ? 'regras' : 'agentes')}
         aoFechar={() => setNovoItem(null)}
         aoCriar={criarItem}
       />

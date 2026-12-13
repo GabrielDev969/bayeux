@@ -5,6 +5,7 @@ import {
   ROTULO_COMPLEXIDADE,
   ROTULO_TIPO_TAREFA,
   TIPOS_TAREFA,
+  type EconomiaTarefa,
   type PromptGerado,
 } from '@bayeux/core';
 import { Check, ChevronLeft, ChevronRight, Copy, Play, Sparkles } from 'lucide-react';
@@ -19,6 +20,7 @@ import { contaDoProjeto } from '@/estado/contas';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { CAMPOS_DO_TIPO, PASSOS, RASCUNHO_INICIAL, ROTULO_PASSO, erroDoPasso, paraFormulario, type Rascunho } from './formulario';
+import { SeletorEconomia } from './SeletorEconomia';
 import { SeletorLocal } from './SeletorLocal';
 import { useCopiar } from './useCopiar';
 
@@ -37,6 +39,8 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
   const [ocupado, setOcupado] = useState(false);
   /** Conta da tarefa; `null` usa a do projeto. */
   const [contaTarefa, setContaTarefa] = useState<string | null>(null);
+  /** Modelo, esforço e MCP; `null` = automático / padrão do projeto. */
+  const [economia, setEconomia] = useState<EconomiaTarefa>({ modelo: null, esforco: null, mcps: null });
   const { copiado, copiar } = useCopiar();
 
   const atual = PASSOS[passo]!;
@@ -83,7 +87,14 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
     setErro(null);
     let criada: string | null = null;
     try {
-      const { tarefa } = await cliente.criarTarefa(projetoId, { ...paraFormulario(r), prompt, ...(contaTarefa ? { contaId: contaTarefa } : {}) });
+      const { tarefa } = await cliente.criarTarefa(projetoId, {
+        ...paraFormulario(r),
+        prompt,
+        ...(contaTarefa ? { contaId: contaTarefa } : {}),
+        ...(economia.modelo ? { modelo: economia.modelo } : {}),
+        ...(economia.esforco ? { esforco: economia.esforco } : {}),
+        ...(economia.mcps ? { mcps: economia.mcps } : {}),
+      });
       criada = tarefa.id;
       if (comAgente) await iniciarAgente(projetoId, tarefa.id);
       else ir({ tipo: 'tarefa', tarefaId: tarefa.id });
@@ -245,9 +256,10 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                   ))}
                 </ul>
               </div>
-              <p className="text-[12px] text-texto-2">
-                A complexidade vai no prompt. A partir da v0.6 ela também define modelo e esforço do agente.
-              </p>
+              <div className="flex flex-col gap-2 border-t border-borda pt-3">
+                <span className="text-[13px] font-medium text-texto">Modelo e esforço</span>
+                <SeletorEconomia projetoId={projetoId} complexidade={complexidadeAtual} valor={economia} aoMudar={setEconomia} desativado={ocupado} />
+              </div>
             </>
           )}
 

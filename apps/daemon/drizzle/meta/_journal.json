@@ -50,6 +50,13 @@
       "when": 1797191612072,
       "tag": "0006_resumos",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797195594281,
+      "tag": "0007_uso",
+      "breakpoints": true
     }
   ]
 }

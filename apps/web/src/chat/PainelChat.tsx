@@ -1,7 +1,7 @@
 'use client';
 
 import { ESTADOS_VIVOS, MODO_PADRAO, type EstadoSessao, type Evento, type Mensagem, type ModoPermissao, type RespostaPergunta, type Tarefa } from '@bayeux/core';
-import { Bot, ChevronDown, ChevronUp, Info, Play, Send, Square, TriangleAlert, UserRound, Wrench } from 'lucide-react';
+import { Bot, ChevronDown, ChevronUp, Info, Pause, Play, Send, Square, TriangleAlert, UserRound, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { ErroDaemon } from '@/api/cliente';
@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
 import { SeletorModo } from './SeletorModo';
+import { useConfirmarInicio } from '@/limites/useConfirmarInicio';
+import { AnelConversa, ModeloDaConversa } from './UsoConversa';
 import { SeletorConta } from '@/contas/SeletorConta';
 import { contaDaTarefa, nomeDaConta } from '@/estado/contas';
 import { aplicarEvento, eventoDaTarefa, formatarCusto, juntarDetalhe, LIMITE_RECOLHER, type Conversa } from './conversa';
@@ -108,6 +110,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const [modoInicial, setModoInicial] = useState<ModoPermissao>(MODO_PADRAO);
   /** Conta da conversa nova; `null` usa a da tarefa (ou do projeto). */
   const [contaInicial, setContaInicial] = useState<string | null>(null);
+  const { confirmar, dialogo } = useConfirmarInicio();
   const lista = useRef<HTMLDivElement>(null);
   const noFim = useRef(true);
   // Eventos que chegam antes da primeira leitura (ex.: logo depois de iniciar) não podem se perder.
@@ -192,6 +195,10 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
     await acao(async () => aplicarDetalhe(await cliente.responderPergunta(projetoId, tarefaId, perguntaId, r)), 'Não foi possível responder.');
   };
 
+  const pausar = () =>
+    cliente &&
+    void acao(async () => aplicarDetalhe(await cliente.pausarSessao(projetoId, tarefaId)), 'Não foi possível pausar a conversa.');
+
   const interromper = () =>
     cliente && void acao(async () => aplicarDetalhe(await cliente.interromperSessao(projetoId, tarefaId)), 'Não foi possível interromper.');
 
@@ -200,6 +207,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
   const iniciar = () =>
     void acao(async () => {
+      if (!(await confirmar(projetoId, tarefaId))) return;
       await iniciarAgente(projetoId, tarefaId, modoInicial, contaInicial ?? undefined);
       await carregar();
     }, 'Não foi possível iniciar o agente.');
@@ -211,9 +219,11 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {dialogo}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-borda px-3 py-2">
         <span className="font-mono text-[12px] text-texto-2">{tarefa?.codigo}</span>
         {tarefa && <EtiquetaStatus status={tarefa.status} />}
+        {sessao && <ModeloDaConversa sessao={sessao} />}
         {sessao && contas && contas.contas.length > 1 && (
           <span className="flex min-w-0 items-center gap-1 text-[11px] text-texto-2" title="Conta desta conversa" data-testid="conta-da-conversa">
             <UserRound size={12} strokeWidth={1.5} className="shrink-0" />
@@ -306,7 +316,20 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
             />
             <div className="mt-1.5 flex items-center gap-1">
               {sessao && <SeletorModo modo={sessao.modo} aoEscolher={mudarModo} desativado={ocupado} />}
+              {sessao && <AnelConversa sessao={sessao} />}
               <div className="flex-1" />
+              {sessao && sessao.estado !== 'erro' && (
+                <Botao
+                  tamanho="icone"
+                  variante="fantasma"
+                  disabled={ocupado}
+                  onClick={pausar}
+                  aria-label="Pausar e compactar a conversa"
+                  title="Pausar: para o agente, resume a conversa e salva o resumo na pasta da tarefa (gasta um pouco para resumir)"
+                >
+                  <Pause strokeWidth={1.5} />
+                </Botao>
+              )}
               {vivo && (
                 <Botao tamanho="icone" variante="fantasma" disabled={ocupado} onClick={interromper} aria-label="Interromper o agente" title="Interromper">
                   <Square strokeWidth={1.5} />

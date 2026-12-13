@@ -1,6 +1,8 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { modoDoSdk, nomeVisivel, resumirEntrada } from './permissoes.js';
-import type { Custo, EventoAgente } from './tipos.js';
+import type { EventoAgente } from './tipos.js';
+import { contextoDaResposta, janelasDoEvento, pesoDaResposta } from './limites.js';
+import { diferencaUso, juntarAcumulado, usoDoResultado, type UsoAcumulado } from './uso.js';
 
 /** Mensagens de erro do Claude Code, em português e com a próxima ação. */
 const ERROS_ASSISTENTE: Record<string, string> = {
@@ -18,21 +20,37 @@ export function mensagemDeErro(codigo: string | undefined): string | undefined {
   return codigo ? (ERROS_ASSISTENTE[codigo] ?? `Erro do Claude Code (${codigo}).`) : undefined;
 }
 
-function custoDoResultado(m: Extract<SDKMessage, { type: 'result' }>): Custo {
-  const u = m.usage as Partial<Record<string, unknown>> | undefined;
-  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-  return {
-    tokensEntrada: n(u?.input_tokens) + n(u?.cache_creation_input_tokens) + n(u?.cache_read_input_tokens),
-    tokensSaida: n(u?.output_tokens),
-    usd: m.total_cost_usd ?? 0,
-  };
-}
-
 /** Estado de uma vez do agente, para a conversão saber o que já foi dito. */
 export interface EstadoConversao {
   /** Erro do Claude Code visto numa mensagem do assistente (ex.: sem login). */
   erro?: string;
   interrompido: boolean;
+  /** Acumulado de uso já contado na sessão; o `result` traz o novo acumulado e vira a diferença. */
+  usoAnterior?: UsoAcumulado;
+  /** Respostas do laço principal já contadas (o SDK repete a mensagem por bloco de conteúdo). */
+  respostasVistas?: Set<string>;
+  /** Modelo da conversa principal e o contexto da última resposta. */
+  modelo?: string;
+  contexto?: number;
+}
+
+/** Tamanho da janela de contexto do modelo principal, pelo `modelUsage` do resultado. */
+function janelaDeContexto(m: Extract<SDKMessage, { type: 'result' }>, modelo: string | undefined): number {
+  const porModelo = (m as { modelUsage?: Record<string, { contextWindow?: unknown }> }).modelUsage ?? {};
+  const entrada = (modelo ? porModelo[modelo] : undefined) ?? Object.values(porModelo)[0];
+  const janela = entrada?.contextWindow;
+  return typeof janela === 'number' && Number.isFinite(janela) && janela > 0 ? janela : 0;
+}
+
+/** Evento de uso do `result`: diferença em relação ao que já foi contado. Resultado zerado (falha na partida) não mexe no acumulado. */
+function eventoDeUso(m: Extract<SDKMessage, { type: 'result' }>, estado: EstadoConversao): EventoAgente {
+  const anterior = estado.usoAnterior ?? {};
+  const { acumulado, estimados } = usoDoResultado(m);
+  const vazio = Object.values(acumulado).every((t) => Object.values(t).every((v) => v === 0));
+  if (vazio) return { tipo: 'uso', uso: [], acumulado: anterior };
+  const novo = juntarAcumulado(anterior, acumulado);
+  estado.usoAnterior = novo;
+  return { tipo: 'uso', uso: diferencaUso(anterior, acumulado, estimados), acumulado: novo };
 }
 
 /**
@@ -44,8 +62,16 @@ export function converterMensagem(m: SDKMessage, estado: EstadoConversao): Event
     case 'system': {
       // O Claude Code confirma o modo ao começar (ex.: "auto" indisponível na conta vira "perguntar").
       if (m.subtype !== 'init') return [];
+      const eventos: EventoAgente[] = [];
       const modo = modoDoSdk(m.permissionMode);
-      return modo ? [{ tipo: 'modo', modo }] : [];
+      if (modo) eventos.push({ tipo: 'modo', modo });
+      const servidores = Array.isArray(m.mcp_servers) ? m.mcp_servers.map((s) => s.name).filter((n) => typeof n === 'string') : [];
+      eventos.push({ tipo: 'mcps', servidores });
+      return eventos;
+    }
+    case 'rate_limit_event': {
+      const janelas = janelasDoEvento(m.rate_limit_info);
+      return janelas.length ? [{ tipo: 'limites', janelas }] : [];
     }
     case 'stream_event': {
       if (m.parent_tool_use_id) return [];
@@ -59,6 +85,16 @@ export function converterMensagem(m: SDKMessage, estado: EstadoConversao): Event
       if (m.parent_tool_use_id) return [];
       if (m.error) estado.erro = mensagemDeErro(m.error);
       const eventos: EventoAgente[] = [];
+      const id = m.message.id;
+      estado.respostasVistas ??= new Set();
+      if (!m.error && id && !estado.respostasVistas.has(id)) {
+        estado.respostasVistas.add(id);
+        const usage = m.message.usage as unknown as Partial<Record<string, unknown>> | undefined;
+        estado.modelo = m.message.model || estado.modelo;
+        estado.contexto = contextoDaResposta(usage);
+        eventos.push({ tipo: 'resposta', peso: pesoDaResposta(usage) });
+        eventos.push({ tipo: 'contexto', tokens: estado.contexto, janela: 0 });
+      }
       for (const bloco of m.message.content) {
         if (bloco.type === 'text' && bloco.text.trim() !== '' && !m.error) {
           eventos.push({ tipo: 'texto', texto: bloco.text });
@@ -70,7 +106,9 @@ export function converterMensagem(m: SDKMessage, estado: EstadoConversao): Event
       return eventos;
     }
     case 'result': {
-      const eventos: EventoAgente[] = [{ tipo: 'custo', custo: custoDoResultado(m) }];
+      const eventos: EventoAgente[] = [eventoDeUso(m, estado)];
+      const janela = janelaDeContexto(m, estado.modelo);
+      if (estado.contexto !== undefined && janela > 0) eventos.push({ tipo: 'contexto', tokens: estado.contexto, janela });
       if (estado.interrompido) {
         eventos.push({ tipo: 'fim', resultado: 'interrompida' });
       } else if (m.subtype === 'success' && !m.is_error) {

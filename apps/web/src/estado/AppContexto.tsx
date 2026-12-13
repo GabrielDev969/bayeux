@@ -11,6 +11,7 @@ import {
   type SessaoResumo,
   type Tarefa,
   type ListaContas,
+  type LimitesConta,
 } from '@bayeux/core';
 import {
   createContext,
@@ -77,6 +78,8 @@ interface ValorApp {
   iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string) => Promise<void>;
   /** Contas conectadas e a padrão geral (`null` até carregar). */
   contas: ListaContas | null;
+  /** Limites de uso de cada conta (último valor visto; `null` até carregar). */
+  limites: LimitesConta[] | null;
   /** "Espaço" desta janela: só o que roda nessa conta (`null` = todas). */
   espaco: string | null;
   mudarEspaco: (contaId: string | null) => void;
@@ -113,6 +116,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [aviso, mostrarAviso] = useState<string | null>(null);
   const [sessoes, setSessoes] = useState<SessaoResumo[]>([]);
   const [contas, setContas] = useState<ListaContas | null>(null);
+  const [limites, setLimites] = useState<LimitesConta[] | null>(null);
   const [espacoSalvo, setEspacoSalvo] = useState<string | null>(null);
   // Abas fixadas e divisão voltam ao reabrir (guardadas no navegador da janela).
   const abasLidas = useRef(false);
@@ -199,6 +203,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     recarregarProjetos().catch(() => undefined);
     recarregarSessoes().catch(() => undefined);
     cliente.listarContas().then(setContas).catch(() => undefined);
+    cliente
+      .obterLimites()
+      .then((r) => setLimites(r.contas))
+      .catch(() => undefined);
 
     return conectarEventos(
       cliente.url,
@@ -211,6 +219,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         if (evento.tipo === 'contas.atualizadas') {
           setContas(evento.lista);
+          // Conta nova ou removida muda a lista de limites.
+          cliente
+            .obterLimites()
+            .then((r) => setLimites(r.contas))
+            .catch(() => undefined);
+          return;
+        }
+        if (evento.tipo === 'limites.atualizados') {
+          const novo = evento.limites;
+          setLimites((atual) => {
+            const lista = atual ?? [];
+            return lista.some((l) => l.contaId === novo.contaId)
+              ? lista.map((l) => (l.contaId === novo.contaId ? novo : l))
+              : [...lista, novo];
+          });
           return;
         }
         // Aba do agente da tarefa: título e ponto de status acompanham a tarefa.
@@ -368,6 +391,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     navegar({ tipo: 'ir', pagina });
   }, []);
 
+  // Clique num alerta de limite: abre o painel de limites.
+  useEffect(() => {
+    const ponte = obterPonte();
+    return ponte?.aoAbrirLimites?.(() => ir({ tipo: 'limites' }));
+  }, [ir]);
+
   const focarProjeto = useCallback((projetoId: string, pagina?: Pagina) => {
     despacharAbas({ tipo: 'desativar' });
     navegar({ tipo: 'focar', projetoId, ...(pagina ? { pagina } : {}) });
@@ -403,6 +432,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       abrirAgente,
       iniciarAgente,
       contas,
+      limites,
       espaco,
       mudarEspaco,
       projetosVisiveis,
@@ -430,6 +460,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       abrirAgente,
       iniciarAgente,
       contas,
+      limites,
       espaco,
       mudarEspaco,
       projetosVisiveis,

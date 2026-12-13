@@ -1,5 +1,8 @@
 import { PASTA_PROVAS, ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, type Tarefa } from '@bayeux/core';
 
+/** Resumo da conversa gravado ao pausar (v0.6), na pasta da tarefa. */
+export const ARQUIVO_RESUMO_SESSAO = 'resumo-sessao.md';
+
 /**
  * Instruções do fluxo da tarefa, acrescentadas ao prompt de sistema do Claude Code.
  * Na v0.5 um agente só passa pelas quatro etapas (equipes de agentes ficam para a v0.10).
@@ -25,6 +28,7 @@ Regras:
 - Ao tomar uma decisão ou descobrir uma convenção ou bug que valha para as próximas tarefas, chame \`registrar_memoria\`.
 - Comandos no terminal pedem permissão ao usuário pelo app; se ele negar, siga sem o comando e diga o que ficou sem verificar.
 - O usuário pode pôr a conversa em modo plano. Nele você só lê: chame \`atualizar_status\` com \`estudando\`, apresente o plano pela ferramenta de sair do modo plano e espere a aprovação. Aprovado, grave o plano em \`${p}/${ARQUIVO_DA_ETAPA.estudo}\`, conclua o estudo e siga as etapas.
+- Se existir \`${p}/${ARQUIVO_RESUMO_SESSAO}\` (resumo salvo quando o usuário pausou a conversa), leia-o antes de continuar.
 - Escreva para o usuário em português, com frases curtas.`;
 }
 

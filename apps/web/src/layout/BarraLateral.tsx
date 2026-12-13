@@ -7,6 +7,7 @@ import { Dica } from '@/componentes/ui/dica';
 import { useApp } from '@/estado/AppContexto';
 import type { TipoPagina } from '@/estado/navegacao';
 import { cn, ehMac } from '@/lib/utils';
+import { AneisContas } from './AneisContas';
 import { SeletorEspaco } from './SeletorEspaco';
 import { SeletorProjeto } from './SeletorProjeto';
 import { useAcoesProjeto } from './useAcoesProjeto';
@@ -158,6 +159,7 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
       </Secao>
 
       <div className="flex-1" />
+      <AneisContas recolhida={recolhida} ativo={em('limites')} />
       <SeletorEspaco recolhida={recolhida} />
       <Item
         rotulo="Configurações"

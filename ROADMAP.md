@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.6 — Limites e custos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.7 — Biblioteca global** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -25,7 +25,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
-| [v0.6](#v06--limites-e-custos) | Limites e custos | — |
+| [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
 | [v0.9](#v09--git-e-github) | Git e GitHub | — |
@@ -486,35 +486,35 @@ Com agentes rodando desde a v0.5 e várias contas desde a v0.5.1, o gasto passa 
 
 **Coleta**
 
-- [ ] Fonte dos limites conforme a verificação da v0.5: Agent SDK ou comando de status line que repassa `rate_limits.five_hour`, `rate_limits.seven_day` e `rate_limits.spend_limit` ao daemon
-- [ ] Chave de API: cabeçalhos de rate limit e custo calculado por token
-- [ ] Tabela `registros_uso`: tokens, modelo, esforço, custo e resultado por etapa
-- [ ] Estimativa local marcada como "estimado" quando o provedor não informar
+- [x] Fonte dos limites: `rate_limit_event` do Agent SDK nas conversas e no "Atualizar agora" (chamada mínima com Haiku); sem status line (D-011)
+- [x] Chave de API: cabeçalhos de rate limit (`count_tokens`) e custo calculado por token. A leitura dos cabeçalhos ainda não foi testada com uma chave real (D-011)
+- [x] Tabela `registros_uso`: tokens, modelo, esforço, custo e resultado por etapa
+- [x] Estimativa local marcada como "estimado" quando o provedor não informar
 
 **Interface**
 
-- [ ] Anel de uso ao lado do campo de mensagem (janela mais perto de acabar) e anel interno de contexto
-- [ ] Detalhes ao passar o mouse: 5 horas, semanal, limite do modelo, renovação, custo da sessão
-- [ ] Cores: azul até 69%, âmbar de 70% a 89%, vermelho a partir de 90%
-- [ ] Anel por conta no rodapé da barra lateral, abrindo o painel de limites
-- [ ] Painel: porcentagem, "renova em", barra de ritmo, projeção, consumo por projeto/agente/tipo de tarefa, histórico de 7 e 30 dias
-- [ ] Notificação ao passar de 80% e de 95% de qualquer janela
-- [ ] Aviso antes de iniciar tarefa grande quando o limite restante provavelmente não basta
+- [x] Anel de uso ao lado do campo de mensagem (janela mais perto de acabar) e anel interno de contexto
+- [x] Detalhes ao passar o mouse: 5 horas, semanal, limite do modelo, renovação, custo da sessão
+- [x] Cores: azul até 69%, âmbar de 70% a 89%, vermelho a partir de 90%
+- [x] Anel por conta no rodapé da barra lateral, abrindo o painel de limites
+- [x] Painel: porcentagem, "renova em", barra de ritmo, projeção, consumo por projeto/modelo/tipo de tarefa/etapa, histórico de 7 e 30 dias. O consumo "por agente" fica para a v0.10 (equipes): na v0.6 cada tarefa tem um agente só
+- [x] Notificação ao passar de 80% e de 95% de qualquer janela
+- [x] Aviso antes de iniciar tarefa grande quando o limite restante provavelmente não basta
 
 **Economia**
 
-- [ ] Roteamento de modelo e esforço pela complexidade (tabela da especificação), com sobrescrita pelo usuário
-- [ ] Modelo e esforço fixados no início da sessão
-- [ ] Regras com escopo em `.claude/rules/` com `paths:`
-- [ ] Ligar por tarefa só os servidores MCP necessários
-- [ ] Hook `PostToolUse` que filtra saída de comandos (erros e últimas linhas)
-- [ ] Compactar e salvar resumo em `.bayeux/tarefas/<id>/` antes de pausar
+- [x] Roteamento de modelo e esforço pela complexidade (tabela da especificação), com sobrescrita pelo usuário
+- [x] Modelo e esforço fixados no início da sessão
+- [x] Regras com escopo em `.claude/rules/` com `paths:`
+- [x] Ligar por tarefa só os servidores MCP necessários
+- [x] Hook `PostToolUse` que filtra saída de comandos (erros e últimas linhas)
+- [x] Compactar e salvar resumo em `.bayeux/tarefas/<id>/` antes de pausar
 
 **Testes e entrega**
 
-- [ ] Unitários: cálculo de ritmo, projeção, cores dos anéis, tabela de roteamento
-- [ ] Integração: registro de uso por etapa com `FakeProvider`; tarefa simples recebe modelo menor
-- [ ] `CHANGELOG.md` e tag `v0.6.0`
+- [x] Unitários: cálculo de ritmo, projeção, cores dos anéis, tabela de roteamento
+- [x] Integração: registro de uso por etapa com `FakeProvider`; tarefa simples recebe modelo menor
+- [x] `CHANGELOG.md` e tag `v0.6.0`
 
 ### Fora de escopo
 
@@ -527,8 +527,8 @@ Com agentes rodando desde a v0.5 e várias contas desde a v0.5.1, o gasto passa 
 
 > vejo a porcentagem da janela de 5 horas e da semanal no app, e uma tarefa simples roda com modelo menor automaticamente.
 
-- [ ] Porcentagens da janela de 5 horas e da semanal aparecem no app (verificação manual com conta real)
-- [ ] Tarefa marcada como simples roda com o modelo menor da tabela (teste automatizado + manual)
+- [x] Porcentagens da janela de 5 horas e da semanal aparecem no app (e2e `limites.spec.ts` + manual com duas contas reais, conferidas com o uso do Claude, validado pelo usuário em 2026-12-13)
+- [x] Tarefa marcada como simples roda com o modelo menor da tabela (integração + e2e + manual)
 
 ---
 
@@ -803,3 +803,4 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.5) — Agente especialista para perguntar e delegar.** Um agente preparado com o conhecimento de um sistema ou empresa (regras, convenções, como as coisas funcionam), com quem dá para conversar fora de uma tarefa (tirar dúvidas) e a quem dá para entregar as tarefas daquele sistema. Parte vem da biblioteca de agentes (v0.7), das docs versionadas (v0.8) e das equipes (v0.10); falta a conversa livre com o agente, sem tarefa, e escolher o agente ao iniciar uma tarefa.
 - **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** _(Entrou na v0.5.1; o painel redimensionável entrou na v0.5.)_ O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
 - **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.
+- **2026-12-13 (v0.6) — Histórico da tarefa compacto.** Quando o agente pergunta várias vezes, o histórico enche de idas e voltas "Estudando ↔ Aguardando você" e pode ficar enorme. Agrupar as repetições seguidas ("Estudando ↔ Aguardando você · 4×, 15:07–15:24"), mostrar só as últimas mudanças com "ver tudo" e manter o motivo de cada mudança.

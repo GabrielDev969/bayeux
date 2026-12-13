@@ -16,6 +16,7 @@ const FONTES: [RegExp, GrupoArquivo][] = [
   [new RegExp(`^\\.bayeux/memoria/${NOME}\\.md$`), 'memoria'],
   [new RegExp(`^\\.bayeux/agentes/${NOME}\\.md$`), 'agentes'],
   [new RegExp(`^\\.bayeux/skills/${NOME}/SKILL\\.md$`), 'skills'],
+  [new RegExp(`^\\.bayeux/regras/${NOME}\\.md$`), 'regras'],
   [/^\.bayeux\/adaptadores\/claude-code\/(CLAUDE\.md|settings\.json|claudeignore)$/, 'extras'],
   [new RegExp(`^\\.bayeux/adaptadores/claude-code/agentes/${NOME}\\.yaml$`), 'extras'],
 ];
@@ -28,6 +29,8 @@ const GERADOS: RegExp[] = [
   /^\.claudeignore$/,
   /^\.claude\/settings\.json$/,
   /^\.claude\/hooks\/bayeux-arquivo-alterado\.mjs$/,
+  /^\.claude\/hooks\/bayeux-filtrar-saida\.mjs$/,
+  new RegExp(`^\\.claude/rules/${SEGMENTO}\\.md$`),
   new RegExp(`^\\.claude/agents/${SEGMENTO}\\.md$`),
   new RegExp(`^\\.claude/skills/${SEGMENTO}(/${SEGMENTO})+$`),
 ];

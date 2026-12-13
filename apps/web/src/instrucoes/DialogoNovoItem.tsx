@@ -7,7 +7,18 @@ import { Botao } from '@/componentes/ui/botao';
 import { Entrada, Rotulo } from '@/componentes/ui/campo';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 
-export type TipoItem = 'agente' | 'skill';
+export type TipoItem = 'agente' | 'skill' | 'regra';
+
+const TEXTOS: Record<TipoItem, { titulo: string; descricao: string; exemplo: string; artigo: string }> = {
+  agente: { titulo: 'Novo agente', descricao: 'Cria .bayeux/agentes/<nome>.md no formato neutro.', exemplo: 'revisor-de-api', artigo: 'um agente' },
+  skill: { titulo: 'Nova skill', descricao: 'Cria .bayeux/skills/<nome>/SKILL.md a partir de um modelo.', exemplo: 'deploy', artigo: 'uma skill' },
+  regra: {
+    titulo: 'Nova regra',
+    descricao: 'Cria .bayeux/regras/<nome>.md: instruções que só carregam quando a IA mexe nos arquivos que você indicar.',
+    exemplo: 'frontend',
+    artigo: 'uma regra',
+  },
+};
 
 interface Props {
   tipo: TipoItem | null;
@@ -32,7 +43,7 @@ export function DialogoNovoItem({ tipo, existentes, aoFechar, aoCriar }: Props) 
     if (!tipo) return;
     const limpo = nome.trim();
     if (!NOME_ITEM.test(limpo)) return setErro('Use só letras minúsculas, números e hífens (ex.: revisor-de-api).');
-    if (existentes.includes(limpo)) return setErro(`Já existe ${tipo === 'agente' ? 'um agente' : 'uma skill'} com esse nome.`);
+    if (existentes.includes(limpo)) return setErro(`Já existe ${TEXTOS[tipo].artigo} com esse nome.`);
     setEnviando(true);
     setErro(null);
     try {
@@ -45,17 +56,17 @@ export function DialogoNovoItem({ tipo, existentes, aoFechar, aoCriar }: Props) 
     }
   }
 
-  const titulo = tipo === 'skill' ? 'Nova skill' : 'Novo agente';
+  const textos = TEXTOS[tipo ?? 'agente'];
   return (
     <Dialogo open={tipo !== null} onOpenChange={(v) => !v && fechar()}>
       <ConteudoDialogo
-        titulo={titulo}
-        descricao={tipo === 'skill' ? 'Cria .bayeux/skills/<nome>/SKILL.md a partir de um modelo.' : 'Cria .bayeux/agentes/<nome>.md no formato neutro.'}
+        titulo={textos.titulo}
+        descricao={textos.descricao}
       >
         <form onSubmit={(e) => void enviar(e)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Rotulo htmlFor="nome-item">Nome</Rotulo>
-            <Entrada id="nome-item" autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder={tipo === 'skill' ? 'deploy' : 'revisor-de-api'} />
+            <Entrada id="nome-item" autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder={textos.exemplo} />
           </div>
           {erro && <Aviso>{erro}</Aviso>}
           <div className="flex justify-end gap-2">

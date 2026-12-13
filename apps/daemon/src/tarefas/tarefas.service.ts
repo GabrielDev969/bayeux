@@ -5,6 +5,8 @@ import {
   Complexidade,
   DetalhesTarefa,
   ETAPAS,
+  Esforco,
+  ModeloAgente,
   LocalTarefa,
   MudancaStatus,
   NomeEtapa,
@@ -16,11 +18,12 @@ import {
   type CriarTarefa,
   type Etapa,
   type FormularioTarefa,
+  type MudarEconomiaTarefa,
   type PromptGerado,
   type Tarefa,
   type TarefaDetalhe,
 } from '@bayeux/core';
-import { and, asc, eq, max } from 'drizzle-orm';
+import { and, asc, eq, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -39,6 +42,14 @@ import { PASTA_TAREFAS, criarEntregaveis, gravarPedido, pastaDaTarefa, registrar
 import { montarPrompt, trocarCodigo } from './prompt';
 
 type LinhaTarefa = typeof tarefas.$inferSelect;
+
+/** Status em que o agente está numa etapa. */
+const ETAPA_DO_STATUS: Partial<Record<StatusTarefa, NomeEtapa>> = {
+  estudando: 'estudo',
+  trabalhando: 'execucao',
+  revisando: 'revisao',
+  testando: 'testes',
+};
 
 /** Arquivos prováveis no máximo, para o prompt continuar curto. */
 export const MAX_ARQUIVOS = 20;
@@ -65,6 +76,9 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     prompt: l.prompt,
     pasta: l.pasta,
     contaId: l.contaId ?? null,
+    modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
+    esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
+    mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -146,6 +160,9 @@ export class TarefasService {
             pasta,
             historico: JSON.stringify(historico),
             contaId: corpo.contaId ?? null,
+            modelo: corpo.modelo ?? null,
+            esforco: corpo.esforco ?? null,
+            mcps: corpo.mcps ? JSON.stringify(corpo.mcps) : null,
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -183,6 +200,26 @@ export class TarefasService {
     return detalhe;
   }
 
+  /**
+   * Modelo, esforço e servidores MCP da tarefa (`null` = automático ou padrão do projeto). Vale para a
+   * próxima conversa: a que já existe continua com o que foi fixado ao começar.
+   */
+  mudarEconomia(projetoId: string, tarefaId: string, corpo: MudarEconomiaTarefa): TarefaDetalhe {
+    this.linha(projetoId, tarefaId);
+    const mudancas: Partial<LinhaTarefa> = {};
+    if (corpo.modelo !== undefined) mudancas.modelo = corpo.modelo;
+    if (corpo.esforco !== undefined) mudancas.esforco = corpo.esforco;
+    if (corpo.mcps !== undefined) mudancas.mcps = corpo.mcps === null ? null : JSON.stringify([...new Set(corpo.mcps)]);
+    this.banco
+      .update(tarefas)
+      .set({ ...mudancas, atualizadaEm: new Date().toISOString() })
+      .where(eq(tarefas.id, tarefaId))
+      .run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
+  }
+
   obter(projetoId: string, tarefaId: string): TarefaDetalhe {
     const linha = this.linha(projetoId, tarefaId);
     const lista: Etapa[] = this.banco
@@ -194,6 +231,7 @@ export class TarefasService {
         etapa: NomeEtapa.parse(e.etapa),
         arquivo: e.arquivo,
         status: StatusEtapa.parse(e.status),
+        tentativas: e.tentativas,
         atualizadaEm: e.atualizadaEm,
       }))
       .sort((a, b) => ETAPAS.indexOf(a.etapa) - ETAPAS.indexOf(b.etapa));
@@ -228,6 +266,15 @@ export class TarefasService {
         .set({ status, historico: JSON.stringify(historico), atualizadaEm: em })
         .where(eq(tarefas.id, tarefaId))
         .run();
+      // Entrar numa etapa conta uma tentativa: mais de uma = a etapa foi refeita (v0.6).
+      const etapa = ETAPA_DO_STATUS[status];
+      if (etapa) {
+        this.banco
+          .update(etapas)
+          .set({ tentativas: sql`${etapas.tentativas} + 1` })
+          .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa)))
+          .run();
+      }
       const detalhe = this.obter(projetoId, tarefaId);
       this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status, origem });
       this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });

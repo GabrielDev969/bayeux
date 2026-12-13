@@ -377,3 +377,76 @@ describe('registro vindo do repositório', () => {
     }
   });
 });
+
+describe('economia (v0.6)', () => {
+  async function rodarFiltro(entrada: unknown): Promise<{ codigo: number | null; saida: string }> {
+    const filho = spawn(process.execPath, [join(raiz, '.claude/hooks/bayeux-filtrar-saida.mjs')]);
+    let saida = '';
+    filho.stdout.on('data', (d) => (saida += d));
+    filho.stderr.on('data', (d) => (saida += d));
+    filho.stdin.end(typeof entrada === 'string' ? entrada : JSON.stringify(entrada));
+    const codigo = await new Promise<number | null>((ok) => filho.on('close', ok));
+    return { codigo, saida };
+  }
+
+  it('regra com escopo: .bayeux/regras vira .claude/rules com paths e aparece no AGENTS.md', async () => {
+    await gerador.gerar();
+    await escrever('.bayeux/regras/frontend.md', '---\ndescricao: Convenções da interface\ncaminhos:\n  - apps/web/**\n---\n\nUse só tokens CSS.\n');
+    const relatorio = await gerador.gerar();
+    expect(relatorio.criados).toContain('.claude/rules/frontend.md');
+    const gerada = await lerArq('.claude/rules/frontend.md');
+    const { dados: cab, corpo } = separarFrontmatter(gerada);
+    expect(cab).toEqual({ description: 'Convenções da interface', paths: ['apps/web/**'] });
+    expect(corpo).toMatch(/Gerado pelo Bayeux a partir de \.bayeux\/regras\/frontend\.md/);
+    expect(corpo).toMatch(/Use só tokens CSS\./);
+    expect(await lerArq('AGENTS.md')).toMatch(/Regras com escopo em `\.bayeux\/regras\/`: `frontend` \(`apps\/web\/\*\*`\)/);
+    expect((await gerador.listar()).arquivos).toContainEqual(expect.objectContaining({ caminho: '.bayeux/regras/frontend.md', grupo: 'regras' }));
+
+    // Sem caminhos: fonte inválida, o gerado fica e o erro aparece.
+    await escrever('.bayeux/regras/frontend.md', '---\ndescricao: x\n---\n\ncorpo\n');
+    const comErro = await gerador.gerar();
+    expect(comErro.erros).toEqual([{ caminho: '.bayeux/regras/frontend.md', mensagem: expect.stringMatching(/caminhos/) }]);
+    await expect(gerador.salvar('.bayeux/regras/outra.md', 'sem cabeçalho')).rejects.toMatchObject({
+      response: { mensagem: expect.stringMatching(/cabeçalho/) },
+    });
+
+    // Regra de fora do Bayeux é importada para a fonte.
+    await escrever('.claude/rules/api.md', '---\npaths:\n  - apps/daemon/**\n---\n\nRotas em português.\n');
+    const importada = await gerador.gerar();
+    expect(importada.importados).toContainEqual({ de: '.claude/rules/api.md', para: '.bayeux/regras/api.md' });
+    expect(separarFrontmatter(await lerArq('.bayeux/regras/api.md')).dados).toEqual({ caminhos: ['apps/daemon/**'] });
+  });
+
+  it('hook que filtra saída: ligado por padrão no settings.json, desligável no bayeux.json', async () => {
+    await gerador.gerar();
+    const settings = JSON.parse(await lerArq('.claude/settings.json'));
+    expect(settings.hooks.PostToolUse[1]).toEqual({
+      matcher: 'Bash',
+      hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/bayeux-filtrar-saida.mjs"', timeout: 10 }],
+    });
+    await escrever('.bayeux/bayeux.json', JSON.stringify({ filtrarSaidas: false }));
+    const r = await gerador.gerar();
+    expect(r.removidos).toContain('.claude/hooks/bayeux-filtrar-saida.mjs');
+    expect(JSON.parse(await lerArq('.claude/settings.json')).hooks.PostToolUse).toHaveLength(1);
+  });
+
+  it('saída longa vira erros e as últimas linhas; curta ou estranha fica como está', async () => {
+    await gerador.gerar();
+    const linhas = Array.from({ length: 200 }, (_, i) => (i === 50 ? 'Error: falhou o teste X' : `linha ${i}`));
+    const r = await rodarFiltro({ tool_name: 'Bash', tool_response: { stdout: linhas.join('\n'), stderr: '' } });
+    expect(r.codigo).toBe(0);
+    const saida = JSON.parse(r.saida).hookSpecificOutput;
+    expect(saida.hookEventName).toBe('PostToolUse');
+    const texto: string = saida.updatedToolOutput;
+    expect(texto).toMatch(/^\[Saída encurtada pelo Bayeux: 200 linhas/);
+    expect(texto).toContain('linha 48\nlinha 49\nError: falhou o teste X\nlinha 51\nlinha 52');
+    expect(texto).toContain('linha 160\n');
+    expect(texto).toContain('linha 199');
+    expect(texto).not.toContain('linha 100\n');
+    expect(texto).toMatch(/\[… 107 linhas omitidas pelo Bayeux …\]/);
+
+    expect(await rodarFiltro({ tool_name: 'Bash', tool_response: { stdout: 'ok\n', stderr: '' } })).toEqual({ codigo: 0, saida: '' });
+    expect(await rodarFiltro({ tool_name: 'Read', tool_response: linhas.join('\n') })).toEqual({ codigo: 0, saida: '' });
+    expect(await rodarFiltro('lixo')).toEqual({ codigo: 0, saida: '' });
+  });
+});

@@ -18,16 +18,36 @@ type EventoNotificavel =
           | { tipo: 'entrega'; resumo: string };
       };
     }
-  | { tipo: 'tarefa.status'; projetoId: string; tarefaId: string; para: string; origem?: string };
+  | { tipo: 'tarefa.status'; projetoId: string; tarefaId: string; para: string; origem?: string }
+  | { tipo: 'limites.alerta'; contaId: string; nome: string; janela: string; limiar: number; utilizacao: number; renovaEm: string | null };
 
 export interface AlvoNotificacao {
   projetoId: string;
   tarefaId: string;
 }
 
-export interface NotificacaoMostrada extends AlvoNotificacao {
+export interface NotificacaoMostrada extends Partial<AlvoNotificacao> {
   titulo: string;
   corpo: string;
+  /** `limites`: o clique abre o painel de limites (sem tarefa). */
+  destino?: 'limites';
+}
+
+const NOME_JANELA: Record<string, string> = {
+  five_hour: 'da janela de 5 horas',
+  seven_day: 'do limite semanal',
+  seven_day_opus: 'do limite semanal do Opus',
+  seven_day_sonnet: 'do limite semanal do Sonnet',
+};
+
+/** "Conta pessoal: 80% da janela de 5 horas" / "Renova às 16h40." */
+export function textoDoAlerta(e: Extract<EventoNotificavel, { tipo: 'limites.alerta' }>, agora = new Date()): { titulo: string; corpo: string } {
+  const titulo = `${e.nome}: ${e.limiar}% ${NOME_JANELA[e.janela] ?? `do limite ${e.janela}`}`;
+  if (!e.renovaEm) return { titulo, corpo: 'Veja o painel de limites para decidir o que rodar agora.' };
+  const d = new Date(e.renovaEm);
+  const hora = `${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`;
+  const dia = d.toDateString() === agora.toDateString() ? '' : ` de ${d.toLocaleDateString('pt-BR', { weekday: 'long' })}`;
+  return { titulo, corpo: `Renova às ${hora}${dia}.` };
 }
 
 const LIMITE_CORPO = 180;
@@ -61,6 +81,7 @@ export class Notificacoes {
   constructor(
     private readonly conexao: () => ConexaoDaemon | null,
     private readonly aoClicar: (alvo: AlvoNotificacao) => void,
+    private readonly aoAbrirLimites: () => void = () => undefined,
   ) {}
 
   iniciar(): void {
@@ -95,7 +116,9 @@ export class Notificacoes {
   }
 
   private async tratar(e: EventoNotificavel): Promise<void> {
-    if (e.tipo === 'sessao.pergunta') {
+    if (e.tipo === 'limites.alerta') {
+      this.mostrar({ destino: 'limites', ...textoDoAlerta(e) });
+    } else if (e.tipo === 'sessao.pergunta') {
       this.mostrar({ projetoId: e.projetoId, tarefaId: e.pergunta.tarefaId, ...textoDaPergunta(e) });
     } else if (e.tipo === 'tarefa.status' && e.para === 'falhou') {
       const tarefa = await this.buscarTarefa(e.projetoId, e.tarefaId);
@@ -125,7 +148,10 @@ export class Notificacoes {
     if (process.env.BAYEUX_REGISTRAR_NOTIFICACOES === '1') (globalThis.__bayeuxNotificacoes ??= []).push(n);
     if (!Notification.isSupported()) return;
     const notificacao = new Notification({ title: n.titulo, body: n.corpo });
-    notificacao.on('click', () => this.aoClicar({ projetoId: n.projetoId, tarefaId: n.tarefaId }));
+    notificacao.on('click', () => {
+      if (n.destino === 'limites') this.aoAbrirLimites();
+      else if (n.projetoId && n.tarefaId) this.aoClicar({ projetoId: n.projetoId, tarefaId: n.tarefaId });
+    });
     notificacao.show();
   }
 }

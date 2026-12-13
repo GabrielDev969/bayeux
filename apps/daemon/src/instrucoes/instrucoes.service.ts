@@ -17,7 +17,7 @@ import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { coletarContexto } from './contexto';
 import { GeradorInstrucoes, type AgenteDaSessao } from './gerador';
-import { COMANDO_HOOK, SCRIPT_HOOK_CONTEUDO } from './claude-code';
+import { COMANDO_FILTRO, COMANDO_HOOK, SCRIPT_FILTRO_CONTEUDO, SCRIPT_HOOK_CONTEUDO } from './claude-code';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -29,12 +29,11 @@ function aspasShell(texto: string): string {
   return `'${texto.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Troca o comando do hook do Bayeux (que aponta para o .claude/hooks do projeto) por outro. */
-function trocarComandoDoHook(settings: Record<string, unknown>, comando: string): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(settings), (chave, valor: unknown) => (chave === 'command' && valor === COMANDO_HOOK ? comando : valor)) as Record<
-    string,
-    unknown
-  >;
+/** Troca os comandos dos hooks do Bayeux (que apontam para o .claude/hooks do projeto) por outros. */
+function trocarComandosDosHooks(settings: Record<string, unknown>, trocas: Map<string, string>): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(settings), (chave, valor: unknown) =>
+    chave === 'command' && typeof valor === 'string' && trocas.has(valor) ? trocas.get(valor) : valor,
+  ) as Record<string, unknown>;
 }
 
 /** Instruções para IA de cada projeto. As operações de um mesmo projeto rodam uma de cada vez. */
@@ -104,11 +103,17 @@ export class InstrucoesService {
       await mkdir(dirname(destino), { recursive: true });
       await writeFile(destino, conteudo);
     }
-    // O hook do grafo roda o script de dentro da pasta do plugin (o projeto não tem o .claude/hooks).
+    // Os hooks do Bayeux rodam os scripts de dentro da pasta do plugin (o projeto não tem o .claude/hooks).
     const script = join(plugin, 'hooks', 'bayeux-arquivo-alterado.mjs');
+    const filtro = join(plugin, 'hooks', 'bayeux-filtrar-saida.mjs');
     await mkdir(dirname(script), { recursive: true });
     await writeFile(script, SCRIPT_HOOK_CONTEUDO, { mode: 0o700 });
-    return { agentes, plugin, settings: trocarComandoDoHook(settings, `node ${aspasShell(script)}`) };
+    await writeFile(filtro, SCRIPT_FILTRO_CONTEUDO, { mode: 0o700 });
+    const trocas = new Map([
+      [COMANDO_HOOK, `node ${aspasShell(script)}`],
+      [COMANDO_FILTRO, `node ${aspasShell(filtro)}`],
+    ]);
+    return { agentes, plugin, settings: trocarComandosDosHooks(settings, trocas) };
   }
 
   trazerParaFonte(id: string, caminho: string): Promise<RelatorioGeracao> {

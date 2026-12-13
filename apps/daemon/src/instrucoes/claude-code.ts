@@ -1,6 +1,7 @@
 import {
   AgenteNeutro,
   CabecalhoAgenteClaude,
+  CabecalhoRegra,
   CabecalhoSkill,
   type Esforco,
   type Ferramenta,
@@ -186,6 +187,36 @@ export function deSkillClaude(texto: string): string {
   return `${m[0]}${corpo.startsWith('\n') ? '' : '\n'}${corpo}`;
 }
 
+// ── regras com escopo (v0.6) ──────────────────────────────────────────────────
+
+const avisoRegra = (nome: string) =>
+  `<!-- Gerado pelo Bayeux a partir de .bayeux/regras/${nome}.md. Edite a fonte, não este arquivo. -->`;
+
+/** Lê e valida o cabeçalho de uma regra da fonte. */
+export function lerRegra(texto: string): { cabecalho: CabecalhoRegra; corpo: string } {
+  const { dados, corpo } = separarFrontmatter(texto);
+  if (!dados) throw new ErroFonte('Falta o cabeçalho (--- caminhos: [...] ---).');
+  const resultado = CabecalhoRegra.safeParse(dados);
+  if (!resultado.success) throw new ErroFonte(mensagemZod(resultado.error));
+  return { cabecalho: resultado.data, corpo };
+}
+
+/** `.bayeux/regras/<nome>.md` → `.claude/rules/<nome>.md`, com `paths:` (só carrega quando esses arquivos são lidos). */
+export function paraRegraClaude(nome: string, texto: string): string {
+  const { cabecalho, corpo } = lerRegra(texto);
+  const dados = { ...(cabecalho.descricao ? { description: cabecalho.descricao } : {}), paths: cabecalho.caminhos };
+  return montarFrontmatter(dados, `${avisoRegra(nome)}\n\n${corpo.replace(/^\s+/, '')}`);
+}
+
+/** `.claude/rules/*.md` de fora do Bayeux → fonte neutra (`paths` vira `caminhos`; sem `paths`, vale para tudo). */
+export function deRegraClaude(texto: string): string {
+  const { dados, corpo } = separarFrontmatter(texto);
+  const paths = dados?.paths;
+  const caminhos = Array.isArray(paths) ? paths.map(String) : typeof paths === 'string' ? [paths] : ['**'];
+  const descricao = typeof dados?.description === 'string' ? dados.description : undefined;
+  return montarFrontmatter({ ...(descricao ? { descricao } : {}), caminhos }, corpo.replace(AVISO, ''));
+}
+
 // ── CLAUDE.md ─────────────────────────────────────────────────────────────────
 
 export const AVISO_CLAUDE_MD =
@@ -264,6 +295,10 @@ export function regraDeLeitura(padrao: string): string | null {
 
 export const SCRIPT_HOOK = '.claude/hooks/bayeux-arquivo-alterado.mjs';
 export const COMANDO_HOOK = `node "$CLAUDE_PROJECT_DIR/${SCRIPT_HOOK}"`;
+/** Hook que encurta saídas longas do terminal (v0.6). */
+export const SCRIPT_FILTRO = '.claude/hooks/bayeux-filtrar-saida.mjs';
+export const COMANDO_FILTRO = `node "$CLAUDE_PROJECT_DIR/${SCRIPT_FILTRO}"`;
+const COMANDOS_DO_BAYEUX = new Set([COMANDO_HOOK, COMANDO_FILTRO]);
 const SCHEMA_SETTINGS = 'https://json.schemastore.org/claude-code-settings.json';
 
 export type Json = null | boolean | number | string | Json[] | { [chave: string]: Json };
@@ -278,19 +313,33 @@ function hookDoBayeux(): Objeto {
   };
 }
 
+function hookDoFiltro(): Objeto {
+  return { matcher: 'Bash', hooks: [{ type: 'command', command: COMANDO_FILTRO, timeout: 10 }] };
+}
+
 function ehHookDoBayeux(item: Json): boolean {
-  return ehObjeto(item) && Array.isArray(item.hooks) && item.hooks.some((h) => ehObjeto(h) && h.command === COMANDO_HOOK);
+  return (
+    ehObjeto(item) &&
+    Array.isArray(item.hooks) &&
+    item.hooks.some((h) => ehObjeto(h) && typeof h.command === 'string' && COMANDOS_DO_BAYEUX.has(h.command))
+  );
+}
+
+/** Opções do manifesto que mudam o `settings.json`. */
+export interface OpcoesSettings {
+  /** Hook que encurta saídas longas do terminal (`filtrarSaidas` no `bayeux.json`; padrão ligado). */
+  filtrarSaidas: boolean;
 }
 
 /** O que o Bayeux põe no `settings.json`. */
-export function settingsBase(extrasIgnore: string | null): Objeto {
+export function settingsBase(extrasIgnore: string | null, opcoes: OpcoesSettings = { filtrarSaidas: true }): Objeto {
   const deny = listaIgnore(extrasIgnore)
     .map(regraDeLeitura)
     .filter((r): r is string => r !== null);
   return {
     $schema: SCHEMA_SETTINGS,
     permissions: { deny },
-    hooks: { PostToolUse: [hookDoBayeux()] },
+    hooks: { PostToolUse: [hookDoBayeux(), ...(opcoes.filtrarSaidas ? [hookDoFiltro()] : [])] },
   };
 }
 
@@ -321,9 +370,9 @@ export function lerJsonObjeto(texto: string | null, origem: string): Objeto {
 }
 
 /** Extras do usuário + base do Bayeux → `.claude/settings.json`. */
-export function paraSettings(extrasSettings: string | null, extrasIgnore: string | null): string {
+export function paraSettings(extrasSettings: string | null, extrasIgnore: string | null, opcoes?: OpcoesSettings): string {
   const extras = lerJsonObjeto(extrasSettings, 'O settings.json dos extras');
-  const base = settingsBase(extrasIgnore);
+  const base = settingsBase(extrasIgnore, opcoes);
   const { $schema: _, ...resto } = base;
   const saida = mesclar({ $schema: base.$schema!, ...extras }, resto);
   return `${JSON.stringify(saida, null, 2)}\n`;
@@ -386,6 +435,73 @@ async function principal() {
     body: JSON.stringify({ caminhos: [caminho] }),
     signal: AbortSignal.timeout(2000),
   });
+}
+
+principal()
+  .catch(() => {})
+  .finally(() => process.exit(0));
+`;
+
+// ── script do filtro de saída (v0.6) ──────────────────────────────────────────
+
+/** Saídas com mais linhas do que isto são encurtadas. */
+export const LIMITE_LINHAS_FILTRO = 80;
+/** Últimas linhas mantidas na saída encurtada. */
+export const ULTIMAS_LINHAS_FILTRO = 40;
+
+/**
+ * Script do hook `PostToolUse` do Bash: saída com mais de 80 linhas vira as linhas de erro (com 2 de
+ * contexto) e as últimas 40, com uma nota do que saiu. Economiza contexto sem esconder o erro.
+ * Em qualquer falha não mexe na saída (sai com 0 e sem resposta).
+ */
+export const SCRIPT_FILTRO_CONTEUDO = `#!/usr/bin/env node
+// Gerado pelo Bayeux: não edite. Desligue com "filtrarSaidas": false no .bayeux/bayeux.json.
+// Hook PostToolUse do Claude Code (Bash): encurta saídas longas para economizar contexto, mantendo
+// as linhas de erro e o fim da saída. Nunca bloqueia nada: em qualquer falha, a saída fica como está.
+const LIMITE = ${LIMITE_LINHAS_FILTRO};
+const ULTIMAS = ${ULTIMAS_LINHAS_FILTRO};
+const CONTEXTO = 2;
+const ERRO = /error|erro|fail|falh|✗|✘|exception|panic|traceback|warn/i;
+
+function texto(saida) {
+  if (typeof saida === 'string') return saida;
+  if (saida && typeof saida === 'object') {
+    const partes = [saida.stdout, saida.stderr].filter((p) => typeof p === 'string' && p !== '');
+    if (partes.length) return partes.join('\\n');
+  }
+  return null;
+}
+
+function encurtar(saida) {
+  const linhas = saida.split('\\n');
+  if (linhas.length <= LIMITE) return null;
+  const manter = new Set();
+  linhas.forEach((l, i) => {
+    if (!ERRO.test(l)) return;
+    for (let j = Math.max(0, i - CONTEXTO); j <= Math.min(linhas.length - 1, i + CONTEXTO); j++) manter.add(j);
+  });
+  for (let i = linhas.length - ULTIMAS; i < linhas.length; i++) manter.add(i);
+  const indices = [...manter].sort((a, b) => a - b);
+  const saidaCurta = [];
+  let anterior = -1;
+  for (const i of indices) {
+    if (i > anterior + 1) saidaCurta.push(\`[… \${i - anterior - 1} linhas omitidas pelo Bayeux …]\`);
+    saidaCurta.push(linhas[i]);
+    anterior = i;
+  }
+  return \`[Saída encurtada pelo Bayeux: \${linhas.length} linhas; ficaram os erros e as últimas \${ULTIMAS}. Para ver tudo, rode de novo mandando a saída para um arquivo e leia só o trecho que precisar.]\\n\${saidaCurta.join('\\n')}\`;
+}
+
+async function principal() {
+  let entrada = '';
+  for await (const parte of process.stdin) entrada += parte;
+  const dados = JSON.parse(entrada);
+  if (dados.tool_name !== 'Bash') return;
+  const original = texto(dados.tool_response);
+  if (original === null) return;
+  const curta = encurtar(original);
+  if (curta === null) return;
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: curta } }));
 }
 
 principal()

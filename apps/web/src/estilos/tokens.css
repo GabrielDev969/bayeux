@@ -29,6 +29,10 @@
   --no-job: #0e7490;
   --no-configuracao: #be185d;
   --aresta: #c7d2e0;
+  /* Uso dos limites (v0.6): azul abaixo de 70%, âmbar de 70% a 89%, vermelho a partir de 90%. Texto: 4,5:1. */
+  --uso-ok: #1d5fd9;
+  --uso-atencao: #9a5b00;
+  --uso-critico: #c2262e;
   color-scheme: light;
 }
 
@@ -56,6 +60,9 @@
   --no-job: #22d3ee;
   --no-configuracao: #f472b6;
   --aresta: #2f3b52;
+  --uso-ok: #4c8dff;
+  --uso-atencao: #f0b429;
+  --uso-critico: #ff6b6b;
   color-scheme: dark;
 }
 

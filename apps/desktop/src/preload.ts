@@ -17,4 +17,10 @@ contextBridge.exposeInMainWorld('bayeux', {
     ipcRenderer.on('bayeux:abrir-tarefa', tratar);
     return () => ipcRenderer.removeListener('bayeux:abrir-tarefa', tratar);
   },
+  /** Clique num alerta de limite: abrir o painel de limites. */
+  aoAbrirLimites: (ouvinte: () => void): (() => void) => {
+    const tratar = () => ouvinte();
+    ipcRenderer.on('bayeux:abrir-limites', tratar);
+    return () => ipcRenderer.removeListener('bayeux:abrir-limites', tratar);
+  },
 });

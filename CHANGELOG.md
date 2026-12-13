@@ -4,6 +4,34 @@ Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](http
 
 ## [Não publicado]
 
+## [0.6.0] — 2026-12-13
+
+O Bayeux passa a medir e mostrar quanto cada conta já usou (janelas de 5 horas e semanal, conferidas com o uso do Claude) e a economizar por padrão. Uma tarefa simples roda sozinha com Sonnet e esforço baixo, e as complexas com Opus.
+
+### Adicionado
+
+- **Limites das contas** (D-011): o `rate_limit_event` do Agent SDK vira amostras por conta e janela (tabela `amostras_limites`), vindas das conversas e do botão **Atualizar agora** (chamada mínima com Haiku). O ritmo e a projeção só aparecem depois de passados 10% da janela. Alertas de 80% e 95% saem uma vez por ciclo (tabela `alertas_limites`) e viram notificação do sistema, que abre o painel ao clicar.
+- **Interface**:
+  - anel de uso ao lado do campo de mensagem (janela mais perto de acabar e, por dentro, o contexto ocupado), com detalhes ao passar o mouse;
+  - modelo e esforço no cabeçalho do chat;
+  - anel por conta no rodapé da barra lateral;
+  - página **Limites e consumo** com porcentagem, renovação, ritmo, projeção e consumo por dia, projeto, modelo, tipo de tarefa e etapa, em 7 ou 30 dias;
+  - cores `--uso-ok`, `--uso-atencao` e `--uso-critico` nos dois temas.
+- **Registro de uso** (tabela `registros_uso`, migração `0007_uso`): tokens, modelo, esforço e custo por etapa da tarefa (estudo, execução, revisão, testes, conversa), além dos resumos do grafo e das verificações de limite. `etapas.tentativas` mostra se uma etapa foi aprovada de primeira.
+- **Modelo e esforço pela complexidade**: simples → Sonnet baixo, média → Sonnet médio, complexa → Opus alto. Dá para escolher outro no formulário e nos detalhes da tarefa. Ficam fixos na conversa, e retomar mantém os mesmos.
+- **Aviso de tarefa grande**: antes de iniciar o agente, se a média das tarefas parecidas provavelmente não cabe no limite restante, o app pergunta se é para iniciar mesmo assim.
+- **Servidores MCP por tarefa**: os servidores vistos nas conversas ficam no projeto. Há uma lista padrão na Visão geral, e cada tarefa pode mudar os seus. Os de fora são desligados na sessão; o do Bayeux nunca.
+- **Regras com escopo**: `.bayeux/regras/<nome>.md` (`caminhos:`) gera `.claude/rules/<nome>.md` (`paths:`), com "Nova regra" na tela de Instruções, importação das regras que já existirem e a lista no `AGENTS.md`.
+- **Filtro de saída**: hook `PostToolUse` do Bash (`.claude/hooks/bayeux-filtrar-saida.mjs`) que reduz saídas com mais de 80 linhas às linhas de erro e às últimas 40. Desliga com `"filtrarSaidas": false` no `bayeux.json`.
+- **Pausar** no chat: interrompe, compacta a conversa e grava `resumo-sessao.md` na pasta da tarefa. O agente lê o resumo ao continuar.
+- **API**: `GET /limites`, `POST /contas/:id/limites/atualizar`, `GET /uso`, `GET .../tarefas/:id/estimativa`, `PATCH .../tarefas/:id/economia`, `GET` e `PUT /projetos/:id/mcps` e `POST .../sessao/pausar`. Eventos novos: `limites.atualizados` e `limites.alerta`.
+- `BAYEUX_FAKE_LIMITES` para o agente simulado informar limites nos testes.
+- **Testes**: 46 no core, 30 nos provedores, 134 no daemon (roteamento, modelo fixo ao retomar, uso por etapa sem inflar depois de reiniciar, alerta uma vez só, "Atualizar agora", estimativa, MCP desligado, pausar, regras e filtro de saída), 190 no web, 45 no indexador e 11 de ponta a ponta (novo: `limites.spec.ts`). Roteiro manual em `docs/roteiros/v0.6.md`.
+
+### Corrigido
+
+- O custo de uma conversa retomada saía inflado: o Agent SDK informa o total acumulado da sessão, e o daemon somava esse total a cada vez. Agora entra só a diferença, guardada em `sessoes.uso_sdk` para valer também depois de reiniciar.
+
 ## [0.5.1] — 2026-12-13
 
 Várias contas com logins e memórias separados (por exemplo, pessoal e trabalho), escolhidas por projeto e por tarefa e rodando ao mesmo tempo; abas avançadas com conversas lado a lado e modo foco; opção "não gerar arquivos"; e resumos do grafo escritos por IA.

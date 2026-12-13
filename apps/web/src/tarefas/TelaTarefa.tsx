@@ -21,6 +21,7 @@ import { formatarData } from '@/lib/utils';
 import { EtiquetaStatus } from './EtiquetaStatus';
 import { MenuStatus } from './MenuStatus';
 import { BotaoAgente } from './BotaoAgente';
+import { SeletorEconomia } from './SeletorEconomia';
 import { SeletorConta } from '@/contas/SeletorConta';
 import { contaDoProjeto } from '@/estado/contas';
 import { useCopiar } from './useCopiar';
@@ -196,6 +197,16 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             <dt className="text-texto-2">Criada</dt>
             <dd className="text-texto">{formatarData(tarefa.criadaEm)}</dd>
           </dl>
+
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Modelo e esforço</h2>
+          <SeletorEconomia
+            projetoId={projetoId}
+            complexidade={tarefa.complexidade}
+            valor={{ modelo: tarefa.modelo, esforco: tarefa.esforco, mcps: tarefa.mcps }}
+            desativado={ocupado}
+            aviso={sessoes.some((s) => s.sessao.tarefaId === tarefa.id) ? 'Mudanças valem para a próxima conversa; a atual continua como começou.' : undefined}
+            aoMudar={(v) => void executar(() => cliente!.mudarEconomia(projetoId, tarefa.id, v), 'Não foi possível salvar o modelo.')}
+          />
 
           <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Onde</h2>
           {tarefa.locais.length === 0 ? (

@@ -10,6 +10,7 @@ import {
   modoDoSdk,
   MODO_SDK,
   FakeProvider,
+  janelasDoEvento,
   regraCobre,
   regraPara,
   resumirEntrada,
@@ -135,10 +136,14 @@ describe('conversão das mensagens do Agent SDK', () => {
     ).toEqual([]);
   });
 
-  it('resultado: custo e fim com sucesso, erro ou interrupção', () => {
+  it('resultado: uso e fim com sucesso, erro ou interrupção', () => {
     const resultado = { type: 'result', subtype: 'success', is_error: false, result: 'ok', total_cost_usd: 0.02, usage: { input_tokens: 10, cache_read_input_tokens: 5, output_tokens: 3 } };
     expect(converterMensagem(msg(resultado), novo())).toEqual([
-      { tipo: 'custo', custo: { tokensEntrada: 15, tokensSaida: 3, usd: 0.02 } },
+      {
+        tipo: 'uso',
+        uso: [{ modelo: 'desconhecido', tokensEntrada: 10, tokensSaida: 3, tokensCacheLido: 5, tokensCacheCriado: 0, usd: 0.02, estimado: true }],
+        acumulado: { desconhecido: { tokensEntrada: 10, tokensSaida: 3, tokensCacheLido: 5, tokensCacheCriado: 0, usd: 0.02 } },
+      },
       { tipo: 'fim', resultado: 'sucesso' },
     ]);
     expect(converterMensagem(msg({ ...resultado, subtype: 'error_max_turns', is_error: true }), novo()).at(-1)).toEqual({
@@ -150,6 +155,43 @@ describe('conversão das mensagens do Agent SDK', () => {
       tipo: 'fim',
       resultado: 'interrompida',
     });
+  });
+
+  it('uso acumulado do Agent SDK vira a diferença de cada vez, por modelo', () => {
+    const resultado = (sonnet: number, haiku: number) =>
+      msg({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'ok',
+        total_cost_usd: sonnet + haiku,
+        usage: {},
+        modelUsage: {
+          'claude-sonnet': { inputTokens: sonnet * 1000, outputTokens: 10, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: sonnet },
+          ...(haiku ? { 'claude-haiku': { inputTokens: 50, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: haiku, costBasis: 'unknown' } } : {}),
+        },
+      });
+    const usoDe = (eventos: EventoAgente[]) => eventos.find((e) => e.tipo === 'uso')!;
+
+    // Primeira vez: tudo conta.
+    const e1 = novo();
+    const v1 = usoDe(converterMensagem(resultado(0.1, 0), e1));
+    expect(v1).toMatchObject({ uso: [{ modelo: 'claude-sonnet', usd: 0.1, tokensEntrada: 100, estimado: false }] });
+
+    // Sessão retomada: o primeiro result já traz o total das vezes anteriores; só a diferença conta.
+    const e2: EstadoConversao = { interrompido: false, usoAnterior: v1.tipo === 'uso' ? v1.acumulado : {} };
+    const v2 = usoDe(converterMensagem(resultado(0.25, 0.01), e2));
+    expect(v2.tipo === 'uso' && v2.uso).toEqual([
+      { modelo: 'claude-sonnet', tokensEntrada: 150, tokensSaida: 0, tokensCacheLido: 0, tokensCacheCriado: 0, usd: expect.closeTo(0.15) as number, estimado: false },
+      { modelo: 'claude-haiku', tokensEntrada: 50, tokensSaida: 5, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.01, estimado: true },
+    ]);
+
+    // Resultado zerado (falha na partida) não apaga o acumulado; total menor (sessão recomeçou) conta inteiro.
+    const zerado = usoDe(converterMensagem(msg({ type: 'result', subtype: 'error_during_execution', is_error: true, total_cost_usd: 0, usage: {}, modelUsage: {} }), e2));
+    expect(zerado.tipo === 'uso' && zerado.uso).toEqual([]);
+    expect(e2.usoAnterior?.['claude-sonnet']?.usd).toBeCloseTo(0.25);
+    const recomecou = usoDe(converterMensagem(resultado(0.05, 0), e2));
+    expect(recomecou.tipo === 'uso' && recomecou.uso).toMatchObject([{ modelo: 'claude-sonnet', usd: 0.05 }]);
   });
 
   it('sem login no Claude Code, o fim explica o que fazer', () => {
@@ -169,8 +211,77 @@ describe('modos de permissão', () => {
   });
 
   it('o init do Claude Code confirma o modo', () => {
-    const init = msg({ type: 'system', subtype: 'init', permissionMode: 'default' });
-    expect(converterMensagem(init, { interrompido: false })).toEqual([{ tipo: 'modo', modo: 'perguntar' }]);
+    const init = msg({ type: 'system', subtype: 'init', permissionMode: 'default', mcp_servers: [{ name: 'bayeux', status: 'connected' }, { name: 'playwright', status: 'connected' }] });
+    expect(converterMensagem(init, { interrompido: false })).toEqual([
+      { tipo: 'modo', modo: 'perguntar' },
+      { tipo: 'mcps', servidores: ['bayeux', 'playwright'] },
+    ]);
+  });
+});
+
+describe('limites e contexto', () => {
+  const novo = (): EstadoConversao => ({ interrompido: false });
+  it('rate_limit_event com unifiedWindows (formato verificado em 2026-12-13)', () => {
+    const evento = msg({
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'allowed',
+        resetsAt: 1797202800,
+        rateLimitType: 'five_hour',
+        overageStatus: 'rejected',
+        unifiedWindows: {
+          five_hour: { utilization: 0.28, resetsAt: 1797202800, status: 'allowed' },
+          seven_day: { utilization: 0.07, resetsAt: 1797771600, status: 'allowed' },
+          estranha: { status: 'allowed' },
+        },
+      },
+    });
+    expect(converterMensagem(evento, { interrompido: false })).toEqual([
+      {
+        tipo: 'limites',
+        janelas: [
+          { janela: 'five_hour', utilizacao: 0.28, renovaEm: new Date(1797202800 * 1000).toISOString(), status: 'allowed' },
+          { janela: 'seven_day', utilizacao: 0.07, renovaEm: new Date(1797771600 * 1000).toISOString(), status: 'allowed' },
+        ],
+      },
+    ]);
+  });
+
+  it('sem unifiedWindows usa a janela principal se tiver a utilização; sem nada, nenhum evento', () => {
+    expect(janelasDoEvento({ status: 'allowed_warning', rateLimitType: 'seven_day', utilization: 0.81, resetsAt: 1797771600 })).toEqual([
+      { janela: 'seven_day', utilizacao: 0.81, renovaEm: new Date(1797771600 * 1000).toISOString(), status: 'allowed_warning' },
+    ]);
+    expect(converterMensagem(msg({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }), novo())).toEqual([]);
+    expect(janelasDoEvento('lixo')).toEqual([]);
+  });
+
+  it('cada resposta do laço principal conta uma vez; o resultado traz a janela de contexto', () => {
+    const e = novo();
+    const resposta = msg({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { id: 'm1', model: 'claude-sonnet', content: [{ type: 'text', text: 'oi' }], usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 } },
+    });
+    expect(converterMensagem(resposta, e)).toEqual([
+      { tipo: 'resposta', peso: 100 + 90 + 100 },
+      { tipo: 'contexto', tokens: 1020, janela: 0 },
+      { tipo: 'texto', texto: 'oi' },
+    ]);
+    // A mesma resposta repetida (outro bloco) não conta de novo.
+    expect(converterMensagem(resposta, e)).toEqual([{ tipo: 'texto', texto: 'oi' }]);
+    const fim = converterMensagem(
+      msg({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'ok',
+        total_cost_usd: 0.01,
+        usage: {},
+        modelUsage: { 'claude-sonnet': { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 900, cacheCreationInputTokens: 0, costUSD: 0.01, contextWindow: 200000 } },
+      }),
+      e,
+    );
+    expect(fim).toContainEqual({ tipo: 'contexto', tokens: 1020, janela: 200000 });
   });
 });
 
@@ -232,8 +343,26 @@ describe('FakeProvider', () => {
       eventos.push(e);
       if (e.tipo === 'pergunta') void p.interromper(id);
     }
-    expect(eventos.map((e) => e.tipo)).toEqual(['pergunta', 'pergunta-cancelada', 'custo', 'fim']);
+    expect(eventos.map((e) => e.tipo)).toEqual(['mcps', 'pergunta', 'pergunta-cancelada', 'resposta', 'uso', 'contexto', 'fim']);
     expect(eventos.at(-1)).toEqual({ tipo: 'fim', resultado: 'interrompida' });
+  });
+
+  it('uso acumulado continua do total salvo ao retomar; limites, MCPs e compactação simulados', async () => {
+    const p = new FakeProvider();
+    p.limites = [{ janela: 'five_hour', utilizacao: 0.42, renovaEm: null, status: 'allowed' }];
+    p.mcps = ['playwright', 'github'];
+    const acumulado = { 'modelo-fake': { tokensEntrada: 100, tokensSaida: 20, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.001 } };
+    await p.retomarSessao('s1', { ...opcoes(), usoAcumulado: acumulado, mcpsDesligados: ['github'] });
+    const eventos: EventoAgente[] = [];
+    for await (const e of p.enviar('s1', 'oi')) eventos.push(e);
+    expect(eventos).toContainEqual({ tipo: 'mcps', servidores: ['bayeux', 'playwright'] });
+    expect(eventos).toContainEqual({ tipo: 'limites', janelas: p.limites });
+    const uso = eventos.find((e) => e.tipo === 'uso');
+    expect(uso).toMatchObject({ uso: [{ modelo: 'modelo-fake', usd: 0.001 }], acumulado: { 'modelo-fake': { tokensEntrada: 200, usd: 0.002 } } });
+    const c = await p.compactar('s1');
+    expect(c.resumo).toMatch(/Resumo simulado/);
+    expect(p.compactacoes).toEqual(['s1']);
+    expect((await p.verificarLimites({ cwd: pasta })).janelas).toEqual(p.limites);
   });
 
   it('retomar depois de reiniciar usa o roteiro seguinte e marca a retomada', async () => {

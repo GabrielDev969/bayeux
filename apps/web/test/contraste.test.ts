@@ -18,6 +18,11 @@ function tokensDoTema(tema: 'claro' | 'escuro'): Record<string, string> {
 const MINIMO = 4.5;
 
 const paresComuns: Array<[string, string]> = [
+  ...['uso-ok', 'uso-atencao', 'uso-critico'].flatMap((u) => [
+    [u, 'fundo'],
+    [u, 'superficie'],
+    [u, 'superficie-2'],
+  ] as Array<[string, string]>),
   ['texto', 'fundo'],
   ['texto', 'superficie'],
   ['texto', 'superficie-2'],

@@ -60,13 +60,23 @@ export const CabecalhoSkill = z.looseObject({
 });
 export type CabecalhoSkill = z.infer<typeof CabecalhoSkill>;
 
+/**
+ * Cabeçalho de uma regra com escopo (`.bayeux/regras/<nome>.md`, v0.6): só carrega quando a IA lê
+ * arquivos que batem com `caminhos` (globs, como `apps/web/**`). No Claude Code vira `.claude/rules/` com `paths:`.
+ */
+export const CabecalhoRegra = z.strictObject({
+  descricao: z.string().trim().max(1024).optional(),
+  caminhos: z.array(z.string().trim().min(1).max(300)).min(1, 'Diga em `caminhos` quais arquivos a regra cobre.'),
+});
+export type CabecalhoRegra = z.infer<typeof CabecalhoRegra>;
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 /** `fonte`: editada pelo usuário. `gerado`: feito pelo Bayeux a partir das fontes. */
 export const PapelArquivo = z.enum(['fonte', 'gerado']);
 export type PapelArquivo = z.infer<typeof PapelArquivo>;
 
-export const GrupoArquivo = z.enum(['projeto', 'memoria', 'agentes', 'skills', 'extras', 'gerados']);
+export const GrupoArquivo = z.enum(['projeto', 'memoria', 'agentes', 'skills', 'regras', 'extras', 'gerados']);
 export type GrupoArquivo = z.infer<typeof GrupoArquivo>;
 
 /**

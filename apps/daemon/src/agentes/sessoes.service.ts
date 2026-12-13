@@ -20,7 +20,11 @@ import {
   ProvedorId,
   ROTULO_MODO,
   RespostaPergunta,
+  Esforco,
+  etapaDoStatus,
+  rotear,
   type DiffArquivo,
+  type EtapaUso,
   type EntradaEntrega,
   type ImagemProva,
   type Mensagem,
@@ -31,7 +35,7 @@ import {
   type Tarefa,
 } from '@bayeux/core';
 import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
-import type { AIProvider, EventoAgente, OpcoesSessao, RegraPermissao } from '@bayeux/providers';
+import { somarUso, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao, type UsoAcumulado } from '@bayeux/providers';
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
@@ -39,10 +43,13 @@ import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
 import { buscarProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
+import { EFFORT } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
+import { EconomiaService } from '../uso/economia.service';
+import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
-import { mensagemInicial, promptDoFluxo } from './fluxo';
+import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
@@ -58,6 +65,16 @@ interface Viva {
   ajudas: Map<string, (texto: string) => void>;
   /** A vez atual termina quando esta promessa resolve. */
   rodando: Promise<void>;
+  /** Peso das respostas da vez por etapa, para dividir o uso (v0.6). */
+  pesos: Map<EtapaUso, number>;
+  /** Registros de uso da vez, para marcar o resultado quando ela terminar. */
+  registros: string[];
+}
+
+/** Modelo e esforço fixados na conversa (trocar no meio invalida o cache de prompt). */
+interface Fixos {
+  modelo: string | null;
+  esforco: string | null;
 }
 
 const ESPERA_ENCERRAMENTO_MS = 6_000;
@@ -82,6 +99,10 @@ function paraSessao(l: LinhaSessao): Sessao {
     custoUsd: l.custoUsd,
     tokensEntrada: l.tokensEntrada,
     tokensSaida: l.tokensSaida,
+    modelo: l.modelo,
+    esforco: l.esforco,
+    contextoTokens: l.contextoTokens,
+    contextoJanela: l.contextoJanela,
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -133,6 +154,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private readonly vivas = new Map<string, Viva>();
   /** Sessões que o provedor conhece neste processo (as outras precisam de `retomarSessao`). */
   private readonly registradas = new Set<string>();
+  /** Conversas sendo compactadas ("Pausar"): não aceitam mensagem até terminar. */
+  private readonly compactando = new Set<string>();
   private encerrando = false;
 
   constructor(
@@ -142,6 +165,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly tarefas: TarefasService,
     private readonly contas: ContasService,
     private readonly instrucoes: InstrucoesService,
+    private readonly uso: UsoService,
+    private readonly economia: EconomiaService,
   ) {}
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
@@ -221,7 +246,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (contaEscolhida && !this.contas.existe(contaEscolhida)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     // Fica gravada na conversa: o histórico do Claude Code mora no perfil da conta.
     const contaId = this.contas.resolver(contaEscolhida, tarefa.contaId, projeto.contaId ?? null);
-    const opts = await this.opcoes(id, projeto.caminho, tarefa, [], modo, contaId);
+    // Modelo e esforço pela complexidade (ou a escolha da tarefa), fixados na conversa.
+    const rota = rotear(tarefa.complexidade, tarefa);
+    const fixos: Fixos = { modelo: rota.modelo, esforco: rota.esforco };
+    const opts = await this.opcoes(id, projeto.caminho, tarefa, [], modo, contaId, fixos, {});
     const externa = await this.provedor.iniciarSessao(opts);
     const agora = new Date().toISOString();
     try {
@@ -236,6 +264,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
           estado: 'ociosa',
           modo,
           contaId,
+          modelo: fixos.modelo,
+          esforco: fixos.esforco,
           criadaEm: agora,
           atualizadaEm: agora,
         })
@@ -262,6 +292,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (!this.contas.existe(linha.contaId)) {
       throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
     }
+    if (this.compactando.has(linha.id)) throw new ConflictException({ mensagem: 'A conversa está sendo compactada. Espere terminar.' });
     this.gravarMensagem(linha.id, { papel: 'usuario', texto });
     const viva = this.vivas.get(linha.id);
     if (viva) viva.fila.push(texto);
@@ -418,9 +449,73 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     return this.detalhe(this.linha(linha.id));
   }
 
+  /**
+   * "Pausar": interrompe o agente se estiver trabalhando, compacta a conversa (`/compact`) e grava o
+   * resumo em `resumo-sessao.md` na pasta da tarefa, para retomar sem reler tudo.
+   */
+  async pausar(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    if (this.compactando.has(linha.id)) throw new ConflictException({ mensagem: 'A conversa já está sendo compactada.' });
+    this.compactando.add(linha.id);
+    try {
+      await this.interromper(projetoId, tarefaId);
+      await this.registrar(this.linha(linha.id));
+      const projeto = buscarProjeto(this.banco, projetoId);
+      const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+      const r = await this.provedor.compactar(linha.sessaoExterna).catch((erro: unknown) => {
+        throw new ConflictException({ mensagem: (erro as Error).message });
+      });
+      const caminho = `${tarefa.pasta}/${ARQUIVO_RESUMO_SESSAO}`;
+      const data = new Date().toISOString().slice(0, 10);
+      await gravar(projeto.caminho, caminho, `# Resumo da conversa — ${tarefa.codigo}
+
+_Compactado ao pausar em ${data}._
+
+${r.resumo}
+`);
+
+      const atual = this.linha(linha.id);
+      const c = somarUso(r.uso);
+      this.banco
+        .update(sessoes)
+        .set({
+          custoUsd: atual.custoUsd + c.usd,
+          tokensEntrada: atual.tokensEntrada + c.tokensEntrada,
+          tokensSaida: atual.tokensSaida + c.tokensSaida,
+          usoSdk: JSON.stringify(r.acumulado),
+          contextoTokens: 0,
+          atualizadaEm: new Date().toISOString(),
+        })
+        .where(eq(sessoes.id, linha.id))
+        .run();
+      const ids = this.uso.registrarVez(
+        {
+          contaId: atual.contaId,
+          projetoId,
+          tarefaId,
+          sessaoId: linha.id,
+          tipoTarefa: tarefa.tipo,
+          complexidade: tarefa.complexidade,
+          esforco: atual.esforco,
+        },
+        r.uso,
+        new Map(),
+        'conversa',
+      );
+      this.uso.marcarResultado(ids, 'sucesso');
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `Conversa pausada e compactada. Resumo em ${caminho}.` });
+      this.mudarEstado(linha.id, 'ociosa');
+      return this.detalhe(this.linha(linha.id));
+    } finally {
+      this.compactando.delete(linha.id);
+    }
+  }
+
   // ── Execução ────────────────────────────────────────────────────────────────
 
-  private async retomarEComecar(linha: LinhaSessao, texto: string): Promise<void> {
+  /** Depois de reiniciar, o provedor não conhece a sessão: retoma com as opções de antes. */
+  private async registrar(linha: LinhaSessao): Promise<void> {
     if (this.encerrando) throw new ConflictException({ mensagem: 'O app está fechando.' });
     if (!this.contas.existe(linha.contaId)) {
       throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
@@ -431,16 +526,29 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
       await this.provedor.retomarSessao(
         linha.sessaoExterna,
-        await this.opcoes(linha.id, projeto.caminho, tarefa, regras, ModoPermissao.parse(linha.modo), linha.contaId),
+        await this.opcoes(
+          linha.id,
+          projeto.caminho,
+          tarefa,
+          regras,
+          ModoPermissao.parse(linha.modo),
+          linha.contaId,
+          { modelo: linha.modelo, esforco: linha.esforco },
+          JSON.parse(linha.usoSdk) as UsoAcumulado,
+        ),
       );
       this.registradas.add(linha.sessaoExterna);
     }
+  }
+
+  private async retomarEComecar(linha: LinhaSessao, texto: string): Promise<void> {
+    await this.registrar(linha);
     this.comecarVez(linha.id, texto);
   }
 
   /** Roda uma vez do agente em segundo plano; ao terminar, envia as mensagens que chegaram no meio. */
   private comecarVez(sessaoId: string, texto: string): void {
-    const viva: Viva = { fila: [], ajudas: new Map(), rodando: Promise.resolve() };
+    const viva: Viva = { fila: [], ajudas: new Map(), rodando: Promise.resolve(), pesos: new Map(), registros: [] };
     this.vivas.set(sessaoId, viva);
     this.mudarEstado(sessaoId, 'rodando');
     viva.rodando = (async () => {
@@ -460,6 +568,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private async rodarVez(sessaoId: string, texto: string, viva: Viva): Promise<'sucesso' | 'erro' | 'interrompida'> {
     const linha = this.linha(sessaoId);
     this.mudarEstado(sessaoId, 'rodando');
+    viva.pesos = new Map();
+    viva.registros = [];
     let fim: Extract<EventoAgente, { tipo: 'fim' }> | null = null;
     try {
       for await (const evento of this.provedor.enviar(linha.sessaoExterna, texto)) {
@@ -470,6 +580,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       fim = { tipo: 'fim', resultado: 'erro', mensagem: (erro as Error).message };
     }
     fim ??= { tipo: 'fim', resultado: 'erro', mensagem: 'O agente parou sem avisar.' };
+    this.uso.marcarResultado(viva.registros, fim.resultado);
     this.cancelarAjudas(viva, 'O agente parou antes da resposta.');
     this.expirarPendentes(sessaoId);
 
@@ -529,21 +640,65 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
           this.gravarMensagem(linha.id, { papel: 'sistema', texto: `Modo: ${ROTULO_MODO[evento.modo]}.`, nivel: 'info' });
         }
         return;
-      case 'custo': {
+      case 'uso': {
         const atual = this.linha(linha.id);
+        const c = somarUso(evento.uso);
         this.banco
           .update(sessoes)
           .set({
-            custoUsd: atual.custoUsd + evento.custo.usd,
-            tokensEntrada: atual.tokensEntrada + evento.custo.tokensEntrada,
-            tokensSaida: atual.tokensSaida + evento.custo.tokensSaida,
+            custoUsd: atual.custoUsd + c.usd,
+            tokensEntrada: atual.tokensEntrada + c.tokensEntrada,
+            tokensSaida: atual.tokensSaida + c.tokensSaida,
+            usoSdk: JSON.stringify(evento.acumulado),
             atualizadaEm: new Date().toISOString(),
           })
           .where(eq(sessoes.id, linha.id))
           .run();
+        if (evento.uso.length) {
+          const viva = this.vivas.get(linha.id);
+          const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+          const ids = this.uso.registrarVez(
+            {
+              contaId: atual.contaId,
+              projetoId: linha.projetoId,
+              tarefaId: linha.tarefaId,
+              sessaoId: linha.id,
+              tipoTarefa: tarefa.tipo,
+              complexidade: tarefa.complexidade,
+              esforco: atual.esforco,
+            },
+            evento.uso,
+            viva?.pesos ?? new Map(),
+            etapaDoStatus(tarefa.status),
+          );
+          viva?.registros.push(...ids);
+          if (viva) viva.pesos = new Map();
+        }
         this.emitirSessao(linha.id);
         return;
       }
+      case 'resposta': {
+        const viva = this.vivas.get(linha.id);
+        if (!viva) return;
+        const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+        const etapa = etapaDoStatus(tarefa.status);
+        viva.pesos.set(etapa, (viva.pesos.get(etapa) ?? 0) + evento.peso);
+        return;
+      }
+      case 'limites':
+        this.uso.registrarLimites(this.linha(linha.id).contaId, evento.janelas, 'sessao');
+        return;
+      case 'contexto': {
+        const atual = this.linha(linha.id);
+        const janela = evento.janela > 0 ? evento.janela : atual.contextoJanela;
+        if (atual.contextoTokens === evento.tokens && atual.contextoJanela === janela) return;
+        this.banco.update(sessoes).set({ contextoTokens: evento.tokens, contextoJanela: janela }).where(eq(sessoes.id, linha.id)).run();
+        this.emitirSessao(linha.id);
+        return;
+      }
+      case 'mcps':
+        this.economia.registrarVistos(linha.projetoId, evento.servidores);
+        return;
     }
   }
 
@@ -612,9 +767,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     regras: RegraPermissao[],
     modo: ModoPermissao,
     contaId: string,
+    fixos: Fixos,
+    usoAcumulado: UsoAcumulado,
   ): Promise<OpcoesSessao> {
     const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
+    const esforco = Esforco.safeParse(fixos.esforco);
     return {
+      ...(fixos.modelo ? { modelo: fixos.modelo } : {}),
+      ...(esforco.success ? { esforco: EFFORT[esforco.data] as OpcoesSessao['esforco'] } : {}),
+      usoAcumulado,
+      mcpsDesligados: this.economia.desligados(tarefa.projetoId, tarefa.mcps),
       ambiente: await this.contas.ambiente(contaId),
       ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
       cwd: raiz,

@@ -34,6 +34,9 @@
   --color-no-servico-externo: var(--no-servico-externo);
   --color-no-job: var(--no-job);
   --color-no-configuracao: var(--no-configuracao);
+  --color-uso-ok: var(--uso-ok);
+  --color-uso-atencao: var(--uso-atencao);
+  --color-uso-critico: var(--uso-critico);
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', monospace;
   --radius-sm: 4px;

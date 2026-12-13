@@ -5,6 +5,7 @@ import {
   type CanUseTool,
   type PermissionResult,
   type Query,
+  type SDKMessage,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ConteudoPergunta, ItemEscolha, ModoPermissao, RespostaPergunta } from '@bayeux/core';
@@ -12,7 +13,9 @@ import { executarFerramenta, NOME_SERVIDOR, type FerramentaBayeux } from '@bayeu
 import { randomUUID } from 'node:crypto';
 import { Canal } from './canal.js';
 import { aplicarAmbiente } from './contas.js';
-import { converterMensagem, type EstadoConversao } from './conversao.js';
+import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';
+import { janelasDoEvento } from './limites.js';
+import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
 import {
   ErroProvedor,
@@ -23,7 +26,18 @@ import {
   type OpcoesSessao,
   type Resumo,
   type SessaoProvedor,
+  type VerificacaoLimites,
 } from './tipos.js';
+import type { AmbienteConta } from './contas.js';
+
+/** Identificação do Bayeux nas chamadas do Agent SDK. */
+const CLIENTE = 'bayeux/0.6.0';
+
+/** Uso de uma chamada avulsa (sem sessão salva): o acumulado dela inteiro. */
+function usoAvulso(m: Extract<SDKMessage, { type: 'result' }>): UsoModelo[] {
+  const { acumulado, estimados } = usoDoResultado(m);
+  return diferencaUso({}, acumulado, estimados);
+}
 
 interface PerguntaAberta {
   conteudo: ConteudoPergunta;
@@ -42,6 +56,8 @@ interface Registro {
   /** Já houve uma vez do agente: a próxima usa `resume`. */
   iniciada: boolean;
   custo: Custo;
+  /** Último acumulado do Claude Code nesta sessão (o `result` é acumulado; só a diferença conta). */
+  usoAcumulado: UsoAcumulado;
   execucao: Execucao | null;
 }
 
@@ -69,6 +85,63 @@ function servidorMcp(ferramentas: FerramentaBayeux[]) {
       ),
     ),
   });
+}
+
+/**
+ * Configurações da sessão: as do projeto sem arquivos gerados mais a lista de servidores MCP negados
+ * da tarefa (`deniedMcpServers`, que vale em qualquer camada de configuração).
+ */
+function configuracoesDaSessao(opts: OpcoesSessao): Record<string, unknown> | undefined {
+  const negados = (opts.mcpsDesligados ?? []).filter((n) => n !== NOME_SERVIDOR);
+  if (!negados.length) return opts.configuracoes;
+  const base = opts.configuracoes ?? {};
+  const atuais = Array.isArray(base.deniedMcpServers) ? (base.deniedMcpServers as unknown[]) : [];
+  return { ...base, deniedMcpServers: [...atuais, ...negados.map((serverName) => ({ serverName }))] };
+}
+
+/** Reserva para servidores que a negação não pegou (de plugins, por exemplo): desliga depois do `init`. */
+async function desligarMcps(consulta: Query, servidores: { name: string; status: string }[] | undefined, desligados: string[] | undefined) {
+  const fora = new Set((desligados ?? []).filter((n) => n !== NOME_SERVIDOR));
+  if (!fora.size) return;
+  for (const s of servidores ?? []) {
+    if (!fora.has(s.name) || s.status === 'disabled') continue;
+    try {
+      await consulta.toggleMcpServer(s.name, false);
+    } catch {
+      // Servidor que não aceita ser desligado continua ligado; o agente segue normalmente.
+    }
+  }
+}
+
+/**
+ * Limites de uma chave de API pelos cabeçalhos `anthropic-ratelimit-*` de uma contagem de tokens
+ * (gratuita). Sem os cabeçalhos, a conta fica só com o custo estimado (D-011).
+ */
+async function limitesDaChave(chave: string): Promise<VerificacaoLimites['janelas']> {
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages/count_tokens', {
+      method: 'POST',
+      headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-haiku-5-5', messages: [{ role: 'user', content: 'ok' }] }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const janelas: VerificacaoLimites['janelas'] = [];
+    for (const tipo of ['requests', 'input-tokens', 'output-tokens', 'tokens']) {
+      const limite = Number(r.headers.get(`anthropic-ratelimit-${tipo}-limit`));
+      const restante = Number(r.headers.get(`anthropic-ratelimit-${tipo}-remaining`));
+      if (!Number.isFinite(limite) || limite <= 0 || !Number.isFinite(restante)) continue;
+      const reset = r.headers.get(`anthropic-ratelimit-${tipo}-reset`);
+      janelas.push({
+        janela: `api_${tipo.replace(/-/g, '_')}`,
+        utilizacao: Math.max(0, 1 - restante / limite),
+        renovaEm: reset && !Number.isNaN(Date.parse(reset)) ? new Date(reset).toISOString() : null,
+        status: restante > 0 ? 'allowed' : 'rejected',
+      });
+    }
+    return janelas;
+  } catch {
+    return [];
+  }
 }
 
 /** Lê o `AskUserQuestion` do Claude Code como uma pergunta de escolha. */
@@ -110,13 +183,13 @@ export class ClaudeCodeProvider implements AIProvider {
           settingSources: [],
           persistSession: false,
           systemPrompt: opts.sistema,
-          env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.1' },
+          env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
         },
       });
       for await (const m of consulta) {
         if (m.type !== 'result') continue;
         if (m.subtype !== 'success' || m.is_error) throw new ErroProvedor(`O resumo falhou (${m.subtype}).`);
-        return { texto: m.result.trim(), usd: m.total_cost_usd ?? 0 };
+        return { texto: m.result.trim(), usd: m.total_cost_usd ?? 0, uso: usoAvulso(m) };
       }
       throw new ErroProvedor(opts.sinal?.aborted ? 'Resumo cancelado.' : 'O Claude Code encerrou sem resposta.');
     } finally {
@@ -124,16 +197,94 @@ export class ClaudeCodeProvider implements AIProvider {
     }
   }
 
+  /**
+   * "Atualizar agora": uma resposta mínima do Haiku, sem ferramentas, configurações nem sessão salva,
+   * só para receber o `rate_limit_event` (D-008). Na conta de API, lê os cabeçalhos de rate limit (D-011).
+   */
+  async verificarLimites(opts: { cwd: string; ambiente?: AmbienteConta }): Promise<VerificacaoLimites> {
+    const chave = opts.ambiente?.ANTHROPIC_API_KEY;
+    if (chave) return { janelas: await limitesDaChave(chave), uso: [], semLimites: true };
+    const consulta = query({
+      prompt: 'Responda apenas: ok',
+      options: {
+        cwd: opts.cwd,
+        model: 'haiku',
+        maxTurns: 1,
+        tools: [],
+        settingSources: [],
+        persistSession: false,
+        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+      },
+    });
+    let janelas: VerificacaoLimites['janelas'] = [];
+    for await (const m of consulta) {
+      if (m.type === 'rate_limit_event') janelas = janelasDoEvento(m.rate_limit_info);
+      if (m.type === 'assistant' && m.error) throw new ErroProvedor(mensagemDeErro(m.error) ?? 'O Claude Code falhou.');
+      if (m.type === 'result') return { janelas, uso: usoAvulso(m), semLimites: false };
+    }
+    throw new ErroProvedor('O Claude Code encerrou sem resposta.');
+  }
+
+  /** Compacta a conversa parada com `/compact` e devolve o resumo (hook `PostCompact`). */
+  async compactar(sessaoId: string): Promise<{ resumo: string; uso: UsoModelo[]; acumulado: UsoAcumulado }> {
+    const registro = this.registro(sessaoId);
+    if (registro.execucao) throw new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.');
+    if (!registro.iniciada) throw new ErroProvedor('A conversa ainda não começou: não há o que compactar.');
+    const { opts } = registro;
+    let resumo = '';
+    const consulta = query({
+      prompt: '/compact',
+      options: {
+        cwd: opts.cwd,
+        resume: sessaoId,
+        settingSources: ['user', 'project', 'local'],
+        ...(opts.modelo ? { model: opts.modelo } : {}),
+        ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
+        hooks: {
+          PostCompact: [
+            {
+              hooks: [
+                (entrada) => {
+                  if (entrada.hook_event_name === 'PostCompact') resumo = entrada.compact_summary;
+                  return Promise.resolve({});
+                },
+              ],
+            },
+          ],
+        },
+        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+      },
+    });
+    for await (const m of consulta) {
+      if (m.type !== 'result') continue;
+      const { acumulado, estimados } = usoDoResultado(m);
+      const uso = diferencaUso(registro.usoAcumulado, acumulado, estimados);
+      registro.usoAcumulado = juntarAcumulado(registro.usoAcumulado, acumulado);
+      this.somarCusto(registro, somarUso(uso));
+      if (!resumo.trim()) throw new ErroProvedor('O Claude Code não devolveu o resumo da compactação.');
+      return { resumo: resumo.trim(), uso, acumulado: registro.usoAcumulado };
+    }
+    throw new ErroProvedor('O Claude Code encerrou sem compactar.');
+  }
+
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     const id = randomUUID();
-    this.sessoes.set(id, { opts, iniciada: false, custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 }, execucao: null });
+    this.sessoes.set(id, { opts, iniciada: false, custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 }, usoAcumulado: {}, execucao: null });
     return Promise.resolve({ id });
   }
 
   retomarSessao(sessaoId: string, opts: OpcoesSessao): Promise<SessaoProvedor> {
     const atual = this.sessoes.get(sessaoId);
     if (atual) atual.opts = opts;
-    else this.sessoes.set(sessaoId, { opts, iniciada: true, custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 }, execucao: null });
+    else {
+      this.sessoes.set(sessaoId, {
+        opts,
+        iniciada: true,
+        custo: { tokensEntrada: 0, tokensSaida: 0, usd: 0 },
+        usoAcumulado: opts.usoAcumulado ?? {},
+        execucao: null,
+      });
+    }
     return Promise.resolve({ id: sessaoId });
   }
 
@@ -144,7 +295,7 @@ export class ClaudeCodeProvider implements AIProvider {
     const canal = new Canal<EventoAgente>();
     const abortar = new AbortController();
     const perguntas = new Map<string, PerguntaAberta>();
-    const estado: EstadoConversao = { interrompido: false };
+    const estado: EstadoConversao = { interrompido: false, usoAnterior: registro.usoAcumulado };
     const { opts } = registro;
 
     // Entrada em streaming (o `interrupt` só funciona assim): uma mensagem, e a entrada fica aberta até o fim da vez.
@@ -251,10 +402,11 @@ export class ClaudeCodeProvider implements AIProvider {
         canUseTool,
         ...(registro.iniciada ? { resume: sessaoId } : { sessionId: sessaoId }),
         ...(opts.modelo ? { model: opts.modelo } : {}),
+        ...(opts.esforco ? { effort: opts.esforco } : {}),
         ...(opts.agentes && Object.keys(opts.agentes).length ? { agents: opts.agentes } : {}),
         ...(opts.plugins?.length ? { plugins: opts.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
-        ...(opts.configuracoes ? { settings: opts.configuracoes } : {}),
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.1' },
+        ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
+        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });
     registro.execucao = { consulta, abortar, estado, perguntas };
@@ -264,9 +416,15 @@ export class ClaudeCodeProvider implements AIProvider {
     const bombear = (async () => {
       try {
         for await (const m of consulta) {
-          if (m.type === 'system' && m.subtype === 'init') registro.iniciada = true;
+          if (m.type === 'system' && m.subtype === 'init') {
+            registro.iniciada = true;
+            void desligarMcps(consulta, m.mcp_servers, opts.mcpsDesligados);
+          }
           for (const evento of converterMensagem(m, estado)) {
-            if (evento.tipo === 'custo') this.somarCusto(registro, evento.custo);
+            if (evento.tipo === 'uso') {
+              registro.usoAcumulado = evento.acumulado;
+              this.somarCusto(registro, somarUso(evento.uso));
+            }
             if (evento.tipo === 'fim') viuFim = true;
             canal.enviar(evento);
           }

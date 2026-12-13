@@ -21,9 +21,9 @@ describe('instruções na interface', () => {
     expect(linguagemDe('.claudeignore')).toBe('texto');
   });
 
-  it('agrupa mantendo agentes e skills mesmo vazios', () => {
+  it('agrupa mantendo agentes, skills e regras mesmo vazios', () => {
     const grupos = agruparArquivos([{ caminho: 'AGENTS.md', papel: 'fonte', grupo: 'projeto', estado: 'ok' }]).map(([g]) => g);
-    expect(grupos).toEqual(['projeto', 'agentes', 'skills']);
+    expect(grupos).toEqual(['projeto', 'agentes', 'skills', 'regras']);
   });
 
   it('resume o relatório', () => {

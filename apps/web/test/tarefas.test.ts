@@ -20,6 +20,9 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   prompt: '# Tarefa',
   pasta: `.bayeux/tarefas/T-00${n}`,
   contaId: null,
+  modelo: null,
+  esforco: null,
+  mcps: null,
   criadaEm: '2026-12-13T10:00:00.000Z',
   atualizadaEm: '2026-12-13T10:00:00.000Z',
 });

@@ -21,6 +21,10 @@ const sessao: Sessao = {
   custoUsd: 0,
   tokensEntrada: 0,
   tokensSaida: 0,
+  modelo: 'sonnet',
+  esforco: 'baixo',
+  contextoTokens: 0,
+  contextoJanela: 0,
   criadaEm: EM,
   atualizadaEm: EM,
 };

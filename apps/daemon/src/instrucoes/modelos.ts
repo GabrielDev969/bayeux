@@ -30,6 +30,8 @@ export function textoStack(stack: Stack): string {
 export interface Itens {
   agentes: string[];
   skills: string[];
+  /** Regras com escopo (`.bayeux/regras/`) e os arquivos que cada uma cobre (v0.6). */
+  regras?: { nome: string; caminhos: string[] }[];
 }
 
 function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string {
@@ -51,6 +53,10 @@ function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string
   if (itens.agentes.length > 0) {
     const nomes = itens.agentes.map((n) => (n === 'explore' ? '`Explore` (exploração barata, use para buscas)' : `\`${n}\``));
     linhas.push(`- Agentes do projeto: ${nomes.join(', ')}.`);
+  }
+  if (itens.regras?.length) {
+    const lista = itens.regras.map((r) => `\`${r.nome}\` (${r.caminhos.map((c) => `\`${c}\``).join(', ')})`);
+    linhas.push(`- Regras com escopo em \`.bayeux/regras/\`: ${lista.join('; ')}. Leia a regra antes de mexer nos arquivos que ela cobre.`);
   }
   return linhas.join('\n');
 }
@@ -84,7 +90,7 @@ ${trecho('stack', textoStack(dados.stack))}
 ## Proibições
 
 - Não ler nem editar \`.env\` e arquivos com segredos.
-- Não editar os arquivos gerados pelo Bayeux (\`CLAUDE.md\`, \`.claude/agents/\`, \`.claude/skills/\`, \`.claude/settings.json\`, \`.claudeignore\`): edite a fonte em \`AGENTS.md\` e \`.bayeux/\`.
+- Não editar os arquivos gerados pelo Bayeux (\`CLAUDE.md\`, \`.claude/agents/\`, \`.claude/skills/\`, \`.claude/rules/\`, \`.claude/settings.json\`, \`.claudeignore\`): edite a fonte em \`AGENTS.md\` e \`.bayeux/\`.
 
 ${CABECALHOS_AGENTS.mapa}
 
