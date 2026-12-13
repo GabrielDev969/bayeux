@@ -31,11 +31,29 @@ const TIPO_DA_EXTENSAO: Record<(typeof EXTENSOES_PROVA)[number], string> = {
  * Configurações do repositório que rodariam programas (fsmonitor, diff externo, textconv) ficam desligadas:
  * o `.git/config` do projeto não é confiável o bastante para o daemon executar o que ele mandar.
  */
-const GIT_SEGURO = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'diff.external=', '-c', 'core.pager=cat'];
+const GIT_SEGURO = [
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'diff.external=',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'core.attributesFile=/dev/null',
+];
+
+/**
+ * Atributos (que ligam arquivos a filtros) lidos de uma árvore vazia, não do `.gitattributes` do projeto
+ * (git 2.42+; em versões antigas a variável é ignorada e valem só as outras barreiras).
+ */
+const ARVORE_VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const AMBIENTE_GIT = { ...process.env, GIT_ATTR_SOURCE: ARVORE_VAZIA, GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
 
 function executarGit(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolver) => {
-    execFile('git', [...GIT_SEGURO, ...args], { cwd: raiz, maxBuffer: 20 * 1024 * 1024, timeout: 15_000, encoding: 'utf8' }, (erro, saida) => {
+    execFile('git', [...GIT_SEGURO, ...args], { cwd: raiz, env: AMBIENTE_GIT, maxBuffer: 20 * 1024 * 1024, timeout: 15_000, encoding: 'utf8' }, (erro, saida) => {
       const codigo = erro ? (typeof erro.code === 'number' ? erro.code : -1) : 0;
       resolver({ codigo, saida: saida ?? '' });
     });
@@ -49,7 +67,9 @@ function executarGit(raiz: string, args: string[]): Promise<{ codigo: number; sa
 class FiltroSuspeito extends Error {}
 
 async function semFiltros(raiz: string): Promise<string[]> {
-  const { saida } = await executarGit(raiz, ['config', '--null', '--get-regexp', '^filter\\.']);
+  const { codigo, saida } = await executarGit(raiz, ['config', '--null', '--get-regexp', '^filter\\.']);
+  // 1 = nenhuma chave; qualquer outra falha (tempo, saída grande demais) não deixa rodar o git.
+  if (codigo !== 0 && codigo !== 1) throw new FiltroSuspeito('configuração ilegível');
   const nomes = new Set<string>();
   for (const entrada of saida.split('\0')) {
     const chave = entrada.split('\n')[0] ?? '';
@@ -87,7 +107,7 @@ function situacao(xy: string): SituacaoArquivo {
 export async function arquivosAlterados(raiz: string): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
   const dentro = await git(raiz, ['rev-parse', '--is-inside-work-tree']);
   if (dentro.codigo !== 0 || dentro.saida.trim() !== 'true') return { arquivos: [], semGit: true };
-  const { codigo, saida } = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  const { codigo, saida } = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
   if (codigo !== 0) return { arquivos: [], semGit: true };
   const partes = saida.split('\0');
   const arquivos: ArquivoAlterado[] = [];
@@ -118,7 +138,7 @@ export async function diffDoArquivo(raiz: string, arquivo: ArquivoAlterado): Pro
     const linhas = texto.replace(/\n$/, '').split('\n');
     return cortar(arquivo.caminho, `--- /dev/null\n+++ b/${arquivo.caminho}\n@@ -0,0 +1,${linhas.length} @@\n${linhas.map((l) => `+${l}`).join('\n')}`);
   }
-  const r = await git(raiz, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', '--', arquivo.caminho]);
+  const r = await git(raiz, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', 'HEAD', '--', arquivo.caminho]);
   return cortar(arquivo.caminho, r.codigo === 0 ? r.saida : '');
 }
 
