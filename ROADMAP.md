@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.7 — Biblioteca global** · status: implementada, aguardando a validação do usuário no app (roteiro em `docs/roteiros/v0.7.md`)
+**v0.8 — Documentação versionada (local)** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -26,7 +26,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
-| [v0.7](#v07--biblioteca-global) | Biblioteca global | em validação |
+| [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
 | [v0.9](#v09--git-e-github) | Git e GitHub | — |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
@@ -558,7 +558,7 @@ As skills e agentes gerados na v0.3 são por projeto. Esta versão cria o lugar 
 - [x] Biblioteca separada por conta (padrão) ou compartilhada, conforme configuração; itens marcados "no perfil" copiados para o perfil do Claude Code de cada conta (o login padrão fica de fora: o Bayeux não escreve no `~/.claude`)
 - [x] Telas: Biblioteca (listar, criar, publicar nova versão, histórico, remover, copiar para outra conta, perfis de stack) e sugestões no projeto (faixa "Da biblioteca" nas Instruções para IA)
 - [x] Testes: filtro por stack, herança, cópia versionada, aviso de atualização
-- [ ] `CHANGELOG.md` e tag `v0.7.0` (CHANGELOG pronto; a tag sai depois da validação do usuário)
+- [x] `CHANGELOG.md` e tag `v0.7.0`
 
 ### Fora de escopo
 
@@ -570,7 +570,7 @@ As skills e agentes gerados na v0.3 são por projeto. Esta versão cria o lugar 
 
 > crio o agente "revisor-js" uma vez, ele aparece como sugestão em um projeto JS e não aparece em um projeto Java.
 
-- [ ] "revisor-js" criado na biblioteca aparece como sugestão num projeto JS (teste automatizado passa: `apps/daemon/test/biblioteca.test.ts` e `apps/desktop/e2e/biblioteca.spec.ts`; falta a verificação manual do usuário)
+- [x] "revisor-js" criado na biblioteca aparece como sugestão num projeto JS (teste automatizado + manual, validado pelo usuário em 2026-12-13)
 - [x] "revisor-js" não aparece num projeto Java (teste automatizado)
 
 ---
