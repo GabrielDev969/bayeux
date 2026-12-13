@@ -31,6 +31,10 @@ export const projetos = sqliteTable('projetos', {
   contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
   /** Resume com IA, sozinho, os nós que mudarem (liga depois do primeiro "Resumir com IA"). */
   resumosAutomaticos: integer('resumos_automaticos', { mode: 'boolean' }).notNull().default(false),
+  /** JSON: servidores MCP ligados por padrão nas tarefas (`string[]`); `null` liga todos (v0.6). */
+  mcpsPadrao: text('mcps_padrao'),
+  /** JSON: servidores MCP vistos nas conversas do projeto (`string[]`), para os seletores (v0.6). */
+  mcpsVistos: text('mcps_vistos').notNull().default('[]'),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {
@@ -139,6 +143,12 @@ export const tarefas = sqliteTable(
     historico: text('historico').notNull(),
     /** Conta da tarefa; `null` usa a do projeto. */
     contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
+    /** Modelo escolhido pelo usuário; `null` segue a complexidade (v0.6). */
+    modelo: text('modelo'),
+    /** Esforço escolhido pelo usuário; `null` segue a complexidade (v0.6). */
+    esforco: text('esforco'),
+    /** JSON: servidores MCP ligados nesta tarefa (`string[]`); `null` usa o padrão do projeto (v0.6). */
+    mcps: text('mcps'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -155,6 +165,8 @@ export const etapas = sqliteTable(
     etapa: text('etapa').notNull(),
     arquivo: text('arquivo').notNull(),
     status: text('status').notNull(),
+    /** Quantas vezes o agente entrou na etapa: 1 = feita de primeira (v0.6). */
+    tentativas: integer('tentativas').notNull().default(0),
     atualizadaEm: text('atualizada_em').notNull(),
   },
   (t) => [primaryKey({ columns: [t.tarefaId, t.etapa] })],
@@ -184,6 +196,14 @@ export const sessoes = sqliteTable(
     custoUsd: real('custo_usd').notNull().default(0),
     tokensEntrada: integer('tokens_entrada').notNull().default(0),
     tokensSaida: integer('tokens_saida').notNull().default(0),
+    /** Modelo e esforço fixados no início da conversa (v0.6); `null` nas conversas anteriores (padrão do Claude Code). */
+    modelo: text('modelo'),
+    esforco: text('esforco'),
+    /** JSON: último acumulado de uso do Claude Code (`UsoAcumulado`), para contar só a diferença ao retomar. */
+    usoSdk: text('uso_sdk').notNull().default('{}'),
+    /** Contexto ocupado na última resposta e o tamanho da janela de contexto (anel interno do chat). */
+    contextoTokens: integer('contexto_tokens').notNull().default(0),
+    contextoJanela: integer('contexto_janela').notNull().default(0),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -246,4 +266,70 @@ export const resumosNos = sqliteTable(
     em: text('em').notNull(),
   },
   (t) => [primaryKey({ columns: [t.projetoId, t.noId] })],
+);
+
+/**
+ * Registro local de uso (v0.6): tokens, modelo, esforço e custo de cada vez do agente, por etapa e modelo.
+ * Sem chave estrangeira em conta e projeto: o histórico fica mesmo depois de removê-los.
+ */
+export const registrosUso = sqliteTable(
+  'registros_uso',
+  {
+    id: text('id').primaryKey(),
+    contaId: text('conta_id').notNull(),
+    projetoId: text('projeto_id'),
+    tarefaId: text('tarefa_id'),
+    sessaoId: text('sessao_id'),
+    /** `estudo`, `execucao`, `revisao`, `testes`, `conversa`, `resumo-grafo` ou `verificacao-limites`. */
+    etapa: text('etapa').notNull(),
+    /** Tipo e complexidade da tarefa no momento (para agrupar mesmo se a tarefa mudar ou sair). */
+    tipoTarefa: text('tipo_tarefa'),
+    complexidade: text('complexidade'),
+    modelo: text('modelo').notNull(),
+    esforco: text('esforco'),
+    tokensEntrada: integer('tokens_entrada').notNull().default(0),
+    tokensSaida: integer('tokens_saida').notNull().default(0),
+    tokensCacheLido: integer('tokens_cache_lido').notNull().default(0),
+    tokensCacheCriado: integer('tokens_cache_criado').notNull().default(0),
+    custoUsd: real('custo_usd').notNull().default(0),
+    /** O provedor não informou o preço ou o uso: valor estimado. */
+    estimado: integer('estimado', { mode: 'boolean' }).notNull().default(false),
+    /** Como a vez terminou: `sucesso`, `erro` ou `interrompida`. */
+    resultado: text('resultado'),
+    criadoEm: text('criado_em').notNull(),
+  },
+  (t) => [index('registros_uso_conta').on(t.contaId, t.criadoEm), index('registros_uso_projeto').on(t.projetoId, t.criadoEm)],
+);
+
+/** Amostras dos limites de cada conta (5 horas, semanal, por modelo, gasto extra), só acrescentadas (v0.6). */
+export const amostrasLimites = sqliteTable(
+  'amostras_limites',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    contaId: text('conta_id').notNull(),
+    /** `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, `overage`... como o provedor informa. */
+    janela: text('janela').notNull(),
+    /** Fração usada, de 0 a 1. */
+    utilizacao: real('utilizacao').notNull(),
+    renovaEm: text('renova_em'),
+    status: text('status').notNull(),
+    /** `sessao` (evento de uma conversa) ou `verificacao` ("Atualizar agora"). */
+    origem: text('origem').notNull(),
+    vistoEm: text('visto_em').notNull(),
+  },
+  (t) => [index('amostras_limites_conta').on(t.contaId, t.janela, t.vistoEm)],
+);
+
+/** Avisos de 80% e 95% já dados, para não repetir no mesmo ciclo da janela (v0.6). */
+export const alertasLimites = sqliteTable(
+  'alertas_limites',
+  {
+    contaId: text('conta_id').notNull(),
+    janela: text('janela').notNull(),
+    /** Renovação do ciclo em que o aviso saiu (`''` quando o provedor não informou). */
+    renovaEm: text('renova_em').notNull(),
+    limiar: integer('limiar').notNull(),
+    criadoEm: text('criado_em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.contaId, t.janela, t.renovaEm, t.limiar] })],
 );

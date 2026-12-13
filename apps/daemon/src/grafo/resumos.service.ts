@@ -1,7 +1,7 @@
 import { ConflictException, Inject, Injectable, Logger, type BeforeApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { ArquivoNo, TipoAresta, TipoNo, type EstadoResumos, type Evento } from '@bayeux/core';
 import { gravarNotas, gravarVisaoGeral, type ResumoNota } from '@bayeux/indexer';
-import type { AIProvider } from '@bayeux/providers';
+import type { AIProvider, Resumo, UsoModelo } from '@bayeux/providers';
 import { and, eq, inArray } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { buscarProjeto } from '../comum/projeto';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
+import { UsoService } from '../uso/uso.service';
 
 /** Id do resumo da visão geral do projeto na tabela `resumos_nos`. */
 export const ID_VISAO_GERAL = '_visao-geral';
@@ -90,7 +91,16 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
     @Inject(PROVEDOR) private readonly provedor: AIProvider,
     private readonly eventos: EventosService,
     private readonly contas: ContasService,
+    private readonly uso: UsoService,
   ) {}
+
+  /** Grava o uso de um resumo no registro local (sem o detalhe do provedor, só o custo, estimado). */
+  private registrarUso(contaId: string, projetoId: string, modelo: string, r: Resumo): void {
+    const uso: UsoModelo[] = r.uso?.length
+      ? r.uso
+      : [{ modelo, tokensEntrada: 0, tokensSaida: 0, tokensCacheLido: 0, tokensCacheCriado: 0, usd: r.usd, estimado: true }];
+    this.uso.registrarAvulso({ contaId, projetoId }, 'resumo-grafo', uso);
+  }
 
   onModuleInit(): void {
     this.pararDeOuvir = this.eventos.ouvir((evento) => this.aoEvento(evento));
@@ -213,6 +223,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
 
     const escrever = async (no: LinhaNo, modelo: string, sistema: string, prompt: string) => {
       const r = await this.provedor.resumir({ sistema, prompt, modelo, cwd: this.opcoes.dirBase, ambiente, sinal });
+      this.registrarUso(contaId, projetoId, modelo, r);
       if (sinal.aborted || !this.existe(projetoId)) return;
       const linha = { projetoId, noId: no.id, hash: no.hash, texto: r.texto, modelo, contaId, custoUsd: r.usd, em: new Date().toISOString() };
       this.banco.insert(resumosNos).values(linha).onConflictDoUpdate({ target: [resumosNos.projetoId, resumosNos.noId], set: linha }).run();
@@ -248,6 +259,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
       const hash = hashDe(prompt);
       if (base.length > 0 && resumos.get(ID_VISAO_GERAL)?.hash !== hash) {
         const r = await this.provedor.resumir({ sistema: SISTEMA_VISAO_GERAL, prompt, modelo: MODELO_MAIOR, cwd: this.opcoes.dirBase, ambiente, sinal });
+        this.registrarUso(contaId, projetoId, MODELO_MAIOR, r);
         if (!sinal.aborted && this.existe(projetoId)) {
           const em = new Date().toISOString();
           const linha = { projetoId, noId: ID_VISAO_GERAL, hash, texto: r.texto, modelo: MODELO_MAIOR, contaId, custoUsd: r.usd, em };

@@ -93,6 +93,13 @@ export class SessaoTarefaController {
   interromper(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<SessaoDetalhe> {
     return this.sessoes.interromper(id, tarefaId);
   }
+
+  @Post('pausar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Pausa: interrompe se estiver rodando, compacta a conversa e grava resumo-sessao.md na pasta da tarefa' })
+  pausar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<SessaoDetalhe> {
+    return this.sessoes.pausar(id, tarefaId);
+  }
 }
 
 @ApiBearerAuth()

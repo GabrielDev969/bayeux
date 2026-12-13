@@ -6,6 +6,7 @@ import {
   EditarPrompt,
   FiltroTarefas,
   FormularioTarefa,
+  MudarEconomiaTarefa,
   MudarStatus,
   type PromptGerado,
   type Tarefa,
@@ -58,6 +59,17 @@ export class TarefasController {
     @Body(new ZodPipe(MudarStatus)) corpo: z.infer<typeof MudarStatus>,
   ): Promise<TarefaDetalhe> {
     return this.tarefas.mudarStatus(id, tarefaId, corpo.status);
+  }
+
+  @Patch(':tarefaId/economia')
+  @ApiOperation({ summary: 'Modelo, esforço e servidores MCP da tarefa (null = automático ou padrão do projeto); vale para a próxima conversa' })
+  @ApiBody({ schema: esquemaOpenApi(MudarEconomiaTarefa) })
+  mudarEconomia(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(MudarEconomiaTarefa)) corpo: z.infer<typeof MudarEconomiaTarefa>,
+  ): TarefaDetalhe {
+    return this.tarefas.mudarEconomia(id, tarefaId, corpo);
   }
 
   @Patch(':tarefaId/conta')
