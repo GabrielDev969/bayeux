@@ -6,6 +6,9 @@ import { Daemon } from './daemon';
 import { janelaPara, Notificacoes, type AlvoNotificacao } from './notificacoes';
 import { ORIGEM_APP, registrarEsquema, servirApp } from './protocolo';
 
+// Testes: dados do Electron (localStorage, trava de instância única) fora da pasta real do usuário.
+if (process.env.BAYEUX_DADOS_ELECTRON) app.setPath('userData', process.env.BAYEUX_DADOS_ELECTRON);
+
 const daemon = new Daemon();
 const notificacoes = new Notificacoes(() => daemon.conexao, abrirTarefa);
 /** Janelas abertas; cada uma pode ter um projeto diferente em foco. */

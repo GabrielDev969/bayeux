@@ -59,6 +59,15 @@ test.describe('v0.5 — agente dentro do app', () => {
     const conversa = painel.getByRole('log', { name: 'Conversa com o agente' });
     await expect(conversa).toContainText('Vou estudar a tarefa');
 
+    // O painel do agente alarga pela borda (aqui, pelo teclado) e guarda a largura.
+    const divisor = janela.getByRole('separator', { name: 'Largura do painel do agente' });
+    await expect(divisor).toHaveAttribute('aria-valuenow', '352');
+    await divisor.focus();
+    await divisor.press('ArrowLeft');
+    await divisor.press('ArrowLeft');
+    await expect(divisor).toHaveAttribute('aria-valuenow', '416');
+    expect((await painel.boundingBox())?.width).toBeCloseTo(416, 0);
+
     // Pedido de permissão para o terminal: aguardando você, com notificação do sistema.
     const permissao = conversa.getByRole('region', { name: 'Pedido de permissão' });
     await expect(permissao).toContainText('pnpm test');
@@ -105,6 +114,7 @@ test.describe('v0.5 — agente dentro do app', () => {
     await janela.getByRole('main').getByRole('button', { name: /^T-001 Cupom vencido/ }).click();
     await janela.getByRole('main').getByRole('button', { name: 'Abrir conversa' }).click();
     const painel2 = janela.getByRole('complementary', { name: 'Painel do agente' });
+    await expect(janela.getByRole('separator', { name: 'Largura do painel do agente' })).toHaveAttribute('aria-valuenow', '416');
     const conversa2 = painel2.getByRole('log', { name: 'Conversa com o agente' });
     await expect(conversa2).toContainText('Entreguei para revisão: todos os critérios de aceite foram atendidos.');
     await expect(conversa2.getByRole('region', { name: 'Pergunta do agente' })).toContainText('Você respondeu: Este cupom venceu');
