@@ -8,6 +8,7 @@ import {
   type RelatorioGeracao,
   type ResultadoSalvar,
   type ConteudoArquivo,
+  type PreviaSemArquivos,
 } from '@bayeux/core';
 import { count, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
@@ -15,7 +16,10 @@ import { estadoGrafo, nos, projetos } from '../banco/schema';
 import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { coletarContexto } from './contexto';
-import { GeradorInstrucoes } from './gerador';
+import { GeradorInstrucoes, type AgenteDaSessao } from './gerador';
+import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { DadosModelos } from './modelos';
 
 
@@ -26,6 +30,7 @@ export class InstrucoesService {
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
+    @Inject(OPCOES_DAEMON) private readonly opcoes: OpcoesDaemon,
     private readonly eventos: EventosService,
   ) {}
 
@@ -52,6 +57,38 @@ export class InstrucoesService {
       this.avisar(id, relatorio, [caminho]);
       return { arquivo: await gerador.ler(caminho), relatorio };
     });
+  }
+
+  mudarGerarArquivos(id: string, ligado: boolean): Promise<RelatorioGeracao> {
+    return this.emFila(id, async () => this.avisar(id, await this.gerador(id).mudarGerarArquivos(ligado)));
+  }
+
+  previaSemArquivos(id: string): Promise<PreviaSemArquivos> {
+    return this.gerador(id).previaSemArquivos();
+  }
+
+  /**
+   * Agentes e skills para as sessões do app quando o projeto não tem arquivos gerados: os agentes vão
+   * pela opção `agents` e as skills por um plugin local em `<base>/projetos/<id>/plugin` (fora do
+   * repositório). `null` quando o projeto tem os arquivos (o Claude Code os lê do projeto).
+   */
+  async paraSessao(id: string): Promise<{ agentes: Record<string, AgenteDaSessao>; plugin: string } | null> {
+    const gerador = this.gerador(id);
+    if (await gerador.gerarArquivos()) return null;
+    const { agentes, skills } = await gerador.artefatosDaSessao();
+    const plugin = join(this.opcoes.dirBase, 'projetos', id, 'plugin');
+    await rm(plugin, { recursive: true, force: true });
+    await mkdir(join(plugin, '.claude-plugin'), { recursive: true, mode: 0o700 });
+    await writeFile(
+      join(plugin, '.claude-plugin', 'plugin.json'),
+      `${JSON.stringify({ name: 'bayeux-projeto', version: '0.0.0', description: 'Skills do projeto, passadas pelo Bayeux às sessões do app.' }, null, 2)}\n`,
+    );
+    for (const [relativo, conteudo] of skills) {
+      const destino = join(plugin, ...relativo.split('/'));
+      await mkdir(dirname(destino), { recursive: true });
+      await writeFile(destino, conteudo);
+    }
+    return { agentes, plugin };
   }
 
   trazerParaFonte(id: string, caminho: string): Promise<RelatorioGeracao> {

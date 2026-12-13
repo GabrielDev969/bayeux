@@ -39,6 +39,7 @@ import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
 import { buscarProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
+import { InstrucoesService } from '../instrucoes/instrucoes.service';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { mensagemInicial, promptDoFluxo } from './fluxo';
@@ -140,6 +141,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly eventos: EventosService,
     private readonly tarefas: TarefasService,
     private readonly contas: ContasService,
+    private readonly instrucoes: InstrucoesService,
   ) {}
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
@@ -611,8 +613,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     modo: ModoPermissao,
     contaId: string,
   ): Promise<OpcoesSessao> {
+    const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
     return {
       ambiente: await this.contas.ambiente(contaId),
+      ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin] } : {}),
       cwd: raiz,
       pastaTarefa: tarefa.pasta,
       promptSistema: promptDoFluxo(tarefa),

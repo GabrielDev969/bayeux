@@ -21,6 +21,10 @@ export interface OpcoesSessao {
   modelo?: string;
   /** Variáveis da conta da sessão (`CLAUDE_CONFIG_DIR`, chave de API); ver `ambienteDaConta`. */
   ambiente?: AmbienteConta;
+  /** Agentes passados na hora (projeto sem arquivos gerados; opção `agents` do Agent SDK). */
+  agentes?: Record<string, { description: string; prompt: string; tools?: string[]; model?: string }>;
+  /** Pastas de plugins locais (as skills do projeto sem arquivos gerados). */
+  plugins?: string[];
 }
 
 export interface Custo {

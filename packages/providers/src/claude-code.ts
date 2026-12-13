@@ -211,6 +211,8 @@ export class ClaudeCodeProvider implements AIProvider {
         canUseTool,
         ...(registro.iniciada ? { resume: sessaoId } : { sessionId: sessaoId }),
         ...(opts.modelo ? { model: opts.modelo } : {}),
+        ...(opts.agentes && Object.keys(opts.agentes).length ? { agents: opts.agentes } : {}),
+        ...(opts.plugins?.length ? { plugins: opts.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
         env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.1' },
       },
     });

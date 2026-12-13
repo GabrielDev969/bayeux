@@ -62,6 +62,15 @@ const EXTRAS_SETTINGS = `${EXTRAS}/settings.json`;
 const EXTRAS_IGNORE = `${EXTRAS}/claudeignore`;
 const extrasDoAgente = (nome: string) => `${EXTRAS}/agentes/${nome}.yaml`;
 const PROJETO_MD = '.bayeux/projeto.md';
+const CAMINHO_MANIFESTO = `${PASTA_BAYEUX}/bayeux.json`;
+
+/** Agente traduzido para a opção `agents` do Agent SDK (sessões do app sem arquivos no projeto). */
+export interface AgenteDaSessao {
+  description: string;
+  prompt: string;
+  tools?: string[];
+  model?: string;
+}
 
 /** Marca deixada pelo Bayeux nos gerados: um gerado sem registro e com a marca é nosso, não de terceiros. */
 const MARCA_BAYEUX = 'Gerado pelo Bayeux';
@@ -128,7 +137,26 @@ export class GeradorInstrucoes {
 
   // ── plano: o que cada gerado deveria conter ───────────────────────────────
 
-  private async planejar(): Promise<Plano> {
+  /** Opção do manifesto: ausente ou inválido vale `true` (gerar). */
+  async gerarArquivos(): Promise<boolean> {
+    try {
+      const dados = JSON.parse((await lerTexto(this.raiz, CAMINHO_MANIFESTO)) ?? '{}') as { gerarArquivos?: unknown };
+      return dados.gerarArquivos !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Com `completo`, planeja tudo mesmo com a geração desligada (agentes e skills das sessões do app). */
+  private async planejar(completo = false): Promise<Plano> {
+    const plano = await this.planejarTudo();
+    if (completo || (await this.gerarArquivos())) return plano;
+    // Sem gerar arquivos: no projeto só fica o CLAUDE.md que importa o AGENTS.md.
+    for (const caminho of [...plano.esperados.keys()]) if (caminho !== 'CLAUDE.md') plano.esperados.delete(caminho);
+    return plano;
+  }
+
+  private async planejarTudo(): Promise<Plano> {
     const esperados = new Map<string, Buffer>();
     const erros: Plano['erros'] = [];
     const prefixosBloqueados: string[] = [];
@@ -387,6 +415,61 @@ export class GeradorInstrucoes {
     return 'editado-a-mao';
   }
 
+  /** Liga ou desliga a geração no manifesto e regenera (desligar apaga os gerados que não foram editados à mão). */
+  async mudarGerarArquivos(ligado: boolean): Promise<RelatorioGeracao> {
+    let dados: Record<string, unknown>;
+    try {
+      dados = JSON.parse((await lerTexto(this.raiz, CAMINHO_MANIFESTO)) ?? '{}') as Record<string, unknown>;
+      if (!dados || typeof dados !== 'object' || Array.isArray(dados)) throw new Error('não é objeto');
+    } catch {
+      throw new UnprocessableEntityException({ mensagem: 'O .bayeux/bayeux.json está inválido. Abra a pasta de novo para recriá-lo.' });
+    }
+    if (ligado) delete dados.gerarArquivos;
+    else dados.gerarArquivos = false;
+    await gravar(this.raiz, CAMINHO_MANIFESTO, `${JSON.stringify(dados, null, 2)}\n`);
+    return this.gerar();
+  }
+
+  /** Prévia de desligar a geração: o que sai e o que fica por ter sido editado à mão. */
+  async previaSemArquivos(): Promise<{ remover: string[]; manter: string[] }> {
+    const registro = (await this.lerRegistro()) ?? {};
+    const remover: string[] = [];
+    const manter: string[] = [];
+    for (const [caminho, { hash }] of Object.entries(registro).sort(([a], [b]) => a.localeCompare(b))) {
+      if (caminho === 'CLAUDE.md') continue;
+      const disco = await ler(this.raiz, caminho);
+      if (disco === null) continue;
+      (hashDe(disco) === hash ? remover : manter).push(caminho);
+    }
+    return { remover, manter };
+  }
+
+  /**
+   * Agentes e skills do projeto como o Claude Code os veria, para passar às sessões do app quando
+   * não há arquivos no projeto. Fontes com erro ficam de fora.
+   */
+  async artefatosDaSessao(): Promise<{ agentes: Record<string, AgenteDaSessao>; skills: Map<string, Buffer> }> {
+    const plano = await this.planejar(true);
+    const agentes: Record<string, AgenteDaSessao> = {};
+    const skills = new Map<string, Buffer>();
+    for (const [caminho, conteudo] of plano.esperados) {
+      if (caminho.startsWith('.claude/agents/')) {
+        const { dados, corpo } = separarFrontmatter(conteudo.toString('utf8'));
+        const nome = typeof dados?.name === 'string' ? dados.name : posix.basename(caminho, '.md');
+        const tools = typeof dados?.tools === 'string' ? dados.tools.split(',').map((t) => t.trim()).filter(Boolean) : undefined;
+        agentes[nome] = {
+          description: typeof dados?.description === 'string' ? dados.description : nome,
+          prompt: corpo.trim(),
+          ...(tools?.length ? { tools } : {}),
+          ...(typeof dados?.model === 'string' ? { model: dados.model } : {}),
+        };
+      } else if (caminho.startsWith('.claude/skills/')) {
+        skills.set(caminho.slice('.claude/'.length), conteudo);
+      }
+    }
+    return { agentes, skills };
+  }
+
   async listar(): Promise<ListaInstrucoes> {
     const registroLido = await this.lerRegistro();
     const gerado = registroLido !== null;
@@ -423,7 +506,7 @@ export class GeradorInstrucoes {
         arquivos.push({ caminho, papel: 'gerado', grupo: 'gerados', estado });
       }
     }
-    return { gerado, arquivos };
+    return { gerado, gerarArquivos: await this.gerarArquivos(), arquivos };
   }
 
   private classificarOu404(caminho: string) {

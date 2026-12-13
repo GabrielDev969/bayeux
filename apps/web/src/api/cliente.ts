@@ -39,6 +39,7 @@ import {
   ListaContas,
   Projeto as EsquemaProjeto,
   TerminalAberto,
+  PreviaSemArquivos,
   type AtualizarConta,
   type CriarConta,
 } from '@bayeux/core';
@@ -208,6 +209,14 @@ export class ClienteDaemon {
 
   gerarInstrucoes(projetoId: string, sobrescrever?: string[]): Promise<RelatorioGeracao> {
     return this.req('POST', this.rotaInstrucoes(projetoId, '/gerar'), RelatorioGeracao, sobrescrever ? { sobrescrever } : {});
+  }
+
+  mudarGerarArquivos(projetoId: string, gerarArquivos: boolean): Promise<RelatorioGeracao> {
+    return this.req('PUT', this.rotaInstrucoes(projetoId, '/gerar-arquivos'), RelatorioGeracao, { gerarArquivos });
+  }
+
+  previaSemArquivos(projetoId: string): Promise<PreviaSemArquivos> {
+    return this.req('GET', this.rotaInstrucoes(projetoId, '/sem-arquivos'), PreviaSemArquivos);
   }
 
   listarInstrucoes(projetoId: string): Promise<ListaInstrucoes> {

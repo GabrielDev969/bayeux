@@ -114,6 +114,8 @@ export class FakeProvider implements AIProvider {
   readonly chamadas: ChamadaFake[] = [];
   /** Modos pedidos pelo daemon, na ordem. */
   readonly modos: ModoPermissao[] = [];
+  /** Opções recebidas ao iniciar ou retomar cada sessão (o teste confere agentes e plugins). */
+  readonly opcoesRecebidas: OpcoesSessao[] = [];
   private readonly sessoes = new Map<string, Registro>();
 
   constructor(
@@ -123,12 +125,14 @@ export class FakeProvider implements AIProvider {
   ) {}
 
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
+    this.opcoesRecebidas.push(opts);
     const id = randomUUID();
     this.sessoes.set(id, this.novoRegistro(opts, 0));
     return Promise.resolve({ id });
   }
 
   retomarSessao(sessaoId: string, opts: OpcoesSessao): Promise<SessaoProvedor> {
+    this.opcoesRecebidas.push(opts);
     const atual = this.sessoes.get(sessaoId);
     if (atual) atual.opts = opts;
     // Depois de reiniciar, a sessão já rodou antes (o daemon só retoma o que existe).
