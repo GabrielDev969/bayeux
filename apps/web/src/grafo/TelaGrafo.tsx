@@ -39,7 +39,7 @@ function temaAtual(): string {
 }
 
 /** Aba "Grafo do projeto": mapa navegável, busca, filtros por tipo e a nota do nó selecionado. */
-export function TelaGrafo({ projetoId }: { projetoId: string }) {
+export function TelaGrafo({ projetoId, noInicial }: { projetoId: string; noInicial?: string }) {
   const { cliente, projetos, ouvirEventos } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [nos, setNos] = useState<NoResumo[]>([]);
@@ -225,6 +225,14 @@ export function TelaGrafo({ projetoId }: { projetoId: string }) {
       requestAnimationFrame(() => controle.current?.focar(id));
     }
   }, [nomes]);
+
+  // Nó pedido de fora (paleta de comandos): seleciona quando o grafo já tiver o nó.
+  const noAplicado = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!noInicial || noAplicado.current === noInicial || !nomes.has(noInicial)) return;
+    noAplicado.current = noInicial;
+    selecionar(noInicial, true);
+  }, [noInicial, nomes, selecionar]);
 
   const escolherResultado = (no: NoResumo) => {
     selecionar(no.id, true);

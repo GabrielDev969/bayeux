@@ -71,3 +71,44 @@ describe('tokens da especificação', () => {
     expect(tokensDoTema('escuro')).toMatchObject({ fundo: '#0a0e14', texto: '#e6edf7', primaria: '#4c8dff', 'texto-primaria': '#0a0e14' });
   });
 });
+
+/** Cores de status (iguais nos dois temas): ficam no `:root` sem tema. */
+function tokensDeStatus(): Record<string, string> {
+  const bloco = css.match(/:root\s*\{([^}]*--status-[^}]*)\}/);
+  if (!bloco?.[1]) throw new Error('bloco de status não encontrado');
+  const tokens: Record<string, string> = {};
+  for (const [, nome, valor] of bloco[1].matchAll(/--status-([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) tokens[nome!] = valor!;
+  return tokens;
+}
+
+/** Mistura `cor` a `opacidade` sobre `fundo` (etiqueta com fundo a 15%). */
+function misturar(cor: string, fundo: string, opacidade: number): string {
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [a, b] = [rgb(cor), rgb(fundo)];
+  return `#${a.map((v, i) => Math.round(v * opacidade + b[i]! * (1 - opacidade)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+const STATUS = ['na-fila', 'estudando', 'trabalhando', 'revisando', 'testando', 'pronto', 'aguardando', 'bloqueado', 'falhou'];
+
+describe('cores de status', () => {
+  const status = tokensDeStatus();
+
+  it('nove status, cada um com uma cor', () => {
+    expect(Object.keys(status).sort()).toEqual([...STATUS].sort());
+    expect(new Set(Object.values(status)).size).toBe(STATUS.length);
+  });
+
+  it('valores da especificação (Na fila e Bloqueado: decisão da v0.4)', () => {
+    expect(status).toMatchObject({ estudando: '#8b5cf6', pronto: '#22c55e', falhou: '#ef4444', 'na-fila': '#94a3b8', bloqueado: '#64748b' });
+  });
+
+  for (const tema of ['claro', 'escuro'] as const) {
+    const t = tokensDoTema(tema);
+    it.each(STATUS.flatMap((s) => [[s, 'superficie'], [s, 'superficie-2']]))(
+      `tema ${tema}: texto sobre a etiqueta %s (15%% sobre %s) tem pelo menos 4,5:1`,
+      (s, fundo) => {
+        expect(razaoContraste(t.texto!, misturar(status[s!]!, t[fundo!]!, 0.15))).toBeGreaterThanOrEqual(MINIMO);
+      },
+    );
+  }
+});

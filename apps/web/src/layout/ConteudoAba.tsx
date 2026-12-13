@@ -7,6 +7,9 @@ import { TelaInstrucoes } from '@/instrucoes/TelaInstrucoes';
 import { TelaConfiguracoes } from '@/telas/TelaConfiguracoes';
 import { TelaProjeto } from '@/telas/TelaProjeto';
 import { TelaProjetos } from '@/telas/TelaProjetos';
+import { Kanban } from '@/tarefas/Kanban';
+import { NovaTarefa } from '@/tarefas/NovaTarefa';
+import { TelaTarefa } from '@/tarefas/TelaTarefa';
 
 export function ConteudoAba({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
   const { abas, abrirDestino } = useApp();
@@ -29,8 +32,14 @@ export function ConteudoAba({ aoCriarProjeto }: { aoCriarProjeto: () => void }) 
     case 'projeto':
       return <TelaProjeto key={aba.destino.projetoId} id={aba.destino.projetoId} />;
     case 'grafo':
-      return <TelaGrafo key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
+      return <TelaGrafo key={aba.destino.projetoId} projetoId={aba.destino.projetoId} noInicial={aba.destino.noId} />;
     case 'instrucoes':
       return <TelaInstrucoes key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
+    case 'tarefas':
+      return <Kanban key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
+    case 'nova-tarefa':
+      return <NovaTarefa key={aba.destino.projetoId} projetoId={aba.destino.projetoId} />;
+    case 'tarefa':
+      return <TelaTarefa key={aba.destino.tarefaId} projetoId={aba.destino.projetoId} tarefaId={aba.destino.tarefaId} />;
   }
 }

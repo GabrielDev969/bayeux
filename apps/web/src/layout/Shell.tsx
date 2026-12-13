@@ -10,20 +10,27 @@ import { BarraLateral } from './BarraLateral';
 import { BarraStatus } from './BarraStatus';
 import { ConteudoAba } from './ConteudoAba';
 import { PainelDireito } from './PainelDireito';
+import { PaletaComandos } from './PaletaComandos';
 import { TelaSemPonte } from './TelaSemPonte';
 
 export function Shell() {
   const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso } = useApp();
   const [painelAberto, setPainelAberto] = useState(true);
   const [criandoProjeto, setCriandoProjeto] = useState(false);
+  const [paletaAberta, setPaletaAberta] = useState(false);
   const recolhida = configuracoes.barraLateralRecolhida;
 
-  // Cmd/Ctrl+B abre e fecha a barra lateral.
+  // Cmd/Ctrl+B abre e fecha a barra lateral; Cmd/Ctrl+K (ou P) abre a paleta de comandos.
   useEffect(() => {
     const aoTeclar = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const tecla = e.key.toLowerCase();
+      if (tecla === 'b') {
         e.preventDefault();
         atualizarConfiguracoes({ barraLateralRecolhida: !recolhida }).catch(() => undefined);
+      } else if (tecla === 'k' || tecla === 'p') {
+        e.preventDefault();
+        setPaletaAberta((v) => !v);
       }
     };
     window.addEventListener('keydown', aoTeclar);
@@ -61,6 +68,7 @@ export function Shell() {
       </div>
       <BarraStatus painelAberto={painelAberto} aoAlternarPainel={() => setPainelAberto((v) => !v)} />
       <DialogoCriarProjeto aberto={criandoProjeto} aoMudarAberto={setCriandoProjeto} />
+      <PaletaComandos aberta={paletaAberta} aoMudarAberta={setPaletaAberta} />
     </div>
   );
 }

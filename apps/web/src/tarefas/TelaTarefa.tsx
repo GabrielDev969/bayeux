@@ -1,0 +1,215 @@
+'use client';
+
+import {
+  ROTULO_COMPLEXIDADE,
+  ROTULO_DO_TIPO,
+  ROTULO_TIPO_TAREFA,
+  type Evento,
+  type StatusTarefa,
+  type TarefaDetalhe,
+} from '@bayeux/core';
+import { Check, ChevronDown, Copy, Save } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErroDaemon } from '@/api/cliente';
+import { Aviso } from '@/componentes/Aviso';
+import { ROTULO_STATUS } from '@/componentes/PontoStatus';
+import { Botao } from '@/componentes/ui/botao';
+import { useApp } from '@/estado/AppContexto';
+import { tituloDaTarefa } from '@/estado/tarefas';
+import { Editor } from '@/instrucoes/Editor';
+import { formatarData } from '@/lib/utils';
+import { EtiquetaStatus } from './EtiquetaStatus';
+import { MenuStatus } from './MenuStatus';
+import { useCopiar } from './useCopiar';
+
+const ROTULO_ETAPA = { estudo: 'Estudo', execucao: 'Execução', revisao: 'Revisão', testes: 'Testes' } as const;
+
+const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
+
+/** Aba de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
+export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
+  const { cliente, ouvirEventos, despacharAbas } = useApp();
+  const [detalhe, setDetalhe] = useState<TarefaDetalhe | null>(null);
+  const [rascunho, setRascunho] = useState<string | null>(null);
+  const [versao, setVersao] = useState(0);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const { copiado, copiar } = useCopiar();
+
+  const promptAtual = useRef<string | null>(null);
+
+  const aplicar = useCallback(
+    (d: TarefaDetalhe) => {
+      // Recria o editor só quando o prompt salvo mudou (não perde o cursor à toa).
+      if (promptAtual.current !== d.tarefa.prompt) {
+        promptAtual.current = d.tarefa.prompt;
+        setVersao((v) => v + 1);
+      }
+      setDetalhe(d);
+      despacharAbas({ tipo: 'status', id: `tarefa:${d.tarefa.id}`, titulo: tituloDaTarefa(d.tarefa), status: d.tarefa.status });
+    },
+    [despacharAbas],
+  );
+
+  const carregar = useCallback(async () => {
+    if (!cliente) return;
+    try {
+      aplicar(await cliente.obterTarefa(projetoId, tarefaId));
+    } catch (e) {
+      setErro(mensagem(e, 'Não foi possível abrir a tarefa.'));
+    }
+  }, [cliente, projetoId, tarefaId, aplicar]);
+
+  useEffect(() => {
+    void carregar();
+  }, [carregar]);
+
+  useEffect(
+    () =>
+      ouvirEventos((evento: Evento) => {
+        if (evento.tipo === 'tarefa.atualizada' && evento.tarefa.id === tarefaId) void carregar();
+      }),
+    [ouvirEventos, tarefaId, carregar],
+  );
+
+  async function executar(acao: () => Promise<TarefaDetalhe>, erroPadrao: string): Promise<boolean> {
+    setOcupado(true);
+    setErro(null);
+    try {
+      aplicar(await acao());
+      return true;
+    } catch (e) {
+      setErro(mensagem(e, erroPadrao));
+      return false;
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  const mudarStatus = (status: StatusTarefa) =>
+    cliente && void executar(() => cliente.mudarStatusTarefa(projetoId, tarefaId, status), 'Não foi possível mudar o status.');
+
+  async function salvarPrompt() {
+    if (!cliente || rascunho === null) return;
+    const ok = await executar(() => cliente.editarPromptTarefa(projetoId, tarefaId, rascunho), 'Não foi possível salvar o prompt.');
+    if (ok) setRascunho(null);
+  }
+
+  if (!detalhe) {
+    return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}</div>;
+  }
+
+  const { tarefa, etapas, historico } = detalhe;
+  const prompt = rascunho ?? tarefa.prompt;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
+        <span className="font-mono text-[12px] text-texto-2">{tarefa.codigo}</span>
+        <h1 className="min-w-0 truncate text-sm font-semibold text-texto">{tarefa.titulo}</h1>
+        <div className="flex-1" />
+        <MenuStatus atual={tarefa.status} aoEscolher={mudarStatus}>
+          <button
+            type="button"
+            aria-label={`Status: ${ROTULO_STATUS[tarefa.status]}. Mudar status`}
+            disabled={ocupado}
+            className="flex items-center gap-1 rounded-md hover:opacity-90 disabled:opacity-50"
+          >
+            <EtiquetaStatus status={tarefa.status} />
+            <ChevronDown size={14} strokeWidth={1.5} className="text-texto-2" />
+          </button>
+        </MenuStatus>
+      </div>
+
+      {erro && (
+        <div className="px-4 pt-3">
+          <Aviso>{erro}</Aviso>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-center gap-2 px-4 py-2">
+            <span className="text-[13px] font-medium text-texto">Prompt</span>
+            <span className="truncate font-mono text-[11px] text-texto-2">{tarefa.pasta}/pedido.md</span>
+            <div className="flex-1" />
+            <Botao tamanho="pequeno" onClick={() => void copiar(prompt)}>
+              {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
+              {copiado ? 'Copiado' : 'Copiar'}
+            </Botao>
+            <Botao tamanho="pequeno" variante="primaria" disabled={ocupado || rascunho === null} onClick={() => void salvarPrompt()}>
+              <Save strokeWidth={1.5} />
+              Salvar
+            </Botao>
+          </div>
+          <div className="mx-4 mb-4 min-h-0 flex-1 overflow-hidden rounded-lg border border-borda">
+            <Editor
+              key={`${tarefa.id}:${versao}`}
+              valor={prompt}
+              linguagem="markdown"
+              rotulo="Prompt da tarefa"
+              aoMudar={(v) => setRascunho(v === tarefa.prompt ? null : v)}
+              aoSalvar={() => void salvarPrompt()}
+            />
+          </div>
+        </section>
+
+        <aside aria-label="Detalhes da tarefa" className="w-72 shrink-0 overflow-auto border-l border-borda px-4 py-3 text-[13px]">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+            <dt className="text-texto-2">Tipo</dt>
+            <dd className="text-texto">{ROTULO_TIPO_TAREFA[tarefa.tipo]}</dd>
+            <dt className="text-texto-2">Complexidade</dt>
+            <dd className="text-texto">
+              {ROTULO_COMPLEXIDADE[tarefa.complexidade]}
+              {tarefa.complexidade !== tarefa.complexidadeSugerida && (
+                <span className="text-texto-2"> (sugerida: {ROTULO_COMPLEXIDADE[tarefa.complexidadeSugerida]})</span>
+              )}
+            </dd>
+            <dt className="text-texto-2">Criada</dt>
+            <dd className="text-texto">{formatarData(tarefa.criadaEm)}</dd>
+          </dl>
+
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Onde</h2>
+          {tarefa.locais.length === 0 ? (
+            <p className="text-texto-2">Nenhum lugar escolhido.</p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {tarefa.locais.map((l) => (
+                <li key={`${l.noId}#${l.componente ?? ''}`} className="truncate text-texto" title={l.noId}>
+                  {l.componente ? `${l.nome} › ${l.componente}` : l.nome}
+                  <span className="text-texto-2"> · {l.componente ? 'Componente' : ROTULO_DO_TIPO[l.tipo]}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Entregáveis</h2>
+          <ul className="flex flex-col gap-1">
+            {etapas.map((e) => (
+              <li key={e.etapa} className="flex items-center gap-2">
+                <span className="text-texto">{ROTULO_ETAPA[e.etapa]}</span>
+                <span className="truncate font-mono text-[11px] text-texto-2" title={e.arquivo}>
+                  {e.arquivo.split('/').at(-1)}
+                </span>
+                <span className="ml-auto text-[11px] text-texto-2">{e.status === 'pendente' ? 'pendente' : 'concluída'}</span>
+              </li>
+            ))}
+          </ul>
+
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Histórico</h2>
+          <ol className="flex flex-col gap-1.5">
+            {[...historico].reverse().map((h) => (
+              <li key={`${h.em}:${h.para}`} className="flex flex-col">
+                <EtiquetaStatus status={h.para} className="self-start" />
+                <span className="text-[11px] text-texto-2">
+                  {h.de ? `de ${ROTULO_STATUS[h.de]} · ` : 'criada · '}
+                  {formatarData(h.em)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </aside>
+      </div>
+    </div>
+  );
+}

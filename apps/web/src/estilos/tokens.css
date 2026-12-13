@@ -59,13 +59,15 @@
   color-scheme: dark;
 }
 
-/* Cores de status: iguais nos dois temas. */
+/* Cores de status: iguais nos dois temas. Na fila e Bloqueado não estão na especificação original (decisão da v0.4). */
 :root {
+  --status-na-fila: #94a3b8;
   --status-estudando: #8b5cf6;
   --status-trabalhando: #3b82f6;
   --status-revisando: #f59e0b;
   --status-testando: #06b6d4;
   --status-pronto: #22c55e;
   --status-aguardando: #f97316;
+  --status-bloqueado: #64748b;
   --status-falhou: #ef4444;
 }

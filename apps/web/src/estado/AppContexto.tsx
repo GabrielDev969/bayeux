@@ -15,8 +15,9 @@ import {
 import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, abasDoProjeto, novaAba, reduzirAbas, type AcaoAbas, type DestinoAba, type EstadoAbas } from './abas';
+import { ESTADO_INICIAL, novaAba, reduzirAbas, type AcaoAbas, type DestinoAba, type EstadoAbas, type StatusAba } from './abas';
 import { aplicarTema } from './tema';
+import { tituloDaTarefa } from './tarefas';
 
 export type StatusDaemon = 'sem-ponte' | 'iniciando' | StatusConexao | 'erro';
 
@@ -31,7 +32,7 @@ interface ValorApp {
   recarregarProjetos: () => Promise<void>;
   abas: EstadoAbas;
   despacharAbas: (acao: AcaoAbas) => void;
-  abrirDestino: (destino: DestinoAba, titulo: string) => void;
+  abrirDestino: (destino: DestinoAba, titulo: string, status?: StatusAba) => void;
   /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
   ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
@@ -112,11 +113,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setVersaoDaemon(evento.versao);
           return;
         }
+        // Aba de tarefa: título e ponto de status acompanham a tarefa.
+        if (evento.tipo === 'tarefa.criada' || evento.tipo === 'tarefa.atualizada') {
+          const { tarefa } = evento;
+          despacharAbas({ tipo: 'status', id: `tarefa:${tarefa.id}`, titulo: tituloDaTarefa(tarefa), status: tarefa.status });
+          return;
+        }
         // Só eventos de projeto mudam a lista (os do grafo chegam várias vezes por segundo).
         if (!evento.tipo.startsWith('projeto.')) return;
         recarregarProjetos().catch(() => undefined);
         if (evento.tipo === 'projeto.removido') {
-          for (const id of abasDoProjeto(evento.id)) despacharAbas({ tipo: 'fechar', id });
+          despacharAbas({ tipo: 'fecharDoProjeto', projetoId: evento.id });
         }
         if (evento.tipo === 'projeto.atualizado') {
           despacharAbas({ tipo: 'renomear', id: `projeto:${evento.projeto.id}`, titulo: evento.projeto.nome });
@@ -149,8 +156,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [cliente],
   );
 
-  const abrirDestino = useCallback((destino: DestinoAba, titulo: string) => {
-    despacharAbas({ tipo: 'abrir', aba: novaAba(destino, titulo) });
+  const abrirDestino = useCallback((destino: DestinoAba, titulo: string, status?: StatusAba) => {
+    despacharAbas({ tipo: 'abrir', aba: novaAba(destino, titulo, status) });
   }, []);
 
   const valor = useMemo<ValorApp>(

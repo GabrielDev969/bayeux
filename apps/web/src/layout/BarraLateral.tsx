@@ -1,10 +1,11 @@
 'use client';
 
-import { FolderClosed, FolderOpen, FolderPlus, LayoutGrid, PanelLeft, Settings, Waypoints } from 'lucide-react';
+import { FolderClosed, FolderOpen, FolderPlus, LayoutGrid, ListTodo, PanelLeft, Plus, Settings, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Logo } from '@/componentes/Logo';
 import { Dica } from '@/componentes/ui/dica';
 import { useApp } from '@/estado/AppContexto';
+import { projetoDaAba } from '@/estado/abas';
 import { cn, ehMac } from '@/lib/utils';
 import { useAcoesProjeto } from './useAcoesProjeto';
 
@@ -56,6 +57,27 @@ function Secao({ titulo, recolhida, children }: { titulo: string; recolhida: boo
   );
 }
 
+/** Botão destacado "Nova tarefa" no topo (especificação, "Barra lateral"). */
+function BotaoNovaTarefa({ recolhida, projeto }: { recolhida: boolean; projeto: { id: string; nome: string } }) {
+  const { abrirDestino } = useApp();
+  const rotulo = `Nova tarefa em ${projeto.nome}`;
+  const botao = (
+    <button
+      type="button"
+      aria-label={rotulo}
+      onClick={() => abrirDestino({ tipo: 'nova-tarefa', projetoId: projeto.id }, `Nova tarefa · ${projeto.nome}`)}
+      className={cn(
+        'mb-2 flex h-8 w-full items-center gap-2 rounded-lg bg-primaria px-2.5 text-[13px] font-medium text-texto-primaria transicao transition-opacity hover:opacity-90',
+        recolhida && 'justify-center px-0',
+      )}
+    >
+      <Plus size={16} strokeWidth={1.75} className="shrink-0" />
+      {!recolhida && <span className="truncate">Nova tarefa</span>}
+    </button>
+  );
+  return <Dica texto={rotulo}>{botao}</Dica>;
+}
+
 /**
  * Barra lateral recolhível, com os atalhos principais no topo.
  * Aberta mostra ícone + nome; recolhida vira a barra fina de ícones, com dica ao passar o mouse.
@@ -64,9 +86,10 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
   const { projetos, abas, abrirDestino, atualizarConfiguracoes } = useApp();
   const { abrirPasta, abrirProjeto } = useAcoesProjeto();
   const recentes = projetos.slice(0, MAX_RECENTES);
-  // Grafo do projeto da aba ativa (projeto ou grafo) ou, sem ela, do mais recente.
-  const idAtivo = /^(?:projeto|grafo):(.+)$/.exec(abas.ativa ?? '')?.[1];
-  const projetoDoGrafo = projetos.find((p) => p.id === idAtivo) ?? projetos[0];
+  // Projeto da aba ativa ou, sem ela, o mais recente: alvo de Grafo, Tarefas e Nova tarefa.
+  const idAtivo = projetoDaAba(abas.abas.find((a) => a.id === abas.ativa));
+  const projetoAtual = projetos.find((p) => p.id === idAtivo) ?? projetos[0];
+  const ativaComeca = (prefixo: string) => abas.ativa?.startsWith(prefixo) ?? false;
   const rotuloAlternar = `${recolhida ? 'Expandir' : 'Recolher'} barra lateral (${ehMac() ? '⌘B' : 'Ctrl+B'})`;
 
   const alternar = (
@@ -101,6 +124,8 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
         {alternar}
       </div>
 
+      {projetoAtual && <BotaoNovaTarefa recolhida={recolhida} projeto={projetoAtual} />}
+
       <div className="flex flex-col gap-0.5">
         <Item rotulo="Abrir pasta" icone={<FolderOpen {...icone} />} recolhida={recolhida} onClick={() => void abrirPasta()} />
         <Item rotulo="Criar projeto" icone={<FolderPlus {...icone} />} recolhida={recolhida} onClick={aoCriarProjeto} />
@@ -114,13 +139,22 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
           recolhida={recolhida}
           onClick={() => abrirDestino({ tipo: 'projetos' }, 'Projetos')}
         />
-        {projetoDoGrafo && (
+        {projetoAtual && (
+          <Item
+            rotulo="Tarefas"
+            icone={<ListTodo {...icone} />}
+            ativo={ativaComeca('tarefas:') || ativaComeca('tarefa:')}
+            recolhida={recolhida}
+            onClick={() => abrirDestino({ tipo: 'tarefas', projetoId: projetoAtual.id }, `Tarefas · ${projetoAtual.nome}`)}
+          />
+        )}
+        {projetoAtual && (
           <Item
             rotulo="Grafo"
             icone={<Waypoints {...icone} />}
-            ativo={abas.ativa?.startsWith('grafo:') ?? false}
+            ativo={ativaComeca('grafo:')}
             recolhida={recolhida}
-            onClick={() => abrirDestino({ tipo: 'grafo', projetoId: projetoDoGrafo.id }, `Grafo · ${projetoDoGrafo.nome}`)}
+            onClick={() => abrirDestino({ tipo: 'grafo', projetoId: projetoAtual.id }, `Grafo · ${projetoAtual.nome}`)}
           />
         )}
       </Secao>

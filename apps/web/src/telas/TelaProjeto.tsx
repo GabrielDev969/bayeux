@@ -1,14 +1,13 @@
 'use client';
 
 import type { ProjetoDetalhe } from '@bayeux/core';
-import { BookText, Waypoints } from 'lucide-react';
+import { BookText, ListTodo, Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { useApp } from '@/estado/AppContexto';
-import { abasDoProjeto } from '@/estado/abas';
 import { formatarData } from '@/lib/utils';
 
 export function TelaProjeto({ id }: { id: string }) {
@@ -36,7 +35,7 @@ export function TelaProjeto({ id }: { id: string }) {
     try {
       await cliente.removerProjeto(id);
       setConfirmando(false);
-      for (const aba of abasDoProjeto(id)) despacharAbas({ tipo: 'fechar', id: aba });
+      despacharAbas({ tipo: 'fecharDoProjeto', projetoId: id });
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível remover.');
       setConfirmando(false);
@@ -68,6 +67,10 @@ export function TelaProjeto({ id }: { id: string }) {
           <Botao variante="primaria" tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'grafo', projetoId: id }, `Grafo · ${projeto.nome}`)}>
             <Waypoints strokeWidth={1.5} />
             Ver grafo
+          </Botao>
+          <Botao tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'tarefas', projetoId: id }, `Tarefas · ${projeto.nome}`)}>
+            <ListTodo strokeWidth={1.5} />
+            Tarefas
           </Botao>
           <Botao tamanho="pequeno" onClick={() => abrirDestino({ tipo: 'instrucoes', projetoId: id }, `Instruções · ${projeto.nome}`)}>
             <BookText strokeWidth={1.5} />
