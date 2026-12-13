@@ -76,6 +76,24 @@ export function TelaConfiguracoes() {
             ]}
           />
         </Linha>
+        <Linha
+          titulo="Biblioteca"
+          descricao={
+            configuracoes.bibliotecaPorConta
+              ? 'Cada conta tem a sua biblioteca de padrões, skills, agentes e equipes.'
+              : 'Todas as contas usam a mesma biblioteca.'
+          }
+        >
+          <Segmentado<'separada' | 'compartilhada'>
+            rotulo="Biblioteca por conta"
+            valor={configuracoes.bibliotecaPorConta ? 'separada' : 'compartilhada'}
+            aoMudar={(v) => void salvar({ bibliotecaPorConta: v === 'separada' })}
+            opcoes={[
+              { valor: 'separada', rotulo: 'Separada por conta' },
+              { valor: 'compartilhada', rotulo: 'Compartilhada' },
+            ]}
+          />
+        </Linha>
         <Linha titulo="Idioma" descricao="Outros idiomas ficam para depois.">
           <span className="text-texto-2">Português (Brasil)</span>
         </Linha>

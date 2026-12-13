@@ -333,3 +333,31 @@ export const alertasLimites = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.contaId, t.janela, t.renovaEm, t.limiar] })],
 );
+
+/**
+ * Índice dos itens da biblioteca global (v0.7). A fonte da verdade é a pasta da biblioteca
+ * (`bayeux.item.json` + conteúdo); a tabela é refeita a cada leitura da pasta, para listar e filtrar rápido.
+ */
+export const itensBiblioteca = sqliteTable(
+  'itens_biblioteca',
+  {
+    /** Pasta da biblioteca (`<base>/biblioteca` ou `<base>/contas/<pasta>/biblioteca`). */
+    raiz: text('raiz').notNull(),
+    tipo: text('tipo').notNull(),
+    itemId: text('item_id').notNull(),
+    /** Perfil de stack; `''` é o nível global. */
+    perfil: text('perfil').notNull().default(''),
+    versao: text('versao').notNull(),
+    papel: text('papel'),
+    descricao: text('descricao').notNull().default(''),
+    /** JSON (`string[]`). */
+    linguagens: text('linguagens').notNull().default('[]'),
+    frameworks: text('frameworks').notNull().default('[]'),
+    tags: text('tags').notNull().default('[]'),
+    autor: text('autor'),
+    noPerfil: integer('no_perfil', { mode: 'boolean' }).notNull().default(false),
+    hash: text('hash').notNull(),
+    atualizadoEm: text('atualizado_em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.raiz, t.perfil, t.tipo, t.itemId] })],
+);

@@ -274,3 +274,30 @@ No terminal, o Claude Code pergunta se o usuário confia na pasta antes de aplic
 
 - Sem conversa rodando, o painel envelhece até alguém clicar em **Atualizar agora**. A idade do dado aparece ao lado.
 - O consumo "por agente" da especificação fica para a v0.10 (equipes): na v0.6 cada tarefa tem um agente só, e o painel agrupa por projeto, modelo, tipo de tarefa, etapa e dia.
+
+## D-012 — Biblioteca global: pasta como fonte, formato da fonte do projeto, uma pasta por conta
+
+- **Data:** 2026-12-13
+- **Versão:** v0.7
+- **Status:** aceita
+
+**Contexto**
+
+A especificação pede a biblioteca em `~/.bayeux/biblioteca/`, separada por conta por padrão, com herança Global → Perfil de stack → Projeto e cópia com versão para o projeto. Ela não diz onde fica a biblioteca de cada conta, o que é um "perfil de stack", em que formato o agente fica guardado nem o que um "padrão" vira no projeto.
+
+**Decisão** (escolhas confirmadas pelo usuário no plano da v0.7)
+
+- **A pasta é a fonte da verdade.** Cada item é uma pasta com `bayeux.item.json` e o conteúdo; a tabela `itens_biblioteca` é só o índice, refeito a cada leitura. Assim a biblioteca pode ser editada à mão e, na v2.0, sincronizada por git.
+- **Formato da fonte do projeto.** O agente fica no formato neutro do `.bayeux/agentes/` (v0.3), o padrão no formato de regra do `.bayeux/regras/` (v0.6) e a skill como no `.bayeux/skills/`. Adicionar ao projeto é copiar o arquivo para a fonte, e o gerador da v0.3 faz o `.claude/`. A especificação mostra o agente da biblioteca no formato nativo do Claude Code; o neutro mantém o projeto agnóstico de provedor (princípio 5), e o nativo continua saindo no `.claude/`.
+- **Uma pasta por conta.** Separada: `~/.bayeux/contas/<pasta>/biblioteca/`; o login padrão, que não tem pasta, usa `~/.bayeux/biblioteca/`. Compartilhada: todas usam `~/.bayeux/biblioteca/`. Trocar a opção não move arquivos; "Copiar para outra conta" leva um item de uma para outra.
+- **Perfil de stack é uma pasta** (`perfis/<nome>/`, com as linguagens em `bayeux.perfil.json`). O item do perfil que casa com as linguagens do projeto vence o global de mesmo id; entre dois perfis, vale o primeiro em ordem alfabética. O item que o projeto já tem por conta própria (mesmo nome em `.bayeux/`, sem registro no `bayeux.json`) vence sempre e não é sugerido.
+- **Linguagens filtram, frameworks ordenam.** Um revisor marcado com `next` não some de um projeto JS sem Next.
+- **"No perfil" é por item.** Agentes e skills marcados vão para o perfil do Claude Code de cada conta (`<perfil>/agents`, `<perfil>/skills`), com um registro do que foi copiado (`biblioteca-no-perfil.json`) para nunca apagar o que é do usuário. O login padrão fica de fora: o Bayeux não escreve no `~/.claude`.
+- **Versão guardada.** Cada versão publicada fica em `.versoes/<versao>/`, para o histórico e para saber se a cópia do projeto foi editada depois de instalada.
+- **Projeto nunca gerado.** Como ao salvar uma fonte, adicionar só copia para `.bayeux/`; o `.claude/` sai no primeiro "Gerar".
+
+**Consequência**
+
+- Itens de um nível que deixa de casar com o projeto (por exemplo, o perfil foi apagado) passam a ser comparados com o global de mesmo id.
+- O "perfil de stack" só existe dentro de uma biblioteca; copiar um item de perfil para outra conta cria o perfil lá.
+

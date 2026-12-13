@@ -38,6 +38,10 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('grafo.resumos.atualizados'), projetoId: z.uuid(), estado: EstadoResumos }),
   /** Instruções para IA geradas, salvas ou trazidas para a fonte. */
   z.object({ tipo: z.literal('instrucoes.atualizadas'), projetoId: z.uuid(), caminhos: z.array(z.string()) }),
+  /** Itens da biblioteca de uma conta mudaram (com a biblioteca compartilhada, `contaId` é `null`). */
+  z.object({ tipo: z.literal('biblioteca.atualizada'), contaId: z.uuid().nullable() }),
+  /** Itens da biblioteca adicionados, atualizados ou removidos num projeto. */
+  z.object({ tipo: z.literal('projeto.biblioteca'), projetoId: z.uuid() }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
   /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */
   z.object({ tipo: z.literal('tarefa.atualizada'), projetoId: z.uuid(), tarefa: Tarefa }),

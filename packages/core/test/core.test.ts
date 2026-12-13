@@ -28,7 +28,8 @@ describe('ManifestoBayeux', () => {
       },
       equipe: 'web-js',
     };
-    expect(ManifestoBayeux.parse(exemplo)).toEqual(exemplo);
+    // Manifestos sem `equipes` (antes da v0.7) continuam válidos.
+    expect(ManifestoBayeux.parse(exemplo)).toEqual({ ...exemplo, biblioteca: { ...exemplo.biblioteca, equipes: [] } });
   });
 
   it('preenche biblioteca e stack vazias quando faltam', () => {
@@ -43,7 +44,7 @@ describe('ManifestoBayeux', () => {
     expect(criarManifestoInicial('app', { next: '16' })).toEqual({
       nome: 'app',
       stack: { next: '16' },
-      biblioteca: { padroes: [], agentes: [], skills: [], docs: [] },
+      biblioteca: { padroes: [], agentes: [], skills: [], docs: [], equipes: [] },
     });
   });
 });

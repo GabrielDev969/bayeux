@@ -72,6 +72,19 @@ export class InstrucoesService {
     });
   }
 
+  /**
+   * Muda fontes do projeto por fora da tela de instruções (ex.: itens da biblioteca, v0.7) na fila do projeto
+   * e regenera os adaptadores se o projeto já foi gerado (como ao salvar uma fonte). `null` se nunca foi gerado.
+   */
+  aplicarFontes(id: string, alterar: (raiz: string) => Promise<string[]>): Promise<RelatorioGeracao | null> {
+    return this.emFila(id, async () => {
+      const gerador = this.gerador(id);
+      const caminhos = await alterar(this.projeto(id).caminho);
+      const relatorio = (await gerador.foiGerado()) ? await gerador.gerar() : null;
+      return this.avisar(id, relatorio, caminhos);
+    });
+  }
+
   mudarGerarArquivos(id: string, ligado: boolean): Promise<RelatorioGeracao> {
     return this.emFila(id, async () => this.avisar(id, await this.gerador(id).mudarGerarArquivos(ligado)));
   }

@@ -1,6 +1,6 @@
 'use client';
 
-import { BookText, FolderClosed, FolderOpen, FolderPlus, LayoutGrid, ListTodo, PanelLeft, Plus, Settings, Waypoints } from 'lucide-react';
+import { BookText, FolderClosed, FolderOpen, FolderPlus, LayoutGrid, Library, ListTodo, PanelLeft, Plus, Settings, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Logo } from '@/componentes/Logo';
 import { Dica } from '@/componentes/ui/dica';
@@ -154,6 +154,7 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
 
       <Secao titulo="Geral" recolhida={recolhida}>
         <Item rotulo="Todos os projetos" icone={<LayoutGrid {...icone} />} ativo={em('projetos')} recolhida={recolhida} onClick={() => ir({ tipo: 'projetos' })} />
+        <Item rotulo="Biblioteca" icone={<Library {...icone} />} ativo={em('biblioteca')} recolhida={recolhida} onClick={() => ir({ tipo: 'biblioteca' })} />
         <Item rotulo="Abrir pasta" icone={<FolderOpen {...icone} />} recolhida={recolhida} onClick={() => void abrirPasta()} />
         <Item rotulo="Criar projeto" icone={<FolderPlus {...icone} />} recolhida={recolhida} onClick={aoCriarProjeto} />
       </Secao>

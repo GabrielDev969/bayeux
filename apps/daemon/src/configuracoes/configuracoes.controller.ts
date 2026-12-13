@@ -18,7 +18,7 @@ export class ConfiguracoesController {
   @Patch()
   @ApiOperation({ summary: 'Atualiza parte das configurações' })
   @ApiBody({ schema: esquemaOpenApi(ConfiguracoesPatch) })
-  atualizar(@Body(new ZodPipe(ConfiguracoesPatch)) patch: ConfiguracoesPatch): Configuracoes {
+  atualizar(@Body(new ZodPipe(ConfiguracoesPatch)) patch: ConfiguracoesPatch): Promise<Configuracoes> {
     return this.configuracoes.atualizar(patch);
   }
 }

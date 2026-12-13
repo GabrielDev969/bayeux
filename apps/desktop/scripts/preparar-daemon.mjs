@@ -35,6 +35,8 @@ const OBRIGATORIOS = [
   // Contas (v0.5.1): terminal do login (node-pty, binário pronto) e cofre do sistema (D-010).
   `node_modules/node-pty/prebuilds/${process.platform}-${process.arch}/pty.node`,
   'node_modules/@napi-rs/keyring/index.js',
+  // Biblioteca global (v0.7).
+  'node_modules/@bayeux/library/dist/index.js',
 ];
 for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {

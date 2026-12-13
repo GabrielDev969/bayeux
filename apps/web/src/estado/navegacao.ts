@@ -9,6 +9,8 @@ export type Pagina =
   | { tipo: 'configuracoes' }
   /** Painel de limites e consumo de todas as contas (v0.6). */
   | { tipo: 'limites' }
+  /** Biblioteca global de padrões, skills, agentes e equipes (v0.7). */
+  | { tipo: 'biblioteca' }
   /** Visão geral do projeto em foco. */
   | { tipo: 'projeto' }
   /** `noId`: nó a selecionar ao abrir (paleta de comandos). */

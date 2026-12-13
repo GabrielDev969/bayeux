@@ -4,6 +4,7 @@ import { ProvedorModule } from './agentes/provedor.module';
 import { AgentesModule } from './agentes/agentes.module';
 import { TokenGuard } from './auth/token.guard';
 import { BancoModule } from './banco/banco.module';
+import { BibliotecaModule } from './biblioteca/biblioteca.module';
 import { FiltroErros } from './comum/filtro-erros';
 import { OPCOES_DAEMON, type OpcoesDaemon } from './config';
 import { ConfiguracoesModule } from './configuracoes/configuracoes.module';
@@ -22,7 +23,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule, AgentesModule],
+      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, TarefasModule, AgentesModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },
