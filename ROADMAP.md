@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.4 — Gerador de prompt e tarefas** · status: concluída (tag `v0.4.0`), com a verificação manual no terminal pendente; a v0.5 começa quando o usuário confirmar
+**v0.4 — Gerador de prompt e tarefas** · status: concluída (tag `v0.4.0`); a v0.5 começa quando o usuário confirmar
 
 ## Regras do roadmap
 
@@ -319,7 +319,7 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 
 - [x] Tarefa de bug criada pelo formulário gera a pasta e o prompt (teste automatizado)
 - [x] O prompt cita notas e arquivos reais do grafo (teste automatizado)
-- [ ] No Claude Code do terminal, o agente vai direto aos arquivos certos (verificação manual; ainda não feita: o usuário validou o app e fechou a versão sem ela em 2026-12-13; roteiro em `docs/roteiros/v0.4.md`, seção 3)
+- [x] No Claude Code do terminal, o agente vai direto aos arquivos certos (verificação manual em 2026-12-13, depois da tag: tarefa T-001 do PersonalOrganizer; o agente começou pelo `page.tsx` citado, leu só os componentes da tela e o layout, e escreveu o plano em `estudo.md` antes de mexer no código)
 
 ---
 
@@ -790,3 +790,6 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-10 (v0.2) — Grafo para Python (FastAPI e Django).** Gramáticas tree-sitter de Python e heurísticas de rotas (`@app.get`, `urls.py`), models (SQLAlchemy, Django ORM) e serviços. Surgiu ao testar o PregAI e o SowNations; "outras linguagens" está fora da v0.2.
 - **2026-12-13 (v0.4) — Reimportar tarefas das pastas.** Ao abrir num computador novo um projeto que já tem `.bayeux/tarefas/`, recriar as tarefas no quadro a partir dos `pedido.md` (hoje só a numeração considera as pastas; status e histórico ficam no SQLite, D-007).
 - **2026-12-13 (v0.4) — Sugestão de complexidade aprendida.** Ajustar os pesos da heurística com as tarefas concluídas (quanto cada uma realmente custou), quando houver dados de custo (v0.6).
+- **2026-12-13 (v0.4) — "Arquivos prováveis" com os arquivos que a tela usa.** No teste do terminal, o prompt citou só o `page.tsx` da tela e o agente achou os componentes pelos imports. Incluir os arquivos dos nós ligados à tela pelas arestas (`renderiza`, `importa`), com um limite.
+- **2026-12-13 (v0.4) — Critério padrão de teste que respeita o projeto.** "Um teste cobre o caso do bug" forçou o agente a propor uma ferramenta de teste num frontend sem nenhuma. Trocar por "se o projeto tiver testes, um teste cobre o caso" ou usar o que a detecção de stack achar.
+- **2026-12-13 (v0.4) — Print no formulário de bug.** Num bug visual ("fica tudo quebrado no celular"), o agente não conseguiu ver a tela. Anexar imagens ao pedido, guardadas na pasta da tarefa e citadas no prompt.
