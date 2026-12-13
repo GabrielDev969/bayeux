@@ -369,7 +369,7 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 
 **Testes e entrega**
 
-- [x] Integração com `FakeProvider`: tarefa sai de Na fila e chega em Pronto pelas ferramentas MCP; pergunta pendente aparece e é respondida
+- [x] Integração com `FakeProvider`: tarefa sai de Na fila e chega em Para revisar pelas ferramentas MCP, e em Pronto quando o usuário aprova; pergunta pendente aparece e é respondida
 - [x] Teste de retomada: sessão persiste após reiniciar o daemon
 - [x] Ponta a ponta: iniciar tarefa, responder pergunta, reabrir o app e ver a conversa
 - [x] `CHANGELOG.md`
@@ -389,9 +389,9 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 
 ### Pronto quando
 
-> com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Pronto", uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
+> com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Para revisar" e eu aprovo a entrega (Pronto), uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
 
-- [x] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Pronto" com o status mudado pelo agente (integração e e2e com `FakeProvider`; manual com o Claude Code em `docs/roteiros/v0.5.md`, pendente)
+- [x] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Para revisar" com o status mudado pelo agente e em "Pronto" quando aprovo a entrega (integração e e2e com `FakeProvider`; manual com o Claude Code em `docs/roteiros/v0.5.md`, pendente)
 - [x] Pergunta do agente vira notificação do sistema e é respondida pelo app (integração e e2e; manual pendente)
 - [x] Após fechar e reabrir o app, a conversa continua (e2e)
 
@@ -799,3 +799,5 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.5) — Ver o diff da tarefa no app.** Ao chegar em Pronto, mostrar os arquivos alterados pelo agente com o diff, antes do usuário abrir o editor ou o git.
 - **2026-12-13 (v0.5) — Dependência entre tarefas e conversa entre agentes visível.** Com vários agentes, um por tarefa, marcar que uma tarefa depende de outra (fica Bloqueado até a outra chegar em Pronto) e mostrar a comunicação entre eles: quem falou com quem, o que foi pedido, o que se resolveu e o que cada um foi fazer depois. Complementa `enviar_mensagem`, `ver_quadro` e as travas da v0.10, que hoje não preveem dependência explícita nem um registro legível dessas conversas.
 - **2026-12-13 (v0.5) — Agente especialista para perguntar e delegar.** Um agente preparado com o conhecimento de um sistema ou empresa (regras, convenções, como as coisas funcionam), com quem dá para conversar fora de uma tarefa (tirar dúvidas) e a quem dá para entregar as tarefas daquele sistema. Parte vem da biblioteca de agentes (v0.7), das docs versionadas (v0.8) e das equipes (v0.10); falta a conversa livre com o agente, sem tarefa, e escolher o agente ao iniciar uma tarefa.
+- **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
+- **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.

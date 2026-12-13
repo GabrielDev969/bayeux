@@ -20,6 +20,9 @@ import {
   ProvedorId,
   ROTULO_MODO,
   RespostaPergunta,
+  type DiffArquivo,
+  type EntradaEntrega,
+  type ImagemProva,
   type Mensagem,
   type Pergunta,
   type Sessao,
@@ -33,10 +36,12 @@ import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
 import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
+import { gravar } from '../comum/arquivos';
 import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { mensagemInicial, promptDoFluxo } from './fluxo';
+import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
 
@@ -54,6 +59,13 @@ interface Viva {
 }
 
 const ESPERA_ENCERRAMENTO_MS = 6_000;
+
+/** A entrega para revisão não depende do agente vivo: não expira ao fechar o app nem segura "Aguardando você". */
+const NAO_E_ENTREGA = sql`json_extract(${perguntas.conteudo}, '$.tipo') <> 'entrega'`;
+
+const mensagemDeAjustes = (motivo: string) =>
+  `Revisei a entrega e preciso de ajustes:\n\n${motivo || '(sem detalhes)'}\n\n` +
+  'Faça os ajustes, verifique de novo e entregue outra vez com `entregar_para_revisao`.';
 
 function paraSessao(l: LinhaSessao): Sessao {
   return {
@@ -140,7 +152,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       this.banco
         .update(perguntas)
         .set({ estado: 'expirada' })
-        .where(and(eq(perguntas.sessaoId, s.id), eq(perguntas.estado, 'pendente')))
+        .where(and(eq(perguntas.sessaoId, s.id), eq(perguntas.estado, 'pendente'), NAO_E_ENTREGA))
         .run();
       this.gravarMensagem(s.id, {
         papel: 'sistema',
@@ -181,7 +193,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         codigo: t.codigo,
         titulo: t.titulo,
         status: t.status,
-        perguntasPendentes: this.contarPendentes(sessao.id),
+        perguntasPendentes: this.contarPendentes(sessao.id, true),
       };
     });
   }
@@ -256,16 +268,25 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const pergunta = paraPergunta(p);
     if (pergunta.estado === 'respondida') throw new ConflictException({ mensagem: 'Esta pergunta já foi respondida.' });
     // O plano se aprova ou recusa como uma permissão.
-    const tipoEsperado = pergunta.conteudo.tipo === 'plano' ? 'permissao' : pergunta.conteudo.tipo;
+    const tipoEsperado = pergunta.conteudo.tipo === 'plano' || pergunta.conteudo.tipo === 'entrega' ? 'permissao' : pergunta.conteudo.tipo;
     if (tipoEsperado !== resposta.tipo) {
       throw new BadRequestException({ mensagem: 'A resposta não combina com o tipo da pergunta.' });
     }
     if (
       resposta.tipo === 'permissao' &&
       resposta.decisao === 'permitir-sempre' &&
-      (pergunta.conteudo.tipo === 'plano' || (pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar))
+      (pergunta.conteudo.tipo === 'plano' ||
+        pergunta.conteudo.tipo === 'entrega' ||
+        (pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar))
     ) {
       throw new BadRequestException({ mensagem: 'Esta permissão não pode ser lembrada.' });
+    }
+
+    if (pergunta.conteudo.tipo === 'entrega' && resposta.tipo === 'permissao') {
+      if (pergunta.estado !== 'pendente') {
+        throw new ConflictException({ mensagem: 'Esta entrega foi substituída por uma mais nova; revise a última.' });
+      }
+      return this.revisar(linha, pergunta, resposta.decisao !== 'negar', resposta.motivo);
     }
 
     // A tarefa sai de "Aguardando você" antes de o agente receber a resposta: a próxima pergunta dele
@@ -306,6 +327,55 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       else await this.retomarEComecar(this.linha(linha.id), texto);
     }
     return this.detalhe(this.linha(linha.id));
+  }
+
+  /**
+   * Revisão da entrega pelo usuário: aprovar põe Pronto (origem usuário); pedir ajustes põe Trabalhando
+   * e devolve ao agente, com o texto, na mesma conversa.
+   */
+  private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
+    this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
+    if (aprovada) {
+      await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
+      return this.detalhe(this.linha(linha.id));
+    }
+    await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'trabalhando', 'usuario', motivo || 'Ajustes pedidos na revisão.');
+    const texto = mensagemDeAjustes(motivo);
+    this.gravarMensagem(linha.id, { papel: 'usuario', texto });
+    const viva = this.vivas.get(linha.id);
+    if (viva) viva.fila.push(texto);
+    else await this.retomarEComecar(this.linha(linha.id), texto);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /** Diff de um arquivo listado na entrega (só os da lista). */
+  async diffDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<DiffArquivo> {
+    const { entrega, raiz } = this.entrega(projetoId, tarefaId, perguntaId);
+    const alvo = entrega.arquivos.find((a) => a.caminho === arquivo);
+    if (!alvo) throw new NotFoundException({ mensagem: 'Arquivo fora da entrega.' });
+    return diffDoArquivo(raiz, alvo);
+  }
+
+  /** Print listado na entrega, em base64. */
+  async provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
+    const { entrega, raiz, pasta } = this.entrega(projetoId, tarefaId, perguntaId);
+    if (!entrega.provas.some((p) => p.arquivo === arquivo)) throw new NotFoundException({ mensagem: 'Print fora da entrega.' });
+    return lerProva(raiz, pasta, arquivo);
+  }
+
+  private entrega(projetoId: string, tarefaId: string, perguntaId: string) {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const p = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.id, perguntaId), eq(perguntas.sessaoId, linha.id)))
+      .get();
+    const conteudo = p ? paraPergunta(p).conteudo : null;
+    if (!conteudo || conteudo.tipo !== 'entrega') throw new NotFoundException({ mensagem: 'Entrega não encontrada.' });
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    return { entrega: conteudo, raiz: buscarProjeto(this.banco, projetoId).caminho, pasta: tarefa.pasta };
   }
 
   /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação dele. */
@@ -462,25 +532,25 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   }
 
   /** Pergunta nova: fica pendente, a sessão e a tarefa passam a "Aguardando você" e o app notifica. */
-  private async criarPergunta(linha: LinhaSessao, id: string, conteudo: ConteudoPergunta): Promise<void> {
+  private async criarPergunta(linha: LinhaSessao, id: string, conteudo: ConteudoPergunta, aguardar = true): Promise<void> {
     const agora = new Date().toISOString();
     this.banco
       .insert(perguntas)
       .values({ id, sessaoId: linha.id, tarefaId: linha.tarefaId, conteudo: JSON.stringify(conteudo), estado: 'pendente', criadaEm: agora })
       .run();
     this.gravarMensagem(linha.id, { papel: 'pergunta', perguntaId: id });
-    this.mudarEstado(linha.id, 'aguardando');
+    if (aguardar) this.mudarEstado(linha.id, 'aguardando');
     const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
     const p = paraPergunta(this.banco.select().from(perguntas).where(eq(perguntas.id, id)).get()!);
     this.eventos.emitir({ tipo: 'sessao.pergunta', projetoId: linha.projetoId, codigo: tarefa.codigo, titulo: tarefa.titulo, pergunta: p });
-    if (tarefa.status !== 'aguardando') {
+    if (aguardar && tarefa.status !== 'aguardando') {
       await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'aguardando', 'agente').catch(() => undefined);
     }
   }
 
   /** Sem perguntas pendentes, a sessão volta a rodar e a tarefa volta ao status de antes de "Aguardando você". */
   private async sairDeAguardando(linha: LinhaSessao): Promise<void> {
-    if (this.contarPendentes(linha.id) > 0) return;
+    if (this.contarPendentes(linha.id, true) > 0) return;
     const atual = this.linha(linha.id);
     if (atual.estado === 'aguardando') this.mudarEstado(linha.id, 'rodando');
     const { tarefa, historico } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
@@ -491,13 +561,25 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     }
   }
 
-  private expirarPendentes(sessaoId: string): void {
+  private expirarPendentes(sessaoId: string, incluirEntrega = false): void {
+    const abertas = this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente'), incluirEntrega ? undefined : NAO_E_ENTREGA))
+      .all()
+      .filter((p) => incluirEntrega || paraPergunta(p).conteudo.tipo !== 'entrega');
+    for (const p of abertas) this.marcarPergunta(paraPergunta(p), 'expirada', null);
+  }
+
+  private expirarEntregas(sessaoId: string): void {
     const abertas = this.banco
       .select()
       .from(perguntas)
       .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente')))
-      .all();
-    for (const p of abertas) this.marcarPergunta(paraPergunta(p), 'expirada', null);
+      .all()
+      .map(paraPergunta)
+      .filter((p) => p.conteudo.tipo === 'entrega');
+    for (const p of abertas) this.marcarPergunta(p, 'expirada', null);
   }
 
   private cancelarAjudas(viva: Viva, texto: string): void {
@@ -536,17 +618,29 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         await this.tarefas.concluirEtapa(projetoId, tarefaId, arquivo).catch(comoErroDaFerramenta);
         return `Etapa entregue: ${tarefa.pasta}/${arquivo}.`;
       },
-      pedirAjuda: (texto) => {
+      pedirAjuda: (texto, opcoes, multipla) => {
         const viva = this.vivas.get(sessaoId);
         if (!viva) return Promise.reject(new ErroFerramenta('A sessão não está rodando.'));
         const id = randomUUID();
         return new Promise<string>((entregar) => {
           viva.ajudas.set(id, entregar);
-          this.criarPergunta(this.linha(sessaoId), id, { tipo: 'ajuda', texto }).catch((erro: unknown) => {
+          this.criarPergunta(this.linha(sessaoId), id, { tipo: 'ajuda', texto, opcoes, multipla }).catch((erro: unknown) => {
             viva.ajudas.delete(id);
             entregar(`Não foi possível perguntar ao usuário: ${(erro as Error).message}`);
           });
         });
+      },
+      entregarParaRevisao: async (entrega: EntradaEntrega) => {
+        await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
+        const alterados = await arquivosAlterados(raiz);
+        const data = new Date().toISOString().slice(0, 10);
+        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data)).catch(comoErroDaFerramenta);
+        // Uma entrega nova substitui a que ainda esperava revisão.
+        this.expirarEntregas(sessaoId);
+        await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
+        await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
+        const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
+        return `Entregue para revisão (${arquivos}; registro em ${tarefa.pasta}/entrega.md). Termine com um resumo curto: o usuário revisa e aprova ou pede ajustes.`;
       },
       registrarMemoria: async (assunto, texto) => {
         try {
@@ -596,12 +690,13 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     };
   }
 
-  private contarPendentes(sessaoId: string): number {
+  /** Perguntas pendentes; `semEntrega` conta só as que seguram "Aguardando você". */
+  private contarPendentes(sessaoId: string, semEntrega = false): number {
     return (
       this.banco
         .select({ n: sql<number>`count(*)` })
         .from(perguntas)
-        .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente')))
+        .where(and(eq(perguntas.sessaoId, sessaoId), eq(perguntas.estado, 'pendente'), semEntrega ? NAO_E_ENTREGA : undefined))
         .get()?.n ?? 0
     );
   }

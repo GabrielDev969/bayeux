@@ -181,6 +181,7 @@ describe('FakeProvider', () => {
     concluirEtapa: async (a) => (chamadas.push(`etapa:${a}`), 'ok'),
     pedirAjuda: (p) => (chamadas.push(`ajuda:${p}`), new Promise((ok) => (ajuda = ok))),
     registrarMemoria: async (a) => (chamadas.push(`memoria:${a}`), 'ok'),
+    entregarParaRevisao: async (e) => (chamadas.push(`entrega:${e.resumo}`), 'ok'),
   };
 
   const opcoes = (): OpcoesSessao => ({
@@ -208,13 +209,10 @@ describe('FakeProvider', () => {
       if (e.tipo === 'pergunta') await p.responderPergunta(id, e.id, { tipo: 'permissao', decisao: 'permitir-sempre', motivo: '' });
       if (e.tipo === 'ferramenta' && e.nome === 'pedir_ajuda') setTimeout(() => ajuda?.('Cupom vencido'), 5);
     }
-    expect(chamadas.filter((c) => c.startsWith('status:'))).toEqual([
-      'status:estudando',
-      'status:trabalhando',
-      'status:revisando',
-      'status:testando',
-      'status:pronto',
-    ]);
+    expect(chamadas.filter((c) => c.startsWith('status:'))).toEqual(['status:estudando', 'status:trabalhando', 'status:revisando', 'status:testando']);
+    expect(chamadas.at(-1)).toBe('entrega:O checkout mostra a mensagem combinada quando o cupom está vencido.');
+    expect((await readFile(join(pasta, '.bayeux/tarefas/T-001-x/provas/checkout.png'))).subarray(1, 4).toString()).toBe('PNG');
+    expect(await readFile(join(pasta, 'src/cupom-vencido.ts'), 'utf8')).toMatch(/Este cupom venceu/);
     expect(chamadas).toContain('ajuda:Qual mensagem devo mostrar quando o cupom estiver vencido?');
     expect(eventos).toContainEqual({ tipo: 'regra-permissao', regra: { ferramenta: 'Bash', conteudo: 'pnpm test:*' } });
     expect(eventos).toContainEqual({ tipo: 'texto', texto: 'Obrigado. Vou seguir com: Cupom vencido' });

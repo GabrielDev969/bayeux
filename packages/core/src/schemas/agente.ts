@@ -89,6 +89,41 @@ export function descreverRegra(regra: RegraPermissao): string {
   return regra.conteudo.endsWith(':*') ? `${regra.conteudo.slice(0, -2)} …` : regra.conteudo;
 }
 
+// ── Entrega para revisão ──────────────────────────────────────────────────────
+
+/** Extensões aceitas como print na entrega. */
+export const EXTENSOES_PROVA = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const;
+export const PASTA_PROVAS = 'provas';
+
+/** O que o agente manda ao terminar (ferramenta `entregar_para_revisao`). */
+export const EntradaEntrega = z.object({
+  resumo: z.string().trim().min(1).max(4000),
+  criterios: z
+    .array(z.object({ criterio: z.string().trim().min(1).max(500), atendido: z.boolean(), como: z.string().trim().max(1000).default('') }))
+    .max(30)
+    .default([]),
+  comandos: z
+    .array(z.object({ comando: z.string().trim().min(1).max(500), ok: z.boolean(), resultado: z.string().max(4000).default('') }))
+    .max(20)
+    .default([]),
+  /** Prints em `<pasta da tarefa>/provas/`, pelo nome do arquivo. */
+  provas: z.array(z.object({ arquivo: z.string().trim().min(1).max(200), legenda: z.string().max(300).default('') })).max(10).default([]),
+});
+export type EntradaEntrega = z.infer<typeof EntradaEntrega>;
+
+export const SituacaoArquivo = z.enum(['modificado', 'novo', 'removido', 'renomeado']);
+export type SituacaoArquivo = z.infer<typeof SituacaoArquivo>;
+export const ArquivoAlterado = z.object({ caminho: z.string(), situacao: SituacaoArquivo });
+export type ArquivoAlterado = z.infer<typeof ArquivoAlterado>;
+
+/** Diff de um arquivo da entrega (texto do `git diff`, cortado se for grande demais). */
+export const DiffArquivo = z.object({ caminho: z.string(), diff: z.string(), cortado: z.boolean() });
+export type DiffArquivo = z.infer<typeof DiffArquivo>;
+
+/** Print da entrega, em base64 (a tela só carrega imagens `data:`). */
+export const ImagemProva = z.object({ arquivo: z.string(), tipo: z.string(), base64: z.string() });
+export type ImagemProva = z.infer<typeof ImagemProva>;
+
 export const OpcaoEscolha = z.object({ rotulo: z.string(), descricao: z.string().default('') });
 export type OpcaoEscolha = z.infer<typeof OpcaoEscolha>;
 
@@ -119,7 +154,24 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     regra: RegraPermissao.nullable().default(null),
   }),
   z.object({ tipo: z.literal('escolha'), itens: z.array(ItemEscolha).min(1) }),
-  z.object({ tipo: z.literal('ajuda'), texto: z.string() }),
+  /** `pedir_ajuda`: pergunta aberta ou, com `opcoes`, de escolha (com resposta própria). Responde-se com texto. */
+  z.object({
+    tipo: z.literal('ajuda'),
+    texto: z.string(),
+    opcoes: z.array(OpcaoEscolha).default([]),
+    multipla: z.boolean().default(false),
+  }),
+  /**
+   * Entrega para revisão: a tarefa fica em "Para revisar". Responde-se como `permissao`: permitir aprova
+   * (Pronto, pelo usuário); negar com `motivo` devolve ao agente com os ajustes.
+   */
+  EntradaEntrega.extend({
+    tipo: z.literal('entrega'),
+    /** Arquivos alterados no projeto (git), fora de `.bayeux/`. */
+    arquivos: z.array(ArquivoAlterado),
+    /** O projeto não é um repositório git: sem lista de arquivos nem diff. */
+    semGit: z.boolean(),
+  }),
   /** Fim do modo plano: aprovar (resposta `permissao` com `permitir`) passa para "aceitar edições"; negar continua planejando. */
   z.object({ tipo: z.literal('plano'), plano: z.string() }),
 ]);

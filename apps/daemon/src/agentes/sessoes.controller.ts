@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { EnviarMensagem, FiltroSessoes, IniciarSessao, MudarModo, RespostaPergunta, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
+import { EnviarMensagem, FiltroSessoes, IniciarSessao, MudarModo, RespostaPergunta, type DiffArquivo, type ImagemProva, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { SessoesService } from './sessoes.service';
@@ -62,6 +62,29 @@ export class SessaoTarefaController {
     @Body(new ZodPipe(MudarModo)) corpo: z.infer<typeof MudarModo>,
   ): Promise<SessaoDetalhe> {
     return this.sessoes.mudarModo(id, tarefaId, corpo.modo);
+  }
+
+  @Get('entregas/:perguntaId/diff')
+  @ApiOperation({ summary: 'Diff de um arquivo listado na entrega para revisão' })
+  @ApiQuery({ name: 'arquivo', required: true })
+  diff(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Param('perguntaId') perguntaId: string,
+    @Query('arquivo') arquivo: string,
+  ): Promise<DiffArquivo> {
+    return this.sessoes.diffDaEntrega(id, tarefaId, perguntaId, String(arquivo ?? ''));
+  }
+
+  @Get('entregas/:perguntaId/provas/:arquivo')
+  @ApiOperation({ summary: 'Print listado na entrega para revisão, em base64' })
+  prova(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Param('perguntaId') perguntaId: string,
+    @Param('arquivo') arquivo: string,
+  ): Promise<ImagemProva> {
+    return this.sessoes.provaDaEntrega(id, tarefaId, perguntaId, arquivo);
   }
 
   @Post('interromper')

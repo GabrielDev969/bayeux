@@ -1,6 +1,6 @@
 import { Sessao as SchemaSessao, type Mensagem, type Pergunta, type Sessao } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
-import { aplicarEvento, eventoDaTarefa, formatarCusto, type Conversa } from '@/chat/conversa';
+import { aplicarEvento, eventoDaTarefa, formatarCusto, juntarDetalhe, type Conversa } from '@/chat/conversa';
 import { ESTADO_INICIAL, novaAba, reduzirAbas } from '@/estado/abas';
 
 const P = '00000000-0000-4000-8000-000000000001';
@@ -34,7 +34,7 @@ const pergunta: Pergunta = {
   id: '00000000-0000-4000-8000-000000000200',
   sessaoId: S,
   tarefaId: T,
-  conteudo: { tipo: 'ajuda', texto: 'Qual mensagem?' },
+  conteudo: { tipo: 'ajuda', texto: 'Qual mensagem?', opcoes: [], multipla: false },
   estado: 'pendente',
   resposta: null,
   criadaEm: EM,
@@ -58,6 +58,17 @@ describe('conversa do chat', () => {
     c = aplicarEvento(c, T, { tipo: 'sessao.mensagem', projetoId: P, tarefaId: T, mensagem: m3 });
     c = aplicarEvento(c, T, { tipo: 'sessao.mensagem', projetoId: P, tarefaId: T, mensagem: msg(2, { papel: 'agente', texto: 'b' }) });
     expect(c.detalhe.mensagens.map((m) => m.ordem)).toEqual([1, 2, 3]);
+  });
+
+  it('a resposta de uma ação, mais antiga que os eventos, não apaga o que já chegou ao vivo', () => {
+    const respondida = { ...pergunta, estado: 'respondida' as const, resposta: { tipo: 'ajuda' as const, texto: 'ok' }, respondidaEm: EM };
+    let c = aplicarEvento(inicial, T, { tipo: 'sessao.pergunta.atualizada', projetoId: P, pergunta: respondida });
+    c = aplicarEvento(c, T, { tipo: 'sessao.mensagem', projetoId: P, tarefaId: T, mensagem: msg(3, { papel: 'sistema', nivel: 'info', texto: 'Modo: Aceitar edições.' }) });
+    const retrato = { sessao, mensagens: [msg(1, { papel: 'usuario', texto: 'faça' }), msg(2, { papel: 'pergunta', perguntaId: pergunta.id })], perguntas: [pergunta] };
+    const j = juntarDetalhe(c, retrato);
+    expect(j.detalhe.mensagens.map((m) => m.ordem)).toEqual([1, 2, 3]);
+    expect(j.detalhe.perguntas[0]?.estado).toBe('respondida');
+    expect(juntarDetalhe(null, retrato).detalhe).toBe(retrato);
   });
 
   it('pergunta nova entra e a resposta atualiza o cartão', () => {

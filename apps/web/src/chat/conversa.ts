@@ -16,6 +16,26 @@ function juntarPergunta(lista: Pergunta[], p: Pergunta): Pergunta[] {
   return lista.some((x) => x.id === p.id) ? lista.map((x) => (x.id === p.id ? p : x)) : [...lista, p];
 }
 
+const AVANCO_PERGUNTA = { pendente: 0, expirada: 1, respondida: 2 } as const;
+
+/**
+ * Junta a resposta de uma ação (retrato do daemon) com o que já chegou pelos eventos ao vivo. O retrato
+ * pode ser anterior a um evento já aplicado; trocar um pelo outro faria mensagens sumirem da tela.
+ */
+export function juntarDetalhe(c: Conversa | null, novo: SessaoDetalhe): Conversa {
+  if (!c || c.detalhe.sessao.id !== novo.sessao.id) return { detalhe: novo, parcial: c?.parcial ?? '' };
+  const atual = c.detalhe;
+  let mensagens = atual.mensagens;
+  for (const m of novo.mensagens) mensagens = juntarMensagem(mensagens, m);
+  let perguntas = atual.perguntas;
+  for (const p of novo.perguntas) {
+    const velha = perguntas.find((x) => x.id === p.id);
+    if (!velha || AVANCO_PERGUNTA[p.estado] >= AVANCO_PERGUNTA[velha.estado]) perguntas = juntarPergunta(perguntas, p);
+  }
+  const sessao = atual.sessao.atualizadaEm > novo.sessao.atualizadaEm ? atual.sessao : novo.sessao;
+  return { detalhe: { ...novo, sessao, mensagens, perguntas }, parcial: c.parcial };
+}
+
 /** Aplica um evento ao vivo à conversa da tarefa; eventos de outras tarefas não mudam nada. */
 export function aplicarEvento(c: Conversa, tarefaId: string, e: Evento): Conversa {
   const { detalhe } = c;

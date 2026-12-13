@@ -72,7 +72,7 @@ describe('quadro', () => {
     const g = agruparPorStatus([tarefa(3), tarefa(1), tarefa(2, 'pronto')]);
     expect(g['na-fila'].map((t) => t.numero)).toEqual([1, 3]);
     expect(g.pronto.map((t) => t.numero)).toEqual([2]);
-    expect(Object.keys(g)).toHaveLength(9);
+    expect(Object.keys(g)).toHaveLength(10);
   });
 
   it('move de forma otimista e junta a resposta do daemon', () => {

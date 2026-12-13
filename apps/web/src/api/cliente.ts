@@ -20,6 +20,8 @@ import {
   TarefaDetalhe,
   ListaSessoes,
   SessaoDetalhe,
+  DiffArquivo,
+  ImagemProva,
   type EstadoSessao,
   type ModoPermissao,
   type RespostaPergunta,
@@ -165,6 +167,16 @@ export class ClienteDaemon {
       SessaoDetalhe,
       resposta,
     );
+  }
+
+  diffDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<DiffArquivo> {
+    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/diff?arquivo=${encodeURIComponent(arquivo)}`);
+    return this.req('GET', rota, DiffArquivo) as Promise<DiffArquivo>;
+  }
+
+  provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
+    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/provas/${encodeURIComponent(arquivo)}`);
+    return this.req('GET', rota, ImagemProva) as Promise<ImagemProva>;
   }
 
   interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {

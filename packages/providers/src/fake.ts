@@ -2,7 +2,7 @@ import type { ConteudoPergunta, ModoPermissao, RespostaPergunta } from '@bayeux/
 import { executarFerramenta } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
 import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesSessao, type SessaoProvedor } from './tipos.js';
@@ -12,8 +12,11 @@ export type PassoRoteiro =
   | { tipo: 'texto'; texto: string }
   /** Chama uma ferramenta MCP do Bayeux, como o agente real faria. */
   | { tipo: 'bayeux'; nome: string; args: Record<string, unknown> }
-  /** Escreve um arquivo na pasta da tarefa (o agente real usaria a ferramenta Write). */
-  | { tipo: 'escrever'; arquivo: string; texto: string }
+  /**
+   * Escreve um arquivo (o agente real usaria a ferramenta Write): na pasta da tarefa ou, com `naRaiz`,
+   * relativo à raiz do projeto. Com `base64`, `texto` é o conteúdo binário em base64 (ex.: um print).
+   */
+  | { tipo: 'escrever'; arquivo: string; texto: string; naRaiz?: boolean; base64?: boolean }
   /** Pede permissão para rodar um comando no terminal; negado, o roteiro segue com um aviso. */
   | { tipo: 'permissao'; comando: string }
   /** No modo plano, apresenta o plano (como o `ExitPlanMode`); fora dele, não faz nada. */
@@ -35,7 +38,10 @@ const entregavel = (etapa: string, arquivo: string): PassoRoteiro[] => [
   { tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo } },
 ];
 
-/** Fluxo do "Pronto quando" da v0.5: status até Pronto, uma permissão, uma pergunta e os quatro entregáveis. */
+/** Print mínimo (PNG 1×1) para o roteiro simulado entregar como prova. */
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+/** Fluxo do "Pronto quando" da v0.5: status até a entrega para revisão, uma permissão, uma pergunta, os quatro entregáveis e as provas. */
 export const ROTEIRO_PADRAO: Roteiros = {
   inicial: [
     { tipo: 'texto', texto: 'Vou estudar a tarefa e o grafo antes de mexer no código.' },
@@ -44,15 +50,39 @@ export const ROTEIRO_PADRAO: Roteiros = {
     ...entregavel('Estudo', 'estudo.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
     { tipo: 'permissao', comando: 'pnpm test' },
-    { tipo: 'bayeux', nome: 'pedir_ajuda', args: { pergunta: 'Qual mensagem devo mostrar quando o cupom estiver vencido?' } },
+    {
+      tipo: 'bayeux',
+      nome: 'pedir_ajuda',
+      args: {
+        pergunta: 'Qual mensagem devo mostrar quando o cupom estiver vencido?',
+        opcoes: [
+          { rotulo: 'Cupom vencido', descricao: 'Curta, no campo do cupom.' },
+          { rotulo: 'Este cupom venceu', descricao: 'Frase completa.' },
+        ],
+      },
+    },
+    { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom-vencido.ts', texto: "export const MENSAGEM_CUPOM_VENCIDO = 'Este cupom venceu.';\n" },
     ...entregavel('Execução', 'execucao.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'revisando' } },
     ...entregavel('Revisão', 'revisao.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'testando' } },
     ...entregavel('Testes', 'testes.md'),
     { tipo: 'bayeux', nome: 'registrar_memoria', args: { assunto: 'decisoes', texto: 'Cupom vencido mostra a mensagem combinada com o usuário.' } },
-    { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'pronto' } },
-    { tipo: 'texto', texto: 'Pronto: todos os critérios de aceite foram atendidos.' },
+    { tipo: 'escrever', arquivo: 'provas/checkout.png', texto: PNG_1X1, base64: true },
+    {
+      tipo: 'bayeux',
+      nome: 'entregar_para_revisao',
+      args: {
+        resumo: 'O checkout mostra a mensagem combinada quando o cupom está vencido.',
+        criterios: [
+          { criterio: 'O comportamento esperado acontece', atendido: true, como: 'Apliquei um cupom vencido no checkout e a mensagem apareceu.' },
+          { criterio: 'Um teste cobre o caso do bug', atendido: true, como: 'Teste novo do cupom vencido.' },
+        ],
+        comandos: [{ comando: 'pnpm test', ok: true, resultado: '12 testes passaram.' }],
+        provas: [{ arquivo: 'checkout.png', legenda: 'Checkout com o cupom vencido' }],
+      },
+    },
+    { tipo: 'texto', texto: 'Entreguei para revisão: todos os critérios de aceite foram atendidos.' },
   ],
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
 };
@@ -202,10 +232,11 @@ export class FakeProvider implements AIProvider {
           break;
         }
         case 'escrever': {
-          const caminho = join(r.opts.cwd, r.opts.pastaTarefa, passo.arquivo);
-          canal.enviar({ tipo: 'ferramenta', nome: 'Write', resumo: join(r.opts.pastaTarefa, passo.arquivo) });
-          await mkdir(join(r.opts.cwd, r.opts.pastaTarefa), { recursive: true });
-          await writeFile(caminho, passo.texto);
+          const relativo = passo.naRaiz ? passo.arquivo : join(r.opts.pastaTarefa, passo.arquivo);
+          const caminho = join(r.opts.cwd, relativo);
+          canal.enviar({ tipo: 'ferramenta', nome: 'Write', resumo: relativo });
+          await mkdir(dirname(caminho), { recursive: true });
+          await writeFile(caminho, passo.base64 ? Buffer.from(passo.texto, 'base64') : passo.texto);
           break;
         }
         case 'bayeux': {

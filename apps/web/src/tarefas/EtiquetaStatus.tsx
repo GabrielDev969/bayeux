@@ -9,6 +9,7 @@ export const FUNDO_STATUS: Record<StatusTarefa, string> = {
   trabalhando: 'bg-status-trabalhando/15',
   revisando: 'bg-status-revisando/15',
   testando: 'bg-status-testando/15',
+  'para-revisar': 'bg-status-para-revisar/15',
   pronto: 'bg-status-pronto/15',
   aguardando: 'bg-status-aguardando/15',
   bloqueado: 'bg-status-bloqueado/15',

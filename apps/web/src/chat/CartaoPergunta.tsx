@@ -1,20 +1,23 @@
 'use client';
 
 import { descreverRegra, type ItemEscolha, type Pergunta, type RespostaPergunta } from '@bayeux/core';
-import { Check, CircleHelp, ListChecks, ShieldQuestion, X } from 'lucide-react';
+import { Check, CircleHelp, ListChecks, PackageCheck, ShieldQuestion, X } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto, Entrada } from '@/componentes/ui/campo';
 import { cn } from '@/lib/utils';
+import { Entrega } from './CartaoEntrega';
 
-type Responder = (resposta: RespostaPergunta) => Promise<void>;
+export type Responder = (resposta: RespostaPergunta) => Promise<void>;
 
 function Resumo({ pergunta }: { pergunta: Pergunta }) {
   const r = pergunta.resposta;
   if (!r) return null;
   let texto: string;
-  if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'plano') {
+  if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'entrega') {
+    texto = r.decisao === 'negar' ? `Ajustes pedidos${r.motivo ? `: ${r.motivo}` : ''}` : 'Entrega aprovada';
+  } else if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'plano') {
     texto = r.decisao === 'negar' ? `Continuar planejando${r.motivo ? `: ${r.motivo}` : ''}` : 'Plano aprovado';
   } else if (r.tipo === 'permissao') {
     texto =
@@ -262,7 +265,30 @@ function Escolha({ pergunta, aberta, responder }: { pergunta: Pergunta; aberta: 
 function Ajuda({ pergunta, aberta, responder }: { pergunta: Pergunta; aberta: boolean; responder: Responder }) {
   const c = pergunta.conteudo;
   const [texto, setTexto] = useState('');
+  const [marcadas, setMarcadas] = useState<string[]>([]);
   if (c.tipo !== 'ajuda') return null;
+  if (c.opcoes.length > 0) {
+    const item: ItemEscolha = { pergunta: c.texto, titulo: '', opcoes: c.opcoes, multipla: c.multipla };
+    if (!aberta) return <p className="text-[13px] whitespace-pre-wrap text-texto">{c.texto}</p>;
+    return (
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (marcadas.length) void responder({ tipo: 'ajuda', texto: marcadas.join(', ') });
+        }}
+      >
+        <div className="text-[13px] whitespace-pre-wrap">
+          <ItemDeEscolha item={item} valor={marcadas} aoMudar={setMarcadas} />
+        </div>
+        <div>
+          <Botao type="submit" tamanho="pequeno" variante="primaria" disabled={marcadas.length === 0}>
+            Responder
+          </Botao>
+        </div>
+      </form>
+    );
+  }
   return (
     <>
       <p className="text-[13px] whitespace-pre-wrap text-texto">{c.texto}</p>
@@ -300,7 +326,7 @@ function Ajuda({ pergunta, aberta, responder }: { pergunta: Pergunta; aberta: bo
 }
 
 /** Cartão de pergunta ou pedido de permissão do agente, com a resposta pelo app. */
-export function CartaoPergunta({ pergunta, responder }: { pergunta: Pergunta; responder: Responder }) {
+export function CartaoPergunta({ pergunta, projetoId, responder }: { pergunta: Pergunta; projetoId: string; responder: Responder }) {
   const [enviando, setEnviando] = useState(false);
   const aberta = pergunta.estado !== 'respondida' && !enviando;
   const pendente = pergunta.estado === 'pendente';
@@ -313,12 +339,14 @@ export function CartaoPergunta({ pergunta, responder }: { pergunta: Pergunta; re
     }
   };
   const tipo = pergunta.conteudo.tipo;
-  const Icone = tipo === 'permissao' ? ShieldQuestion : tipo === 'plano' ? ListChecks : CircleHelp;
-  const titulo = tipo === 'permissao' ? 'Pedido de permissão' : tipo === 'plano' ? 'Plano do agente' : 'Pergunta do agente';
+  const Icone = tipo === 'permissao' ? ShieldQuestion : tipo === 'plano' ? ListChecks : tipo === 'entrega' ? PackageCheck : CircleHelp;
+  const titulo =
+    tipo === 'permissao' ? 'Pedido de permissão' : tipo === 'plano' ? 'Plano do agente' : tipo === 'entrega' ? 'Entrega para revisão' : 'Pergunta do agente';
+  const cor = tipo === 'entrega' ? 'border-status-para-revisar bg-status-para-revisar/10' : 'border-status-aguardando bg-status-aguardando/10';
   return (
     <section
       aria-label={titulo}
-      className={cn('flex flex-col gap-2 rounded-lg border p-3', pendente ? 'border-status-aguardando bg-status-aguardando/10' : 'border-borda bg-superficie')}
+      className={cn('flex flex-col gap-2 rounded-lg border p-3', pendente ? cor : 'border-borda bg-superficie')}
     >
       <h3 className="flex items-center gap-1.5 text-[12px] font-medium text-texto">
         <Icone size={14} strokeWidth={1.5} className={pendente ? 'text-status-aguardando' : 'text-texto-2'} />
@@ -329,7 +357,10 @@ export function CartaoPergunta({ pergunta, responder }: { pergunta: Pergunta; re
       {pergunta.conteudo.tipo === 'escolha' && <Escolha pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'ajuda' && <Ajuda pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'plano' && <Plano pergunta={pergunta} aberta={aberta} responder={enviar} />}
-      {pergunta.estado === 'expirada' && (
+      {pergunta.conteudo.tipo === 'entrega' && (
+        <Entrega pergunta={pergunta} projetoId={projetoId} aberta={pendente && !enviando} responder={enviar} />
+      )}
+      {pergunta.estado === 'expirada' && pergunta.conteudo.tipo !== 'entrega' && (
         <p className="text-[12px] text-texto-2">O agente parou antes da resposta. Responder agora retoma a conversa com ela.</p>
       )}
       <Resumo pergunta={pergunta} />

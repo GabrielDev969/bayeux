@@ -7,7 +7,8 @@ import {
   type RespostaPergunta,
 } from '@bayeux/core';
 import { FakeProvider, ROTEIRO_PADRAO, type Roteiros } from '@bayeux/providers';
-import { mkdir, readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -105,7 +106,7 @@ const estadoSessao = (c: Pick<Cenario, 'eventos'>, estado: string) =>
   esperar(() => c.eventos.some((e) => e.tipo === 'sessao.atualizada' && e.sessao.estado === estado));
 
 describe('agente na tarefa (FakeProvider)', () => {
-  it('tarefa sai de Na fila e chega em Pronto pelas ferramentas MCP; pergunta e permissão respondidas pelo app', async () => {
+  it('tarefa sai de Na fila e chega em Para revisar pelas ferramentas MCP; pergunta e permissão pelo app; Pronto só ao aprovar', async () => {
     const c = await cenario();
     await c.http.get(c.rota).set(c.amb.auth).expect(404);
     expect((await tarefa(c)).tarefa.status).toBe('na-fila');
@@ -129,11 +130,46 @@ describe('agente na tarefa (FakeProvider)', () => {
 
     // 2) `pedir_ajuda`: a resposta volta para o agente pela ferramenta.
     const ajuda = await proximaPergunta(c, vistas);
-    expect(ajuda.conteudo).toEqual({ tipo: 'ajuda', texto: 'Qual mensagem devo mostrar quando o cupom estiver vencido?' });
+    expect(ajuda.conteudo).toEqual({
+      tipo: 'ajuda',
+      texto: 'Qual mensagem devo mostrar quando o cupom estiver vencido?',
+      opcoes: [
+        { rotulo: 'Cupom vencido', descricao: 'Curta, no campo do cupom.' },
+        { rotulo: 'Este cupom venceu', descricao: 'Frase completa.' },
+      ],
+      multipla: false,
+    });
     expect((await tarefa(c)).tarefa.status).toBe('aguardando');
     await responder(c, ajuda.id, { tipo: 'ajuda', texto: 'Mostre "Cupom vencido".' });
 
+    // 3) Entrega para revisão: a tarefa fica "Para revisar" e a sessão ociosa (não "Aguardando você").
+    const entrega = await proximaPergunta(c, vistas);
+    expect(entrega.conteudo).toMatchObject({
+      tipo: 'entrega',
+      resumo: 'O checkout mostra a mensagem combinada quando o cupom está vencido.',
+      comandos: [{ comando: 'pnpm test', ok: true, resultado: '12 testes passaram.' }],
+      provas: [{ arquivo: 'checkout.png', legenda: 'Checkout com o cupom vencido' }],
+      semGit: true,
+      arquivos: [],
+    });
     await estadoSessao(c, 'ociosa');
+    expect((await tarefa(c)).tarefa.status).toBe('para-revisar');
+    expect((await sessao(c)).sessao.estado).toBe('ociosa');
+    const listaRevisao = ListaSessoes.parse((await c.http.get('/sessoes').set(c.amb.auth).expect(200)).body);
+    expect(listaRevisao[0]).toMatchObject({ status: 'para-revisar', perguntasPendentes: 0 });
+    // "Sempre" não vale; o print vem em base64 e só os da entrega.
+    await responder(c, entrega.id, { tipo: 'permissao', decisao: 'permitir-sempre', motivo: '' }, 400);
+    const print = (await c.http.get(`${c.rota}/entregas/${entrega.id}/provas/checkout.png`).set(c.amb.auth).expect(200)).body;
+    expect(print).toMatchObject({ arquivo: 'checkout.png', tipo: 'image/png' });
+    expect(Buffer.from(print.base64, 'base64').subarray(1, 4).toString()).toBe('PNG');
+    await c.http.get(`${c.rota}/entregas/${entrega.id}/provas/outro.png`).set(c.amb.auth).expect(404);
+    await c.http.get(`${c.rota}/entregas/${permissao.id}/provas/checkout.png`).set(c.amb.auth).expect(404);
+    const registro = await readFile(join(c.pasta, (await tarefa(c)).tarefa.pasta, 'entrega.md'), 'utf8');
+    expect(registro).toMatch(/- \[x\] O comportamento esperado acontece — Apliquei um cupom vencido/);
+    expect(registro).toMatch(/O projeto não usa git/);
+
+    // 4) Aprovar põe Pronto, pelo usuário.
+    await responder(c, entrega.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
     const d = await tarefa(c);
     expect(d.tarefa.status).toBe('pronto');
     expect(d.etapas.every((e) => e.status === 'concluida')).toBe(true);
@@ -148,20 +184,22 @@ describe('agente na tarefa (FakeProvider)', () => {
       'trabalhando:sistema',
       'revisando:agente',
       'testando:agente',
-      'pronto:agente',
+      'para-revisar:agente',
+      'pronto:usuario',
     ]);
     expect(c.eventos).toContainEqual(
-      expect.objectContaining({ tipo: 'tarefa.status', tarefaId: c.tarefaId, para: 'pronto', origem: 'agente' }),
+      expect.objectContaining({ tipo: 'tarefa.status', tarefaId: c.tarefaId, para: 'para-revisar', origem: 'agente' }),
     );
 
     s = await sessao(c);
     const textos = s.mensagens.map((m) => m.conteudo);
     expect(textos).toContainEqual({ papel: 'agente', texto: 'Obrigado. Vou seguir com: Mostre "Cupom vencido".' });
-    expect(textos).toContainEqual({ papel: 'agente', texto: 'Pronto: todos os critérios de aceite foram atendidos.' });
+    expect(textos).toContainEqual({ papel: 'agente', texto: 'Entreguei para revisão: todos os critérios de aceite foram atendidos.' });
+    expect(textos).toContainEqual({ papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
     expect(textos).toContainEqual({ papel: 'ferramenta', nome: 'Bash', resumo: 'pnpm test' });
-    expect(textos.filter((m) => m.papel === 'pergunta')).toHaveLength(2);
+    expect(textos.filter((m) => m.papel === 'pergunta')).toHaveLength(3);
     expect(s.mensagens.map((m) => m.ordem)).toEqual(s.mensagens.map((_, i) => i + 1));
-    expect(s.perguntas.map((p) => p.estado)).toEqual(['respondida', 'respondida']);
+    expect(s.perguntas.map((p) => p.estado)).toEqual(['respondida', 'respondida', 'respondida']);
     expect(s.sessao.custoUsd).toBeCloseTo(0.001);
     expect(c.eventos.some((e) => e.tipo === 'sessao.delta')).toBe(true);
 
@@ -281,7 +319,7 @@ describe('agente na tarefa (FakeProvider)', () => {
     expect(d.tarefa.status).toBe('na-fila');
   });
 
-  it('modo plano: inicia planejando, aprovar o plano passa para aceitar edições e segue até Pronto', async () => {
+  it('modo plano: inicia planejando, aprovar o plano passa para aceitar edições e segue até a entrega', async () => {
     const c = await cenario();
     const inicio = SessaoDetalhe.parse((await c.http.post(c.rota).set(c.amb.auth).send({ modo: 'plano' }).expect(201)).body);
     expect(inicio.sessao.modo).toBe('plano');
@@ -298,8 +336,9 @@ describe('agente na tarefa (FakeProvider)', () => {
     // O resto do roteiro: permissão do terminal e pedir_ajuda.
     await responder(c, (await proximaPergunta(c, vistas)).id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
     await responder(c, (await proximaPergunta(c, vistas)).id, { tipo: 'ajuda', texto: 'Cupom vencido' });
+    expect((await proximaPergunta(c, vistas)).conteudo.tipo).toBe('entrega');
     await estadoSessao(c, 'ociosa');
-    expect((await tarefa(c)).tarefa.status).toBe('pronto');
+    expect((await tarefa(c)).tarefa.status).toBe('para-revisar');
     const s = await sessao(c);
     expect(s.sessao.modo).toBe('aceitar-edicoes');
     expect(s.mensagens.map((m) => m.conteudo)).toContainEqual({ papel: 'sistema', nivel: 'info', texto: 'Modo: Aceitar edições.' });
@@ -336,6 +375,67 @@ describe('agente na tarefa (FakeProvider)', () => {
     await estadoSessao(reaberto, 'ociosa');
     expect((await sessao(c2)).sessao.modo).toBe('aceitar-edicoes');
     expect(fake2.chamadas[0]?.mensagem).toMatch(/aprovou este plano:\n\nPasso 1/);
+  });
+
+  it('revisão: pedir ajustes devolve ao agente em Trabalhando; a entrega nova substitui a anterior', async () => {
+    const entregar = (resumo: string) => ({ tipo: 'bayeux' as const, nome: 'entregar_para_revisao', args: { resumo } });
+    const c = await cenario({ inicial: [entregar('Primeira versão.')], seguinte: [{ tipo: 'texto', texto: 'Ajustando: {mensagem}' }, entregar('Segunda versão.')] });
+    await c.http.post(c.rota).set(c.amb.auth).expect(201);
+    const vistas = new Set<string>();
+    const primeira = await proximaPergunta(c, vistas);
+    await estadoSessao(c, 'ociosa');
+    await responder(c, primeira.id, { tipo: 'permissao', decisao: 'negar', motivo: 'Faltou o caso do cupom sem data.' });
+    const segunda = await proximaPergunta(c, vistas);
+    expect(segunda.conteudo).toMatchObject({ tipo: 'entrega', resumo: 'Segunda versão.' });
+    const d = await tarefa(c);
+    expect(d.historico.map((h) => `${h.para}:${h.origem ?? 'usuario'}`).slice(-3)).toEqual(['para-revisar:agente', 'trabalhando:usuario', 'para-revisar:agente']);
+    expect(d.historico.at(-2)?.motivo).toBe('Faltou o caso do cupom sem data.');
+    const s = await sessao(c);
+    expect(s.mensagens.map((m) => m.conteudo)).toContainEqual(
+      expect.objectContaining({ papel: 'usuario', texto: expect.stringMatching(/preciso de ajustes:\n\nFaltou o caso do cupom sem data\./) }),
+    );
+    expect(s.perguntas.map((p) => p.estado)).toEqual(['respondida', 'pendente']);
+    // A primeira já foi respondida; uma substituída não se aprova.
+    await responder(c, primeira.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' }, 409);
+  });
+
+  it('entrega com git: lista os arquivos alterados fora de .bayeux, com diff; recusa print fora de provas/', async () => {
+    const c = await cenario({
+      inicial: [
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/app.ts', texto: 'export const a = 2;\n' },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/novo.ts', texto: 'export const b = 1;\n' },
+        { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'x', provas: [{ arquivo: '../pedido.md' }] } },
+        { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'Mudei o app.' } },
+      ],
+      seguinte: [],
+    });
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: c.pasta, stdio: 'pipe' });
+    git('init', '-q');
+    await mkdir(join(c.pasta, 'src'), { recursive: true });
+    await writeFile(join(c.pasta, 'src/app.ts'), 'export const a = 1;\n');
+    git('add', 'src/app.ts');
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'inicial');
+
+    await c.http.post(c.rota).set(c.amb.auth).expect(201);
+    const entrega = await proximaPergunta(c, new Set());
+    expect(entrega.conteudo).toMatchObject({
+      tipo: 'entrega',
+      resumo: 'Mudei o app.',
+      semGit: false,
+      arquivos: [
+        { caminho: 'src/app.ts', situacao: 'modificado' },
+        { caminho: 'src/novo.ts', situacao: 'novo' },
+      ],
+    });
+    // A primeira tentativa (print com caminho) voltou como erro para o agente.
+    const s = await sessao(c);
+    expect(s.perguntas).toHaveLength(1);
+    const diff = (arquivo: string, codigo = 200) =>
+      c.http.get(`${c.rota}/entregas/${entrega.id}/diff`).query({ arquivo }).set(c.amb.auth).expect(codigo);
+    expect((await diff('src/app.ts')).body.diff).toMatch(/-export const a = 1;\n\+export const a = 2;/);
+    expect((await diff('src/novo.ts')).body.diff).toMatch(/\+export const b = 1;/);
+    await diff('.bayeux/projeto.json', 404);
+    await diff('../fora.txt', 404);
   });
 
   it('valida a API', async () => {

@@ -14,7 +14,7 @@ O Bayeux é um app open source, instalável no Linux, no Windows e no macOS, que
 - Escaneia o código e gera um grafo navegável (telas, features, módulos, entidades, rotas), no estilo Obsidian, com uma nota explicativa por nó.
 - Gera o "README para IA" do projeto, o CLAUDE.md, skills, agentes e memória no formato nativo do Claude Code.
 - Oferece um gerador de prompt guiado por formulário (feature, melhoria, bug, refatoração), com seleção do local no grafo.
-- Transforma cada pedido em uma tarefa com status (Estudando, Trabalhando, Revisando, Testando, Pronto).
+- Transforma cada pedido em uma tarefa com status (Estudando, Trabalhando, Revisando, Testando, Para revisar, Pronto).
 - Orquestra equipes de agentes com passagem de bastão entre etapas.
 - Mantém uma biblioteca global de padrões, skills, agentes, equipes e documentação de tecnologias versionada.
 - Integra GitHub e CI, e envia notificações ao celular.
@@ -129,12 +129,13 @@ Os dois temas têm o azul como base: no claro, branco azulado com azul-marinho e
 | Trabalhando | `#3B82F6` azul |
 | Revisando | `#F59E0B` âmbar |
 | Testando | `#06B6D4` ciano |
+| Para revisar | `#EC4899` rosa |
 | Pronto | `#22C55E` verde |
 | Aguardando você | `#F97316` laranja |
 | Bloqueado | `#64748B` ardósia, com ícone de cadeado |
 | Falhou | `#EF4444` vermelho |
 
-Na fila e Bloqueado entraram na v0.4 em tons neutros, para não disputar atenção com os status de trabalho ativo. Nas etiquetas, o texto usa `--texto` sobre o fundo a 15%; o ponto colorido sempre vem com o nome do status.
+Na fila e Bloqueado entraram na v0.4 em tons neutros, para não disputar atenção com os status de trabalho ativo. Para revisar entrou na v0.5, em rosa, porque também pede a atenção do usuário, mas não deve se confundir com Aguardando você. Nas etiquetas, o texto usa `--texto` sobre o fundo a 15%; o ponto colorido sempre vem com o nome do status.
 
 **Onde usar o cromado**
 
@@ -352,12 +353,13 @@ Regras: proponha um plano antes de alterar código; rode os testes afetados; atu
 | Trabalhando | Alterando código | Agente executor |
 | Revisando | Revisão de código e segurança | Agente revisor |
 | Testando | Testes automatizados e verificação | Agente testador |
-| Pronto | Critérios atendidos; PR aberto ou mudança aplicada | Sistema |
+| Para revisar | O agente terminou e entregou o resumo, os critérios verificados, os comandos, os arquivos alterados e os prints; espera a revisão do usuário | Agente |
+| Pronto | Entrega aprovada pelo usuário; PR aberto ou mudança aplicada | Usuário (ao aprovar a entrega) |
 | Aguardando você | Pergunta ou pedido de permissão pendente | Agente |
 | Bloqueado | Depende de outra tarefa | Orquestrador |
 | Falhou | Erro de CI, teste ou orçamento estourado | Sistema |
 
-Os agentes mudam o status chamando ferramentas MCP do daemon (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`). A interface mostra um quadro Kanban no desktop e no celular.
+Os agentes mudam o status chamando ferramentas MCP do daemon (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `entregar_para_revisao`). O agente nunca põe Pronto: ele entrega para revisão, e o usuário aprova (Pronto) ou pede ajustes (volta para Trabalhando, na mesma conversa). A interface mostra um quadro Kanban no desktop e no celular.
 
 **Entregáveis por tarefa**
 
@@ -957,7 +959,7 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 - **Entra:** provedor Claude Code via Agent SDK (interface `AIProvider`, `ClaudeCodeProvider` e `FakeProvider`) usando uma conta só: o login padrão do Claude Code já feito na máquina, sem `CLAUDE_CONFIG_DIR` e sem tabela de contas; chat em abas simples; sessões salvas e retomadas; servidor MCP do Bayeux com `atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`; perguntas e permissões do agente aparecendo na interface; notificações do sistema operacional; botão "Abrir em nova conversa" no gerador de prompt.
 - **Verificação técnica no início da versão:** confirmar se sessões do Agent SDK expõem os dados de limite de uso (como a status line da CLI faz); o resultado define como a v0.6 obtém os números.
 - **Fora:** contas conectadas, abas avançadas, opção "não gerar arquivos" e resumos do grafo com IA (entram na v0.5.1).
-- **Pronto quando:** com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Pronto", uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
+- **Pronto quando:** com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Para revisar" e eu aprovo a entrega (Pronto), uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
 
 ### v0.5.1 — Contas e refinamentos
 
@@ -1176,7 +1178,7 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 **Sessão**
 
 - Uma conversa por tarefa (`sessoes`), com o ID da sessão do Claude Code para retomar, o estado (`rodando`, `aguardando`, `ociosa`, `interrompida`, `erro`), as regras "permitir sempre" da tarefa, o custo e os tokens. As mensagens (`mensagens`) e as perguntas (`perguntas`) ficam no SQLite.
-- O prompt da tarefa (o `pedido.md`) é a primeira mensagem; o prompt de sistema do Claude Code ganha o fluxo do Bayeux: estudo → execução → revisão → testes, com o entregável de cada etapa, `atualizar_status` ao entrar em cada uma, `concluir_etapa` ao terminar, `pedir_ajuda` quando faltar informação, `registrar_memoria` para decisões e `atualizar_status('pronto')` no fim.
+- O prompt da tarefa (o `pedido.md`) é a primeira mensagem; o prompt de sistema do Claude Code ganha o fluxo do Bayeux: estudo → execução → revisão → testes, com o entregável de cada etapa, `atualizar_status` ao entrar em cada uma, `concluir_etapa` ao terminar, `pedir_ajuda` quando faltar informação, `registrar_memoria` para decisões e `entregar_para_revisao` no fim. O fluxo também pede que o agente resolva sozinho o que der (subir Docker e servidores, ver a tela pelas ferramentas de navegador que o Claude Code da máquina tiver), sempre com permissão pelo app.
 - **Modo de permissão** por conversa, como o Shift+Tab do Claude Code, escolhido ao iniciar e trocado a qualquer momento pelo chat (vale a partir da próxima ação do agente):
   - **Aceitar edições** (padrão, `acceptEdits`): ler e editar arquivos do projeto não pergunta; terminal, web e arquivos fora do projeto viram pedido de permissão;
   - **Perguntar tudo** (`default`): edições também pedem permissão;
@@ -1184,9 +1186,10 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
   - **Auto** (`auto`): um classificador do Claude Code aprova ou nega cada ação e só pergunta quando tem dúvida; em conta sem esse modo, o Claude Code começa em Perguntar tudo e o app mostra o modo real.
   - "Pular todas as permissões" (`bypassPermissions`) não é oferecido: o agente lê conteúdo externo.
 - Pedidos de permissão (status Aguardando você) têm "Permitir", "Negar" e "Permitir sempre nesta tarefa". "Sempre" guarda uma regra estreita: prefixo de duas palavras para comandos simples (`pnpm test:*`), o comando exato para interpretadores e subcomandos que executam código, e o domínio no `WebFetch`. Comandos compostos (`&&`, `;`, `|`) e ferramentas de arquivo fora do projeto não oferecem "sempre".
-- As ferramentas MCP do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`) rodam num servidor MCP em processo, ligado em toda sessão do app e liberado sem pergunta.
-- `AskUserQuestion` do Claude Code vira um cartão de escolha no chat; `pedir_ajuda` vira um cartão com resposta livre.
-- **Quem muda o status na v0.5**: o agente põe `estudando`, `trabalhando`, `revisando`, `testando` e também `pronto` (ainda não há orquestrador; a tabela "Ciclo de status" diz Sistema para Pronto, e isso volta a valer quando a orquestração chegar); uma pergunta pendente põe `aguardando` e a resposta volta ao status anterior; erro do provedor põe `falhou`. O usuário continua podendo mudar à mão. O histórico guarda a origem (`usuario`, `agente`, `sistema`).
+- As ferramentas MCP do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `entregar_para_revisao`, `registrar_memoria`) rodam num servidor MCP em processo, ligado em toda sessão do app e liberado sem pergunta.
+- `pedir_ajuda` vira um cartão no chat: com `opcoes` (e `multipla`), de escolha, sempre com campo para resposta própria; sem opções, de resposta livre. `AskUserQuestion` do Claude Code, se vier, também vira cartão de escolha (nas sessões do Agent SDK ele não costuma estar disponível, por isso as opções ficam no `pedir_ajuda`).
+- **Entrega para revisão** (`entregar_para_revisao`): o agente manda o resumo, os critérios de aceite (atendido e como verificou), os comandos com o resultado e os prints, salvos em `<pasta da tarefa>/provas/` (png, jpg, webp ou gif, até 5 MB). O daemon junta os arquivos alterados pelo `git status` (fora de `.bayeux/`, sem rodar nada configurado no repositório), grava `entrega.md` na pasta da tarefa e põe a tarefa em Para revisar. No chat, o cartão "Entrega para revisão" mostra tudo, com o diff de cada arquivo e os prints sob demanda. "Aprovar" põe Pronto (origem usuário); "Pedir ajustes" põe Trabalhando e manda o texto ao agente na mesma conversa. Uma entrega nova substitui a anterior. A entrega não segura "Aguardando você" e não expira ao fechar o app.
+- **Quem muda o status na v0.5**: o agente põe `estudando`, `trabalhando`, `revisando`, `testando` e, pela entrega, `para-revisar`; só o usuário põe `pronto`, aprovando a entrega; uma pergunta pendente põe `aguardando` e a resposta volta ao status anterior; erro do provedor põe `falhou`. O usuário continua podendo mudar à mão. O histórico guarda a origem (`usuario`, `agente`, `sistema`).
 - Retomada: ao abrir, o daemon marca as sessões que estavam rodando como `interrompida` e as perguntas pendentes como `expirada`. Mensagem nova, ou a resposta a uma pergunta expirada, retoma a sessão do Claude Code com o histórico.
 - `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes, sem tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera.
 
@@ -1197,7 +1200,9 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 | `POST /projetos/:id/tarefas/:tarefaId/sessao` | Inicia o agente na tarefa (`{ modo? }`, padrão `aceitar-edicoes`; 409 se ela já tiver conversa) |
 | `GET /projetos/:id/tarefas/:tarefaId/sessao` | Sessão, mensagens e perguntas (404 sem conversa) |
 | `POST .../sessao/mensagens` | Envia uma mensagem (`{ texto }`); com o agente trabalhando, entra na fila; parado, retoma a sessão |
-| `POST .../sessao/perguntas/:perguntaId` | Responde uma pergunta ou permissão (`permissao` com `decisao`, `escolha` com `respostas`, `ajuda` com `texto`; o plano se responde como `permissao`: permitir aprova, negar com `motivo` pede ajuste) |
+| `POST .../sessao/perguntas/:perguntaId` | Responde uma pergunta ou permissão (`permissao` com `decisao`, `escolha` com `respostas`, `ajuda` com `texto`; o plano e a entrega se respondem como `permissao`: permitir aprova, negar com `motivo` pede ajuste) |
+| `GET .../sessao/entregas/:perguntaId/diff?arquivo=` | Diff de um arquivo listado na entrega (só os da lista) |
+| `GET .../sessao/entregas/:perguntaId/provas/:arquivo` | Print listado na entrega, em base64 |
 | `POST .../sessao/modo` | Troca o modo (`{ modo }`: `perguntar`, `aceitar-edicoes`, `plano` ou `auto`) |
 | `POST .../sessao/interromper` | Interrompe o agente; a sessão fica `interrompida` e o status da tarefa não muda |
 | `GET /sessoes?estado=&projetoId=` | Conversas com código, título, status da tarefa e perguntas pendentes (abas e barra de status) |
@@ -1210,7 +1215,7 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 **Desktop**
 
-- O processo principal ouve os eventos e mostra uma notificação do sistema por pergunta e por tarefa que o agente pôs em Pronto; clicar abre a aba do agente na janela do projeto.
+- O processo principal ouve os eventos e mostra uma notificação do sistema por pergunta, por entrega para revisão e por tarefa que falhou; clicar abre a aba do agente na janela do projeto.
 - O daemon recebe o PATH do shell do usuário, para o terminal do agente achar `pnpm`, `node` e os outros comandos quando o app é aberto pelo Finder.
 
 ## Decisões em aberto

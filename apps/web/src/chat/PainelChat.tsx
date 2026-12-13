@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
 import { SeletorModo } from './SeletorModo';
-import { aplicarEvento, eventoDaTarefa, formatarCusto, LIMITE_RECOLHER, type Conversa } from './conversa';
+import { aplicarEvento, eventoDaTarefa, formatarCusto, juntarDetalhe, LIMITE_RECOLHER, type Conversa } from './conversa';
 
 const ROTULO_ESTADO: Record<EstadoSessao, string> = {
   rodando: 'Trabalhando',
@@ -75,7 +75,7 @@ function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conve
       );
     case 'pergunta': {
       const p = conversa.detalhe.perguntas.find((x) => x.id === c.perguntaId);
-      return p ? <CartaoPergunta pergunta={p} responder={(r) => responder(p.id, r)} /> : null;
+      return p ? <CartaoPergunta pergunta={p} projetoId={conversa.detalhe.sessao.projetoId} responder={(r) => responder(p.id, r)} /> : null;
     }
     case 'sistema':
       return (
@@ -173,7 +173,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   }
 
   const aplicarDetalhe = (detalhe: Awaited<ReturnType<NonNullable<typeof cliente>['enviarMensagem']>>) =>
-    setConversa((c) => ({ detalhe, parcial: c?.parcial ?? '' }));
+    setConversa((c) => juntarDetalhe(c, detalhe));
 
   async function enviar() {
     const t = texto.trim();

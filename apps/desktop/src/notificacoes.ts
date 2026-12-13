@@ -14,7 +14,8 @@ type EventoNotificavel =
           | { tipo: 'permissao'; ferramenta: string; resumo: string }
           | { tipo: 'escolha'; itens: { pergunta: string }[] }
           | { tipo: 'ajuda'; texto: string }
-          | { tipo: 'plano'; plano: string };
+          | { tipo: 'plano'; plano: string }
+          | { tipo: 'entrega'; resumo: string };
       };
     }
   | { tipo: 'tarefa.status'; projetoId: string; tarefaId: string; para: string; origem?: string };
@@ -39,6 +40,7 @@ declare global {
 
 export function textoDaPergunta(e: Extract<EventoNotificavel, { tipo: 'sessao.pergunta' }>): { titulo: string; corpo: string } {
   const c = e.pergunta.conteudo;
+  if (c.tipo === 'entrega') return { titulo: `${e.codigo} · Para revisar`, corpo: curto(c.resumo) };
   const titulo = `${e.codigo} · Aguardando você`;
   if (c.tipo === 'permissao') return { titulo, corpo: curto(`Pede permissão para usar ${c.ferramenta}: ${c.resumo}`) };
   if (c.tipo === 'escolha') return { titulo, corpo: curto(c.itens[0]?.pergunta ?? e.titulo) };
@@ -95,13 +97,13 @@ export class Notificacoes {
   private async tratar(e: EventoNotificavel): Promise<void> {
     if (e.tipo === 'sessao.pergunta') {
       this.mostrar({ projetoId: e.projetoId, tarefaId: e.pergunta.tarefaId, ...textoDaPergunta(e) });
-    } else if (e.tipo === 'tarefa.status' && e.para === 'pronto' && e.origem === 'agente') {
+    } else if (e.tipo === 'tarefa.status' && e.para === 'falhou') {
       const tarefa = await this.buscarTarefa(e.projetoId, e.tarefaId);
       this.mostrar({
         projetoId: e.projetoId,
         tarefaId: e.tarefaId,
-        titulo: `${tarefa?.codigo ?? 'Tarefa'} · Pronto`,
-        corpo: curto(tarefa?.titulo ?? 'O agente terminou a tarefa.'),
+        titulo: `${tarefa?.codigo ?? 'Tarefa'} · Falhou`,
+        corpo: curto(tarefa?.titulo ?? 'O agente parou com erro.'),
       });
     }
   }

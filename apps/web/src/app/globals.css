@@ -21,6 +21,7 @@
   --color-status-trabalhando: var(--status-trabalhando);
   --color-status-revisando: var(--status-revisando);
   --color-status-testando: var(--status-testando);
+  --color-status-para-revisar: var(--status-para-revisar);
   --color-status-pronto: var(--status-pronto);
   --color-status-aguardando: var(--status-aguardando);
   --color-status-bloqueado: var(--status-bloqueado);

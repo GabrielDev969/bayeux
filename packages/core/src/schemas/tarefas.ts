@@ -23,6 +23,8 @@ export const STATUS_TAREFA = [
   'trabalhando',
   'revisando',
   'testando',
+  /** O agente terminou e entregou; só o usuário põe Pronto (ou devolve com ajustes). */
+  'para-revisar',
   'pronto',
   'aguardando',
   'bloqueado',
@@ -37,6 +39,7 @@ export const ROTULO_STATUS_TAREFA: Record<StatusTarefa, string> = {
   trabalhando: 'Trabalhando',
   revisando: 'Revisando',
   testando: 'Testando',
+  'para-revisar': 'Para revisar',
   pronto: 'Pronto',
   aguardando: 'Aguardando você',
   bloqueado: 'Bloqueado',

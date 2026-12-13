@@ -1,4 +1,4 @@
-import { ARQUIVO_DA_ETAPA, ETAPAS } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, EntradaEntrega, ETAPAS, PASTA_PROVAS } from '@bayeux/core';
 import { z } from 'zod';
 
 /** Nome do servidor MCP do Bayeux nas sessões: as ferramentas aparecem como `mcp__bayeux__<nome>`. */
@@ -8,8 +8,11 @@ export function nomeNoProvedor(nome: string): string {
   return `mcp__${NOME_SERVIDOR}__${nome}`;
 }
 
-/** Status que o agente pode pôr sozinho. `aguardando` vem de `pedir_ajuda`; `falhou` e `bloqueado` são do sistema. */
-export const STATUS_DO_AGENTE = ['estudando', 'trabalhando', 'revisando', 'testando', 'pronto'] as const;
+/**
+ * Status que o agente pode pôr sozinho. `para-revisar` vem de `entregar_para_revisao`, `aguardando` de
+ * `pedir_ajuda`; `pronto` é só do usuário (aprovando a entrega); `falhou` e `bloqueado` são do sistema.
+ */
+export const STATUS_DO_AGENTE = ['estudando', 'trabalhando', 'revisando', 'testando'] as const;
 export type StatusDoAgente = (typeof STATUS_DO_AGENTE)[number];
 
 /** Entregáveis aceitos por `concluir_etapa`: só o nome do arquivo, dentro da pasta da tarefa. */
@@ -23,8 +26,10 @@ export interface ContextoFerramentas {
   atualizarStatus(status: StatusDoAgente, motivo: string | undefined): Promise<string>;
   concluirEtapa(arquivo: string): Promise<string>;
   /** Só resolve quando o usuário responde; devolve a resposta. */
-  pedirAjuda(pergunta: string): Promise<string>;
+  pedirAjuda(pergunta: string, opcoes: { rotulo: string; descricao: string }[], multipla: boolean): Promise<string>;
   registrarMemoria(assunto: string, texto: string): Promise<string>;
+  /** Põe a tarefa em "Para revisar" com o resumo e as provas; volta na hora (o usuário revisa depois). */
+  entregarParaRevisao(entrega: EntradaEntrega): Promise<string>;
 }
 
 /** Erro esperado (entrada inválida, arquivo vazio...): a mensagem vai para o agente. */
@@ -54,6 +59,17 @@ const etapaEntrada = {
 };
 const ajudaEntrada = {
   pergunta: z.string().min(1).max(4000).describe('A pergunta para o usuário, com o contexto necessário para respondê-la.'),
+  opcoes: z
+    .array(
+      z.object({
+        rotulo: z.string().trim().min(1).max(120).describe('A opção, curta.'),
+        descricao: z.string().max(400).default('').describe('O que a opção implica.'),
+      }),
+    )
+    .max(8)
+    .default([])
+    .describe('Para perguntas de escolha: as opções, com a recomendada primeiro. O usuário também pode escrever uma resposta própria.'),
+  multipla: z.boolean().default(false).describe('Se o usuário pode marcar mais de uma opção.'),
 };
 const memoriaEntrada = {
   assunto: z
@@ -93,9 +109,24 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
       alteraProjeto: false,
       descricao:
         'Pausa e pergunta ao usuário quando faltar uma informação ou decisão que só ele pode dar. ' +
-        'A tarefa fica "Aguardando você" e a resposta volta como resultado desta ferramenta.',
+        'Para escolher entre caminhos, mande as opções em `opcoes` (não escreva a), b), c) no texto): o app mostra cada uma para marcar, ' +
+        'com campo para resposta própria. A tarefa fica "Aguardando você" e a resposta volta como resultado desta ferramenta.',
       entrada: ajudaEntrada,
-      executar: (a) => ctx.pedirAjuda(z.object(ajudaEntrada).parse(a).pergunta),
+      executar: (a) => {
+        const e = z.object(ajudaEntrada).parse(a);
+        return ctx.pedirAjuda(e.pergunta, e.opcoes, e.multipla);
+      },
+    },
+    {
+      nome: 'entregar_para_revisao',
+      alteraProjeto: true,
+      descricao:
+        'Último passo da tarefa: entrega para o usuário revisar (status "Para revisar"; só ele põe Pronto). ' +
+        'Mande o resumo do que foi feito, cada critério de aceite com atendido e como verificou, os comandos que rodou ' +
+        `(testes, lint, build) com o resultado e, se a mudança for visual, os prints salvos em <pasta da tarefa>/${PASTA_PROVAS}/. ` +
+        'Os arquivos alterados o Bayeux pega do git. Depois de entregar, termine com um resumo curto e espere a revisão.',
+      entrada: EntradaEntrega.shape,
+      executar: (a) => ctx.entregarParaRevisao(EntradaEntrega.parse(a)),
     },
     {
       nome: 'registrar_memoria',
