@@ -14,7 +14,15 @@ import {
   ProjetoDetalhe,
   ResultadoBusca,
   Saude,
+  ArvoreLocal,
+  ListaTarefas,
+  PromptGerado,
+  TarefaDetalhe,
   type ConfiguracoesPatch,
+  type CriarTarefa,
+  type FormularioTarefa,
+  type StatusTarefa,
+  type Tarefa,
   type FormularioProjeto,
   type NoResumo,
   type Projeto,
@@ -77,6 +85,38 @@ export class ClienteDaemon {
 
   buscarNos(projetoId: string, termo: string): Promise<NoResumo[]> {
     return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`, ResultadoBusca);
+  }
+
+  arvoreLocal(projetoId: string): Promise<ArvoreLocal> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/arvore-local`, ArvoreLocal);
+  }
+
+  private rotaTarefas(projetoId: string, resto = ''): string {
+    return `/projetos/${encodeURIComponent(projetoId)}/tarefas${resto}`;
+  }
+
+  gerarPrompt(projetoId: string, form: FormularioTarefa): Promise<PromptGerado> {
+    return this.req('POST', this.rotaTarefas(projetoId, '/prompt'), PromptGerado, form);
+  }
+
+  criarTarefa(projetoId: string, corpo: CriarTarefa): Promise<TarefaDetalhe> {
+    return this.req('POST', this.rotaTarefas(projetoId), TarefaDetalhe, corpo);
+  }
+
+  listarTarefas(projetoId: string): Promise<Tarefa[]> {
+    return this.req('GET', this.rotaTarefas(projetoId), ListaTarefas);
+  }
+
+  obterTarefa(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
+    return this.req('GET', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}`), TarefaDetalhe);
+  }
+
+  mudarStatusTarefa(projetoId: string, tarefaId: string, status: StatusTarefa): Promise<TarefaDetalhe> {
+    return this.req('PATCH', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/status`), TarefaDetalhe, { status });
+  }
+
+  editarPromptTarefa(projetoId: string, tarefaId: string, prompt: string): Promise<TarefaDetalhe> {
+    return this.req('PUT', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`), TarefaDetalhe, { prompt });
   }
 
   private rotaInstrucoes(projetoId: string, resto = ''): string {

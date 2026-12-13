@@ -4,6 +4,8 @@ export interface PonteBayeux {
   conexao(): Promise<{ url: string; token: string }>;
   /** Abre o seletor nativo de pasta; `null` se o usuário cancelar. */
   escolherPasta(titulo?: string): Promise<string | null>;
+  /** Abre outra janela do app, já com o projeto em foco se for informado. */
+  novaJanela(projetoId?: string): Promise<void>;
 }
 
 declare global {

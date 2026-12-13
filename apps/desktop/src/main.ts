@@ -5,8 +5,11 @@ import { Daemon } from './daemon';
 import { ORIGEM_APP, registrarEsquema, servirApp } from './protocolo';
 
 const daemon = new Daemon();
-let janela: BrowserWindow | null = null;
+/** Janelas abertas; cada uma pode ter um projeto diferente em foco. */
+const janelas = new Set<BrowserWindow>();
 let saindo = false;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** `--dev-url=http://localhost:3210` carrega o servidor de desenvolvimento do Next.js. */
 const urlDev = app.isPackaged
@@ -50,12 +53,21 @@ function registrarIpc(): void {
     const resultado = dono ? await dialog.showOpenDialog(dono, opcoes) : await dialog.showOpenDialog(opcoes);
     return resultado.canceled ? null : (resultado.filePaths[0] ?? null);
   });
+
+  ipcMain.handle('bayeux:nova-janela', (evento, projetoId: unknown) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    criarJanela(typeof projetoId === 'string' && UUID.test(projetoId) ? projetoId : null);
+  });
 }
 
-function criarJanela(): void {
-  janela = new BrowserWindow({
+/** Abre uma janela; com `projetoId`, ela já começa com o projeto em foco (`#projeto=<id>`). */
+function criarJanela(projetoId: string | null = null): void {
+  const anterior = BrowserWindow.getFocusedWindow();
+  const janela = new BrowserWindow({
     width: 1280,
     height: 820,
+    // Janela nova aparece um pouco deslocada da que a abriu.
+    ...(anterior ? { x: anterior.getBounds().x + 28, y: anterior.getBounds().y + 28 } : {}),
     minWidth: 900,
     minHeight: 600,
     show: false,
@@ -76,11 +88,11 @@ function criarJanela(): void {
   });
   janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  janela.once('ready-to-show', () => janela?.show());
-  janela.on('closed', () => {
-    janela = null;
-  });
-  void janela.loadURL(urlDev ?? `${ORIGEM_APP}/`);
+  janelas.add(janela);
+  janela.once('ready-to-show', () => janela.show());
+  janela.on('closed', () => janelas.delete(janela));
+  const foco = projetoId ? `#projeto=${projetoId}` : '';
+  void janela.loadURL(`${urlDev ?? `${ORIGEM_APP}/`}${foco}`);
 }
 
 registrarEsquema();
@@ -89,6 +101,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    const janela = BrowserWindow.getFocusedWindow() ?? [...janelas].at(-1);
     if (!janela) return;
     if (janela.isMinimized()) janela.restore();
     janela.focus();

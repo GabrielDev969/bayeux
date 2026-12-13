@@ -46,7 +46,7 @@ export function DialogoCriarProjeto({ aberto, aoMudarAberto }: { aberto: boolean
     try {
       const { projeto } = await cliente.criarProjeto(validacao.data.caminho, validacao.data.nome);
       mudarAberto(false);
-      abrirProjeto(projeto.id, projeto.nome);
+      abrirProjeto(projeto.id);
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível criar o projeto.');
     } finally {

@@ -1,6 +1,6 @@
 'use client';
 
-import { Plus, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { PontoStatus } from '@/componentes/PontoStatus';
 import { useApp } from '@/estado/AppContexto';
 import type { Aba } from '@/estado/abas';
@@ -46,13 +46,13 @@ function ItemAba({ aba, ativa, vertical }: { aba: Aba; ativa: boolean; vertical:
   );
 }
 
-/** Abas no topo (como no Chrome) ou na vertical, conforme as configurações. */
+/** Abas dos agentes, no topo (como no Chrome) ou na vertical, conforme as configurações. */
 export function Abas({ vertical }: { vertical: boolean }) {
-  const { abas, abrirDestino } = useApp();
+  const { abas } = useApp();
   return (
     <div
       role="tablist"
-      aria-label="Abas"
+      aria-label="Agentes"
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
       className={cn(
         'flex shrink-0 gap-1 bg-superficie-2 p-1.5',
@@ -62,15 +62,6 @@ export function Abas({ vertical }: { vertical: boolean }) {
       {abas.abas.map((aba) => (
         <ItemAba key={aba.id} aba={aba} ativa={aba.id === abas.ativa} vertical={vertical} />
       ))}
-      <button
-        type="button"
-        aria-label="Nova aba"
-        title="Nova aba"
-        onClick={() => abrirDestino({ tipo: 'projetos' }, 'Projetos')}
-        className="flex size-7 shrink-0 items-center justify-center rounded-md text-texto-2 hover:bg-superficie hover:text-texto"
-      >
-        <Plus size={16} strokeWidth={1.5} />
-      </button>
     </div>
   );
 }

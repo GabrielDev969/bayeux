@@ -1,33 +1,28 @@
-import type { StatusAba } from '@/estado/abas';
+import { ROTULO_STATUS_TAREFA, type StatusTarefa } from '@bayeux/core';
 import { cn } from '@/lib/utils';
 
-export const ROTULO_STATUS: Record<StatusAba, string> = {
-  estudando: 'Estudando',
-  trabalhando: 'Trabalhando',
-  revisando: 'Revisando',
-  testando: 'Testando',
-  pronto: 'Pronto',
-  aguardando: 'Aguardando você',
-  falhou: 'Falhou',
-};
+export const ROTULO_STATUS = ROTULO_STATUS_TAREFA;
 
-const COR: Record<StatusAba, string> = {
+/** Classes de fundo de cada status (tokens `--status-*`). */
+export const COR_STATUS: Record<StatusTarefa, string> = {
+  'na-fila': 'bg-status-na-fila',
   estudando: 'bg-status-estudando',
   trabalhando: 'bg-status-trabalhando',
   revisando: 'bg-status-revisando',
   testando: 'bg-status-testando',
   pronto: 'bg-status-pronto',
   aguardando: 'bg-status-aguardando',
+  bloqueado: 'bg-status-bloqueado',
   falhou: 'bg-status-falhou',
 };
 
-export function PontoStatus({ status, className }: { status: StatusAba; className?: string }) {
+export function PontoStatus({ status, className }: { status: StatusTarefa; className?: string }) {
   return (
     <span
       role="img"
       aria-label={ROTULO_STATUS[status]}
       title={ROTULO_STATUS[status]}
-      className={cn('inline-block size-2 shrink-0 rounded-full', COR[status], className)}
+      className={cn('inline-block size-2 shrink-0 rounded-full', COR_STATUS[status], className)}
     />
   );
 }

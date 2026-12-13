@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   TipoNo,
   type Comparacao,
@@ -12,12 +12,12 @@ import {
 import { count, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { estadoGrafo, nos, projetos } from '../banco/schema';
+import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { coletarContexto } from './contexto';
 import { GeradorInstrucoes } from './gerador';
 import type { DadosModelos } from './modelos';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Instruções para IA de cada projeto. As operações de um mesmo projeto rodam uma de cada vez. */
 @Injectable()
@@ -91,10 +91,8 @@ export class InstrucoesService {
     return atual;
   }
 
-  private projeto(id: string): typeof projetos.$inferSelect {
-    const linha = UUID.test(id) ? this.banco.select().from(projetos).where(eq(projetos.id, id)).get() : undefined;
-    if (!linha) throw new NotFoundException({ mensagem: 'Projeto não encontrado.' });
-    return linha;
+  private projeto(id: string): LinhaProjeto {
+    return buscarProjeto(this.banco, id);
   }
 
   private gerador(id: string): GeradorInstrucoes {

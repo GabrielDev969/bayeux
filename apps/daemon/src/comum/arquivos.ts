@@ -1,57 +1,15 @@
-import { CaminhoRelativo, NOME_ITEM, type GrupoArquivo, type PapelArquivo } from '@bayeux/core';
+import { CaminhoRelativo } from '@bayeux/core';
 import { BadRequestException } from '@nestjs/common';
 import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-/** Acesso seguro aos arquivos de instruções dentro da pasta do projeto. */
-
-export interface Classificacao {
-  papel: PapelArquivo;
-  grupo: GrupoArquivo;
-}
-
-const NOME = NOME_ITEM.source.slice(1, -1);
-const SEGMENTO = '[A-Za-z0-9._-]+';
-
-const FONTES: [RegExp, GrupoArquivo][] = [
-  [/^AGENTS\.md$/, 'projeto'],
-  [/^\.bayeux\/projeto\.md$/, 'projeto'],
-  [new RegExp(`^\\.bayeux/memoria/${NOME}\\.md$`), 'memoria'],
-  [new RegExp(`^\\.bayeux/agentes/${NOME}\\.md$`), 'agentes'],
-  [new RegExp(`^\\.bayeux/skills/${NOME}/SKILL\\.md$`), 'skills'],
-  [/^\.bayeux\/adaptadores\/claude-code\/(CLAUDE\.md|settings\.json|claudeignore)$/, 'extras'],
-  [new RegExp(`^\\.bayeux/adaptadores/claude-code/agentes/${NOME}\\.yaml$`), 'extras'],
-];
-
-/** Arquivos de uma skill além do SKILL.md (scripts, referências) também são fonte, mas só copiados. */
-const ARQUIVO_DE_SKILL_FONTE = new RegExp(`^\\.bayeux/skills/${NOME}(/${SEGMENTO})+$`);
-
-const GERADOS: RegExp[] = [
-  /^CLAUDE\.md$/,
-  /^\.claudeignore$/,
-  /^\.claude\/settings\.json$/,
-  /^\.claude\/hooks\/bayeux-arquivo-alterado\.mjs$/,
-  new RegExp(`^\\.claude/agents/${SEGMENTO}\\.md$`),
-  new RegExp(`^\\.claude/skills/${SEGMENTO}(/${SEGMENTO})+$`),
-];
-
-/** Fonte editável pela tela, gerado ou `null` (fora da lista: a API recusa). */
-export function classificar(caminho: string): Classificacao | null {
-  if (!CaminhoRelativo.safeParse(caminho).success) return null;
-  for (const [re, grupo] of FONTES) if (re.test(caminho)) return { papel: 'fonte', grupo };
-  if (GERADOS.some((re) => re.test(caminho))) return { papel: 'gerado', grupo: 'gerados' };
-  return null;
-}
-
-export function ehArquivoDeSkillFonte(caminho: string): boolean {
-  return CaminhoRelativo.safeParse(caminho).success && ARQUIVO_DE_SKILL_FONTE.test(caminho);
-}
+/** Acesso seguro a arquivos dentro da pasta do projeto: sem `..`, sem caminho absoluto e sem links simbólicos. */
 
 /**
  * Recusa caminhos que passam por links simbólicos (o arquivo poderia estar fora do projeto).
  * Para no primeiro trecho que não existe.
  */
-async function verificarSemLinks(raiz: string, caminho: string): Promise<void> {
+export async function verificarSemLinks(raiz: string, caminho: string): Promise<void> {
   // Defesa extra: nada de caminho absoluto, `..` ou `\\`, mesmo vindo de código interno.
   if (!CaminhoRelativo.safeParse(caminho).success) {
     throw new BadRequestException({ mensagem: `Caminho inválido: ${caminho}` });

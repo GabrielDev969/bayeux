@@ -20,6 +20,7 @@ import {
   type No,
   type NoDetalhe,
   type NoResumo,
+  type RamoLocal,
 } from '@bayeux/core';
 import { caminhoDaNota, ehCandidato, indexar, lerNota, lerNotaDoProjeto, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -28,13 +29,15 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { arestas, arquivosIndexados, estadoGrafo, nos, projetos } from '../banco/schema';
+import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { Observador } from './observador';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Intervalo mínimo entre eventos de progresso. */
 const INTERVALO_PROGRESSO_MS = 250;
 const LIMITE_BUSCA = 50;
+/** Saltos no grafo para achar as rotas de API de uma tela (tela → serviço → rota). */
+const PROFUNDIDADE_ROTAS = 3;
 
 type LinhaNo = typeof nos.$inferSelect;
 type LinhaAresta = typeof arestas.$inferSelect;
@@ -178,6 +181,52 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
         .all()
         .map(paraAresta);
     return { no, nota, saida: ligacoes(arestas.origem), entrada: ligacoes(arestas.destino) };
+  }
+
+  /**
+   * Árvore do seletor "Onde" das tarefas: cada tela com os componentes dela (símbolos) e as
+   * rotas de API alcançadas por arestas de saída (até `PROFUNDIDADE_ROTAS` saltos).
+   */
+  arvoreLocal(projetoId: string): RamoLocal[] {
+    this.projeto(projetoId);
+    const linhas = this.banco.select().from(nos).where(eq(nos.projetoId, projetoId)).all();
+    const porId = new Map(linhas.map((l) => [l.id, l]));
+    const saidas = new Map<string, string[]>();
+    for (const a of this.banco.select().from(arestas).where(eq(arestas.projetoId, projetoId)).all()) {
+      const lista = saidas.get(a.origem) ?? [];
+      lista.push(a.destino);
+      saidas.set(a.origem, lista);
+    }
+    return linhas
+      .filter((l) => l.tipo === 'tela')
+      .sort((a, b) => a.nome.localeCompare(b.nome))
+      .map((tela) => {
+        const rotas = new Map<string, NoResumo>();
+        const vistos = new Set([tela.id]);
+        let fronteira = [tela.id];
+        for (let nivel = 0; nivel < PROFUNDIDADE_ROTAS && fronteira.length > 0; nivel++) {
+          const proxima: string[] = [];
+          for (const id of fronteira) {
+            for (const destino of saidas.get(id) ?? []) {
+              if (vistos.has(destino)) continue;
+              vistos.add(destino);
+              const no = porId.get(destino);
+              if (!no) continue;
+              if (no.tipo === 'rota-api') rotas.set(no.id, paraResumo(no));
+              else proxima.push(destino);
+            }
+          }
+          fronteira = proxima;
+        }
+        const componentes = paraNo(tela)
+          .simbolos.filter((s) => s.tipo === 'componente')
+          .map((s) => ({ nome: s.nome, arquivo: s.arquivo, linhas: s.linhas }));
+        return {
+          tela: paraResumo(tela),
+          componentes,
+          rotas: [...rotas.values()].sort((a, b) => a.nome.localeCompare(b.nome)),
+        };
+      });
   }
 
   /** Busca por nome ou id, sem diferenciar maiúsculas nem acentos. Começos de palavra vêm primeiro. */
@@ -456,9 +505,7 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
     }
   }
 
-  private projeto(id: string): typeof projetos.$inferSelect {
-    const linha = UUID.test(id) ? this.banco.select().from(projetos).where(eq(projetos.id, id)).get() : undefined;
-    if (!linha) throw new NotFoundException({ mensagem: 'Projeto não encontrado.' });
-    return linha;
+  private projeto(id: string): LinhaProjeto {
+    return buscarProjeto(this.banco, id);
   }
 }

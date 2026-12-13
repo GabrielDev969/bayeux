@@ -1,19 +1,14 @@
-/** Status mostrado no ponto colorido da aba (cores na especificação). */
-export type StatusAba =
-  | 'estudando'
-  | 'trabalhando'
-  | 'revisando'
-  | 'testando'
-  | 'pronto'
-  | 'aguardando'
-  | 'falhou';
+import type { StatusTarefa } from '@bayeux/core';
 
-export type DestinoAba =
-  | { tipo: 'projetos' }
-  | { tipo: 'configuracoes' }
-  | { tipo: 'projeto'; projetoId: string }
-  | { tipo: 'grafo'; projetoId: string }
-  | { tipo: 'instrucoes'; projetoId: string };
+/** Status mostrado no ponto colorido da aba (cores na especificação). */
+export type StatusAba = StatusTarefa;
+
+/**
+ * As abas, como as de um navegador, são dos agentes: uma aba por agente trabalhando numa tarefa
+ * (especificação, "Abas"). As telas do projeto (grafo, tarefas, instruções) abrem no centro, sem aba
+ * (ver `navegacao.ts`). Na v0.4 ainda não há agentes, então nada abre aba; o agente chega na v0.5.
+ */
+export type DestinoAba = { tipo: 'agente'; projetoId: string; tarefaId: string };
 
 export interface Aba {
   id: string;
@@ -31,33 +26,37 @@ export type AcaoAbas =
   | { tipo: 'abrir'; aba: Aba }
   | { tipo: 'fechar'; id: string }
   | { tipo: 'ativar'; id: string }
-  | { tipo: 'renomear'; id: string; titulo: string };
+  /** Volta para a página da janela, deixando as abas abertas. */
+  | { tipo: 'desativar' }
+  | { tipo: 'status'; id: string; titulo: string; status: StatusAba }
+  /** Fecha todas as abas ligadas ao projeto (quando ele sai da lista). */
+  | { tipo: 'fecharDoProjeto'; projetoId: string };
 
 export function idDaAba(destino: DestinoAba): string {
-  return 'projetoId' in destino ? `${destino.tipo}:${destino.projetoId}` : destino.tipo;
+  return `${destino.tipo}:${destino.tarefaId}`;
 }
 
-export function novaAba(destino: DestinoAba, titulo: string): Aba {
-  return { id: idDaAba(destino), titulo, destino };
+export function projetoDaAba(aba: Aba | undefined): string | null {
+  return aba?.destino.projetoId ?? null;
 }
 
-export const ESTADO_INICIAL: EstadoAbas = {
-  abas: [novaAba({ tipo: 'projetos' }, 'Projetos')],
-  ativa: 'projetos',
-};
-
-/** Ids das abas ligadas a um projeto (fechadas quando ele sai da lista). */
-export function abasDoProjeto(projetoId: string): string[] {
-  return (['projeto', 'grafo', 'instrucoes'] as const).map((tipo) => idDaAba({ tipo, projetoId }));
+export function novaAba(destino: DestinoAba, titulo: string, status?: StatusAba): Aba {
+  return { id: idDaAba(destino), titulo, destino, ...(status ? { status } : {}) };
 }
 
-/** Abrir uma aba que já existe só a ativa (e atualiza o título). */
+export const ESTADO_INICIAL: EstadoAbas = { abas: [], ativa: null };
+
+/** Abrir uma aba que já existe só a ativa (e atualiza o título). `ativa: null` mostra a página da janela. */
 export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {
   switch (acao.tipo) {
     case 'abrir': {
       const existe = estado.abas.some((a) => a.id === acao.aba.id);
       const abas = existe
-        ? estado.abas.map((a) => (a.id === acao.aba.id ? { ...a, titulo: acao.aba.titulo } : a))
+        ? estado.abas.map((a) =>
+            a.id === acao.aba.id
+              ? { ...a, titulo: acao.aba.titulo, destino: acao.aba.destino, ...(acao.aba.status ? { status: acao.aba.status } : {}) }
+              : a,
+          )
         : [...estado.abas, acao.aba];
       return { abas, ativa: acao.aba.id };
     }
@@ -71,12 +70,18 @@ export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {
       }
       return { abas, ativa };
     }
+    case 'desativar':
+      return estado.ativa === null ? estado : { ...estado, ativa: null };
     case 'ativar':
       return estado.abas.some((a) => a.id === acao.id) ? { ...estado, ativa: acao.id } : estado;
-    case 'renomear':
+    case 'status':
       return {
         ...estado,
-        abas: estado.abas.map((a) => (a.id === acao.id ? { ...a, titulo: acao.titulo } : a)),
+        abas: estado.abas.map((a) => (a.id === acao.id ? { ...a, titulo: acao.titulo, status: acao.status } : a)),
       };
+    case 'fecharDoProjeto':
+      return estado.abas
+        .filter((a) => projetoDaAba(a) === acao.projetoId)
+        .reduce((e, a) => reduzirAbas(e, { tipo: 'fechar', id: a.id }), estado);
   }
 }

@@ -16,12 +16,14 @@
   --color-texto-primaria: var(--texto-primaria);
   --color-azul-claro: var(--azul-claro);
   --color-item-ativo: var(--item-ativo-texto);
+  --color-status-na-fila: var(--status-na-fila);
   --color-status-estudando: var(--status-estudando);
   --color-status-trabalhando: var(--status-trabalhando);
   --color-status-revisando: var(--status-revisando);
   --color-status-testando: var(--status-testando);
   --color-status-pronto: var(--status-pronto);
   --color-status-aguardando: var(--status-aguardando);
+  --color-status-bloqueado: var(--status-bloqueado);
   --color-status-falhou: var(--status-falhou);
   --color-no-tela: var(--no-tela);
   --color-no-feature: var(--no-feature);

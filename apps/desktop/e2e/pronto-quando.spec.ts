@@ -35,11 +35,11 @@ test.describe('v0.1 — abrir pasta e lembrar após reabrir', () => {
     await simularEscolhaDePasta(primeira.app, pastaProjeto);
     await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
 
-    // O projeto abre em uma aba e aparece nos recentes.
-    await expect(janela.getByRole('tab', { name: /loja-exemplo/ })).toBeVisible();
+    // O projeto fica em foco na janela (seletor, título) e aparece entre os projetos do seletor.
+    await expect(janela.getByRole('button', { name: 'Projeto em foco: loja-exemplo. Trocar projeto' })).toBeVisible();
+    await expect(janela).toHaveTitle('loja-exemplo — Bayeux');
     await expect(janela.getByRole('heading', { name: 'loja-exemplo' })).toBeVisible();
     await expect(janela.getByRole('list', { name: 'Stack detectada' })).toContainText('next@16');
-    await expect(janela.getByRole('list', { name: 'Projetos recentes' })).toContainText('loja-exemplo');
 
     // O manifesto foi criado na pasta do projeto.
     const manifesto = JSON.parse(readFileSync(join(pastaProjeto, '.bayeux', 'bayeux.json'), 'utf8'));
@@ -52,7 +52,8 @@ test.describe('v0.1 — abrir pasta e lembrar após reabrir', () => {
     // 2ª execução: o projeto continua na lista.
     const segunda = await abrirApp(bayeuxHome);
     await expect(segunda.janela.getByRole('list', { name: 'Lista de projetos' })).toContainText('loja-exemplo');
-    await expect(segunda.janela.getByRole('list', { name: 'Projetos recentes' })).toContainText('loja-exemplo');
+    await segunda.janela.getByRole('button', { name: 'Escolher projeto' }).click();
+    await expect(segunda.janela.getByRole('menuitem', { name: 'loja-exemplo', exact: true })).toBeVisible();
     await segunda.app.close();
   });
 
@@ -65,7 +66,7 @@ test.describe('v0.1 — abrir pasta e lembrar após reabrir', () => {
       origem: location.origin,
     }));
     // `contextBridge` só funciona com contextIsolation ligado: a ponte existir já prova o isolamento.
-    expect(naTela).toEqual({ require: 'undefined', process: 'undefined', ponte: ['conexao', 'escolherPasta'], origem: 'app://bayeux' });
+    expect(naTela).toEqual({ require: 'undefined', process: 'undefined', ponte: ['conexao', 'escolherPasta', 'novaJanela'], origem: 'app://bayeux' });
     await app.close();
   });
 });

@@ -1,0 +1,13 @@
+import { Module } from '@nestjs/common';
+import { EventosModule } from '../eventos/eventos.module';
+import { GrafoModule } from '../grafo/grafo.module';
+import { ProjetosModule } from '../projetos/projetos.module';
+import { TarefasController } from './tarefas.controller';
+import { TarefasService } from './tarefas.service';
+
+@Module({
+  imports: [EventosModule, GrafoModule, ProjetosModule],
+  controllers: [TarefasController],
+  providers: [TarefasService],
+})
+export class TarefasModule {}

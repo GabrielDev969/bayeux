@@ -10,6 +10,7 @@ import { GrafoModule } from './grafo/grafo.module';
 import { InstrucoesModule } from './instrucoes/instrucoes.module';
 import { ProjetosModule } from './projetos/projetos.module';
 import { SaudeController } from './saude/saude.controller';
+import { TarefasModule } from './tarefas/tarefas.module';
 
 @Module({})
 export class AppModule {
@@ -17,7 +18,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule],
+      imports: [BancoModule, EventosModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

@@ -8,5 +8,6 @@ import { ProjetosService } from './projetos.service';
   imports: [EventosModule],
   controllers: [ProjetosController],
   providers: [ProjetosService, ManifestoService],
+  exports: [ManifestoService],
 })
 export class ProjetosModule {}

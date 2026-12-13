@@ -4,4 +4,5 @@ export { caminhoDaNota, lerNota, lerNotaDoProjeto, renderizarNota, GERADO_POR } 
 export { ehCandidato, varrer, PASTAS_IGNORADAS } from './varredura.js';
 export { montarGrafo } from './grafo.js';
 export { VERSAO_ANALISE } from './tipos.js';
+export { slug } from './caminhos.js';
 export type { EntradaCache, FatosArquivo } from './tipos.js';

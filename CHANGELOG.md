@@ -2,6 +2,43 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.4.0] — 2026-12-13
+
+Pedidos organizados antes de irem para a IA: um formulário em etapas vira um prompt "com endereço" (cita as notas e os arquivos reais do grafo) e uma tarefa com pasta de entregáveis e status, num quadro Kanban.
+
+### Adicionado
+
+- **Daemon (módulo `tarefas`)**:
+  - tabelas `tarefas` e `etapas` (migração `0002_tarefas`); código `T-001` sequencial por projeto, contando também as pastas `.bayeux/tarefas/` vindas do git;
+  - nove status (Na fila, Estudando, Trabalhando, Revisando, Testando, Pronto, Aguardando você, Bloqueado, Falhou), mudados à mão livremente, com histórico datado;
+  - prompt no formato da especificação: contexto com as notas do grafo, arquivos prováveis (os do nó ou só o do componente escolhido), docs da stack que existem em `.bayeux/docs/`, campos do tipo, critérios de aceite (ou padrões do tipo), pasta de entregáveis e regras; caminhos simples, sem @-menção;
+  - sugestão de complexidade por heurística, com os motivos; a escolha do usuário e a sugestão ficam guardadas;
+  - `.bayeux/tarefas/T-xxx-slug/` com `pedido.md` e `estudo.md`, `execucao.md`, `revisao.md` e `testes.md` vazios; cada versão do prompt em `.bayeux/prompts/` (D-007);
+  - árvore do seletor "Onde": telas com os componentes e as rotas de API alcançadas pelas arestas.
+- **API**: `GET /projetos/:id/grafo/arvore-local`, `POST /projetos/:id/tarefas/prompt` (prévia), `POST`/`GET /projetos/:id/tarefas`, `GET /projetos/:id/tarefas/:tarefaId`, `PATCH .../status`, `PUT .../prompt` e os eventos `tarefa.criada`, `tarefa.atualizada` e `tarefa.status`.
+- **Interface**:
+  - **projeto em foco por janela**: seletor no topo da barra lateral; tarefas, grafo, instruções, "Nova tarefa" e a busca da paleta valem só para ele, e o título da janela mostra o nome. Sem foco, "Nova tarefa" pergunta o projeto;
+  - **várias janelas**: "Abrir X em nova janela" (seletor e paleta) e Cmd/Ctrl+Shift+N; cada janela guarda o seu foco (`#projeto=<id>`);
+  - página "Nova tarefa" com o formulário em etapas (tipo → onde → detalhes → complexidade → prompt), seletor "Onde" em árvore com busca no grafo e seleção múltipla, prompt editável no CodeMirror com "Copiar" e "Criar tarefa";
+  - página "Tarefas" com o quadro Kanban: nove colunas com as cores de status, arrastar e soltar (dnd-kit) e, pelo teclado, "Mover para…" em cada cartão;
+  - página da tarefa com o status, que acompanha as mudanças ao vivo; prompt editável (salva com Cmd/Ctrl+S), lugares, entregáveis e histórico;
+  - paleta de comandos com Cmd/Ctrl+K (ou P): criar tarefa, gerar prompt, ver tarefas e grafo, abrir projeto ou pasta, focar em outro projeto ou abri-lo em nova janela e buscar no grafo (abre o nó no grafo);
+  - botão destacado "Nova tarefa" e a seção do projeto na barra lateral (Visão geral, Tarefas, Grafo, Instruções para IA); botão "Tarefas" na tela do projeto;
+  - tokens `--status-na-fila` (`#94A3B8`) e `--status-bloqueado` (`#64748B`), e etiquetas de status com fundo a 15% e contraste testado nos dois temas.
+- **Testes**: 29 no core, 99 no daemon (prompt por tipo, complexidade, entregáveis, endpoints, numeração, transições e eventos), 133 no web, 44 no indexador e 6 de ponta a ponta no Electron (inclui o fluxo da v0.4 e as janelas com projetos diferentes). Roteiro manual com o Claude Code em `docs/roteiros/v0.4.md`.
+
+### Alterado
+
+- **Abas são dos agentes** (decisão do usuário): projetos, grafo, instruções, tarefas e configurações deixaram de abrir em abas e viram páginas no centro, trocadas pela barra lateral. A barra de abas só aparece quando houver agente trabalhando (v0.5). A lista "Recentes" da barra lateral foi para o seletor de projeto.
+- Ajudantes de arquivo seguro (sem `..` e sem links simbólicos) e a busca de projeto foram para `apps/daemon/src/comum/`, compartilhados por instruções e tarefas.
+- A especificação ganhou as cores de Na fila e Bloqueado, os campos de documentação/outro, o que é "componente" no seletor, a seção "API da v0.4" e a troca da @-menção por caminhos simples.
+
+### Notas
+
+- A paleta de comandos foi feita com o `Dialog` do Radix e um filtro próprio, sem o `cmdk`, para não somar dependências.
+- A verificação manual do "Pronto quando" no Claude Code do terminal (colar o prompt e ver o agente ir direto aos arquivos) ainda não foi feita; a versão foi fechada pelo usuário sem ela. Roteiro em `docs/roteiros/v0.4.md`, seção 3.
+- O status e o quadro ficam no SQLite: clonar o projeto noutra máquina traz as pastas e os prompts, não o quadro (ver "Ideias para depois").
+
 ## [0.3.0] — 2026-12-10
 
 O projeto fica pronto para o Claude Code, inclusive no terminal: o Bayeux gera a fonte única de instruções (`AGENTS.md` + `.bayeux/`) e o adaptador do Claude Code, e trata edições feitas à mão nos arquivos gerados.

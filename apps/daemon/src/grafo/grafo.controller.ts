@@ -9,6 +9,7 @@ import {
   type Grafo,
   type NoDetalhe,
   type NoResumo,
+  type RamoLocal,
   type ResultadoArquivosAlterados,
 } from '@bayeux/core';
 import type { z } from 'zod';
@@ -41,6 +42,12 @@ export class GrafoController {
   @ApiQuery({ name: 'q', required: true })
   buscar(@Param('id') id: string, @Query(new ZodPipe(BuscaGrafo)) busca: z.infer<typeof BuscaGrafo>): NoResumo[] {
     return this.grafo.buscar(id, busca.q);
+  }
+
+  @Get('arvore-local')
+  @ApiOperation({ summary: 'Telas com seus componentes e as rotas de API que alcançam (seletor "Onde" das tarefas)' })
+  arvoreLocal(@Param('id') id: string): RamoLocal[] {
+    return this.grafo.arvoreLocal(id);
   }
 
   @Get('nos/:noId')

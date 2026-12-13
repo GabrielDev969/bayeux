@@ -15,8 +15,17 @@ import {
 import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, abasDoProjeto, novaAba, reduzirAbas, type AcaoAbas, type DestinoAba, type EstadoAbas } from './abas';
+import { ESTADO_INICIAL, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
+import {
+  NAVEGACAO_INICIAL,
+  enderecoDoProjeto,
+  projetoDoEndereco,
+  reduzirNavegacao,
+  type Navegacao,
+  type Pagina,
+} from './navegacao';
 import { aplicarTema } from './tema';
+import { tituloDaTarefa } from './tarefas';
 
 export type StatusDaemon = 'sem-ponte' | 'iniciando' | StatusConexao | 'erro';
 
@@ -29,9 +38,19 @@ interface ValorApp {
   atualizarConfiguracoes: (patch: ConfiguracoesPatch) => Promise<void>;
   projetos: Projeto[];
   recarregarProjetos: () => Promise<void>;
+  /** Projeto em foco nesta janela e página no centro. */
+  navegacao: Navegacao;
+  /** Projeto em foco (`null` sem foco ou enquanto a lista carrega). */
+  projetoAtivo: Projeto | null;
+  /** Vai para uma página da janela (sai da aba de agente, se houver uma ativa). */
+  ir: (pagina: Pagina) => void;
+  /** Põe um projeto em foco nesta janela. */
+  focarProjeto: (projetoId: string, pagina?: Pagina) => void;
+  /** Abre outra janela do app, com o projeto em foco se for informado. */
+  novaJanela: (projetoId?: string) => void;
+  /** Abas dos agentes (nenhuma na v0.4). */
   abas: EstadoAbas;
   despacharAbas: (acao: AcaoAbas) => void;
-  abrirDestino: (destino: DestinoAba, titulo: string) => void;
   /** Assina os eventos ao vivo do daemon. Devolve a função que cancela. */
   ouvirEventos: (ouvinte: (evento: Evento) => void) => () => void;
   /** Aviso de erro mostrado no topo da área central. */
@@ -55,6 +74,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [configuracoes, setConfiguracoes] = useState<Configuracoes>(CONFIGURACOES_PADRAO);
   const [projetos, setProjetos] = useState<Projeto[]>([]);
   const [abas, despacharAbas] = useReducer(reduzirAbas, ESTADO_INICIAL);
+  const [navegacao, navegar] = useReducer(reduzirNavegacao, NAVEGACAO_INICIAL);
+  const enderecoLido = useRef(false);
+  const [projetosCarregados, setProjetosCarregados] = useState(false);
   const [aviso, mostrarAviso] = useState<string | null>(null);
   const ouvintes = useRef(new Set<(evento: Evento) => void>());
 
@@ -95,6 +117,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const recarregarProjetos = useCallback(async () => {
     if (!cliente) return;
     setProjetos(await cliente.listarProjetos());
+    setProjetosCarregados(true);
   }, [cliente]);
 
   // Dados iniciais e eventos ao vivo.
@@ -112,14 +135,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setVersaoDaemon(evento.versao);
           return;
         }
+        // Aba do agente da tarefa: título e ponto de status acompanham a tarefa.
+        if (evento.tipo === 'tarefa.criada' || evento.tipo === 'tarefa.atualizada') {
+          const { tarefa } = evento;
+          despacharAbas({ tipo: 'status', id: `agente:${tarefa.id}`, titulo: tituloDaTarefa(tarefa), status: tarefa.status });
+          return;
+        }
         // Só eventos de projeto mudam a lista (os do grafo chegam várias vezes por segundo).
         if (!evento.tipo.startsWith('projeto.')) return;
         recarregarProjetos().catch(() => undefined);
         if (evento.tipo === 'projeto.removido') {
-          for (const id of abasDoProjeto(evento.id)) despacharAbas({ tipo: 'fechar', id });
-        }
-        if (evento.tipo === 'projeto.atualizado') {
-          despacharAbas({ tipo: 'renomear', id: `projeto:${evento.projeto.id}`, titulo: evento.projeto.nome });
+          despacharAbas({ tipo: 'fecharDoProjeto', projetoId: evento.id });
+          navegar({ tipo: 'sair', projetoId: evento.id });
         }
       },
       setStatusDaemon,
@@ -149,9 +176,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [cliente],
   );
 
-  const abrirDestino = useCallback((destino: DestinoAba, titulo: string) => {
-    despacharAbas({ tipo: 'abrir', aba: novaAba(destino, titulo) });
+  const projetoAtivo = useMemo(() => projetos.find((p) => p.id === navegacao.projetoId) ?? null, [projetos, navegacao.projetoId]);
+
+  // Projeto em foco que não está na lista (ex.: removido antes desta janela abrir): sai do foco.
+  // Só confere quando a lista muda; um projeto recém-aberto entra no foco antes de chegar à lista.
+  const focoAtual = useRef<string | null>(null);
+  focoAtual.current = navegacao.projetoId;
+  useEffect(() => {
+    const id = focoAtual.current;
+    if (projetosCarregados && id && !projetos.some((p) => p.id === id)) navegar({ tipo: 'sair', projetoId: id });
+  }, [projetosCarregados, projetos]);
+
+  // O endereço guarda o foco: cada janela nova pode abrir com um projeto (`#projeto=<id>`) e recarregar o mantém.
+  // Lido depois de montar, porque a página é gerada estática (sem `window`).
+  useEffect(() => {
+    if (enderecoLido.current) {
+      const endereco = enderecoDoProjeto(navegacao.projetoId);
+      if (window.location.hash !== endereco) {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${endereco}`);
+      }
+      return;
+    }
+    enderecoLido.current = true;
+    const projetoId = projetoDoEndereco(window.location.hash);
+    if (projetoId) navegar({ tipo: 'focar', projetoId, pagina: { tipo: 'projeto' } });
+  }, [navegacao.projetoId]);
+  useEffect(() => {
+    document.title = projetoAtivo ? `${projetoAtivo.nome} — Bayeux` : 'Bayeux';
+  }, [projetoAtivo]);
+
+  const ir = useCallback((pagina: Pagina) => {
+    despacharAbas({ tipo: 'desativar' });
+    navegar({ tipo: 'ir', pagina });
   }, []);
+
+  const focarProjeto = useCallback((projetoId: string, pagina?: Pagina) => {
+    despacharAbas({ tipo: 'desativar' });
+    navegar({ tipo: 'focar', projetoId, ...(pagina ? { pagina } : {}) });
+  }, []);
+
+  const novaJanela = useCallback(
+    (projetoId?: string) => {
+      obterPonte()
+        ?.novaJanela(projetoId)
+        .catch(() => mostrarAviso('Não foi possível abrir outra janela.'));
+    },
+    [],
+  );
 
   const valor = useMemo<ValorApp>(
     () => ({
@@ -163,14 +234,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
       atualizarConfiguracoes,
       projetos,
       recarregarProjetos,
+      navegacao,
+      projetoAtivo,
+      ir,
+      focarProjeto,
+      novaJanela,
       abas,
       despacharAbas,
-      abrirDestino,
       ouvirEventos,
       aviso,
       mostrarAviso,
     }),
-    [cliente, statusDaemon, versaoDaemon, erroDaemon, configuracoes, atualizarConfiguracoes, projetos, recarregarProjetos, abas, abrirDestino, ouvirEventos, aviso],
+    [
+      cliente,
+      statusDaemon,
+      versaoDaemon,
+      erroDaemon,
+      configuracoes,
+      atualizarConfiguracoes,
+      projetos,
+      recarregarProjetos,
+      navegacao,
+      projetoAtivo,
+      ir,
+      focarProjeto,
+      novaJanela,
+      abas,
+      ouvirEventos,
+      aviso,
+    ],
   );
 
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
