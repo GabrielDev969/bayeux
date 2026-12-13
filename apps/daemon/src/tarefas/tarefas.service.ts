@@ -8,6 +8,7 @@ import {
   LocalTarefa,
   MudancaStatus,
   NomeEtapa,
+  type OrigemStatus,
   PASTA_BAYEUX,
   StatusEtapa,
   StatusTarefa,
@@ -26,7 +27,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { etapas, tarefas } from '../banco/schema';
-import { listarPastas, verificarSemLinks } from '../comum/arquivos';
+import { lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
@@ -67,7 +68,7 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
   };
 }
 
-/** Tarefas de cada projeto: prompt com endereço, pasta de entregáveis e status (mudado à mão até a v0.5). */
+/** Tarefas de cada projeto: prompt com endereço, pasta de entregáveis e status (à mão ou pelo agente). */
 @Injectable()
 export class TarefasService {
   private readonly fila = new FilaPorChave();
@@ -186,22 +187,65 @@ export class TarefasService {
     };
   }
 
-  /** Na v0.4 qualquer status vai para qualquer outro; toda mudança fica no histórico. */
-  mudarStatus(projetoId: string, tarefaId: string, status: StatusTarefa): Promise<TarefaDetalhe> {
+  /**
+   * Qualquer status vai para qualquer outro (o usuário muda à mão; o agente, pelas ferramentas MCP).
+   * Toda mudança fica no histórico com a origem.
+   */
+  mudarStatus(
+    projetoId: string,
+    tarefaId: string,
+    status: StatusTarefa,
+    origem: OrigemStatus = 'usuario',
+    motivo?: string,
+  ): Promise<TarefaDetalhe> {
     this.linha(projetoId, tarefaId);
     return this.fila.rodar(projetoId, async () => {
       const linha = this.linha(projetoId, tarefaId);
       const de = StatusTarefa.parse(linha.status);
       if (de === status) return this.obter(projetoId, tarefaId);
       const em = new Date().toISOString();
-      const historico = [...z.array(MudancaStatus).parse(JSON.parse(linha.historico)), { de, para: status, em }];
+      const mudanca: MudancaStatus = { de, para: status, em, origem, ...(motivo ? { motivo } : {}) };
+      const historico = [...z.array(MudancaStatus).parse(JSON.parse(linha.historico)), mudanca];
       this.banco
         .update(tarefas)
         .set({ status, historico: JSON.stringify(historico), atualizadaEm: em })
         .where(eq(tarefas.id, tarefaId))
         .run();
       const detalhe = this.obter(projetoId, tarefaId);
-      this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status });
+      this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status, origem });
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+      return detalhe;
+    });
+  }
+
+  /**
+   * Marca a etapa do entregável como concluída. O arquivo (só o nome, ex.: `estudo.md`) tem que ser
+   * um entregável da tarefa e não pode estar vazio.
+   */
+  concluirEtapa(projetoId: string, tarefaId: string, arquivo: string): Promise<TarefaDetalhe> {
+    const projeto = this.projeto(projetoId);
+    this.linha(projetoId, tarefaId);
+    const etapa = ETAPAS.find((e) => ARQUIVO_DA_ETAPA[e] === arquivo);
+    if (!etapa) {
+      throw new BadRequestException({
+        mensagem: `${arquivo} não é um entregável. Use ${ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]).join(', ')}.`,
+      });
+    }
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const caminho = `${linha.pasta}/${arquivo}`;
+      const conteudo = await lerTexto(projeto.caminho, caminho);
+      if (conteudo === null || conteudo.trim() === '') {
+        throw new BadRequestException({ mensagem: `Escreva o entregável em ${caminho} antes de concluir a etapa.` });
+      }
+      const em = new Date().toISOString();
+      this.banco
+        .update(etapas)
+        .set({ status: 'concluida', atualizadaEm: em })
+        .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa)))
+        .run();
+      this.banco.update(tarefas).set({ atualizadaEm: em }).where(eq(tarefas.id, tarefaId)).run();
+      const detalhe = this.obter(projetoId, tarefaId);
       this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
       return detalhe;
     });

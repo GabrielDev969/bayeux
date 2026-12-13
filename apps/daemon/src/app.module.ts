@@ -1,5 +1,6 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { AgentesModule } from './agentes/agentes.module';
 import { TokenGuard } from './auth/token.guard';
 import { BancoModule } from './banco/banco.module';
 import { FiltroErros } from './comum/filtro-erros';
@@ -18,7 +19,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule],
+      imports: [BancoModule, EventosModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, TarefasModule, AgentesModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

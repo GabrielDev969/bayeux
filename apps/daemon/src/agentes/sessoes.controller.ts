@@ -1,0 +1,70 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import { EnviarMensagem, FiltroSessoes, RespostaPergunta, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
+import type { z } from 'zod';
+import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
+import { SessoesService } from './sessoes.service';
+
+@ApiBearerAuth()
+@Controller('projetos/:id/tarefas/:tarefaId/sessao')
+export class SessaoTarefaController {
+  constructor(private readonly sessoes: SessoesService) {}
+
+  @Post()
+  @ApiOperation({ summary: 'Inicia o agente na tarefa: sessão nova com o prompt da tarefa (409 se a tarefa já tiver conversa)' })
+  iniciar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<SessaoDetalhe> {
+    return this.sessoes.iniciar(id, tarefaId);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Conversa da tarefa: sessão, mensagens e perguntas' })
+  obter(@Param('id') id: string, @Param('tarefaId') tarefaId: string): SessaoDetalhe {
+    return this.sessoes.obter(id, tarefaId);
+  }
+
+  @Post('mensagens')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Mensagem do usuário: retoma a conversa ou entra na fila se o agente estiver trabalhando' })
+  @ApiBody({ schema: esquemaOpenApi(EnviarMensagem) })
+  enviar(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(EnviarMensagem)) corpo: z.infer<typeof EnviarMensagem>,
+  ): Promise<SessaoDetalhe> {
+    return this.sessoes.enviar(id, tarefaId, corpo.texto);
+  }
+
+  @Post('perguntas/:perguntaId')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Responde uma pergunta ou permissão do agente (uma expirada retoma a conversa com a resposta)' })
+  @ApiBody({ schema: esquemaOpenApi(RespostaPergunta) })
+  responder(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Param('perguntaId') perguntaId: string,
+    @Body(new ZodPipe(RespostaPergunta)) corpo: z.infer<typeof RespostaPergunta>,
+  ): Promise<SessaoDetalhe> {
+    return this.sessoes.responder(id, tarefaId, perguntaId, corpo);
+  }
+
+  @Post('interromper')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Interrompe o agente; uma mensagem nova retoma' })
+  interromper(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<SessaoDetalhe> {
+    return this.sessoes.interromper(id, tarefaId);
+  }
+}
+
+@ApiBearerAuth()
+@Controller('sessoes')
+export class SessoesController {
+  constructor(private readonly sessoes: SessoesService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Sessões com a tarefa de cada uma, por estado (rodando,aguardando...) e projeto' })
+  @ApiQuery({ name: 'estado', required: false, description: 'Estados separados por vírgula' })
+  @ApiQuery({ name: 'projetoId', required: false })
+  listar(@Query(new ZodPipe(FiltroSessoes)) filtro: z.infer<typeof FiltroSessoes>): SessaoResumo[] {
+    return this.sessoes.listar(filtro);
+  }
+}

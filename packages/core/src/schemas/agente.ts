@@ -1,0 +1,162 @@
+import { z } from 'zod';
+import { StatusTarefa } from './tarefas.js';
+
+// ── Sessão ────────────────────────────────────────────────────────────────────
+
+/** Provedores de IA. Na v0.5 só o Claude Code; `fake` simula o agente nos testes sem gastar tokens. */
+export const PROVEDORES = ['claude-code', 'fake'] as const;
+export const ProvedorId = z.enum(PROVEDORES);
+export type ProvedorId = z.infer<typeof ProvedorId>;
+
+/**
+ * - `rodando`: o agente está trabalhando.
+ * - `aguardando`: há pergunta ou permissão esperando o usuário.
+ * - `ociosa`: o agente terminou a vez e espera uma mensagem nova.
+ * - `interrompida`: parada pelo usuário ou pelo fechamento do app; uma mensagem nova retoma.
+ * - `erro`: o provedor falhou; uma mensagem nova tenta retomar.
+ */
+export const ESTADOS_SESSAO = ['rodando', 'aguardando', 'ociosa', 'interrompida', 'erro'] as const;
+export const EstadoSessao = z.enum(ESTADOS_SESSAO);
+export type EstadoSessao = z.infer<typeof EstadoSessao>;
+
+/** Estados em que o agente está vivo (há uma consulta aberta no provedor). */
+export const ESTADOS_VIVOS: readonly EstadoSessao[] = ['rodando', 'aguardando'];
+
+export const Sessao = z.object({
+  id: z.uuid(),
+  tarefaId: z.uuid(),
+  projetoId: z.uuid(),
+  provedor: ProvedorId,
+  /** ID da sessão no provedor (no Claude Code, o `session_id`), usado para retomar. */
+  sessaoExterna: z.string(),
+  estado: EstadoSessao,
+  custoUsd: z.number().nonnegative(),
+  tokensEntrada: z.number().int().nonnegative(),
+  tokensSaida: z.number().int().nonnegative(),
+  criadaEm: z.iso.datetime(),
+  atualizadaEm: z.iso.datetime(),
+});
+export type Sessao = z.infer<typeof Sessao>;
+
+// ── Perguntas e permissões ────────────────────────────────────────────────────
+
+export const OpcaoEscolha = z.object({ rotulo: z.string(), descricao: z.string().default('') });
+export type OpcaoEscolha = z.infer<typeof OpcaoEscolha>;
+
+export const ItemEscolha = z.object({
+  pergunta: z.string(),
+  titulo: z.string().default(''),
+  opcoes: z.array(OpcaoEscolha),
+  multipla: z.boolean().default(false),
+});
+export type ItemEscolha = z.infer<typeof ItemEscolha>;
+
+/**
+ * - `permissao`: o agente quer usar uma ferramenta que pede autorização (terminal, web, arquivo fora do projeto).
+ * - `escolha`: perguntas com opções (o `AskUserQuestion` do Claude Code).
+ * - `ajuda`: pergunta livre feita pela ferramenta MCP `pedir_ajuda`.
+ */
+export const ConteudoPergunta = z.discriminatedUnion('tipo', [
+  z.object({
+    tipo: z.literal('permissao'),
+    ferramenta: z.string(),
+    /** Uma linha: o comando, o arquivo ou a URL. */
+    resumo: z.string(),
+    /** Por que o provedor pediu (ex.: caminho fora do projeto). */
+    motivo: z.string().default(''),
+    /** "Permitir sempre nesta tarefa" disponível. */
+    podeLembrar: z.boolean(),
+  }),
+  z.object({ tipo: z.literal('escolha'), itens: z.array(ItemEscolha).min(1) }),
+  z.object({ tipo: z.literal('ajuda'), texto: z.string() }),
+]);
+export type ConteudoPergunta = z.infer<typeof ConteudoPergunta>;
+
+export const DecisaoPermissao = z.enum(['permitir', 'permitir-sempre', 'negar']);
+export type DecisaoPermissao = z.infer<typeof DecisaoPermissao>;
+
+const TextoResposta = z.string().trim().max(20_000);
+
+export const RespostaPergunta = z.discriminatedUnion('tipo', [
+  z.object({ tipo: z.literal('permissao'), decisao: DecisaoPermissao, motivo: TextoResposta.default('') }),
+  /** Pergunta → resposta (várias opções separadas por vírgula, como o Claude Code espera). */
+  z.object({ tipo: z.literal('escolha'), respostas: z.record(z.string(), TextoResposta) }),
+  z.object({ tipo: z.literal('ajuda'), texto: TextoResposta.min(1, 'Escreva a resposta.') }),
+]);
+export type RespostaPergunta = z.infer<typeof RespostaPergunta>;
+
+/** `expirada`: o app fechou com a pergunta aberta; responder retoma a conversa levando a resposta como mensagem. */
+export const EstadoPergunta = z.enum(['pendente', 'respondida', 'expirada']);
+export type EstadoPergunta = z.infer<typeof EstadoPergunta>;
+
+export const Pergunta = z.object({
+  id: z.uuid(),
+  sessaoId: z.uuid(),
+  tarefaId: z.uuid(),
+  conteudo: ConteudoPergunta,
+  estado: EstadoPergunta,
+  resposta: RespostaPergunta.nullable(),
+  criadaEm: z.iso.datetime(),
+  respondidaEm: z.iso.datetime().nullable(),
+});
+export type Pergunta = z.infer<typeof Pergunta>;
+
+// ── Mensagens ─────────────────────────────────────────────────────────────────
+
+export const ConteudoMensagem = z.discriminatedUnion('papel', [
+  z.object({ papel: z.literal('usuario'), texto: z.string() }),
+  z.object({ papel: z.literal('agente'), texto: z.string() }),
+  /** Uso de ferramenta, recolhido em uma linha no chat. */
+  z.object({ papel: z.literal('ferramenta'), nome: z.string(), resumo: z.string() }),
+  /** Cartão de pergunta ou permissão; o conteúdo está na pergunta. */
+  z.object({ papel: z.literal('pergunta'), perguntaId: z.uuid() }),
+  z.object({ papel: z.literal('sistema'), texto: z.string(), nivel: z.enum(['info', 'erro']) }),
+]);
+export type ConteudoMensagem = z.infer<typeof ConteudoMensagem>;
+
+export const Mensagem = z.object({
+  id: z.uuid(),
+  sessaoId: z.uuid(),
+  /** Ordem dentro da sessão, a partir de 1. */
+  ordem: z.number().int().positive(),
+  em: z.iso.datetime(),
+  conteudo: ConteudoMensagem,
+});
+export type Mensagem = z.infer<typeof Mensagem>;
+
+// ── API ───────────────────────────────────────────────────────────────────────
+
+/** `GET /projetos/:id/tarefas/:tarefaId/sessao`. */
+export const SessaoDetalhe = z.object({
+  sessao: Sessao,
+  mensagens: z.array(Mensagem),
+  /** Todas as perguntas da sessão (os cartões do chat mostram as respondidas também). */
+  perguntas: z.array(Pergunta),
+});
+export type SessaoDetalhe = z.infer<typeof SessaoDetalhe>;
+
+/** Item de `GET /sessoes`: o que as abas e a barra de status precisam. */
+export const SessaoResumo = z.object({
+  sessao: Sessao,
+  codigo: z.string(),
+  titulo: z.string(),
+  status: StatusTarefa,
+  perguntasPendentes: z.number().int().nonnegative(),
+});
+export type SessaoResumo = z.infer<typeof SessaoResumo>;
+
+export const ListaSessoes = z.array(SessaoResumo);
+
+export const FiltroSessoes = z.object({
+  /** Vários estados separados por vírgula (`rodando,aguardando`). */
+  estado: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(',').filter(Boolean) : undefined))
+    .pipe(z.array(EstadoSessao).optional()),
+  projetoId: z.uuid().optional(),
+});
+export type FiltroSessoes = z.infer<typeof FiltroSessoes>;
+
+export const EnviarMensagem = z.object({ texto: z.string().trim().min(1, 'Escreva a mensagem.').max(20_000) });
+export type EnviarMensagem = z.infer<typeof EnviarMensagem>;

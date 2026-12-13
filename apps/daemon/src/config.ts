@@ -1,3 +1,4 @@
+import type { AIProvider } from '@bayeux/providers';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,8 @@ export interface OpcoesDaemon {
   token: string;
   /** Origens liberadas no CORS. */
   origens: string[];
+  /** Provedor de IA (testes injetam um `FakeProvider`); sem ele, vale `BAYEUX_PROVEDOR`. */
+  provedor?: AIProvider;
 }
 
 export const ORIGENS_PADRAO = ['app://bayeux', 'http://localhost:3210', 'http://127.0.0.1:3210'];

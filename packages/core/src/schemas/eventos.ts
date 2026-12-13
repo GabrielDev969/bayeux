@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao } from './grafo.js';
 import { Projeto } from './projeto.js';
-import { StatusTarefa, Tarefa } from './tarefas.js';
+import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
 export type StatusDaemon = z.infer<typeof StatusDaemon>;
@@ -40,7 +41,30 @@ export const Evento = z.discriminatedUnion('tipo', [
     tarefaId: z.uuid(),
     de: StatusTarefa,
     para: StatusTarefa,
+    origem: OrigemStatus.optional(),
   }),
+  /** Sessão criada ou mudou de estado/custo. */
+  z.object({ tipo: z.literal('sessao.atualizada'), projetoId: z.uuid(), sessao: Sessao }),
+  /** Mensagem gravada no histórico da conversa. */
+  z.object({ tipo: z.literal('sessao.mensagem'), projetoId: z.uuid(), tarefaId: z.uuid(), mensagem: Mensagem }),
+  /** Texto parcial do agente (streaming); não é gravado. A mensagem final chega em `sessao.mensagem`. */
+  z.object({
+    tipo: z.literal('sessao.delta'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    sessaoId: z.uuid(),
+    texto: z.string(),
+  }),
+  /** Pergunta ou permissão nova; traz o código e o título da tarefa para a notificação. */
+  z.object({
+    tipo: z.literal('sessao.pergunta'),
+    projetoId: z.uuid(),
+    codigo: z.string(),
+    titulo: z.string(),
+    pergunta: Pergunta,
+  }),
+  /** Pergunta respondida ou expirada. */
+  z.object({ tipo: z.literal('sessao.pergunta.atualizada'), projetoId: z.uuid(), pergunta: Pergunta }),
 ]);
 export type Evento = z.infer<typeof Evento>;
 
