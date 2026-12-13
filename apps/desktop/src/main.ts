@@ -11,7 +11,7 @@ import { ORIGEM_APP, registrarEsquema, servirApp } from './protocolo';
 if (process.env.BAYEUX_DADOS_ELECTRON) app.setPath('userData', process.env.BAYEUX_DADOS_ELECTRON);
 
 const daemon = new Daemon();
-const notificacoes = new Notificacoes(() => daemon.conexao, abrirTarefa);
+const notificacoes = new Notificacoes(() => daemon.conexao, abrirTarefa, abrirLimites);
 /** Janelas abertas; cada uma pode ter um projeto diferente em foco. */
 const janelas = new Set<BrowserWindow>();
 let saindo = false;
@@ -85,6 +85,20 @@ function abrirTarefa(alvo: AlvoNotificacao): void {
   janela.show();
   janela.focus();
   janela.webContents.send('bayeux:abrir-tarefa', alvo);
+}
+
+/** Clique no alerta de limite: traz a janela em uso (ou abre uma) e mostra o painel de limites. */
+function abrirLimites(): void {
+  const lista = [...janelas].filter((j) => !j.isDestroyed());
+  const janela = BrowserWindow.getFocusedWindow() ?? lista.at(-1);
+  if (!janela) {
+    criarJanela().webContents.once('did-finish-load', () => setTimeout(abrirLimites, 300));
+    return;
+  }
+  if (janela.isMinimized()) janela.restore();
+  janela.show();
+  janela.focus();
+  janela.webContents.send('bayeux:abrir-limites');
 }
 
 /** Abre uma janela; com `projetoId`, ela já começa com o projeto em foco (`#projeto=<id>`). */

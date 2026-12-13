@@ -10,6 +10,7 @@ import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialog
 import { SeletorConta } from '@/contas/SeletorConta';
 import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
+import { McpsPadrao } from './McpsPadrao';
 
 export function TelaProjeto({ id }: { id: string }) {
   const { cliente, projetos, despacharAbas, ir, contas } = useApp();
@@ -104,6 +105,8 @@ export function TelaProjeto({ id }: { id: string }) {
           </div>
         </section>
       )}
+
+      <McpsPadrao projetoId={id} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-[13px] font-medium text-texto">Stack detectada</h2>

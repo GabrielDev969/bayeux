@@ -6,11 +6,12 @@ export const ROTULO_GRUPO: Record<GrupoArquivo, string> = {
   memoria: 'Memória',
   agentes: 'Agentes',
   skills: 'Skills',
+  regras: 'Regras com escopo',
   extras: 'Extras do Claude Code',
   gerados: 'Gerados para o Claude Code',
 };
 
-export const ORDEM_GRUPOS: GrupoArquivo[] = ['projeto', 'memoria', 'agentes', 'skills', 'extras', 'gerados'];
+export const ORDEM_GRUPOS: GrupoArquivo[] = ['projeto', 'memoria', 'agentes', 'skills', 'regras', 'extras', 'gerados'];
 
 export const ROTULO_ESTADO: Record<EstadoArquivo, string> = {
   ok: 'Em dia',
@@ -35,6 +36,7 @@ export function nomeNaLista(arquivo: Pick<ArquivoInstrucao, 'caminho' | 'grupo'>
   if (arquivo.grupo === 'agentes') return c.slice('.bayeux/agentes/'.length, -'.md'.length);
   if (arquivo.grupo === 'skills') return c.split('/')[2] ?? c;
   if (arquivo.grupo === 'memoria') return c.slice('.bayeux/memoria/'.length);
+  if (arquivo.grupo === 'regras') return c.slice('.bayeux/regras/'.length, -'.md'.length);
   if (arquivo.grupo === 'extras') return c.slice('.bayeux/adaptadores/claude-code/'.length);
   return c;
 }
@@ -50,7 +52,7 @@ export function linguagemDe(caminho: string): Linguagem {
 
 export function agruparArquivos(arquivos: ArquivoInstrucao[]): [GrupoArquivo, ArquivoInstrucao[]][] {
   return ORDEM_GRUPOS.map((g) => [g, arquivos.filter((a) => a.grupo === g)] as [GrupoArquivo, ArquivoInstrucao[]]).filter(
-    ([g, lista]) => lista.length > 0 || g === 'agentes' || g === 'skills',
+    ([g, lista]) => lista.length > 0 || g === 'agentes' || g === 'skills' || g === 'regras',
   );
 }
 
@@ -75,6 +77,18 @@ description: Use quando... (diga em uma frase quando a IA deve carregar esta ski
 # ${nome}
 
 Passos da skill.
+`;
+}
+
+/** Regra com escopo: só entra no contexto quando a IA mexe nos arquivos de `caminhos` (v0.6). */
+export function modeloNovaRegra(): string {
+  return `---
+descricao: Diga em uma frase do que a regra trata.
+caminhos:
+  - apps/web/**
+---
+
+Regras para os arquivos acima (convenções, cuidados, comandos). Elas só entram no contexto quando a IA lê esses arquivos.
 `;
 }
 

@@ -7,6 +7,8 @@
 export type Pagina =
   | { tipo: 'projetos' }
   | { tipo: 'configuracoes' }
+  /** Painel de limites e consumo de todas as contas (v0.6). */
+  | { tipo: 'limites' }
   /** Visão geral do projeto em foco. */
   | { tipo: 'projeto' }
   /** `noId`: nó a selecionar ao abrir (paleta de comandos). */

@@ -6,6 +6,7 @@ import { useApp } from '@/estado/AppContexto';
 import { exigeProjeto, type Pagina } from '@/estado/navegacao';
 import { TelaGrafo } from '@/grafo/TelaGrafo';
 import { TelaInstrucoes } from '@/instrucoes/TelaInstrucoes';
+import { PainelLimites } from '@/limites/PainelLimites';
 import { TelaConfiguracoes } from '@/telas/TelaConfiguracoes';
 import { TelaProjeto } from '@/telas/TelaProjeto';
 import { TelaProjetos } from '@/telas/TelaProjetos';
@@ -84,6 +85,8 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
       return <TelaProjetos aoCriarProjeto={aoCriarProjeto} />;
     case 'configuracoes':
       return <TelaConfiguracoes />;
+    case 'limites':
+      return <PainelLimites />;
     case 'projeto':
       return <TelaProjeto key={id} id={id} />;
     case 'grafo':

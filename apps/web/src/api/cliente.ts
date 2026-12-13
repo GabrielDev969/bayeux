@@ -43,6 +43,13 @@ import {
   EstadoResumos,
   type AtualizarConta,
   type CriarConta,
+  RespostaLimites,
+  LimitesConta,
+  RespostaUso,
+  EstimativaTarefa,
+  McpsProjeto,
+  type AgrupamentoUso,
+  type MudarEconomiaTarefa,
 } from '@bayeux/core';
 import type { z } from 'zod';
 
@@ -206,6 +213,11 @@ export class ClienteDaemon {
     return this.req('GET', rota, ImagemProva) as Promise<ImagemProva>;
   }
 
+  /** Interrompe se estiver rodando, compacta a conversa e grava o resumo na pasta da tarefa. */
+  pausarSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/pausar'), SessaoDetalhe);
+  }
+
   interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
     return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/interromper'), SessaoDetalhe);
   }
@@ -262,6 +274,39 @@ export class ClienteDaemon {
 
   gravarProjetoMd(projetoId: string, form: FormularioProjeto): Promise<DadosProjetoMd> {
     return this.req('PUT', this.rotaInstrucoes(projetoId, '/projeto'), DadosProjetoMd, form);
+  }
+
+  // ── Limites e uso (v0.6) ────────────────────────────────────────────────────
+
+  obterLimites(): Promise<RespostaLimites> {
+    return this.req('GET', '/limites', RespostaLimites);
+  }
+
+  /** Chamada mínima para ler os limites agora (gasta um pouco da conta). */
+  atualizarLimites(contaId: string): Promise<LimitesConta> {
+    return this.req('POST', `/contas/${encodeURIComponent(contaId)}/limites/atualizar`, LimitesConta);
+  }
+
+  obterUso(consulta: { contaId?: string; dias: number; agrupar: AgrupamentoUso }): Promise<RespostaUso> {
+    const params = new URLSearchParams({ dias: String(consulta.dias), agrupar: consulta.agrupar });
+    if (consulta.contaId) params.set('contaId', consulta.contaId);
+    return this.req('GET', `/uso?${params.toString()}`, RespostaUso);
+  }
+
+  estimativaTarefa(projetoId: string, tarefaId: string): Promise<EstimativaTarefa> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/estimativa`, EstimativaTarefa);
+  }
+
+  mudarEconomia(projetoId: string, tarefaId: string, dados: MudarEconomiaTarefa): Promise<TarefaDetalhe> {
+    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/economia`, TarefaDetalhe, dados);
+  }
+
+  obterMcps(projetoId: string): Promise<McpsProjeto> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto);
+  }
+
+  mudarMcpsPadrao(projetoId: string, padrao: string[] | null): Promise<McpsProjeto> {
+    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto, { padrao });
   }
 
   // ── Contas ──────────────────────────────────────────────────────────────────

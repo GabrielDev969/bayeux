@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 export const ProvedorDicas = Tooltip.Provider;
 
 /** Dica ao passar o mouse (usada na barra lateral recolhida e nos ícones). */
-export function Dica({ texto, lado = 'right', children }: { texto: string; lado?: 'right' | 'top' | 'bottom'; children: ReactNode }) {
+export function Dica({ texto, lado = 'right', children }: { texto: ReactNode; lado?: 'right' | 'top' | 'bottom'; children: ReactNode }) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>

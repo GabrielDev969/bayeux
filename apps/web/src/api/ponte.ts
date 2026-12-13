@@ -10,6 +10,8 @@ export interface PonteBayeux {
   definirIcone?(variante: 'escuro' | 'claro'): Promise<void>;
   /** Clique numa notificação do sistema: abrir a tarefa. Devolve a função que para de ouvir. */
   aoAbrirTarefa?(ouvinte: (alvo: { projetoId: string; tarefaId: string }) => void): () => void;
+  /** Clique num alerta de limite: abrir o painel de limites. */
+  aoAbrirLimites?(ouvinte: () => void): () => void;
 }
 
 declare global {
