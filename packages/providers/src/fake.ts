@@ -217,17 +217,18 @@ export class FakeProvider implements AIProvider {
             canal.enviar({ tipo: 'ferramenta', nome: 'Bash', resumo: passo.comando });
             break;
           }
+          const regra = regraPara('Bash', entrada);
           const resposta = await this.perguntar(r, canal, {
             tipo: 'permissao',
             ferramenta: 'Bash',
             resumo: passo.comando,
             motivo: '',
-            podeLembrar: true,
+            podeLembrar: regra !== null,
+            regra,
           });
           if (!resposta) return { tipo: 'fim', resultado: 'interrompida' };
           if (resposta.tipo === 'permissao' && resposta.decisao !== 'negar') {
-            if (resposta.decisao === 'permitir-sempre') {
-              const regra = regraPara('Bash', entrada);
+            if (resposta.decisao === 'permitir-sempre' && regra) {
               r.opts.regrasPermissao.push(regra);
               canal.enviar({ tipo: 'regra-permissao', regra });
             }

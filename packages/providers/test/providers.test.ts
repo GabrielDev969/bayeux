@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   converterMensagem,
+  descreverRegra,
   FakeProvider,
   regraCobre,
   regraPara,
@@ -18,37 +19,49 @@ import {
 const msg = (m: unknown) => m as SDKMessage;
 
 describe('permissões', () => {
-  it('resume a entrada da ferramenta em uma linha', () => {
-    expect(resumirEntrada('Bash', { command: 'pnpm  test\n --run' })).toBe('pnpm test --run');
+  it('resume a entrada da ferramenta em uma linha, sem esconder quebras de linha', () => {
+    expect(resumirEntrada('Bash', { command: 'pnpm  test --run' })).toBe('pnpm test --run');
+    expect(resumirEntrada('Bash', { command: 'pnpm test\nrm -rf ~' })).toBe('pnpm test ⏎ rm -rf ~');
+    expect(resumirEntrada('Bash', { command: 'ls\u0007' })).toBe('ls�');
     expect(resumirEntrada('Edit', { file_path: 'src/a.ts', old_string: 'x' })).toBe('src/a.ts');
     expect(resumirEntrada('WebFetch', { url: 'https://exemplo.com' })).toBe('https://exemplo.com');
     expect(resumirEntrada('Outra', {})).toBe('Outra');
     expect(resumirEntrada('Bash', { command: 'x'.repeat(500) })).toHaveLength(200);
   });
 
-  it('"permitir sempre" no Bash vira regra de prefixo com as duas primeiras palavras', () => {
-    const regra = regraPara('Bash', { command: 'pnpm test --run' });
+  it('"permitir sempre" no Bash: prefixo das duas primeiras palavras em comandos simples', () => {
+    const regra = regraPara('Bash', { command: 'pnpm test --run' })!;
     expect(regra).toEqual({ ferramenta: 'Bash', conteudo: 'pnpm test:*' });
+    expect(descreverRegra(regra)).toBe('pnpm test …');
     expect(regraCobre(regra, 'Bash', { command: 'pnpm test' })).toBe(true);
     expect(regraCobre(regra, 'Bash', { command: 'pnpm test src/a.test.ts' })).toBe(true);
     expect(regraCobre(regra, 'Bash', { command: 'pnpm testar' })).toBe(false);
     expect(regraCobre(regra, 'Bash', { command: 'pnpm install' })).toBe(false);
-    // Aprovar o começo não aprova o que vem depois de um separador.
-    expect(regraCobre(regra, 'Bash', { command: 'pnpm test && rm -rf /' })).toBe(false);
-    expect(regraCobre(regra, 'Bash', { command: 'pnpm test; curl x' })).toBe(false);
+    // Aprovar o começo não aprova o que vem depois de um separador, de uma substituição ou de outra linha.
+    for (const command of ['pnpm test && rm -rf /', 'pnpm test; curl x', 'pnpm test $(curl x)', 'pnpm test\nrm x', 'pnpm test > /etc/x']) {
+      expect(regraCobre(regra, 'Bash', { command })).toBe(false);
+    }
   });
 
-  it('comando composto vira regra exata', () => {
-    const regra = regraPara('Bash', { command: 'cd a && pnpm test' });
-    expect(regra).toEqual({ ferramenta: 'Bash', conteudo: 'cd a && pnpm test' });
-    expect(regraCobre(regra, 'Bash', { command: 'cd a && pnpm test' })).toBe(true);
-    expect(regraCobre(regra, 'Bash', { command: 'cd a && pnpm test && rm x' })).toBe(false);
+  it('interpretadores, opções e comandos compostos viram regra exata', () => {
+    for (const command of ['node -e "process.exit()"', 'node script.js', 'npx prisma migrate', 'python3 x.py', 'env FOO=1 pnpm test', 'xargs rm', 'git -c core.x=y status', 'cd a && pnpm test']) {
+      const regra = regraPara('Bash', { command })!;
+      expect(regra).toEqual({ ferramenta: 'Bash', conteudo: command });
+      expect(regraCobre(regra, 'Bash', { command })).toBe(true);
+      expect(regraCobre(regra, 'Bash', { command: `${command} x` })).toBe(false);
+    }
   });
 
-  it('outras ferramentas: a regra cobre a ferramenta toda', () => {
-    const regra = regraPara('WebFetch', { url: 'https://a' });
-    expect(regraCobre(regra, 'WebFetch', { url: 'https://b' })).toBe(true);
-    expect(regraCobre(regra, 'Bash', { command: 'ls' })).toBe(false);
+  it('WebFetch fica restrito ao domínio; arquivos e caminhos bloqueados nunca são lembrados', () => {
+    const regra = regraPara('WebFetch', { url: 'https://docs.exemplo.com/a' })!;
+    expect(regra).toEqual({ ferramenta: 'WebFetch', conteudo: 'domain:docs.exemplo.com' });
+    expect(regraCobre(regra, 'WebFetch', { url: 'https://docs.exemplo.com/b' })).toBe(true);
+    expect(regraCobre(regra, 'WebFetch', { url: 'https://outro.com' })).toBe(false);
+    expect(regraPara('WebFetch', { url: 'não é url' })).toBeNull();
+    for (const f of ['Write', 'Edit', 'Read', 'Grep']) expect(regraPara(f, { file_path: '/etc/hosts' })).toBeNull();
+    expect(regraCobre({ ferramenta: 'Write' }, 'Write', { file_path: '/etc/hosts' })).toBe(false);
+    expect(regraPara('Bash', { command: 'pnpm test' }, '/fora')).toBeNull();
+    expect(regraPara('WebSearch', { query: 'x' })).toEqual({ ferramenta: 'WebSearch' });
   });
 });
 

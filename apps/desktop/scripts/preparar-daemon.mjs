@@ -27,6 +27,11 @@ const OBRIGATORIOS = [
   'node_modules/@bayeux/indexer/gramaticas/tree-sitter-tsx.wasm',
   'node_modules/@bayeux/indexer/gramaticas/tree-sitter-javascript.wasm',
   'node_modules/web-tree-sitter/web-tree-sitter.wasm',
+  // Agente (v0.5): provedores, ferramentas MCP e o Agent SDK com o binário do Claude Code da plataforma.
+  'node_modules/@bayeux/providers/dist/index.js',
+  'node_modules/@bayeux/mcp-server/dist/index.js',
+  'node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs',
+  `node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`,
 ];
 for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {

@@ -1,11 +1,7 @@
-import type { ConteudoPergunta, ProvedorId, RespostaPergunta } from '@bayeux/core';
+import type { ConteudoPergunta, ProvedorId, RegraPermissao, RespostaPergunta } from '@bayeux/core';
 import type { FerramentaBayeux } from '@bayeux/mcp-server';
 
-/** "Permitir sempre nesta tarefa": ferramenta e, opcionalmente, o conteúdo (ex.: `pnpm test:*` para o Bash). */
-export interface RegraPermissao {
-  ferramenta: string;
-  conteudo?: string;
-}
+export type { RegraPermissao } from '@bayeux/core';
 
 export interface OpcoesSessao {
   /** Pasta do projeto: o agente trabalha nela. */

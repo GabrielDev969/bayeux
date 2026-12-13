@@ -40,6 +40,13 @@ export type Sessao = z.infer<typeof Sessao>;
 
 // ── Perguntas e permissões ────────────────────────────────────────────────────
 
+/**
+ * "Permitir sempre nesta tarefa": a ferramenta e, opcionalmente, o conteúdo coberto
+ * (`pnpm test:*` = prefixo do comando; `domain:exemplo.com` = domínio do WebFetch; sem conteúdo = a ferramenta toda).
+ */
+export const RegraPermissao = z.object({ ferramenta: z.string(), conteudo: z.string().optional() });
+export type RegraPermissao = z.infer<typeof RegraPermissao>;
+
 export const OpcaoEscolha = z.object({ rotulo: z.string(), descricao: z.string().default('') });
 export type OpcaoEscolha = z.infer<typeof OpcaoEscolha>;
 
@@ -64,8 +71,10 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     resumo: z.string(),
     /** Por que o provedor pediu (ex.: caminho fora do projeto). */
     motivo: z.string().default(''),
-    /** "Permitir sempre nesta tarefa" disponível. */
+    /** "Permitir sempre nesta tarefa" disponível (há `regra`). */
     podeLembrar: z.boolean(),
+    /** O que "permitir sempre" guardaria, calculado da entrada original (nunca do resumo). */
+    regra: RegraPermissao.nullable().default(null),
   }),
   z.object({ tipo: z.literal('escolha'), itens: z.array(ItemEscolha).min(1) }),
   z.object({ tipo: z.literal('ajuda'), texto: z.string() }),

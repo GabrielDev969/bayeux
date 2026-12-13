@@ -207,3 +207,21 @@ O `rate_limit_event` trouxe `rate_limit_info` com `status`, `rateLimitType` e `r
 **Consequências**
 
 - `unifiedWindows` não está nas tipagens públicas do SDK (só `utilization` e `rateLimitType` da janela principal estão). A v0.6 valida o evento com zod e trata a falta dos campos como "sem dado".
+
+## D-009 — Agente no app: Agent SDK no daemon, permissões e configurações do projeto
+
+- **Data:** 2026-12-13
+- **Versão:** v0.5
+- **Status:** aceita
+
+**Decisão**
+
+- O daemon roda o agente com `@anthropic-ai/claude-agent-sdk`, uma consulta por vez do agente (mensagem do usuário → resposta), com entrada em streaming (o `interrupt` só funciona assim). O ID da sessão do Claude Code é escolhido pelo Bayeux (`sessionId`) e guardado; as vezes seguintes usam `resume`, também depois de reiniciar o app.
+- As ferramentas do Bayeux (`atualizar_status`, `concluir_etapa`, `pedir_ajuda`, `registrar_memoria`) rodam num servidor MCP em processo (`createSdkMcpServer`), ligado em toda sessão e aprovado pelo `canUseTool` quando a origem é `sdk` (não por `allowedTools`, que esconderia o `canUseTool`).
+- `permissionMode: 'acceptEdits'` (decisão do usuário): ler e editar no projeto não pergunta; terminal, web e arquivos fora do projeto viram pergunta no app.
+- "Permitir sempre nesta tarefa" fica no banco do Bayeux, nunca nos arquivos de configuração do Claude Code. A regra é calculada da entrada original e mostrada no botão: prefixo de duas palavras só em comandos simples do terminal; interpretadores (`node`, `python`, `npx`, `env`, `xargs`, `sudo`...), opções e comandos compostos ficam com regra exata; `WebFetch` por domínio; ferramentas de arquivo e caminhos fora do projeto nunca são lembrados.
+- `settingSources: ['user', 'project', 'local']`, como o Claude Code no terminal: é o que carrega o `CLAUDE.md`, os agentes e as skills gerados pelo Bayeux (princípio "formato nativo").
+
+**Risco aceito**
+
+No terminal, o Claude Code pergunta se o usuário confia na pasta antes de aplicar as configurações do projeto (hooks, regras de permissão). O Agent SDK não faz essa pergunta. No Bayeux, abrir a pasta no app é o gesto de confiança; para um repositório de terceiros com `.claude/settings.json` (hooks), isso pode rodar comandos do repositório sem aviso. Fica como ideia para depois um aviso de confiança na primeira sessão de um projeto com hooks ou regras de permissão próprias.

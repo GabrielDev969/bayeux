@@ -25,7 +25,7 @@ import {
   type Tarefa,
 } from '@bayeux/core';
 import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
-import { regraPara, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao } from '@bayeux/providers';
+import type { AIProvider, EventoAgente, OpcoesSessao, RegraPermissao } from '@bayeux/providers';
 import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
@@ -97,15 +97,6 @@ function respostaComoMensagem(conteudo: ConteudoPergunta, resposta: RespostaPerg
       : `O app foi fechado enquanto você esperava a permissão para usar ${conteudo.ferramenta} (\`${conteudo.resumo}\`). O usuário negou${resposta.motivo ? `: ${resposta.motivo}` : ''}. Siga sem isso.`;
   }
   return 'Continue a tarefa de onde parou.';
-}
-
-/**
- * Regra "permitir sempre" a partir de uma permissão já fora do agente (expirada): para o Bash, pelo comando
- * do resumo, se ele não foi cortado; sem o comando inteiro, nenhuma regra (melhor perguntar de novo).
- */
-function regraDaPermissao(conteudo: Extract<ConteudoPergunta, { tipo: 'permissao' }>): RegraPermissao | null {
-  if (conteudo.ferramenta !== 'Bash') return { ferramenta: conteudo.ferramenta };
-  return conteudo.resumo.endsWith('…') ? null : regraPara('Bash', { command: conteudo.resumo });
 }
 
 /**
@@ -287,8 +278,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (!entregue) {
       // A pergunta expirou (o app reiniciou ou o agente parou): a resposta retoma a conversa como mensagem.
       if (resposta.tipo === 'permissao' && resposta.decisao === 'permitir-sempre' && pergunta.conteudo.tipo === 'permissao') {
-        const regra = regraDaPermissao(pergunta.conteudo);
-        if (regra) this.guardarRegra(linha.id, regra);
+        // A regra foi calculada da entrada original quando a pergunta foi criada (nunca do resumo de tela).
+        if (pergunta.conteudo.regra) this.guardarRegra(linha.id, pergunta.conteudo.regra);
       }
       const texto = respostaComoMensagem(pergunta.conteudo, resposta);
       if (viva) viva.fila.push(texto);

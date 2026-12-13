@@ -139,11 +139,20 @@ export class ClaudeCodeProvider implements AIProvider {
         return { behavior: 'allow', updatedInput: { ...input, answers: r.respostas } };
       }
 
-      if (opts.regrasPermissao.some((regra) => regraCobre(regra, ferramenta, input))) return { behavior: 'allow' };
+      // Caminho fora do projeto sempre pergunta, mesmo com regra guardada.
+      if (!blockedPath && opts.regrasPermissao.some((regra) => regraCobre(regra, ferramenta, input))) return { behavior: 'allow' };
 
+      const regra = regraPara(ferramenta, input, blockedPath);
       const motivo = blockedPath ? `Fora da pasta do projeto: ${blockedPath}` : (decisionReason ?? '');
       const r = await perguntar(
-        { tipo: 'permissao', ferramenta: nomeVisivel(ferramenta), resumo: resumirEntrada(ferramenta, input), motivo, podeLembrar: true },
+        {
+          tipo: 'permissao',
+          ferramenta: nomeVisivel(ferramenta),
+          resumo: resumirEntrada(ferramenta, input),
+          motivo,
+          podeLembrar: regra !== null,
+          regra,
+        },
         signal,
       );
       if (!r) return negadoPorInterrupcao;
@@ -151,8 +160,7 @@ export class ClaudeCodeProvider implements AIProvider {
         const porque = r.tipo === 'permissao' && r.motivo ? ` Motivo: ${r.motivo}` : '';
         return { behavior: 'deny', message: `O usuário negou a permissão.${porque}` };
       }
-      if (r.decisao === 'permitir-sempre') {
-        const regra = regraPara(ferramenta, input);
+      if (r.decisao === 'permitir-sempre' && regra) {
         opts.regrasPermissao.push(regra);
         canal.enviar({ tipo: 'regra-permissao', regra });
       }

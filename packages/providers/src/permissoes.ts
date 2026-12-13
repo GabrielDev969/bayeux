@@ -1,10 +1,19 @@
-import type { RegraPermissao } from './tipos.js';
+import type { RegraPermissao } from '@bayeux/core';
 
 const LIMITE_RESUMO = 200;
 
+/**
+ * Uma linha para a tela. Quebras de linha aparecem como `⏎` e caracteres de controle como `�`,
+ * para um segundo comando não se esconder numa linha que o cartão não mostra.
+ */
 function curto(texto: string): string {
-  const uma = texto.replace(/\s+/g, ' ').trim();
-  return uma.length > LIMITE_RESUMO ? `${uma.slice(0, LIMITE_RESUMO - 1)}…` : uma;
+  const visivel = texto
+    .replace(/\r?\n/g, ' ⏎ ')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '�')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  return visivel.length > LIMITE_RESUMO ? `${visivel.slice(0, LIMITE_RESUMO - 1)}…` : visivel;
 }
 
 function texto(v: unknown): string | null {
@@ -33,34 +42,79 @@ export function nomeVisivel(ferramenta: string): string {
   return ferramenta.replace(/^mcp__bayeux__/, '');
 }
 
+/** Separadores e substituições do shell: com eles, aprovar o começo do comando não aprova o resto. */
+const COMPOSTO = /[;&|`$<>(){}\n\r\\]/;
+
 /**
- * Regra a guardar em "permitir sempre". Para o Bash, as duas primeiras palavras do comando
- * (`pnpm test --watch` → `pnpm test:*`), como as regras de prefixo do Claude Code; para as outras, a ferramenta toda.
+ * Comandos que executam código ou outro comando passado como argumento: aprovar `node x.js`
+ * não pode aprovar `node -e '...'`, e `npx a` não pode aprovar `npx b`. Para eles, só regra exata.
  */
-export function regraPara(ferramenta: string, entrada: Record<string, unknown>): RegraPermissao {
+const EXECUTORES = new Set([
+  'sh', 'bash', 'zsh', 'fish', 'dash', 'node', 'deno', 'bun', 'bunx', 'npx', 'pnpx', 'python', 'python3', 'ruby', 'perl', 'php',
+  'env', 'xargs', 'find', 'sudo', 'su', 'doas', 'eval', 'exec', 'time', 'nohup', 'watch', 'ssh', 'osascript', 'open', 'awk', 'sed',
+]);
+
+/** Ferramentas de arquivo só pedem permissão fora da pasta do projeto: essa permissão nunca é lembrada. */
+const FERRAMENTAS_DE_ARQUIVO = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS']);
+
+/**
+ * Regra a guardar em "permitir sempre", calculada da entrada original; `null` quando a permissão não deve
+ * ser lembrada (caminho bloqueado, ferramenta de arquivo, URL inválida).
+ * - Bash: comandos simples viram prefixo das duas primeiras palavras (`pnpm test --run` → `pnpm test:*`);
+ *   interpretadores, opções na segunda palavra e comandos compostos viram regra exata.
+ * - WebFetch: o domínio (`domain:exemplo.com`).
+ * - Outras: a ferramenta toda.
+ */
+export function regraPara(ferramenta: string, entrada: Record<string, unknown>, caminhoBloqueado?: string): RegraPermissao | null {
+  if (caminhoBloqueado || FERRAMENTAS_DE_ARQUIVO.has(ferramenta)) return null;
   if (ferramenta === 'Bash') {
-    const comando = texto(entrada.command);
-    // Comandos compostos (&&, ;, |, $(...)) não viram regra de prefixo: aprovar o começo não aprova o resto.
-    if (comando && !/[;&|`$<>\n]/.test(comando)) {
-      const palavras = comando.trim().split(/\s+/).slice(0, 2);
-      return { ferramenta, conteudo: `${palavras.join(' ')}:*` };
+    const comando = texto(entrada.command)?.trim();
+    if (!comando) return null;
+    const palavras = comando.split(/\s+/);
+    const prefixoSeguro =
+      !COMPOSTO.test(comando) &&
+      palavras.length >= 2 &&
+      !EXECUTORES.has(palavras[0]!) &&
+      !palavras[1]!.startsWith('-') &&
+      /^[\w@./:=+-]+$/.test(palavras[0]!) &&
+      /^[\w@./:=+-]+$/.test(palavras[1]!);
+    return { ferramenta, conteudo: prefixoSeguro ? `${palavras[0]} ${palavras[1]}:*` : comando };
+  }
+  if (ferramenta === 'WebFetch') {
+    try {
+      return { ferramenta, conteudo: `domain:${new URL(String(entrada.url)).hostname}` };
+    } catch {
+      return null;
     }
-    return { ferramenta, conteudo: comando ?? '' };
   }
   return { ferramenta };
 }
 
-/** A regra cobre este uso? Prefixo (`x:*`) ou comando exato para o Bash; a ferramenta inteira para as outras. */
+/** A regra cobre este uso? */
 export function regraCobre(regra: RegraPermissao, ferramenta: string, entrada: Record<string, unknown>): boolean {
   if (regra.ferramenta !== ferramenta) return false;
-  if (regra.conteudo === undefined) return true;
+  if (regra.conteudo === undefined) return !FERRAMENTAS_DE_ARQUIVO.has(ferramenta);
+  if (ferramenta === 'WebFetch' && regra.conteudo.startsWith('domain:')) {
+    try {
+      return new URL(String(entrada.url)).hostname === regra.conteudo.slice('domain:'.length);
+    } catch {
+      return false;
+    }
+  }
   if (ferramenta !== 'Bash') return false;
   const comando = texto(entrada.command)?.trim();
   if (!comando) return false;
   if (regra.conteudo.endsWith(':*')) {
-    if (/[;&|`$<>\n]/.test(comando)) return false;
+    if (COMPOSTO.test(comando)) return false;
     const prefixo = regra.conteudo.slice(0, -2);
     return comando === prefixo || comando.startsWith(`${prefixo} `);
   }
   return comando === regra.conteudo;
+}
+
+/** Como a regra aparece no botão "Permitir sempre nesta tarefa". */
+export function descreverRegra(regra: RegraPermissao): string {
+  if (!regra.conteudo) return regra.ferramenta;
+  if (regra.conteudo.startsWith('domain:')) return `${regra.ferramenta} em ${regra.conteudo.slice('domain:'.length)}`;
+  return regra.conteudo.endsWith(':*') ? `${regra.conteudo.slice(0, -2)} …` : regra.conteudo;
 }
