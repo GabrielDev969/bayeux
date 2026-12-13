@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.5.1 — Contas e refinamentos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.6 — Limites e custos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -24,7 +24,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
-| [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
+| [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
@@ -448,7 +448,7 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 - [x] Unitários: resolução da conta (tarefa → projeto → padrão geral)
 - [x] Integração com `FakeProvider`: resumos gravados nas notas do grafo
 - [x] `CHANGELOG.md`
-- [ ] Tag `v0.5.1` (depois da validação do usuário no app)
+- [x] Tag `v0.5.1`
 
 ### Fora de escopo
 
@@ -461,10 +461,10 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 > conecto duas contas, escolho uma para o projeto e outra para uma tarefa, as duas rodam e cada conversa fica marcada com a sua conta; o grafo mostra resumos escritos por IA.
 
-- [ ] Duas contas conectadas pelo login oficial (verificação manual; o Keychain com duas contas reais já foi conferido no passo 0)
-- [x] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider`; falta a parte manual)
+- [x] Duas contas conectadas pelo login oficial (verificação manual, validada pelo usuário em 2026-12-13)
+- [x] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider` + manual)
 - [x] Cada conversa fica marcada com a sua conta (integração)
-- [x] O grafo mostra resumos escritos por IA (integração com `FakeProvider`; falta a parte manual)
+- [x] O grafo mostra resumos escritos por IA (integração com `FakeProvider` + manual)
 
 ---
 

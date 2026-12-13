@@ -2,7 +2,9 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [Não publicado] — v0.5.1 (Contas e refinamentos)
+## [Não publicado]
+
+## [0.5.1] — 2026-12-13
 
 Várias contas com logins e memórias separados (por exemplo, pessoal e trabalho), escolhidas por projeto e por tarefa e rodando ao mesmo tempo; abas avançadas com conversas lado a lado e modo foco; opção "não gerar arquivos"; e resumos do grafo escritos por IA.
 
