@@ -9,6 +9,7 @@ import { PontoStatus } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { Segmentado } from '@/componentes/ui/segmentado';
+import { BibliotecaNoProjeto } from '@/biblioteca/BibliotecaNoProjeto';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { DialogoNovoItem, type TipoItem } from './DialogoNovoItem';
@@ -228,6 +229,8 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
           <Aviso>{erro}</Aviso>
         </div>
       )}
+
+      {lista && <BibliotecaNoProjeto projetoId={projetoId} gerado={lista.gerado} />}
 
       {lista && !lista.gerarArquivos && (
         <p className="mx-4 mt-3 rounded-lg border border-borda bg-superficie-2 px-3 py-2 text-[13px] text-texto-2">

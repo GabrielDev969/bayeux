@@ -4,6 +4,7 @@ import { FolderClosed, FolderOpen } from 'lucide-react';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { exigeProjeto, type Pagina } from '@/estado/navegacao';
+import { TelaBiblioteca } from '@/biblioteca/TelaBiblioteca';
 import { TelaGrafo } from '@/grafo/TelaGrafo';
 import { TelaInstrucoes } from '@/instrucoes/TelaInstrucoes';
 import { PainelLimites } from '@/limites/PainelLimites';
@@ -87,6 +88,8 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
       return <TelaConfiguracoes />;
     case 'limites':
       return <PainelLimites />;
+    case 'biblioteca':
+      return <TelaBiblioteca />;
     case 'projeto':
       return <TelaProjeto key={id} id={id} />;
     case 'grafo':

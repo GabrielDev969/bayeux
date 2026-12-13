@@ -50,8 +50,28 @@ import {
   McpsProjeto,
   type AgrupamentoUso,
   type MudarEconomiaTarefa,
+  ListaBiblioteca,
+  ItemBibliotecaDetalhe,
+  VersoesItem,
+  PerfilStack,
+  BibliotecaDoProjeto,
+  DiffBiblioteca,
+  type CriarItem,
+  type CriarPerfil,
+  type NovaVersaoItem,
+  type TipoItem,
 } from '@bayeux/core';
 import type { z } from 'zod';
+
+const rotaItem = (tipo: TipoItem, id: string) => `/biblioteca/itens/${tipo}/${encodeURIComponent(id)}`;
+
+/** `?a=1&b=2` só com os valores definidos. */
+function consulta(params: Record<string, string | undefined>): string {
+  const busca = new URLSearchParams();
+  for (const [chave, valor] of Object.entries(params)) if (valor !== undefined) busca.set(chave, valor);
+  const texto = busca.toString();
+  return texto === '' ? '' : `?${texto}`;
+}
 
 export class ErroDaemon extends Error {
   constructor(
@@ -354,6 +374,60 @@ export class ClienteDaemon {
 
   atualizarConfiguracoes(patch: ConfiguracoesPatch): Promise<Configuracoes> {
     return this.req('PATCH', '/configuracoes', Configuracoes, patch);
+  }
+
+  // ── biblioteca global (v0.7) ───────────────────────────────────────────────
+
+  listarBiblioteca(contaId?: string): Promise<ListaBiblioteca> {
+    return this.req('GET', `/biblioteca${consulta({ contaId })}`, ListaBiblioteca);
+  }
+
+  obterItemBiblioteca(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<ItemBibliotecaDetalhe> {
+    return this.req('GET', `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`, ItemBibliotecaDetalhe);
+  }
+
+  criarItemBiblioteca(corpo: CriarItem): Promise<ItemBibliotecaDetalhe> {
+    return this.req('POST', '/biblioteca/itens', ItemBibliotecaDetalhe, corpo);
+  }
+
+  novaVersaoItem(tipo: TipoItem, id: string, corpo: NovaVersaoItem): Promise<ItemBibliotecaDetalhe> {
+    return this.req('PUT', rotaItem(tipo, id), ItemBibliotecaDetalhe, corpo);
+  }
+
+  removerItemBiblioteca(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<void> {
+    return this.req('DELETE', `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`, null);
+  }
+
+  versoesItem(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<VersoesItem> {
+    return this.req('GET', `${rotaItem(tipo, id)}/versoes${consulta({ contaId, perfil: perfil ?? undefined })}`, VersoesItem);
+  }
+
+  copiarItemBiblioteca(tipo: TipoItem, id: string, contaId: string, paraContaId: string, perfil?: string | null): Promise<ItemBibliotecaDetalhe> {
+    return this.req('POST', `${rotaItem(tipo, id)}/copiar`, ItemBibliotecaDetalhe, { contaId, paraContaId, ...(perfil ? { perfil } : {}) });
+  }
+
+  criarPerfilStack(corpo: CriarPerfil): Promise<PerfilStack> {
+    return this.req('POST', '/biblioteca/perfis', PerfilStack, corpo);
+  }
+
+  bibliotecaDoProjeto(projetoId: string): Promise<BibliotecaDoProjeto> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/biblioteca`, BibliotecaDoProjeto);
+  }
+
+  adicionarDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/biblioteca`, BibliotecaDoProjeto, { tipo, id });
+  }
+
+  diffDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<DiffBiblioteca> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/diff`, DiffBiblioteca);
+  }
+
+  atualizarDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/atualizar`, BibliotecaDoProjeto);
+  }
+
+  removerDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
+    return this.req('DELETE', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}`, BibliotecaDoProjeto);
   }
 
   private async req<T extends z.ZodType>(metodo: string, rota: string, schema: T, corpo?: unknown): Promise<z.infer<T>>;
