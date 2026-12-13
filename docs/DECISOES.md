@@ -249,3 +249,28 @@ No terminal, o Claude Code pergunta se o usuário confia na pasta antes de aplic
 **Consequência**
 
 - Um perfil novo começa vazio: sem os plugins, servidores MCP, memórias e skills do `~/.claude`. O app avisa ao conectar a conta.
+
+## D-011 — Limites e custo: o que vem do Agent SDK e o que fica estimado
+
+- **Data:** 2026-12-13
+- **Versão:** v0.6
+- **Status:** aceita para assinaturas; a parte das contas de API ainda falta verificar com uma chave real
+
+**Verificação (macOS, Claude Code 2.1.346, Agent SDK 0.3.346)**
+
+- Assinatura: uma chamada mínima (Haiku, uma resposta, sem ferramentas, sem configurações e sem sessão salva) traz o `rate_limit_event` com `unifiedWindows` (`five_hour` e `seven_day`, cada uma com `utilization` de 0 a 1, `resetsAt` em segundos e `status`). Ela custou cerca de US$ 0,0003 em preço de API. `usage_EXPERIMENTAL` falhou ("Query closed before response received") e não é usado.
+- `total_cost_usd` e `modelUsage` do `result` são **acumulados** na sessão, inclusive depois de retomar. Até a v0.5.1 o daemon somava esses valores a cada vez, e o custo das conversas retomadas saía inflado.
+- `modelUsage` separa o uso por modelo e inclui os subagentes. `usage` conta só o laço principal.
+- Chave de API: o caminho implementado lê os cabeçalhos `anthropic-ratelimit-*` de `POST /v1/messages/count_tokens`, que não gera cobrança. **Ainda não foi testado com uma chave real**: se os cabeçalhos não vierem, a conta de API mostra só o custo estimado.
+
+**Decisão**
+
+- O provedor guarda o último acumulado de cada sessão (em memória e em `sessoes.uso_sdk`, para sobreviver ao reinício) e emite só a diferença (`uso`). Se o total diminuir, a sessão é tratada como nova e o total entra inteiro.
+- Os limites são o último valor visto, com a hora em que foi visto. Eles chegam com as respostas das conversas e com o botão **Atualizar agora**, que gasta uma chamada mínima. O Bayeux não faz consultas periódicas, para não gastar a conta sem o usuário pedir.
+- Assinatura: o custo em US$ é o equivalente em preço de API (o que o SDK informa) e serve para comparar tarefas; o limite real é o `rate_limit_event`. Conta de API: sem janelas de assinatura, o painel mostra o custo do registro local.
+- Nenhuma credencial é lida ou repassada: a chamada de assinatura usa o login do perfil do Claude Code, e a de API usa a chave do cofre só naquele processo, como nas sessões.
+
+**Consequência**
+
+- Sem conversa rodando, o painel envelhece até alguém clicar em **Atualizar agora**. A idade do dado aparece ao lado.
+- O consumo "por agente" da especificação fica para a v0.10 (equipes): na v0.6 cada tarefa tem um agente só, e o painel agrupa por projeto, modelo, tipo de tarefa, etapa e dia.

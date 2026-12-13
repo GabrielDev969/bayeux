@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- script CommonJS do electron-builder */
 // Roda depois de o electron-builder montar o app e antes de assiná-lo.
 // A cópia dos extraResources perde o bit de execução do spawn-helper do node-pty (o terminal
 // do login das contas). Sem ele, o terminal não abre; corrigir em tempo de execução mexeria

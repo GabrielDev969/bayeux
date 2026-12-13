@@ -809,7 +809,7 @@ Limites específicos de um modelo (por exemplo, uma cota semanal só do Fable) a
 - Fica no rodapé da barra lateral: um anel pequeno por conta conectada. Clicar abre o painel.
 - Para cada conta e janela: porcentagem usada, "renova em 2h14" e uma barra de **ritmo**, que compara o uso com o tempo já passado da janela (60% usado com 30% do tempo passado = ritmo alto).
 - **Projeção:** "no ritmo atual, o limite de 5 horas acaba às 16h40".
-- **Quem está gastando:** consumo por projeto, por agente e por tipo de tarefa, a partir do registro local.
+- **Quem está gastando:** consumo por projeto, por agente e por tipo de tarefa, a partir do registro local. Na v0.6 o consumo é por projeto, modelo, tipo de tarefa e etapa; o consumo por agente entra com as equipes da v0.10, porque até lá cada tarefa tem um agente só.
 - Histórico dos últimos 7 e 30 dias.
 
 **O que o sistema faz com os limites**
@@ -1268,6 +1268,53 @@ A v0.5.1 acrescenta várias contas com perfis isolados e os refinamentos que dep
 | `GET`, `POST /projetos/:id/grafo/resumos`, `POST .../cancelar`, `PUT .../automaticos` | Estado e estimativa, "Resumir com IA", cancelar, automático |
 
 **Eventos**: `contas.atualizadas` (a lista) e `grafo.resumos.atualizados` (progresso e fim). O terminal usa o WebSocket `/terminal/<id>` (entrada, tamanho, saída e fim).
+
+## API da v0.6
+
+A v0.6 mede o uso, mostra os limites de cada conta e economiza por padrão, no mesmo padrão (token, zod e Swagger). Decisão sobre o que vem do Agent SDK em `docs/DECISOES.md` (D-011).
+
+**Custo e uso**
+
+- O provedor emite `uso` com a **diferença** desde a última vez, por modelo (tokens de entrada, saída, cache lido e cache criado, US$ e se é estimado). O acumulado do SDK fica em `sessoes.uso_sdk`, e o custo de uma conversa retomada não infla mais.
+- Tabela `registros_uso` (migração `0007_uso`): conta, projeto, tarefa, sessão, etapa (`estudo`, `execucao`, `revisao`, `testes`, `conversa`, `resumo-grafo`, `verificacao-limites`), modelo, esforço, tokens, custo, `estimado`, resultado e data. A vez do agente é dividida entre as etapas pelo peso das respostas (entrada + 1,25 × cache criado + 0,1 × cache lido + 5 × saída) feitas em cada status. Os resumos do grafo e o "Atualizar agora" também entram.
+- `etapas.tentativas` conta quantas vezes cada etapa foi concluída, para ver se ela foi aprovada de primeira.
+
+**Limites**
+
+- Tabela `amostras_limites`: conta, janela (`five_hour`, `seven_day`, por modelo, gasto extra), utilização de 0 a 1, renovação, status, origem (`sessao` ou `verificacao`) e quando foi visto. Amostra igual à anterior no mesmo minuto não é gravada.
+- O painel mostra a última amostra de cada janela com o **ritmo** (uso ÷ tempo passado da janela) e a **projeção** (quando chega a 100% no ritmo atual, se for antes de renovar). Uma janela que já renovou aparece zerada.
+- Cores do uso: azul abaixo de 70%, âmbar de 70% a 89%, vermelho a partir de 90% (tokens `--uso-ok`, `--uso-atencao` e `--uso-critico`, com contraste mínimo de 4,5:1 nos dois temas).
+- Alertas de 80% e de 95% saem uma vez por ciclo da janela (tabela `alertas_limites`) e viram notificação do sistema. Clicar abre o painel de limites.
+- O painel de limites é uma página da janela (barra lateral → anéis das contas). A especificação falava em aba; na v0.6 as abas continuam sendo só dos agentes.
+
+**Modelo e esforço**
+
+- Pela complexidade: simples → Sonnet com esforço baixo, média → Sonnet médio, complexa → Opus alto. O Fable só por escolha do usuário. A tarefa pode sobrescrever o modelo e o esforço (`null` = automático).
+- O modelo e o esforço ficam **fixos na conversa** desde o início, e retomar usa os mesmos valores, para aproveitar o cache. Mudar na tarefa vale para a próxima conversa.
+- O chat mostra o modelo e o esforço no cabeçalho e o anel de uso ao lado do campo de mensagem: o anel externo é a janela mais perto de acabar na conta da conversa, e o interno, mais fino, o contexto ocupado (`sessoes.contexto_tokens` ÷ `contexto_janela`).
+- Antes de iniciar o agente, se a estimativa diz que o limite restante provavelmente não basta, o app pergunta se é para iniciar mesmo assim. A estimativa é a média de custo das tarefas prontas da mesma complexidade (pelo menos 3; antes disso, valores fixos), convertida em % da janela pela relação "% por US$" das amostras da conta.
+
+**Economia**
+
+- **MCP por tarefa:** os servidores vistos no `init` das conversas ficam no projeto (`projetos.mcps_vistos`). O projeto tem uma lista padrão (`null` = todos), e a tarefa pode ter a sua. Os de fora vão em `deniedMcpServers` e são desligados com `toggleMcpServer` logo depois do `init`. O MCP do Bayeux nunca é desligado.
+- **Regras com escopo:** `.bayeux/regras/<nome>.md` (`descricao` e `caminhos` no cabeçalho) gera `.claude/rules/<nome>.md` com `paths:`, e o Claude Code só carrega a regra quando lê esses arquivos. O `AGENTS.md` lista as regras com os caminhos, para outras IAs. Regras que já estiverem em `.claude/rules/` são importadas na geração. Com "não gerar arquivos", a regra chega pela lista do `AGENTS.md`: o agente lê a regra quando for mexer nesses arquivos.
+- **Filtro de saída:** hook `PostToolUse` do Bash (`.claude/hooks/bayeux-filtrar-saida.mjs`, também no plugin do modo sem arquivos). Uma saída com mais de 80 linhas vira as linhas de erro (com 2 de contexto) e as últimas 40, com uma nota do que saiu. Para desligar, use `"filtrarSaidas": false` no `.bayeux/bayeux.json`.
+- **Pausar:** interrompe se estiver rodando, compacta a conversa (`/compact` na sessão) e grava o resumo em `.bayeux/tarefas/<pasta>/resumo-sessao.md`. O prompt do fluxo manda o agente ler esse resumo se ele existir. Interromper não compacta.
+- `BAYEUX_FAKE_LIMITES=0.42,0.10` faz o agente simulado informar 42% da janela de 5 horas e 10% da semanal (testes e2e).
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /limites` | Janelas de cada conta (última amostra, ritmo, projeção, idade) e o custo local de 5 horas e de 7 dias |
+| `POST /contas/:id/limites/atualizar` | "Atualizar agora": chamada mínima, grava a amostra e o uso |
+| `GET /uso?contaId=&dias=&agrupar=` | Consumo do registro local, agrupado por `dia`, `projeto`, `modelo`, `tipo` ou `etapa` (1 a 90 dias) |
+| `GET /projetos/:id/tarefas/:tarefaId/estimativa` | Custo estimado, % da janela e se o limite restante provavelmente basta |
+| `PATCH /projetos/:id/tarefas/:tarefaId/economia` | `{ modelo?, esforco?, mcps? }` (`null` = automático ou padrão do projeto) |
+| `GET`, `PUT /projetos/:id/mcps` | Servidores vistos e a lista padrão do projeto (`{ padrao }`) |
+| `POST /projetos/:id/tarefas/:tarefaId/sessao/pausar` | Interrompe, compacta e grava o resumo |
+
+**Eventos**: `limites.atualizados` (as janelas de uma conta) e `limites.alerta` (conta, janela, limiar, utilização e renovação). O `sessao.atualizada` passa a levar o modelo, o esforço e o contexto ocupado.
 
 ## Decisões em aberto
 
