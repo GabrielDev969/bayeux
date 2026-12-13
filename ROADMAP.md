@@ -417,37 +417,38 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 **Verificação técnica no início**
 
-- [ ] Testar duas contas do Claude Code logadas ao mesmo tempo no macOS (Keychain com `CLAUDE_CONFIG_DIR` diferentes)
+- [x] Testar duas contas do Claude Code logadas ao mesmo tempo no macOS (Keychain com `CLAUDE_CONFIG_DIR` diferentes)
 
 **Contas**
 
-- [ ] Tabela `contas`; perfis em `~/.bayeux/contas/<nome>/claude` com `CLAUDE_CONFIG_DIR`
-- [ ] Adicionar conta abrindo o login oficial do Claude Code num terminal embutido; o Bayeux nunca lê, copia nem envia o token
-- [ ] Confirmar que o perfil funciona, mostrar nome/plano/status; desconectar com o logout oficial e apagar a pasta do perfil
-- [ ] Chave de API da Anthropic guardada no cofre do sistema operacional
-- [ ] Conta padrão geral e por projeto; seletor de conta no chat e no formulário de tarefa
-- [ ] Cada sessão do Agent SDK roda com as variáveis do seu perfil, permitindo contas diferentes em paralelo
-- [ ] Conversas, tarefas e registros marcados com a conta; filtro por conta na barra lateral
-- [ ] Sessões criadas na v0.5 associadas ao login padrão como uma conta
-- [ ] Hooks e scripts gerados leem `CLAUDE_CONFIG_DIR` em vez de `~/.claude`
+- [x] Tabela `contas`; perfis em `~/.bayeux/contas/<id>/claude` com `CLAUDE_CONFIG_DIR`
+- [x] Adicionar conta abrindo o login oficial do Claude Code num terminal embutido; o Bayeux nunca lê, copia nem envia o token
+- [x] Confirmar que o perfil funciona, mostrar nome/plano/status; desconectar com o logout oficial e apagar a pasta do perfil
+- [x] Chave de API da Anthropic guardada no cofre do sistema operacional
+- [x] Conta padrão geral e por projeto; seletor de conta no chat e no formulário de tarefa
+- [x] Cada sessão do Agent SDK roda com as variáveis do seu perfil, permitindo contas diferentes em paralelo
+- [x] Conversas, tarefas e registros marcados com a conta; filtro por conta na barra lateral
+- [x] Sessões criadas na v0.5 associadas ao login padrão como uma conta
+- [x] Hooks e scripts gerados leem `CLAUDE_CONFIG_DIR` em vez de `~/.claude`
 
 **Refinamentos**
 
-- [ ] Abas fixadas, arrastáveis, divididas lado a lado e reabrir aba fechada
-- [ ] Modo foco: esconde barra lateral, área central e detalhes e mostra só as conversas (a ativa ou as divididas em colunas), com volta rápida à visão completa (vindo de "Ideias para depois", decisão do usuário em 2026-12-13)
-- [ ] Opção "não gerar arquivos": agentes e skills entregues só em tempo de execução
+- [x] Abas fixadas, arrastáveis, divididas lado a lado e reabrir aba fechada
+- [x] Modo foco: esconde barra lateral, área central e detalhes e mostra só as conversas (a ativa ou as divididas em colunas), com volta rápida à visão completa (vindo de "Ideias para depois", decisão do usuário em 2026-12-13)
+- [x] Opção "não gerar arquivos": agentes e skills entregues só em tempo de execução
 
 **Grafo com IA**
 
-- [ ] Notas dos nós resumidas por agente com `model: haiku`, a partir do código já recortado
-- [ ] Notas de feature e visão geral escritas por modelo maior
+- [x] Notas dos nós resumidas por agente com `model: haiku`, a partir do código já recortado
+- [x] Notas de feature e visão geral escritas por modelo maior
 
 **Testes e entrega**
 
-- [ ] Integração com `FakeProvider`: duas contas, cada sessão recebe o `CLAUDE_CONFIG_DIR` do seu perfil e cada conversa fica marcada com a sua conta
-- [ ] Unitários: resolução da conta (tarefa → projeto → padrão geral)
-- [ ] Integração com `FakeProvider`: resumos gravados nas notas do grafo
-- [ ] `CHANGELOG.md` e tag `v0.5.1`
+- [x] Integração com `FakeProvider`: duas contas, cada sessão recebe o `CLAUDE_CONFIG_DIR` do seu perfil e cada conversa fica marcada com a sua conta
+- [x] Unitários: resolução da conta (tarefa → projeto → padrão geral)
+- [x] Integração com `FakeProvider`: resumos gravados nas notas do grafo
+- [x] `CHANGELOG.md`
+- [ ] Tag `v0.5.1` (depois da validação do usuário no app)
 
 ### Fora de escopo
 
@@ -460,10 +461,10 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 > conecto duas contas, escolho uma para o projeto e outra para uma tarefa, as duas rodam e cada conversa fica marcada com a sua conta; o grafo mostra resumos escritos por IA.
 
-- [ ] Duas contas conectadas pelo login oficial (verificação manual)
-- [ ] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider` + manual)
-- [ ] Cada conversa fica marcada com a sua conta (integração)
-- [ ] O grafo mostra resumos escritos por IA (integração com `FakeProvider` + manual)
+- [ ] Duas contas conectadas pelo login oficial (verificação manual; o Keychain com duas contas reais já foi conferido no passo 0)
+- [x] Conta do projeto e conta escolhida para uma tarefa rodam, cada uma com o seu perfil (integração com `FakeProvider`; falta a parte manual)
+- [x] Cada conversa fica marcada com a sua conta (integração)
+- [x] O grafo mostra resumos escritos por IA (integração com `FakeProvider`; falta a parte manual)
 
 ---
 

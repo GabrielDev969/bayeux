@@ -77,6 +77,7 @@ BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho   # g
 
 - `BAYEUX_HOME=/caminho` isola o diretório base (`~/.bayeux`) em dev e nos testes.
 - `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes e e2e, sem gastar tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera. Sem ela, o agente usa o login do Claude Code da máquina e gasta a conta do usuário.
+- `BAYEUX_COFRE=memoria` troca o cofre do sistema (chaves de API das contas) por um em memória; `BAYEUX_CLAUDE_BIN` e `BAYEUX_COMANDO_LOGIN` trocam o Claude Code e o comando de login das contas (testes com scripts falsos). Os testes nunca usam o Keychain real.
 - No `pnpm dev`, mudanças no daemon são recompiladas, mas o daemon só reinicia ao reabrir o Electron.
 - Os testes nunca usam o `~/.bayeux` real; os de integração usam pastas temporárias.
 

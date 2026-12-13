@@ -255,7 +255,7 @@ O projeto tem um único arquivo de instruções, o `AGENTS.md`, e um único luga
 - **Formato neutro para agentes:** o cabeçalho usa campos genéricos (`papel`, `nivel_modelo: pequeno|medio|grande`, `esforco: baixo|medio|alto|muito-alto|maximo`, `ferramentas: leitura|escrita|terminal|web`) e cada adaptador traduz. `nivel_modelo: medio` vira `sonnet` no Claude e o modelo configurado pelo usuário no OpenRouter; no Claude Code, `esforco` vira `effort` (`low` a `max`) e `leitura` vira `Read, Grep, Glob`. O agente `explore` vira `Explore`, que substitui o Explore nativo do Claude Code.
 - **Extras de uma ferramenta específica** (hooks do Claude Code, por exemplo) ficam em `.bayeux/adaptadores/<ferramenta>/` e só entram no arquivo gerado daquela ferramenta.
 - **Workspace com vários repositórios:** cada repositório tem seu `AGENTS.md`, e o workspace tem um na raiz com as regras comuns. O formato usa o arquivo mais próximo, então as regras de cada repositório valem dentro dele.
-- **Opção "não gerar arquivos":** para quem quer o repositório limpo, o Bayeux pode manter só o `AGENTS.md` e entregar agentes e skills apenas em tempo de execução, pelo Agent SDK.
+- **Opção "não gerar arquivos":** para quem quer o repositório limpo, o Bayeux pode manter só o `AGENTS.md` (e o `CLAUDE.md` que o importa) e entregar agentes, skills e as regras do `settings.json` apenas em tempo de execução, pelo Agent SDK.
 
 Fontes: [changelog do Claude Code](https://claude.com/changelog/claude-code-reads-agents-md), [DevOps.com](https://devops.com/claude-code-adds-agents-md-fallback-cutting-instruction-file-sprawl/), [eesel](https://www.eesel.ai/blog/claude-code-agents-md).
 
@@ -1217,6 +1217,57 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 - O processo principal ouve os eventos e mostra uma notificação do sistema por pergunta, por entrega para revisão e por tarefa que falhou; clicar abre a aba do agente na janela do projeto.
 - O daemon recebe o PATH do shell do usuário, para o terminal do agente achar `pnpm`, `node` e os outros comandos quando o app é aberto pelo Finder.
+
+## API da v0.5.1
+
+A v0.5.1 acrescenta várias contas com perfis isolados e os refinamentos que dependiam do agente, no mesmo padrão (token, zod e Swagger). Decisão do Keychain em `docs/DECISOES.md` (D-010).
+
+**Contas**
+
+- Tabela `contas` (migração `0005_contas`): nome, tipo (`claude-padrao`, `claude-assinatura`, `anthropic-api`), estado, email, plano, organização e os 4 últimos caracteres da chave. A migração cria a conta **Claude Code (padrão)**, o login da máquina sem `CLAUDE_CONFIG_DIR`; as conversas da v0.5 ficam nela.
+- O perfil de uma conta de assinatura fica em `~/.bayeux/contas/<id>/claude` (pasta só do usuário), passado às sessões por `CLAUDE_CONFIG_DIR`. A especificação falava em `<nome>`; o id evita colisões e deixa renomear a conta sem mover a pasta.
+- A chave de API vai para o cofre do sistema (serviço `Bayeux`), é lida só pelo daemon ao iniciar uma sessão daquela conta e passada como `ANTHROPIC_API_KEY` só a esse processo. A API nunca devolve a chave.
+- **Conta de cada conversa**: a escolhida ao iniciar, senão a da tarefa, senão a do projeto, senão a padrão geral. Fica gravada na sessão: o histórico do Claude Code fica no perfil, então trocar de conta é abrir outra conversa. Conversa de uma conta removida fica só para leitura.
+- **Login**: terminal embutido (node-pty no daemon, xterm.js na tela) que só roda o login oficial (`claude auth login`) com o ambiente do perfil, por um WebSocket `/terminal/<id>` com o mesmo token; o terminal expira se ninguém conectar em 60 s e fecha em 10 min. Ao terminar, o daemon confere a conta com `claude auth status --json` (sem chamar o modelo e sem tocar na credencial).
+- Remover uma conta faz o logout oficial e apaga a pasta do perfil; é recusado (409) para a conta padrão da máquina, para conta de projetos (troque a conta deles antes) e com conversa rodando nela.
+- `BAYEUX_COFRE=memoria` troca o cofre do sistema por um em memória (testes); `BAYEUX_CLAUDE_BIN` e `BAYEUX_COMANDO_LOGIN` trocam o Claude Code e o comando de login (testes com scripts falsos).
+
+**Abas e modo foco**
+
+- Abas fixadas (à esquerda, compactas), arrastar para reordenar, menu da aba (fixar, abrir ao lado, mover, fechar, fechar as outras, também no botão direito), reabrir a última fechada com `⌘⇧T`.
+- **Lado a lado**: até 4 conversas em colunas no painel, cada uma um chat completo.
+- **Modo foco** (`⌘⇧F` ou o botão na barra de abas): esconde a barra lateral, a área central e a barra de status e mostra só as abas e as conversas; `Esc` volta.
+- Abas fixadas e a divisão ficam no `localStorage` da janela e voltam ao reabrir.
+
+**"Não gerar arquivos"**
+
+- `gerarArquivos: false` no `.bayeux/bayeux.json` (ausente vale gerar). Desligada, o projeto fica com o `AGENTS.md` e o `CLAUDE.md` que o importa (para o Claude Code do terminal achar as instruções). Desligar mostra antes o que sai; gerados editados à mão ficam.
+- Nas conversas do app, os agentes vão pela opção `agents` do Agent SDK, as skills por um plugin local em `~/.bayeux/projetos/<id>/plugin/` (fora do repositório) e o `settings.json` (leitura negada dos arquivos ignorados, como `.env`, e o hook do grafo) pela opção `settings`. O Claude Code do terminal, nesse modo, não vê agentes, skills nem essas regras.
+
+**Grafo com IA**
+
+- Tabela `resumos_nos` (migração `0006_resumos`): resumo por nó com o hash do nó quando foi escrito, o modelo, a conta e o custo; `_visao-geral` guarda a visão geral. `projetos.resumos_automaticos`.
+- Nós: modelo `haiku`, a partir só do código do nó (os trechos de linhas da nota, até 16 mil caracteres). Features: `sonnet`, a partir dos resumos das partes ligadas a elas. Visão geral: `sonnet`, a partir dos resumos, em `.bayeux/grafo/visao-geral.md`. Uma chamada sem ferramentas, sem configurações e sem sessão salva (`AIProvider.resumir`), na conta do projeto.
+- A nota do nó ganha a seção **Resumo** (marcada como escrita por IA) enquanto o hash bater; código mudado tira o resumo da nota até ele ser refeito.
+- O botão **Resumir com IA** mostra antes quantos nós faltam, a conta e o custo estimado (tamanho do código ÷ 4 tokens × preço do modelo); depois, progresso com cancelar e o custo real. Depois da primeira vez, os nós que mudarem são resumidos sozinhos (3 s depois da reindexação); dá para desligar.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /contas` | Contas e a padrão geral |
+| `POST /contas` | Cria (`{ tipo, nome, chave? }`); assinatura cria a pasta do perfil, API guarda a chave no cofre |
+| `PATCH /contas/:id` | Renomeia ou torna padrão |
+| `PUT /contas/:id/chave` | Troca a chave (conta de API) |
+| `POST /contas/:id/verificar` | Confere a conta (`claude auth status` ou a chave no cofre) |
+| `POST /contas/:id/login` | Abre o terminal do login oficial (`{ terminalId }`) |
+| `DELETE /contas/:id` | Logout oficial, apaga o perfil e a chave |
+| `PATCH /projetos/:id/conta` e `PATCH /projetos/:id/tarefas/:tarefaId/conta` | Conta do projeto e da tarefa (`{ contaId }`, `null` herda) |
+| `GET /projetos?contaId=`, `.../tarefas?contaId=`, `/sessoes?contaId=` | Filtro por conta ("espaços" da barra lateral) |
+| `PUT /projetos/:id/instrucoes/gerar-arquivos` e `GET .../instrucoes/sem-arquivos` | Liga ou desliga a geração; prévia do que sai |
+| `GET`, `POST /projetos/:id/grafo/resumos`, `POST .../cancelar`, `PUT .../automaticos` | Estado e estimativa, "Resumir com IA", cancelar, automático |
+
+**Eventos**: `contas.atualizadas` (a lista) e `grafo.resumos.atualizados` (progresso e fim). O terminal usa o WebSocket `/terminal/<id>` (entrada, tamanho, saída e fim).
 
 ## Decisões em aberto
 
