@@ -33,13 +33,32 @@ const TIPO_DA_EXTENSAO: Record<(typeof EXTENSOES_PROVA)[number], string> = {
  */
 const GIT_SEGURO = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'diff.external=', '-c', 'core.pager=cat'];
 
-function git(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
+function executarGit(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
   return new Promise((resolver) => {
     execFile('git', [...GIT_SEGURO, ...args], { cwd: raiz, maxBuffer: 20 * 1024 * 1024, timeout: 15_000, encoding: 'utf8' }, (erro, saida) => {
       const codigo = erro ? (typeof erro.code === 'number' ? erro.code : -1) : 0;
       resolver({ codigo, saida: saida ?? '' });
     });
   });
+}
+
+/**
+ * Filtros (`filter.<nome>.clean/smudge/process`) rodam programas no `git status` e no `git diff`. Ler a
+ * configuração não executa nada; cada filtro encontrado é anulado (comando vazio = sem filtro).
+ */
+async function semFiltros(raiz: string): Promise<string[]> {
+  const { saida } = await executarGit(raiz, ['config', '--null', '--get-regexp', '^filter\\.']);
+  const nomes = new Set<string>();
+  for (const entrada of saida.split('\0')) {
+    const chave = entrada.split('\n')[0] ?? '';
+    const m = /^filter\.(.+)\.[^.]+$/.exec(chave);
+    if (m) nomes.add(m[1]!);
+  }
+  return [...nomes].flatMap((n) => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`]);
+}
+
+async function git(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
+  return executarGit(raiz, [...(await semFiltros(raiz)), ...args]);
 }
 
 function situacao(xy: string): SituacaoArquivo {

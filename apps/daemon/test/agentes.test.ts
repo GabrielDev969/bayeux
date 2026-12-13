@@ -415,6 +415,11 @@ describe('agente na tarefa (FakeProvider)', () => {
     await writeFile(join(c.pasta, 'src/app.ts'), 'export const a = 1;\n');
     git('add', 'src/app.ts');
     git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'inicial');
+    // Um filtro do repositório que rodaria um programa: o daemon não pode executá-lo.
+    const marca = join(c.pasta, 'filtro-rodou');
+    await writeFile(join(c.pasta, '.gitattributes'), '*.ts filter=mal\n');
+    git('config', 'filter.mal.clean', `touch '${marca}'; cat`);
+    git('config', 'filter.mal.process', `sh -c "touch '${marca}'"`);
 
     await c.http.post(c.rota).set(c.amb.auth).expect(201);
     const entrega = await proximaPergunta(c, new Set());
@@ -423,6 +428,7 @@ describe('agente na tarefa (FakeProvider)', () => {
       resumo: 'Mudei o app.',
       semGit: false,
       arquivos: [
+        { caminho: '.gitattributes', situacao: 'novo' },
         { caminho: 'src/app.ts', situacao: 'modificado' },
         { caminho: 'src/novo.ts', situacao: 'novo' },
       ],
@@ -436,6 +442,7 @@ describe('agente na tarefa (FakeProvider)', () => {
     expect((await diff('src/novo.ts')).body.diff).toMatch(/\+export const b = 1;/);
     await diff('.bayeux/projeto.json', 404);
     await diff('../fora.txt', 404);
+    await expect(readFile(marca)).rejects.toThrow();
   });
 
   it('valida a API', async () => {
