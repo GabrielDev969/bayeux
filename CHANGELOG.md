@@ -2,6 +2,12 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [Não publicado]
+
+### Segurança
+
+- "Permitir sempre nesta tarefa" não cria mais regra de prefixo para comandos com `=` nas duas primeiras palavras (por exemplo `FOO=1 python script.py`): a variável de ambiente escondia o interpretador da checagem e a regra liberaria qualquer código. Esses comandos viram regra exata.
+
 ## [0.5.0] — 2026-12-13
 
 O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro do Bayeux, que muda o status sozinho até Para revisar e entrega o trabalho com provas para o usuário aprovar (só ele põe Pronto), pergunta e pede permissão pelo chat (com notificação do sistema) e continua a conversa depois de fechar e reabrir o app. Usa o login padrão do Claude Code da máquina.

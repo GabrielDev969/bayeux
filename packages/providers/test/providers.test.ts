@@ -67,6 +67,9 @@ describe('permissões', () => {
       'env FOO=1 pnpm test',
       'xargs rm',
       'git -c core.x=y status',
+      'FOO=1 python script.py',
+      'NODE_OPTIONS=--require=./x.js pnpm test',
+      'make CC=gcc',
     ]) {
       const regra = regraPara('Bash', { command })!;
       expect(regra).toEqual({ ferramenta: 'Bash', conteudo: command });
