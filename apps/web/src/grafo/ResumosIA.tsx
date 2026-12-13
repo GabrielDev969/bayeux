@@ -9,12 +9,7 @@ import { Botao } from '@/componentes/ui/botao';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { useApp } from '@/estado/AppContexto';
 import { nomeDaConta } from '@/estado/contas';
-
-/** Dólares com centavos (ou "menos de US$ 0,01"). */
-export function formatarDolar(valor: number): string {
-  if (valor > 0 && valor < 0.01) return 'menos de US$ 0,01';
-  return `US$ ${valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
+import { formatarDolar } from './custo';
 
 /**
  * "Resumir com IA" no grafo: mostra quantos nós faltam, a conta e o custo estimado antes de gastar;
