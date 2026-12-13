@@ -84,7 +84,10 @@ export class TerminalService implements OnModuleInit, OnApplicationShutdown {
     pendente.pty = pty;
     const limite = setTimeout(() => pty.kill(), DURACAO_MAXIMA_MS);
     pty.onData((dados) => enviar({ tipo: 'saida', dados }));
+    // Depois que o login sai, o pty não aceita mais escrita (EIO): entradas atrasadas são descartadas.
+    let encerrado = false;
     pty.onExit(({ exitCode }) => {
+      encerrado = true;
       clearTimeout(limite);
       this.pendentes.delete(id);
       enviar({ tipo: 'fim', codigo: exitCode });
@@ -100,8 +103,13 @@ export class TerminalService implements OnModuleInit, OnApplicationShutdown {
       } catch {
         return;
       }
-      if (mensagem.tipo === 'entrada') pty.write(mensagem.dados);
-      else pty.resize(mensagem.colunas, mensagem.linhas);
+      if (encerrado) return;
+      try {
+        if (mensagem.tipo === 'entrada') pty.write(mensagem.dados);
+        else pty.resize(mensagem.colunas, mensagem.linhas);
+      } catch {
+        // O processo acabou de sair; o `onExit` fecha a conexão.
+      }
     });
     // Fechar o diálogo encerra o login.
     ws.on('close', () => {
