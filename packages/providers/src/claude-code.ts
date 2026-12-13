@@ -14,7 +14,16 @@ import { Canal } from './canal.js';
 import { aplicarAmbiente } from './contas.js';
 import { converterMensagem, type EstadoConversao } from './conversao.js';
 import { MODO_SDK, nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
-import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesSessao, type SessaoProvedor } from './tipos.js';
+import {
+  ErroProvedor,
+  type AIProvider,
+  type Custo,
+  type EventoAgente,
+  type OpcoesResumo,
+  type OpcoesSessao,
+  type Resumo,
+  type SessaoProvedor,
+} from './tipos.js';
 
 interface PerguntaAberta {
   conteudo: ConteudoPergunta;
@@ -83,6 +92,37 @@ function itensDeEscolha(entrada: Record<string, unknown>): ItemEscolha[] {
 export class ClaudeCodeProvider implements AIProvider {
   readonly id = 'claude-code' as const;
   private readonly sessoes = new Map<string, Registro>();
+
+  async resumir(opts: OpcoesResumo): Promise<Resumo> {
+    const abortar = new AbortController();
+    const aoAbortar = () => abortar.abort();
+    opts.sinal?.addEventListener('abort', aoAbortar, { once: true });
+    try {
+      const consulta = query({
+        prompt: opts.prompt,
+        options: {
+          cwd: opts.cwd,
+          abortController: abortar,
+          model: opts.modelo,
+          maxTurns: 1,
+          // Sem ferramentas, sem CLAUDE.md, plugins ou MCPs: só o material do prompt (anti-alucinação e custo).
+          tools: [],
+          settingSources: [],
+          persistSession: false,
+          systemPrompt: opts.sistema,
+          env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: 'bayeux/0.5.1' },
+        },
+      });
+      for await (const m of consulta) {
+        if (m.type !== 'result') continue;
+        if (m.subtype !== 'success' || m.is_error) throw new ErroProvedor(`O resumo falhou (${m.subtype}).`);
+        return { texto: m.result.trim(), usd: m.total_cost_usd ?? 0 };
+      }
+      throw new ErroProvedor(opts.sinal?.aborted ? 'Resumo cancelado.' : 'O Claude Code encerrou sem resposta.');
+    } finally {
+      opts.sinal?.removeEventListener('abort', aoAbortar);
+    }
+  }
 
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     const id = randomUUID();

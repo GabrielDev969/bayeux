@@ -29,6 +29,8 @@ export const projetos = sqliteTable('projetos', {
   ultimaAbertura: text('ultima_abertura').notNull(),
   /** Conta do projeto; `null` usa a padrão geral. */
   contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
+  /** Resume com IA, sozinho, os nós que mudarem (liga depois do primeiro "Resumir com IA"). */
+  resumosAutomaticos: integer('resumos_automaticos', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {
@@ -223,4 +225,25 @@ export const perguntas = sqliteTable(
     respondidaEm: text('respondida_em'),
   },
   (t) => [index('perguntas_sessao').on(t.sessaoId, t.estado)],
+);
+
+/**
+ * Resumos do grafo escritos por IA. `noId` é o id do nó, ou `_visao-geral` para a visão geral do
+ * projeto. `hash` é o do nó quando o resumo foi escrito: se o nó mudar, o resumo fica desatualizado.
+ */
+export const resumosNos = sqliteTable(
+  'resumos_nos',
+  {
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    noId: text('no_id').notNull(),
+    hash: text('hash').notNull(),
+    texto: text('texto').notNull(),
+    modelo: text('modelo').notNull(),
+    contaId: text('conta_id'),
+    custoUsd: real('custo_usd').notNull().default(0),
+    em: text('em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projetoId, t.noId] })],
 );

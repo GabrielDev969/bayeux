@@ -29,7 +29,14 @@ const arquivoComLinhas = (caminho: string, linhas?: [number, number]): string =>
  * (o Obsidian e a interface mostram as de entrada), para que mudar um arquivo
  * não reescreva as notas de outros nós.
  */
-export function renderizarNota(no: NoIndexado, saida: readonly Aresta[], atualizado: string): string {
+/** Resumo escrito por IA para um nó; só entra na nota se o hash for o do nó (código não mudou). */
+export interface ResumoNota {
+  hash: string;
+  texto: string;
+  modelo: string;
+}
+
+export function renderizarNota(no: NoIndexado, saida: readonly Aresta[], atualizado: string, resumo?: ResumoNota): string {
   const frontmatter = stringify(
     {
       tipo: no.tipo,
@@ -46,6 +53,9 @@ export function renderizarNota(no: NoIndexado, saida: readonly Aresta[], atualiz
     `# ${ROTULO_DO_TIPO[no.tipo]}: ${no.nome}`,
     '> Nota gerada pelo Bayeux a partir do código, sem IA. Ela é refeita quando os arquivos mudam.',
   ];
+  if (resumo && resumo.hash === no.hash && resumo.texto.trim()) {
+    partes.push(`## Resumo\n\n> Escrito por IA (${resumo.modelo}) só a partir do código listado abaixo.\n\n${resumo.texto.trim()}`);
+  }
   if (no.arquivos.length > 0) {
     partes.push(`## Arquivos\n\n${no.arquivos.map((a) => `- \`${arquivoComLinhas(a.caminho, a.linhas)}\``).join('\n')}`);
   }
@@ -143,6 +153,8 @@ export interface GravacaoNotas {
   removidos: readonly { id: string; tipo: TipoNo }[];
   /** Sem cache anterior: também apaga notas geradas que não correspondem a nenhum nó. */
   limparOrfas: boolean;
+  /** Resumos por id de nó (os de hash diferente ficam de fora da nota). */
+  resumos?: ReadonlyMap<string, ResumoNota>;
 }
 
 /** Grava só as notas que mudaram e apaga as dos nós removidos. Devolve quantas foram escritas. */
@@ -166,7 +178,7 @@ export async function gravarNotas(g: GravacaoNotas): Promise<number> {
     const caminho = join(g.destino, caminhoDaNota(no));
     const atual = await lerTexto(caminho);
     if (atual !== null && g.inalterados.has(no.id)) continue;
-    const nova = renderizarNota(no, saida.get(no.id) ?? [], no.atualizado);
+    const nova = renderizarNota(no, saida.get(no.id) ?? [], no.atualizado, g.resumos?.get(no.id));
     if (atual === nova) continue;
     await gravarArquivo(caminho, nova);
     escritas++;
@@ -189,4 +201,20 @@ export async function gravarNotas(g: GravacaoNotas): Promise<number> {
 async function apagarSeGerada(caminho: string): Promise<void> {
   const conteudo = await lerTexto(caminho);
   if (conteudo !== null && lerNota(conteudo).frontmatter.gerado_por === GERADO_POR) await rm(caminho, { force: true });
+}
+
+/** Nota da visão geral do projeto (`.bayeux/grafo/visao-geral.md`), escrita por IA a partir dos resumos. */
+export const NOTA_VISAO_GERAL = 'visao-geral.md';
+
+export async function gravarVisaoGeral(destino: string, texto: string, modelo: string, atualizado: string): Promise<void> {
+  await exigirSemLinks(dirname(destino), destino, join(destino, NOTA_VISAO_GERAL));
+  await mkdir(destino, { recursive: true });
+  const frontmatter = stringify({ tipo: 'visao-geral', atualizado, modelo, gerado_por: GERADO_POR }, { lineWidth: 0 });
+  const nota = [
+    `---\n${frontmatter}---`,
+    '# Visão geral do projeto',
+    `> Escrita por IA (${modelo}) a partir dos resumos das notas desta pasta. Refeita pelo botão "Resumir com IA".`,
+    texto.trim(),
+  ].join('\n\n');
+  await gravarArquivo(join(destino, NOTA_VISAO_GERAL), `${nota}\n`);
 }

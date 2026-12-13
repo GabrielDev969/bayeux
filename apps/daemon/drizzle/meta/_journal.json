@@ -43,6 +43,13 @@
       "when": 1797190312153,
       "tag": "0005_contas",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797191612072,
+      "tag": "0006_resumos",
+      "breakpoints": true
     }
   ]
 }

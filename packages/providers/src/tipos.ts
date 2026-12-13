@@ -76,6 +76,26 @@ export interface AIProvider {
   custo(sessaoId: string): Promise<Custo>;
   /** Esquece a sessão (fechamento do daemon); interrompe se estiver rodando. */
   encerrar(sessaoId: string): Promise<void>;
+  /** Uma resposta só, sem ferramentas nem sessão salva (resumos do grafo). */
+  resumir(opts: OpcoesResumo): Promise<Resumo>;
+}
+
+export interface OpcoesResumo {
+  /** Instruções fixas (formato e regras). */
+  sistema: string;
+  /** O pedido com o material a resumir. */
+  prompt: string;
+  /** Apelido do modelo (`haiku`, `sonnet`). */
+  modelo: string;
+  /** Pasta onde o Claude Code roda (sem ler nada dela: sem ferramentas e sem configurações). */
+  cwd: string;
+  ambiente?: AmbienteConta;
+  sinal?: AbortSignal;
+}
+
+export interface Resumo {
+  texto: string;
+  usd: number;
 }
 
 export class ErroProvedor extends Error {}

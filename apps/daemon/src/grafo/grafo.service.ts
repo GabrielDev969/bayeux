@@ -32,6 +32,7 @@ import { arestas, arquivosIndexados, estadoGrafo, nos, projetos } from '../banco
 import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { Observador } from './observador';
+import { ResumosService } from './resumos.service';
 
 /** Intervalo mínimo entre eventos de progresso. */
 const INTERVALO_PROGRESSO_MS = 250;
@@ -100,6 +101,7 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
     private readonly eventos: EventosService,
+    private readonly resumos: ResumosService,
   ) {}
 
   onModuleInit(): void {
@@ -293,6 +295,8 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
       let ultimo = 0;
       const resultado = await indexar(projeto.caminho, {
         cache,
+        // As notas regravadas mantêm o resumo escrito por IA se o código do nó não mudou.
+        resumos: this.resumos.resumosPorNo(projetoId),
         aoProgresso: (processados, total) => {
           const agora = Date.now();
           if (processados !== total && agora - ultimo < INTERVALO_PROGRESSO_MS) return;

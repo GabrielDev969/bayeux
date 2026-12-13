@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ListaContas } from './contas.js';
 import { Mensagem, Pergunta, Sessao } from './agente.js';
-import { Alterados, EstadoIndexacao } from './grafo.js';
+import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 
@@ -33,6 +33,8 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('grafo.nos.desatualizados'), projetoId: z.uuid(), ids: z.array(z.string()) }),
   /** Resultado de uma reindexação: só os nós que mudaram. */
   z.object({ tipo: z.literal('grafo.nos.atualizados'), projetoId: z.uuid(), alterados: Alterados }),
+  /** Progresso e fim dos resumos escritos por IA. */
+  z.object({ tipo: z.literal('grafo.resumos.atualizados'), projetoId: z.uuid(), estado: EstadoResumos }),
   /** Instruções para IA geradas, salvas ou trazidas para a fonte. */
   z.object({ tipo: z.literal('instrucoes.atualizadas'), projetoId: z.uuid(), caminhos: z.array(z.string()) }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),

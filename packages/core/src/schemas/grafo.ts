@@ -189,3 +189,29 @@ export const BuscaGrafo = z.object({
   q: z.string().trim().min(1, 'Informe o termo da busca.').max(200),
 });
 export type BuscaGrafo = z.infer<typeof BuscaGrafo>;
+
+/** Resumos do grafo escritos por IA (v0.5.1). */
+export const EstadoResumos = z.object({
+  /** Um "Resumir com IA" (ou o automático) está rodando. */
+  rodando: z.boolean(),
+  /** Depois do primeiro "Resumir com IA", os nós que mudarem são resumidos sozinhos. */
+  automaticos: z.boolean(),
+  /** Progresso da rodada atual (ou da última). */
+  feitos: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  /** Custo real da rodada atual (ou da última), em dólares. */
+  custoUsd: z.number().nonnegative(),
+  /** Nós com resumo em dia e nós sem resumo (ou com resumo de um código que mudou). */
+  resumidos: z.number().int().nonnegative(),
+  pendentes: z.number().int().nonnegative(),
+  /** Custo estimado para resumir os pendentes, as features e a visão geral. */
+  estimativaUsd: z.number().nonnegative(),
+  /** Conta que paga os resumos (a do projeto). */
+  contaId: z.uuid(),
+  erro: z.string().nullable(),
+  concluidoEm: z.iso.datetime().nullable(),
+});
+export type EstadoResumos = z.infer<typeof EstadoResumos>;
+
+export const MudarResumosAutomaticos = z.object({ ligado: z.boolean() });
+export type MudarResumosAutomaticos = z.infer<typeof MudarResumosAutomaticos>;

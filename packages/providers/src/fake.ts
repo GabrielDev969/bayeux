@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
-import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesSessao, type SessaoProvedor } from './tipos.js';
+import { ErroProvedor, type AIProvider, type Custo, type EventoAgente, type OpcoesResumo, type OpcoesSessao, type Resumo, type SessaoProvedor } from './tipos.js';
 
 /** Um passo do agente simulado. */
 export type PassoRoteiro =
@@ -123,6 +123,17 @@ export class FakeProvider implements AIProvider {
     /** Pausa entre os passos, para a interface mostrar cada status. */
     private readonly atrasoMs = 0,
   ) {}
+
+  /** Pedidos de resumo recebidos, na ordem. */
+  readonly resumos: OpcoesResumo[] = [];
+
+  /** Resumo determinístico: o modelo e o nome do primeiro arquivo citado no prompt. */
+  resumir(opts: OpcoesResumo): Promise<Resumo> {
+    if (opts.sinal?.aborted) return Promise.reject(new ErroProvedor('Resumo cancelado.'));
+    this.resumos.push(opts);
+    const titulo = /^#+ (.+)$/m.exec(opts.prompt)?.[1] ?? 'trecho';
+    return Promise.resolve({ texto: `Resumo simulado (${opts.modelo}) de ${titulo}.`, usd: 0.001 });
+  }
 
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);

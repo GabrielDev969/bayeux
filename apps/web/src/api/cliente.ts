@@ -40,6 +40,7 @@ import {
   Projeto as EsquemaProjeto,
   TerminalAberto,
   PreviaSemArquivos,
+  EstadoResumos,
   type AtualizarConta,
   type CriarConta,
 } from '@bayeux/core';
@@ -83,6 +84,22 @@ export class ClienteDaemon {
 
   async removerProjeto(id: string): Promise<void> {
     await this.req('DELETE', `/projetos/${encodeURIComponent(id)}`, null);
+  }
+
+  estadoResumos(projetoId: string): Promise<EstadoResumos> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`, EstadoResumos);
+  }
+
+  resumirGrafo(projetoId: string): Promise<EstadoResumos> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`, EstadoResumos);
+  }
+
+  cancelarResumos(projetoId: string): Promise<EstadoResumos> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/cancelar`, EstadoResumos);
+  }
+
+  mudarResumosAutomaticos(projetoId: string, ligado: boolean): Promise<EstadoResumos> {
+    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/automaticos`, EstadoResumos, { ligado });
   }
 
   indexarGrafo(projetoId: string, completo = false): Promise<EstadoIndexacao> {

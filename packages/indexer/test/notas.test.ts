@@ -105,3 +105,26 @@ describe('links simbólicos em .bayeux/grafo', () => {
     }
   });
 });
+
+describe('resumo escrito por IA na nota', () => {
+  it('entra só com o hash do nó e some quando o código muda; a visão geral fica na raiz do grafo', async () => {
+    const { renderizarNota, gravarVisaoGeral, NOTA_VISAO_GERAL } = await import('../src/index.js');
+    const no = { id: 'servico-x', tipo: 'modulo' as const, nome: 'X', arquivos: [{ caminho: 'src/x.ts' }], simbolos: [], hash: 'h1' };
+    const com = renderizarNota(no, [], '2026-12-13', { hash: 'h1', texto: 'Faz X.', modelo: 'haiku' });
+    expect(com).toContain('## Resumo');
+    expect(com).toContain('Escrito por IA (haiku)');
+    expect(com.indexOf('## Resumo')).toBeLessThan(com.indexOf('## Arquivos'));
+    expect(renderizarNota(no, [], '2026-12-13', { hash: 'antigo', texto: 'Faz X.', modelo: 'haiku' })).not.toContain('## Resumo');
+
+    const { raiz, limpar } = await copiarExemplo('nest-loja');
+    try {
+      const destino = join(raiz, '.bayeux', 'grafo');
+      await gravarVisaoGeral(destino, 'Loja de exemplo.', 'sonnet', '2026-12-13');
+      const nota = lerNota(await readFile(join(destino, NOTA_VISAO_GERAL), 'utf8'));
+      expect(nota.frontmatter).toMatchObject({ tipo: 'visao-geral', gerado_por: 'bayeux', modelo: 'sonnet' });
+      expect(nota.corpo).toContain('Loja de exemplo.');
+    } finally {
+      await limpar();
+    }
+  });
+});
