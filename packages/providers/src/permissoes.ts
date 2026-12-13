@@ -93,8 +93,9 @@ export function regraPara(ferramenta: string, entrada: Record<string, unknown>, 
       !EXECUTORES.has(comandoBase(palavras[0]!)) &&
       !SUBCOMANDOS_EXECUTORES.has(palavras[1]!.toLowerCase()) &&
       !palavras[1]!.startsWith('-') &&
-      /^[\w@./:=+-]+$/.test(palavras[0]!) &&
-      /^[\w@./:=+-]+$/.test(palavras[1]!);
+      // Sem `=`: `FOO=1 python x` esconderia o programa de verdade atrás de uma variável de ambiente.
+      /^[\w@./:+-]+$/.test(palavras[0]!) &&
+      /^[\w@./:+-]+$/.test(palavras[1]!);
     return { ferramenta, conteudo: prefixoSeguro ? `${palavras[0]} ${palavras[1]}:*` : comando };
   }
   if (ferramenta === 'WebFetch') {
