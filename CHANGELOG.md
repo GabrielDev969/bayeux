@@ -36,6 +36,7 @@ Pedidos organizados antes de irem para a IA: um formulário em etapas vira um pr
 ### Notas
 
 - A paleta de comandos foi feita com o `Dialog` do Radix e um filtro próprio, sem o `cmdk`, para não somar dependências.
+- A verificação manual do "Pronto quando" no Claude Code do terminal (colar o prompt e ver o agente ir direto aos arquivos) ainda não foi feita; a versão foi fechada pelo usuário sem ela. Roteiro em `docs/roteiros/v0.4.md`, seção 3.
 - O status e o quadro ficam no SQLite: clonar o projeto noutra máquina traz as pastas e os prompts, não o quadro (ver "Ideias para depois").
 
 ## [0.3.0] — 2026-12-10

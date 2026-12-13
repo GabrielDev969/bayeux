@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.4 — Gerador de prompt e tarefas** · status: implementada, aguardando a validação do usuário no app e no terminal (roteiro em `docs/roteiros/v0.4.md`); a tag `v0.4.0` sai depois da validação
+**v0.4 — Gerador de prompt e tarefas** · status: concluída (tag `v0.4.0`), com a verificação manual no terminal pendente; a v0.5 começa quando o usuário confirmar
 
 ## Regras do roadmap
 
@@ -22,7 +22,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.1](#v01--fundação) | Fundação | concluída |
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
-| [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | em validação |
+| [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
 | [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | — |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
@@ -304,7 +304,7 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 - [x] Unitários: geração do prompt por tipo, sugestão de complexidade, pasta de entregáveis
 - [x] Integração: endpoints de tarefas e transições de status
 - [x] Roteiro de verificação manual com o Claude Code no terminal (`docs/roteiros/v0.4.md`)
-- [ ] `CHANGELOG.md` e tag `v0.4.0`
+- [x] `CHANGELOG.md` e tag `v0.4.0`
 
 ### Fora de escopo
 
@@ -319,7 +319,7 @@ Junta o grafo (v0.2) e as instruções (v0.3) num prompt com endereço: o pedido
 
 - [x] Tarefa de bug criada pelo formulário gera a pasta e o prompt (teste automatizado)
 - [x] O prompt cita notas e arquivos reais do grafo (teste automatizado)
-- [ ] No Claude Code do terminal, o agente vai direto aos arquivos certos (verificação manual)
+- [ ] No Claude Code do terminal, o agente vai direto aos arquivos certos (verificação manual; ainda não feita: o usuário validou o app e fechou a versão sem ela em 2026-12-13; roteiro em `docs/roteiros/v0.4.md`, seção 3)
 
 ---
 
