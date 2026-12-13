@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.5 — Agente dentro do app** · status: implementada, aguardando a validação do usuário no app (roteiro em `docs/roteiros/v0.5.md`) e a tag `v0.5.0`
+**v0.5.1 — Contas e refinamentos** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -23,7 +23,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.2](#v02--grafo-do-projeto) | Grafo do projeto | concluída |
 | [v0.3](#v03--instruções-para-ia) | Instruções para IA | concluída |
 | [v0.4](#v04--gerador-de-prompt-e-tarefas) | Gerador de prompt e tarefas | concluída |
-| [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | implementada, aguardando validação |
+| [v0.5](#v05--agente-dentro-do-app) | Agente dentro do app | concluída |
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | — |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | — |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | — |
@@ -373,7 +373,7 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 - [x] Teste de retomada: sessão persiste após reiniciar o daemon
 - [x] Ponta a ponta: iniciar tarefa, responder pergunta, reabrir o app e ver a conversa
 - [x] `CHANGELOG.md`
-- [ ] Tag `v0.5.0` (depois da validação do usuário no app)
+- [x] Tag `v0.5.0` (fechada pelo usuário em 2026-12-13; a validação com o Claude Code real fica para o uso no dia a dia)
 
 ### Fora de escopo
 
@@ -391,8 +391,8 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 
 > com o login do Claude Code já feito na máquina, inicio uma tarefa pelo app, o agente muda o status sozinho até "Para revisar" e eu aprovo a entrega (Pronto), uma pergunta dele aparece como notificação e eu respondo pelo app; fecho e reabro o app e a conversa continua.
 
-- [x] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Para revisar" com o status mudado pelo agente e em "Pronto" quando aprovo a entrega (integração e e2e com `FakeProvider`; manual com o Claude Code em `docs/roteiros/v0.5.md`, pendente)
-- [x] Pergunta do agente vira notificação do sistema e é respondida pelo app (integração e e2e; manual pendente)
+- [x] Tarefa iniciada pelo app, usando o login padrão do Claude Code, chega em "Para revisar" com o status mudado pelo agente e em "Pronto" quando aprovo a entrega (integração e e2e com `FakeProvider`; o usuário testou o fluxo com o Claude Code real durante a versão e dispensou o roteiro manual completo em `docs/roteiros/v0.5.md`, que segue válido para o uso)
+- [x] Pergunta do agente vira notificação do sistema e é respondida pelo app (integração e e2e; com o Claude Code real durante a versão)
 - [x] Após fechar e reabrir o app, a conversa continua (e2e)
 
 ---

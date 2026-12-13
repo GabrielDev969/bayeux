@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [0.5.0] — não publicada
+## [0.5.0] — 2026-12-13
 
 O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro do Bayeux, que muda o status sozinho até Para revisar e entrega o trabalho com provas para o usuário aprovar (só ele põe Pronto), pergunta e pede permissão pelo chat (com notificação do sistema) e continua a conversa depois de fechar e reabrir o app. Usa o login padrão do Claude Code da máquina.
 
@@ -38,6 +38,7 @@ O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro d
 
 ### Notas
 
+- Fechada pelo usuário sem o roteiro manual completo com o Claude Code real (`docs/roteiros/v0.5.md`): os ajustes vêm do uso no dia a dia. Com o Claude Code real foram vistos o chat, permissões, perguntas e a retomada (tarefa T-001 do projeto de teste) e o modo plano (Haiku); a entrega para revisão, as perguntas com opções e a autonomia (Docker, navegador) só com o agente simulado.
 - **D-008**: o Agent SDK expõe os limites de 5 horas e semanal no `rate_limit_event` (fonte dos números da v0.6). **D-009**: agente no daemon, MCP em processo, `acceptEdits`, regras "sempre" guardadas pelo Bayeux, e o risco aceito de o SDK aplicar as configurações do projeto sem o aviso de confiança do terminal (ideia registrada).
 - Uma revisão de segurança automática apontou regras de permissão largas demais; viraram regra exata para interpretadores (com caminho ou versão), subcomandos que executam código (`pnpm exec`, `npm run`, `go run`…), comandos compostos e ferramentas de arquivo.
 
