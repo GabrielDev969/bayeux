@@ -27,9 +27,12 @@ function TextoMarkdown({ texto }: { texto: string }) {
   return (
     <div className="nota-markdown text-[13px] break-words text-texto">
       <Markdown
+        urlTransform={() => ''}
         components={{
           // Links do agente não navegam dentro do app.
           a: ({ children }) => <span className="underline">{children}</span>,
+          // Imagens nunca carregam: uma URL escrita pelo agente (talvez induzida por conteúdo externo) vazaria dados.
+          img: ({ alt }) => <span className="text-texto-2">[imagem{alt ? `: ${alt}` : ''}]</span>,
         }}
       >
         {texto}
