@@ -26,6 +26,8 @@ extraResources:
     to: web
 asar: true
 npmRebuild: false
+# Devolve o bit de execução do spawn-helper do node-pty, que a cópia dos extraResources perde.
+afterPack: scripts/depois-de-empacotar.cjs
 mac:
   target:
     - target: dmg
