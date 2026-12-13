@@ -4,15 +4,33 @@ import { MessageSquare, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { PainelChat } from '@/chat/PainelChat';
 import { useApp } from '@/estado/AppContexto';
+import { colunasDeConversa } from '@/estado/abas';
+import { cn } from '@/lib/utils';
 import { LARGURA_MINIMA, LARGURA_PADRAO, lerLargura, limitarLargura, PASSO_TECLADO, salvarLargura } from './larguraPainel';
 
-/** Tarefa cuja conversa o painel mostra: a da aba de agente ativa ou a da página de tarefa aberta. */
-function useTarefaDoPainel(): { projetoId: string; tarefaId: string } | null {
+interface Coluna {
+  /** Aba da coluna (ausente quando o painel segue a página da tarefa aberta). */
+  abaId?: string;
+  projetoId: string;
+  tarefaId: string;
+  codigo?: string;
+}
+
+/**
+ * Conversas que o painel mostra: a da aba ativa e as abertas ao lado dela, em colunas; sem aba
+ * ativa, a da página de tarefa aberta.
+ */
+function useColunas(): Coluna[] {
   const { abas, navegacao } = useApp();
-  const aba = abas.abas.find((a) => a.id === abas.ativa);
-  if (aba) return { projetoId: aba.destino.projetoId, tarefaId: aba.destino.tarefaId };
-  if (navegacao.pagina.tipo === 'tarefa' && navegacao.projetoId) return { projetoId: navegacao.projetoId, tarefaId: navegacao.pagina.tarefaId };
-  return null;
+  const ids = colunasDeConversa(abas);
+  if (ids.length) {
+    return ids.flatMap((id) => {
+      const aba = abas.abas.find((a) => a.id === id);
+      return aba ? [{ abaId: aba.id, projetoId: aba.destino.projetoId, tarefaId: aba.destino.tarefaId, codigo: aba.titulo }] : [];
+    });
+  }
+  if (navegacao.pagina.tipo === 'tarefa' && navegacao.projetoId) return [{ projetoId: navegacao.projetoId, tarefaId: navegacao.pagina.tarefaId }];
+  return [];
 }
 
 /** Painel da direita: o chat do agente da tarefa em foco. */
@@ -83,29 +101,72 @@ function Divisor({ largura, maxima, mudar }: ReturnType<typeof useLargura>) {
   );
 }
 
-export function PainelDireito({ aoFechar }: { aoFechar: () => void }) {
-  const alvo = useTarefaDoPainel();
+export function PainelDireito({ aoFechar, foco = false }: { aoFechar: () => void; foco?: boolean }) {
+  const { abas, despacharAbas } = useApp();
+  const colunas = useColunas();
   const tamanho = useLargura();
+  // Lado a lado, cada coluna tem a largura escolhida (até o limite da janela); no modo foco, ocupa tudo.
+  const largura = Math.min(tamanho.largura * Math.max(1, colunas.length), tamanho.maxima);
   return (
     <aside
       aria-label="Painel do agente"
-      style={{ width: tamanho.largura }}
-      className="relative flex shrink-0 flex-col border-l border-borda bg-superficie-2"
+      style={foco ? undefined : { width: largura }}
+      className={cn('relative flex flex-col border-l border-borda bg-superficie-2', foco ? 'min-w-0 flex-1' : 'shrink-0')}
     >
-      <Divisor {...tamanho} />
+      {!foco && <Divisor {...tamanho} largura={tamanho.largura} />}
       <header className="flex h-11 shrink-0 items-center justify-between border-b border-borda px-3">
-        <span className="text-[13px] font-medium">Agente</span>
-        <button
-          type="button"
-          aria-label="Fechar painel"
-          onClick={aoFechar}
-          className="rounded-md p-1 text-texto-2 hover:bg-superficie hover:text-texto"
-        >
-          <X size={16} strokeWidth={1.5} />
-        </button>
+        <span className="text-[13px] font-medium">{colunas.length > 1 ? `Agentes · ${colunas.length} lado a lado` : 'Agente'}</span>
+        <div className="flex items-center gap-1">
+          {foco && (
+            <button
+              type="button"
+              onClick={() => despacharAbas({ tipo: 'foco', ligado: false })}
+              className="rounded-md px-2 py-1 text-[12px] text-texto-2 hover:bg-superficie hover:text-texto"
+            >
+              Sair do modo foco (Esc)
+            </button>
+          )}
+          {!foco && (
+            <button
+              type="button"
+              aria-label="Fechar painel"
+              onClick={aoFechar}
+              className="rounded-md p-1 text-texto-2 hover:bg-superficie hover:text-texto"
+            >
+              <X size={16} strokeWidth={1.5} />
+            </button>
+          )}
+        </div>
       </header>
-      {alvo ? (
-        <PainelChat key={alvo.tarefaId} projetoId={alvo.projetoId} tarefaId={alvo.tarefaId} />
+      {colunas.length > 1 ? (
+        <div className="flex min-h-0 flex-1 divide-x divide-borda" data-testid="colunas-conversa">
+          {colunas.map((c) => (
+            <section key={c.tarefaId} aria-label={`Conversa ${c.codigo ?? ''}`} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', c.abaId === abas.ativa && 'bg-superficie-2')}>
+              <div className="flex h-7 shrink-0 items-center gap-1 border-b border-borda px-2 text-[11px] text-texto-2">
+                <button
+                  type="button"
+                  onClick={() => c.abaId && despacharAbas({ tipo: 'ativar', id: c.abaId })}
+                  className={cn('min-w-0 flex-1 truncate text-left hover:text-texto', c.abaId === abas.ativa && 'font-medium text-texto')}
+                >
+                  {c.codigo}
+                </button>
+                {c.abaId && c.abaId !== abas.ativa && (
+                  <button
+                    type="button"
+                    aria-label={`Tirar ${c.codigo ?? 'a conversa'} da divisão`}
+                    onClick={() => c.abaId && despacharAbas({ tipo: 'desdividir', id: c.abaId })}
+                    className="rounded p-0.5 hover:bg-superficie hover:text-texto"
+                  >
+                    <X size={12} strokeWidth={1.5} />
+                  </button>
+                )}
+              </div>
+              <PainelChat projetoId={c.projetoId} tarefaId={c.tarefaId} />
+            </section>
+          ))}
+        </div>
+      ) : colunas[0] ? (
+        <PainelChat key={colunas[0].tarefaId} projetoId={colunas[0].projetoId} tarefaId={colunas[0].tarefaId} />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <MessageSquare size={18} strokeWidth={1.5} className="text-texto-2" />

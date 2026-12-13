@@ -27,7 +27,7 @@ import { ClienteDaemon, ErroDaemon } from '@/api/cliente';
 import { conectarEventos, type StatusConexao } from '@/api/eventos';
 import { CHAVE_ESPACO, contaDoProjeto, espacoValido, noEspaco } from './contas';
 import { obterPonte } from '@/api/ponte';
-import { ESTADO_INICIAL, novaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
+import { CHAVE_ABAS, ESTADO_INICIAL, guardarAbas, lerAbasGuardadas, novaAba, reduzirAbas, type AcaoAbas, type EstadoAbas } from './abas';
 import {
   NAVEGACAO_INICIAL,
   enderecoDoProjeto,
@@ -114,6 +114,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sessoes, setSessoes] = useState<SessaoResumo[]>([]);
   const [contas, setContas] = useState<ListaContas | null>(null);
   const [espacoSalvo, setEspacoSalvo] = useState<string | null>(null);
+  // Abas fixadas e divisão voltam ao reabrir (guardadas no navegador da janela).
+  const abasLidas = useRef(false);
+  useEffect(() => {
+    if (!abasLidas.current) {
+      abasLidas.current = true;
+      const guardadas = lerAbasGuardadas(window.localStorage.getItem(CHAVE_ABAS));
+      // A janela abre na página do projeto; a divisão volta quando uma das abas for ativada.
+      if (guardadas.abas.length) despacharAbas({ tipo: 'restaurar', abas: guardadas.abas, divididas: guardadas.divididas });
+      return;
+    }
+    window.localStorage.setItem(CHAVE_ABAS, JSON.stringify(guardarAbas(abas)));
+  }, [abas]);
   useEffect(() => {
     setEspacoSalvo(window.localStorage.getItem(CHAVE_ESPACO));
   }, []);
