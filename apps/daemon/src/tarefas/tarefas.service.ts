@@ -1,0 +1,319 @@
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ARQUIVO_DA_ETAPA,
+  CODIGO_TAREFA,
+  Complexidade,
+  DetalhesTarefa,
+  ETAPAS,
+  LocalTarefa,
+  MudancaStatus,
+  NomeEtapa,
+  PASTA_BAYEUX,
+  StatusEtapa,
+  StatusTarefa,
+  codigoDaTarefa,
+  type CriarTarefa,
+  type Etapa,
+  type FormularioTarefa,
+  type PromptGerado,
+  type Tarefa,
+  type TarefaDetalhe,
+} from '@bayeux/core';
+import { and, asc, eq, max } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { BANCO, type Banco } from '../banco/banco';
+import { etapas, tarefas } from '../banco/schema';
+import { listarPastas, verificarSemLinks } from '../comum/arquivos';
+import { FilaPorChave } from '../comum/fila';
+import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
+import { EventosService } from '../eventos/eventos.service';
+import { GrafoService } from '../grafo/grafo.service';
+import { ManifestoService } from '../projetos/manifesto.service';
+import { sugerirComplexidade, type SugestaoComplexidade } from './complexidade';
+import { PASTA_TAREFAS, criarEntregaveis, gravarPedido, pastaDaTarefa, registrarPrompt } from './entregaveis';
+import { montarPrompt, trocarCodigo } from './prompt';
+
+type LinhaTarefa = typeof tarefas.$inferSelect;
+
+/** Arquivos prováveis no máximo, para o prompt continuar curto. */
+export const MAX_ARQUIVOS = 20;
+
+interface ContextoLocais {
+  notas: string[];
+  arquivos: string[];
+  vizinhos: number;
+}
+
+function paraTarefa(l: LinhaTarefa): Tarefa {
+  return {
+    id: l.id,
+    projetoId: l.projetoId,
+    numero: l.numero,
+    codigo: codigoDaTarefa(l.numero),
+    titulo: l.titulo,
+    tipo: DetalhesTarefa.parse(JSON.parse(l.detalhes)).tipo,
+    status: StatusTarefa.parse(l.status),
+    complexidade: Complexidade.parse(l.complexidade),
+    complexidadeSugerida: Complexidade.parse(l.complexidadeSugerida),
+    locais: z.array(LocalTarefa).parse(JSON.parse(l.locais)),
+    detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
+    prompt: l.prompt,
+    pasta: l.pasta,
+    criadaEm: l.criadaEm,
+    atualizadaEm: l.atualizadaEm,
+  };
+}
+
+/** Tarefas de cada projeto: prompt com endereço, pasta de entregáveis e status (mudado à mão até a v0.5). */
+@Injectable()
+export class TarefasService {
+  private readonly fila = new FilaPorChave();
+
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    private readonly eventos: EventosService,
+    private readonly grafo: GrafoService,
+    private readonly manifestos: ManifestoService,
+  ) {}
+
+  /** Prévia do prompt; não grava nada. */
+  async gerarPrompt(projetoId: string, form: FormularioTarefa): Promise<PromptGerado> {
+    const projeto = this.projeto(projetoId);
+    const contexto = await this.contexto(projetoId, form.locais);
+    const sugestao = this.sugestao(form, contexto);
+    const codigo = codigoDaTarefa(await this.proximoNumero(projeto));
+    const prompt = montarPrompt({
+      codigo,
+      titulo: form.titulo,
+      detalhes: form.detalhes,
+      complexidade: form.complexidade ?? sugestao.nivel,
+      notas: contexto.notas,
+      arquivos: contexto.arquivos,
+      docs: await this.docs(projeto.caminho),
+      pasta: pastaDaTarefa(codigo, form.titulo),
+    });
+    return {
+      codigo,
+      prompt,
+      complexidadeSugerida: sugestao.nivel,
+      motivos: sugestao.motivos,
+      notas: contexto.notas,
+      arquivos: contexto.arquivos,
+    };
+  }
+
+  criar(projetoId: string, corpo: CriarTarefa): Promise<TarefaDetalhe> {
+    const projeto = this.projeto(projetoId);
+    return this.fila.rodar(projetoId, async () => {
+      const contexto = await this.contexto(projetoId, corpo.locais);
+      const sugestao = this.sugestao(corpo, contexto);
+      const numero = await this.proximoNumero(projeto);
+      const codigo = codigoDaTarefa(numero);
+      // A prévia pode ter usado um número que outra tarefa pegou enquanto o usuário editava.
+      const daPrevia = /^# Tarefa (T-\d{3,})\b/m.exec(corpo.prompt)?.[1];
+      const prompt = `${daPrevia ? trocarCodigo(corpo.prompt, daPrevia, codigo) : corpo.prompt}\n`.replace(/\n+$/, '\n');
+      const pasta = pastaDaTarefa(codigo, corpo.titulo);
+      const agora = new Date();
+      const em = agora.toISOString();
+
+      await criarEntregaveis(projeto.caminho, pasta, prompt);
+      await registrarPrompt(projeto.caminho, codigo, prompt, agora);
+
+      const id = randomUUID();
+      const historico: MudancaStatus[] = [{ de: null, para: 'na-fila', em }];
+      this.banco.transaction((tx) => {
+        tx.insert(tarefas)
+          .values({
+            id,
+            projetoId,
+            numero,
+            titulo: corpo.titulo,
+            tipo: corpo.detalhes.tipo,
+            status: 'na-fila',
+            complexidade: corpo.complexidade ?? sugestao.nivel,
+            complexidadeSugerida: sugestao.nivel,
+            locais: JSON.stringify(corpo.locais),
+            detalhes: JSON.stringify(corpo.detalhes),
+            prompt,
+            pasta,
+            historico: JSON.stringify(historico),
+            criadaEm: em,
+            atualizadaEm: em,
+          })
+          .run();
+        for (const etapa of ETAPAS) {
+          tx.insert(etapas)
+            .values({ tarefaId: id, etapa, arquivo: `${pasta}/${ARQUIVO_DA_ETAPA[etapa]}`, status: 'pendente', atualizadaEm: em })
+            .run();
+        }
+      });
+
+      const detalhe = this.obter(projetoId, id);
+      this.eventos.emitir({ tipo: 'tarefa.criada', projetoId, tarefa: detalhe.tarefa });
+      return detalhe;
+    });
+  }
+
+  listar(projetoId: string, status?: StatusTarefa): Tarefa[] {
+    this.projeto(projetoId);
+    const filtro = status
+      ? and(eq(tarefas.projetoId, projetoId), eq(tarefas.status, status))
+      : eq(tarefas.projetoId, projetoId);
+    return this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map(paraTarefa);
+  }
+
+  obter(projetoId: string, tarefaId: string): TarefaDetalhe {
+    const linha = this.linha(projetoId, tarefaId);
+    const lista: Etapa[] = this.banco
+      .select()
+      .from(etapas)
+      .where(eq(etapas.tarefaId, tarefaId))
+      .all()
+      .map((e) => ({
+        etapa: NomeEtapa.parse(e.etapa),
+        arquivo: e.arquivo,
+        status: StatusEtapa.parse(e.status),
+        atualizadaEm: e.atualizadaEm,
+      }))
+      .sort((a, b) => ETAPAS.indexOf(a.etapa) - ETAPAS.indexOf(b.etapa));
+    return {
+      tarefa: paraTarefa(linha),
+      etapas: lista,
+      historico: z.array(MudancaStatus).parse(JSON.parse(linha.historico)),
+    };
+  }
+
+  /** Na v0.4 qualquer status vai para qualquer outro; toda mudança fica no histórico. */
+  mudarStatus(projetoId: string, tarefaId: string, status: StatusTarefa): Promise<TarefaDetalhe> {
+    this.linha(projetoId, tarefaId);
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const de = StatusTarefa.parse(linha.status);
+      if (de === status) return this.obter(projetoId, tarefaId);
+      const em = new Date().toISOString();
+      const historico = [...z.array(MudancaStatus).parse(JSON.parse(linha.historico)), { de, para: status, em }];
+      this.banco
+        .update(tarefas)
+        .set({ status, historico: JSON.stringify(historico), atualizadaEm: em })
+        .where(eq(tarefas.id, tarefaId))
+        .run();
+      const detalhe = this.obter(projetoId, tarefaId);
+      this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status });
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+      return detalhe;
+    });
+  }
+
+  /** Regrava o `pedido.md` e guarda a versão nova no histórico de prompts. */
+  editarPrompt(projetoId: string, tarefaId: string, texto: string): Promise<TarefaDetalhe> {
+    const projeto = this.projeto(projetoId);
+    this.linha(projetoId, tarefaId);
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const prompt = `${texto.replace(/\n+$/, '')}\n`;
+      if (prompt === linha.prompt) return this.obter(projetoId, tarefaId);
+      await gravarPedido(projeto.caminho, linha.pasta, prompt);
+      await registrarPrompt(projeto.caminho, codigoDaTarefa(linha.numero), prompt);
+      this.banco
+        .update(tarefas)
+        .set({ prompt, atualizadaEm: new Date().toISOString() })
+        .where(eq(tarefas.id, tarefaId))
+        .run();
+      const detalhe = this.obter(projetoId, tarefaId);
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+      return detalhe;
+    });
+  }
+
+  // ── Internos ────────────────────────────────────────────────────────────────
+
+  private sugestao(form: FormularioTarefa, contexto: ContextoLocais): SugestaoComplexidade {
+    return sugerirComplexidade({
+      detalhes: form.detalhes,
+      locais: form.locais.length,
+      arquivos: contexto.arquivos.length,
+      vizinhos: contexto.vizinhos,
+    });
+  }
+
+  /** Notas e arquivos dos lugares escolhidos, conferidos no grafo. */
+  private async contexto(projetoId: string, locais: LocalTarefa[]): Promise<ContextoLocais> {
+    const notas = new Set<string>();
+    const arquivos = new Set<string>();
+    let vizinhos = 0;
+    for (const local of locais) {
+      let detalhe;
+      try {
+        detalhe = await this.grafo.obterNo(projetoId, local.noId);
+      } catch (erro) {
+        if (erro instanceof NotFoundException) {
+          throw new BadRequestException({ mensagem: `"${local.nome}" não está mais no grafo. Escolha o lugar de novo.` });
+        }
+        throw erro;
+      }
+      if (detalhe.nota) notas.add(detalhe.nota.caminho);
+      vizinhos += detalhe.saida.length + detalhe.entrada.length;
+      if (local.componente) {
+        const simbolo = detalhe.no.simbolos.find((s) => s.nome === local.componente);
+        if (!simbolo) {
+          throw new BadRequestException({ mensagem: `O componente ${local.componente} não está mais em "${local.nome}".` });
+        }
+        arquivos.add(simbolo.arquivo);
+      } else {
+        for (const a of detalhe.no.arquivos) arquivos.add(a.caminho);
+      }
+    }
+    return { notas: [...notas], arquivos: [...arquivos].slice(0, MAX_ARQUIVOS), vizinhos };
+  }
+
+  /** Docs da stack listadas no `bayeux.json` que existem em `.bayeux/docs/`. */
+  private async docs(raiz: string): Promise<string[]> {
+    const manifesto = await this.manifestos.lerSeValido(raiz);
+    const saida: string[] = [];
+    for (const doc of manifesto?.biblioteca.docs ?? []) {
+      const caminho = `${PASTA_BAYEUX}/docs/${doc}`;
+      try {
+        await verificarSemLinks(raiz, caminho);
+        if ((await lstat(join(raiz, caminho))).isDirectory()) saida.push(caminho);
+      } catch {
+        // Caminho inválido, link simbólico ou doc ainda não instalada: fica fora do prompt.
+      }
+    }
+    return saida;
+  }
+
+  /**
+   * Maior número entre o banco e as pastas `.bayeux/tarefas/T-xxx-*` (que podem ter vindo
+   * do git de outra máquina), mais um.
+   */
+  private async proximoNumero(projeto: LinhaProjeto): Promise<number> {
+    const doBanco =
+      this.banco.select({ n: max(tarefas.numero) }).from(tarefas).where(eq(tarefas.projetoId, projeto.id)).get()?.n ?? 0;
+    let dasPastas = 0;
+    for (const pasta of await listarPastas(projeto.caminho, PASTA_TAREFAS)) {
+      const codigo = /^T-\d{3,}/.exec(pasta)?.[0];
+      if (codigo && CODIGO_TAREFA.test(codigo)) dasPastas = Math.max(dasPastas, Number(codigo.slice(2)));
+    }
+    return Math.max(doBanco, dasPastas) + 1;
+  }
+
+  private linha(projetoId: string, tarefaId: string): LinhaTarefa {
+    this.projeto(projetoId);
+    const linha = UUID.test(tarefaId)
+      ? this.banco
+          .select()
+          .from(tarefas)
+          .where(and(eq(tarefas.projetoId, projetoId), eq(tarefas.id, tarefaId)))
+          .get()
+      : undefined;
+    if (!linha) throw new NotFoundException({ mensagem: 'Tarefa não encontrada.' });
+    return linha;
+  }
+
+  private projeto(id: string): LinhaProjeto {
+    return buscarProjeto(this.banco, id);
+  }
+}

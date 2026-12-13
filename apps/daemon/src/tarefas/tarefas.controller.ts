@@ -1,0 +1,72 @@
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import {
+  CriarTarefa,
+  EditarPrompt,
+  FiltroTarefas,
+  FormularioTarefa,
+  MudarStatus,
+  type PromptGerado,
+  type Tarefa,
+  type TarefaDetalhe,
+} from '@bayeux/core';
+import type { z } from 'zod';
+import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
+import { TarefasService } from './tarefas.service';
+
+@ApiBearerAuth()
+// Os parâmetros usam `z.infer<...>` para o Swagger não tentar ler o schema zod como classe.
+@Controller('projetos/:id/tarefas')
+export class TarefasController {
+  constructor(private readonly tarefas: TarefasService) {}
+
+  @Post('prompt')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Prévia do prompt e sugestão de complexidade a partir do formulário (não grava nada)' })
+  @ApiBody({ schema: esquemaOpenApi(FormularioTarefa) })
+  gerarPrompt(@Param('id') id: string, @Body(new ZodPipe(FormularioTarefa)) form: z.infer<typeof FormularioTarefa>): Promise<PromptGerado> {
+    return this.tarefas.gerarPrompt(id, form);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Cria a tarefa (status Na fila), a pasta .bayeux/tarefas/T-xxx-slug/ e guarda o prompt no histórico' })
+  @ApiBody({ schema: esquemaOpenApi(CriarTarefa) })
+  criar(@Param('id') id: string, @Body(new ZodPipe(CriarTarefa)) corpo: z.infer<typeof CriarTarefa>): Promise<TarefaDetalhe> {
+    return this.tarefas.criar(id, corpo);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'Tarefas do projeto, por número, com filtro opcional por status' })
+  @ApiQuery({ name: 'status', required: false })
+  listar(@Param('id') id: string, @Query(new ZodPipe(FiltroTarefas)) filtro: z.infer<typeof FiltroTarefas>): Tarefa[] {
+    return this.tarefas.listar(id, filtro.status);
+  }
+
+  @Get(':tarefaId')
+  @ApiOperation({ summary: 'Uma tarefa com as etapas e o histórico de status' })
+  obter(@Param('id') id: string, @Param('tarefaId') tarefaId: string): TarefaDetalhe {
+    return this.tarefas.obter(id, tarefaId);
+  }
+
+  @Patch(':tarefaId/status')
+  @ApiOperation({ summary: 'Muda o status à mão (qualquer status para qualquer outro na v0.4)' })
+  @ApiBody({ schema: esquemaOpenApi(MudarStatus) })
+  mudarStatus(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(MudarStatus)) corpo: z.infer<typeof MudarStatus>,
+  ): Promise<TarefaDetalhe> {
+    return this.tarefas.mudarStatus(id, tarefaId, corpo.status);
+  }
+
+  @Put(':tarefaId/prompt')
+  @ApiOperation({ summary: 'Salva o prompt editado: regrava pedido.md e guarda a versão em .bayeux/prompts/' })
+  @ApiBody({ schema: esquemaOpenApi(EditarPrompt) })
+  editarPrompt(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(EditarPrompt)) corpo: z.infer<typeof EditarPrompt>,
+  ): Promise<TarefaDetalhe> {
+    return this.tarefas.editarPrompt(id, tarefaId, corpo.prompt);
+  }
+}

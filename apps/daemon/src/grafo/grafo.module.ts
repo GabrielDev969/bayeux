@@ -7,5 +7,6 @@ import { GrafoService } from './grafo.service';
   imports: [EventosModule],
   controllers: [GrafoController, AvisosGrafoController],
   providers: [GrafoService],
+  exports: [GrafoService],
 })
 export class GrafoModule {}

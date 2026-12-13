@@ -12,7 +12,8 @@ import {
 } from '@bayeux/core';
 import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { posix } from 'node:path';
-import { apagar, classificar, ehArquivoDeSkillFonte, gravar, ler, lerTexto, listarArquivos, listarPastas } from './arquivos';
+import { apagar, gravar, ler, lerTexto, listarArquivos, listarPastas } from '../comum/arquivos';
+import { classificar, ehArquivoDeSkillFonte } from './classificacao';
 import {
   SCRIPT_HOOK,
   SCRIPT_HOOK_CONTEUDO,
