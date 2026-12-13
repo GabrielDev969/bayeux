@@ -18,6 +18,8 @@ export const Configuracoes = z.object({
   posicaoAbas: PosicaoAbas,
   barraLateralRecolhida: z.boolean(),
   iconeApp: IconeApp,
+  /** Biblioteca global separada por conta (padrão) ou uma só para todas (v0.7). */
+  bibliotecaPorConta: z.boolean(),
 });
 export type Configuracoes = z.infer<typeof Configuracoes>;
 
@@ -30,4 +32,5 @@ export const CONFIGURACOES_PADRAO: Configuracoes = {
   posicaoAbas: 'topo',
   barraLateralRecolhida: false,
   iconeApp: 'escuro',
+  bibliotecaPorConta: true,
 };

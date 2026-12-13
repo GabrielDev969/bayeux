@@ -8,6 +8,7 @@ export * from './schemas/tarefas.js';
 export * from './schemas/agente.js';
 export * from './schemas/contas.js';
 export * from './schemas/uso.js';
+export * from './schemas/biblioteca.js';
 export * from './schemas/eventos.js';
 export * from './stack.js';
 export * from './contraste.js';

@@ -20,6 +20,7 @@
   "dependencies": {
     "@bayeux/core": "workspace:*",
     "@bayeux/indexer": "workspace:*",
+    "@bayeux/library": "workspace:*",
     "@bayeux/mcp-server": "workspace:*",
     "@bayeux/providers": "workspace:*",
     "@napi-rs/keyring": "2.1.2",

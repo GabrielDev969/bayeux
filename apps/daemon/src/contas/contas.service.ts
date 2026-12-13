@@ -223,6 +223,17 @@ export class ContasService {
     return this.ambienteBase(linha);
   }
 
+  /**
+   * Pasta da conta em `<base>/contas/` e o perfil do Claude Code dela (v0.7, biblioteca por conta).
+   * `null` na conta do login padrão: ela não tem pasta, e o Bayeux não escreve no `~/.claude`.
+   */
+  pastasDaConta(id: string): { pasta: string; perfil: string } | null {
+    const linha = this.linha(id);
+    if (linha.tipo === 'claude-padrao') return null;
+    const pasta = join(this.opcoes.dirBase, 'contas', linha.pasta ?? linha.id);
+    return { pasta, perfil: join(pasta, 'claude') };
+  }
+
   avisar(): void {
     this.eventos.emitir({ tipo: 'contas.atualizadas', lista: this.listar() });
   }

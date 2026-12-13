@@ -199,6 +199,9 @@ importers:
       '@bayeux/indexer':
         specifier: workspace:*
         version: link:../../packages/indexer
+      '@bayeux/library':
+        specifier: workspace:*
+        version: link:../../packages/library
       '@bayeux/mcp-server':
         specifier: workspace:*
         version: link:../../packages/mcp-server
@@ -443,6 +446,16 @@ importers:
       tree-sitter-typescript:
         specifier: 0.23.2
         version: 0.23.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/library:
+    dependencies:
+      '@bayeux/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.4)(vite@8.4.2(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))

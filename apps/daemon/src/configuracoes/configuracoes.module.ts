@@ -5,5 +5,6 @@ import { ConfiguracoesService } from './configuracoes.service';
 @Module({
   controllers: [ConfiguracoesController],
   providers: [ConfiguracoesService],
+  exports: [ConfiguracoesService],
 })
 export class ConfiguracoesModule {}

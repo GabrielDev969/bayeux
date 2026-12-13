@@ -61,7 +61,7 @@ describe('POST /projetos/abrir', () => {
     expect(manifesto).toEqual({
       nome: 'loja',
       stack: { next: '16', nestjs: '12' },
-      biblioteca: { padroes: [], agentes: [], skills: [], docs: [] },
+      biblioteca: { padroes: [], agentes: [], skills: [], docs: [], equipes: [] },
     });
 
     const lista = await http().get('/projetos').set(amb.auth);
@@ -78,7 +78,8 @@ describe('POST /projetos/abrir', () => {
     const res = await http().post('/projetos/abrir').set(amb.auth).send({ caminho: pasta });
     expect(res.status).toBe(200);
     expect(res.body.projeto.nome).toBe('Nome Personalizado');
-    expect(res.body.manifesto).toEqual(original);
+    // A resposta preenche `equipes` (v0.7); o arquivo fica como estava.
+    expect(res.body.manifesto).toEqual({ ...original, biblioteca: { ...original.biblioteca, equipes: [] } });
     expect(JSON.parse(await readFile(join(pasta, '.bayeux', 'bayeux.json'), 'utf8'))).toEqual(original);
   });
 
@@ -180,7 +181,7 @@ describe('GET /projetos, GET e DELETE /projetos/:id', () => {
 describe('GET e PATCH /configuracoes', () => {
   it('devolve os padrões', async () => {
     const res = await http().get('/configuracoes').set(amb.auth);
-    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro' });
+    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro', bibliotecaPorConta: true });
   });
 
   it('salva alterações parciais', async () => {

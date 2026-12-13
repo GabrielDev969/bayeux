@@ -144,6 +144,11 @@ export class GeradorInstrucoes {
   // ── plano: o que cada gerado deveria conter ───────────────────────────────
 
   /** Opção do manifesto: ausente ou inválido vale `true` (gerar). */
+  /** `true` depois do primeiro "Gerar" (existe `.bayeux/gerados.json`). */
+  async foiGerado(): Promise<boolean> {
+    return (await ler(this.raiz, CAMINHO_REGISTRO)) !== null;
+  }
+
   async gerarArquivos(): Promise<boolean> {
     try {
       const dados = JSON.parse((await lerTexto(this.raiz, CAMINHO_MANIFESTO)) ?? '{}') as { gerarArquivos?: unknown };
