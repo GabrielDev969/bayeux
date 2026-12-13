@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { juntarPath, pathDoShell } from './ambiente';
 import { pastaWeb } from './caminhos';
 import { Daemon } from './daemon';
+import { definirIcone, imagemDoIcone } from './icone';
 import { janelaPara, Notificacoes, type AlvoNotificacao } from './notificacoes';
 import { ORIGEM_APP, registrarEsquema, servirApp } from './protocolo';
 
@@ -64,6 +65,11 @@ function registrarIpc(): void {
     if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
     criarJanela(typeof projetoId === 'string' && UUID.test(projetoId) ? projetoId : null);
   });
+
+  ipcMain.handle('bayeux:icone', (evento, variante: unknown) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    if (variante === 'escuro' || variante === 'claro') definirIcone(variante);
+  });
 }
 
 /** Clique numa notificação: traz a janela do projeto (ou abre uma) e pede para ela mostrar a tarefa. */
@@ -93,6 +99,7 @@ function criarJanela(projetoId: string | null = null): BrowserWindow {
     minHeight: 600,
     show: false,
     title: 'Bayeux',
+    ...(process.platform === 'darwin' ? {} : { icon: imagemDoIcone() }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0A0E14' : '#F7F9FC',
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
@@ -130,6 +137,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    definirIcone('escuro');
     registrarIpc();
     servirApp(pastaWeb());
     // O agente roda comandos no terminal: o daemon precisa do PATH do shell do usuário.

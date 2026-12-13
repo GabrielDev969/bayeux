@@ -91,6 +91,12 @@
   }
 }
 
+/* Logo: a versão do ícone que combina com o tema. */
+:root[data-tema='escuro'] .logo-bayeux .logo-claro,
+:root:not([data-tema='escuro']) .logo-bayeux .logo-escuro {
+  display: none;
+}
+
 /* Cromado: só como acabamento fino (logo, borda da aba ativa, linha do topo). */
 .cromado {
   background: linear-gradient(

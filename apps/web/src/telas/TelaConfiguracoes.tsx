@@ -1,6 +1,6 @@
 'use client';
 
-import type { PosicaoAbas, Tema } from '@bayeux/core';
+import type { IconeApp, PosicaoAbas, Tema } from '@bayeux/core';
 import type { ReactNode } from 'react';
 import { Segmentado } from '@/componentes/ui/segmentado';
 import { useApp } from '@/estado/AppContexto';
@@ -37,6 +37,18 @@ export function TelaConfiguracoes() {
               { valor: 'sistema', rotulo: 'Sistema' },
               { valor: 'claro', rotulo: 'Claro' },
               { valor: 'escuro', rotulo: 'Escuro' },
+            ]}
+          />
+        </Linha>
+        <Linha titulo="Ícone do app" descricao="No Dock, enquanto o app está aberto. No Finder fica sempre o escuro.">
+          <Segmentado<IconeApp>
+            rotulo="Ícone do app"
+            valor={configuracoes.iconeApp}
+            aoMudar={(iconeApp) => void salvar({ iconeApp })}
+            opcoes={[
+              { valor: 'escuro', rotulo: 'Escuro' },
+              { valor: 'claro', rotulo: 'Claro' },
+              { valor: 'tema', rotulo: 'Seguir o tema' },
             ]}
           />
         </Linha>

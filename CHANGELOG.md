@@ -31,6 +31,10 @@ O app passa a executar: a tarefa é entregue a um agente do Claude Code dentro d
 - O painel da direita ficou mais largo (352 px) para o chat; o botão "Criar tarefa" virou secundário ao lado de "Abrir em nova conversa".
 - O modo de permissão deixou de ser fixo em "aceitar edições" (decisão do usuário depois de testar o app). "Permitir sempre" não aparece mais em comandos compostos, em que a regra seria o comando inteiro.
 - `descreverRegra` foi para o `core`, usada pelo provedor e pela interface.
+- **Ícones do app**: ícone novo (versões escura e clara). O pacote usa o escuro (`build/icon.icns`, com a margem da grade do macOS); em Configurações, "Ícone do app" troca o do Dock entre Escuro, Claro e Seguir o tema. O logo da barra lateral virou o ícone, acompanhando o tema. Fontes em `apps/desktop/recursos/`, derivados gerados por `apps/desktop/scripts/gerar-icones.py`.
+- Painel do agente redimensionável (arrastar a borda, setas do teclado, duplo clique volta a 352 px), com a largura guardada.
+- Barra de rolagem fina, nas cores do tema.
+- Testes de ponta a ponta usam uma pasta própria de dados do Electron (antes gravavam na pasta real do usuário e dividiam a trava de instância única com o app aberto).
 
 ### Notas
 

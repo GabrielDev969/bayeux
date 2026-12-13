@@ -34,7 +34,7 @@ import {
   type Navegacao,
   type Pagina,
 } from './navegacao';
-import { aplicarTema } from './tema';
+import { aplicarTema, temaEfetivo, varianteDoIcone } from './tema';
 import { tituloDaTarefa } from './tarefas';
 
 export type StatusDaemon = 'sem-ponte' | 'iniciando' | StatusConexao | 'erro';
@@ -201,14 +201,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, [cliente, recarregarProjetos, recarregarSessoes, agendarSessoes]);
 
-  // Tema: aplica ao mudar a configuração e acompanha o sistema quando for "sistema".
+  // Tema e ícone do app: aplica ao mudar a configuração e acompanha o sistema quando for "sistema".
   useEffect(() => {
-    aplicarTema(configuracoes.tema);
     const consulta = window.matchMedia('(prefers-color-scheme: dark)');
-    const aoMudar = () => aplicarTema(configuracoes.tema);
-    consulta.addEventListener('change', aoMudar);
-    return () => consulta.removeEventListener('change', aoMudar);
-  }, [configuracoes.tema]);
+    const aplicar = () => {
+      aplicarTema(configuracoes.tema);
+      const variante = varianteDoIcone(configuracoes.iconeApp, temaEfetivo(configuracoes.tema, consulta.matches));
+      obterPonte()?.definirIcone?.(variante).catch(() => undefined);
+    };
+    aplicar();
+    consulta.addEventListener('change', aplicar);
+    return () => consulta.removeEventListener('change', aplicar);
+  }, [configuracoes.tema, configuracoes.iconeApp]);
 
   const atualizarConfiguracoes = useCallback(
     async (patch: ConfiguracoesPatch) => {

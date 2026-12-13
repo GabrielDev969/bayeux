@@ -1,4 +1,4 @@
-import type { Tema } from '@bayeux/core';
+import type { IconeApp, Tema } from '@bayeux/core';
 
 export const CHAVE_TEMA = 'bayeux.tema';
 
@@ -16,4 +16,9 @@ export function aplicarTema(tema: Tema): void {
   } catch {
     // armazenamento indisponível: o tema só não fica em cache
   }
+}
+
+/** Versão do ícone do app: a escolhida ou, em "tema", a do tema efetivo. */
+export function varianteDoIcone(icone: IconeApp, efetivo: 'claro' | 'escuro'): 'claro' | 'escuro' {
+  return icone === 'tema' ? efetivo : icone;
 }
