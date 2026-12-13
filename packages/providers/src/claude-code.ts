@@ -35,6 +35,9 @@ interface Registro {
   execucao: Execucao | null;
 }
 
+/** Resposta às ferramentas que mexem no projeto enquanto o agente está no modo plano. */
+export const MSG_PLANO = 'Modo plano: esta ferramenta mexe no projeto. Apresente o plano e espere a aprovação antes.';
+
 /** Tempo para o `interrupt` responder antes de abortar o processo do Claude Code. */
 const ESPERA_INTERRUPCAO_MS = 5_000;
 
@@ -133,8 +136,14 @@ export class ClaudeCodeProvider implements AIProvider {
     };
 
     const canUseTool: CanUseTool = async (ferramenta, input, { signal, decisionReason, blockedPath, mcpServer }): Promise<PermissionResult> => {
-      // As ferramentas do Bayeux (servidor em processo, `source: 'sdk'`) não pedem permissão.
-      if (mcpServer?.source === 'sdk' && mcpServer.name === NOME_SERVIDOR) return { behavior: 'allow' };
+      // As ferramentas do Bayeux (servidor em processo, `source: 'sdk'`) não pedem permissão; no modo plano,
+      // as que mexem no projeto são negadas aqui, sem depender de o Claude Code respeitar o `readOnlyHint`.
+      if (mcpServer?.source === 'sdk' && mcpServer.name === NOME_SERVIDOR) {
+        const f = opts.ferramentas.find((x) => ferramenta === `mcp__${NOME_SERVIDOR}__${x.nome}` || ferramenta === x.nome);
+        if (!f) return { behavior: 'deny', message: 'Ferramenta do Bayeux desconhecida.' };
+        if (opts.modo === 'plano' && f.alteraProjeto) return { behavior: 'deny', message: MSG_PLANO };
+        return { behavior: 'allow' };
+      }
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
 
       // Fim do modo plano: aprovar passa a "aceitar edições"; negar, com o motivo, continua planejando.

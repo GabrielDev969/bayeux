@@ -211,6 +211,11 @@ export class FakeProvider implements AIProvider {
         case 'bayeux': {
           const ferramenta = r.opts.ferramentas.find((f) => f.nome === passo.nome);
           if (!ferramenta) throw new ErroProvedor(`Ferramenta do Bayeux desconhecida: ${passo.nome}`);
+          // Mesma regra do Claude Code: no modo plano, nada que mexa no projeto.
+          if (r.opts.modo === 'plano' && ferramenta.alteraProjeto) {
+            canal.enviar({ tipo: 'ferramenta', nome: passo.nome, resumo: 'negada no modo plano' });
+            break;
+          }
           canal.enviar({ tipo: 'ferramenta', nome: passo.nome, resumo: JSON.stringify(passo.args) });
           // `pedir_ajuda` só volta quando o usuário responde; a interrupção o abandona.
           const resultado = await Promise.race([

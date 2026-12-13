@@ -278,4 +278,17 @@ describe('FakeProvider', () => {
     expect(tipos).not.toContain('pergunta');
     expect(p.modos).toEqual(['auto']);
   });
+
+  it('modo plano: ferramentas do Bayeux que mexem no projeto são negadas', async () => {
+    const p = new FakeProvider({
+      inicial: [
+        { tipo: 'bayeux', nome: 'registrar_memoria', args: { assunto: 'decisoes', texto: 'x' } },
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'estudando' } },
+      ],
+      seguinte: [],
+    });
+    const { id } = await p.iniciarSessao({ ...opcoes(), modo: 'plano' });
+    for await (const e of p.enviar(id, 'x')) void e;
+    expect(chamadas).toEqual(['status:estudando']);
+  });
 });
