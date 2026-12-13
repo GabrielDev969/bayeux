@@ -15,8 +15,13 @@ import { posix } from 'node:path';
 import { apagar, gravar, ler, lerTexto, listarArquivos, listarPastas } from '../comum/arquivos';
 import { classificar, ehArquivoDeSkillFonte } from './classificacao';
 import {
+  SCRIPT_FILTRO,
+  SCRIPT_FILTRO_CONTEUDO,
   SCRIPT_HOOK,
   SCRIPT_HOOK_CONTEUDO,
+  deRegraClaude,
+  lerRegra,
+  paraRegraClaude,
   deAgenteClaude,
   deClaudeIgnore,
   deClaudeMd,
@@ -56,6 +61,7 @@ import { ErroFonte, hashDe, montarFrontmatter, separarFrontmatter } from './text
 export const CAMINHO_REGISTRO = `${PASTA_BAYEUX}/${ARQUIVO_GERADOS}`;
 const AGENTES = '.bayeux/agentes';
 const SKILLS = '.bayeux/skills';
+const REGRAS = '.bayeux/regras';
 const EXTRAS = '.bayeux/adaptadores/claude-code';
 const EXTRAS_CLAUDE_MD = `${EXTRAS}/CLAUDE.md`;
 const EXTRAS_SETTINGS = `${EXTRAS}/settings.json`;
@@ -147,6 +153,30 @@ export class GeradorInstrucoes {
     }
   }
 
+  /** Opção do manifesto: `filtrarSaidas: false` desliga o hook que encurta saídas longas (v0.6). */
+  async filtrarSaidas(): Promise<boolean> {
+    try {
+      const dados = JSON.parse((await lerTexto(this.raiz, CAMINHO_MANIFESTO)) ?? '{}') as { filtrarSaidas?: unknown };
+      return dados.filtrarSaidas !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Regras da fonte com os caminhos que cobrem (as inválidas ficam de fora), para o AGENTS.md. */
+  private async regrasDaFonte(): Promise<{ nome: string; caminhos: string[] }[]> {
+    const regras: { nome: string; caminhos: string[] }[] = [];
+    for (const fonte of await listarArquivos(this.raiz, REGRAS, 1)) {
+      if (classificar(fonte)?.grupo !== 'regras') continue;
+      try {
+        regras.push({ nome: posix.basename(fonte, '.md'), caminhos: lerRegra((await lerTexto(this.raiz, fonte)) ?? '').cabecalho.caminhos });
+      } catch {
+        // Regra inválida: o erro aparece na lista de instruções.
+      }
+    }
+    return regras;
+  }
+
   /** Com `completo`, planeja tudo mesmo com a geração desligada (agentes e skills das sessões do app). */
   private async planejar(completo = false): Promise<Plano> {
     const plano = await this.planejarTudo();
@@ -170,12 +200,25 @@ export class GeradorInstrucoes {
     const extrasIgnore = await lerTexto(this.raiz, EXTRAS_IGNORE);
     esperados.set('CLAUDE.md', texto(paraClaudeMd(extrasClaude ?? '')));
     esperados.set('.claudeignore', texto(paraClaudeIgnore(extrasIgnore)));
+    const filtrarSaidas = await this.filtrarSaidas();
     try {
-      esperados.set('.claude/settings.json', texto(paraSettings(await lerTexto(this.raiz, EXTRAS_SETTINGS), extrasIgnore)));
+      esperados.set('.claude/settings.json', texto(paraSettings(await lerTexto(this.raiz, EXTRAS_SETTINGS), extrasIgnore, { filtrarSaidas })));
     } catch (erro) {
       bloquear('.claude/settings.json', EXTRAS_SETTINGS, erro);
     }
     esperados.set(SCRIPT_HOOK, texto(SCRIPT_HOOK_CONTEUDO));
+    if (filtrarSaidas) esperados.set(SCRIPT_FILTRO, texto(SCRIPT_FILTRO_CONTEUDO));
+
+    for (const fonte of await listarArquivos(this.raiz, REGRAS, 1)) {
+      if (classificar(fonte)?.grupo !== 'regras') continue;
+      const nome = posix.basename(fonte, '.md');
+      const destino = `.claude/rules/${nome}.md`;
+      try {
+        esperados.set(destino, texto(paraRegraClaude(nome, (await lerTexto(this.raiz, fonte)) ?? '')));
+      } catch (erro) {
+        bloquear(destino, fonte, erro);
+      }
+    }
 
     for (const fonte of await listarArquivos(this.raiz, AGENTES, 1)) {
       if (classificar(fonte)?.grupo !== 'agentes') continue;
@@ -244,6 +287,7 @@ export class GeradorInstrucoes {
     const itens = {
       agentes: (await listarArquivos(this.raiz, AGENTES, 1)).filter((a) => classificar(a)?.grupo === 'agentes').map((a) => posix.basename(a, '.md')),
       skills: (await listarPastas(this.raiz, SKILLS)).filter((n) => NOME_ITEM.test(n)),
+      regras: await this.regrasDaFonte(),
     };
     const agents = await lerTexto(this.raiz, 'AGENTS.md');
     await this.gravarSeMudou('AGENTS.md', agents === null ? agentsMdInicial(dados, itens) : atualizarAgentsMd(agents, dados, itens), relatorio);
@@ -326,6 +370,29 @@ export class GeradorInstrucoes {
       if (yaml !== null) await gravar(this.raiz, extrasDoAgente(nome), yaml);
       if (arquivo !== `.claude/agents/${nome}.md`) await apagar(this.raiz, arquivo, '.claude');
       relatorio.importados.push({ de: arquivo, para: `${AGENTES}/${nome}.md` });
+    }
+
+    for (const arquivo of await listarArquivos(this.raiz, '.claude/rules', 1)) {
+      if (!arquivo.endsWith('.md')) continue;
+      const conteudo = await this.deFora(arquivo, registro);
+      if (conteudo === null) continue;
+      const base = nomeItem(posix.basename(arquivo));
+      if (!base) {
+        relatorio.erros.push({ caminho: arquivo, mensagem: 'Não foi importada: o nome do arquivo não serve como nome de regra.' });
+        preservar.add(arquivo);
+        continue;
+      }
+      let nome = base;
+      for (let i = 2; (await ler(this.raiz, `${REGRAS}/${nome}.md`)) !== null; i++) nome = `${base}-${i}`;
+      try {
+        await gravar(this.raiz, `${REGRAS}/${nome}.md`, deRegraClaude(conteudo));
+      } catch (erro) {
+        relatorio.erros.push({ caminho: arquivo, mensagem: `Não foi importada: ${erroDaFonte(erro)}` });
+        preservar.add(arquivo);
+        continue;
+      }
+      if (arquivo !== `.claude/rules/${nome}.md`) await apagar(this.raiz, arquivo, '.claude');
+      relatorio.importados.push({ de: arquivo, para: `${REGRAS}/${nome}.md` });
     }
 
     for (const pasta of await listarPastas(this.raiz, '.claude/skills')) {
@@ -484,7 +551,7 @@ export class GeradorInstrucoes {
     const arquivos: ArquivoInstrucao[] = [];
 
     const fontes = new Set<string>(['AGENTS.md', PROJETO_MD]);
-    for (const pasta of ['.bayeux/memoria', AGENTES, `${EXTRAS}/agentes`]) {
+    for (const pasta of ['.bayeux/memoria', AGENTES, REGRAS, `${EXTRAS}/agentes`]) {
       for (const a of await listarArquivos(this.raiz, pasta, 1)) fontes.add(a);
     }
     for (const nome of await listarPastas(this.raiz, SKILLS)) fontes.add(`${SKILLS}/${nome}/SKILL.md`);
@@ -503,6 +570,7 @@ export class GeradorInstrucoes {
       const gerados = new Set<string>([...plano.esperados.keys(), ...Object.keys(registro)]);
       for (const a of await listarArquivos(this.raiz, '.claude/agents', 1)) gerados.add(a);
       for (const a of await listarArquivos(this.raiz, '.claude/skills')) gerados.add(a);
+      for (const a of await listarArquivos(this.raiz, '.claude/rules', 1)) gerados.add(a);
       for (const caminho of [...gerados].sort()) {
         if (classificar(caminho)?.papel !== 'gerado') continue;
         const disco = await ler(this.raiz, caminho);
@@ -545,6 +613,7 @@ export class GeradorInstrucoes {
     try {
       if (classe.grupo === 'agentes') lerAgenteNeutro(conteudo);
       else if (classe.grupo === 'skills') validarSkill(caminho.split('/')[2]!, conteudo);
+      else if (classe.grupo === 'regras') lerRegra(conteudo);
       else if (caminho === EXTRAS_SETTINGS) lerJsonObjeto(conteudo, 'O settings.json');
       else if (caminho.endsWith('.yaml')) lerExtrasAgente(conteudo);
     } catch (erro) {
@@ -590,6 +659,10 @@ export class GeradorInstrucoes {
         const yaml = textoExtrasAgente(extras);
         if (yaml !== null) await gravar(this.raiz, extrasDoAgente(nome), yaml);
         else await apagar(this.raiz, extrasDoAgente(nome), EXTRAS);
+      } else if (caminho.startsWith('.claude/rules/')) {
+        const nome = posix.basename(caminho, '.md');
+        if (!NOME_ITEM.test(nome)) throw new BadRequestException({ mensagem: 'Essa regra não tem fonte no Bayeux; gere de novo para importá-la.' });
+        await gravar(this.raiz, `${REGRAS}/${nome}.md`, deRegraClaude(texto));
       } else if (caminho.startsWith('.claude/skills/')) {
         const [, , nome, ...resto] = caminho.split('/');
         const destino = `${SKILLS}/${nome}/${resto.join('/')}`;
