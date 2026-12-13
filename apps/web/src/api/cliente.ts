@@ -18,6 +18,11 @@ import {
   ListaTarefas,
   PromptGerado,
   TarefaDetalhe,
+  ListaSessoes,
+  SessaoDetalhe,
+  type EstadoSessao,
+  type RespostaPergunta,
+  type SessaoResumo,
   type ConfiguracoesPatch,
   type CriarTarefa,
   type FormularioTarefa,
@@ -117,6 +122,58 @@ export class ClienteDaemon {
 
   editarPromptTarefa(projetoId: string, tarefaId: string, prompt: string): Promise<TarefaDetalhe> {
     return this.req('PUT', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`), TarefaDetalhe, { prompt });
+  }
+
+  private rotaSessao(projetoId: string, tarefaId: string, resto = ''): string {
+    return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
+  }
+
+  iniciarSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe);
+  }
+
+  /** `null` quando a tarefa ainda não tem conversa com o agente. */
+  async obterSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe | null> {
+    try {
+      return await this.req('GET', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe);
+    } catch (erro) {
+      if (erro instanceof ErroDaemon && erro.statusCode === 404) return null;
+      throw erro;
+    }
+  }
+
+  enviarMensagem(projetoId: string, tarefaId: string, texto: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/mensagens'), SessaoDetalhe, {
+      texto,
+    });
+  }
+
+  responderPergunta(
+    projetoId: string,
+    tarefaId: string,
+    perguntaId: string,
+    resposta: RespostaPergunta,
+  ): Promise<SessaoDetalhe> {
+    return this.req(
+      'POST',
+      this.rotaSessao(projetoId, tarefaId, `/perguntas/${encodeURIComponent(perguntaId)}`),
+      SessaoDetalhe,
+      resposta,
+    );
+  }
+
+  interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/interromper'), SessaoDetalhe);
+  }
+
+  listarSessoes(
+    filtro: { estados?: EstadoSessao[]; projetoId?: string } = {},
+  ): Promise<SessaoResumo[]> {
+    const params = new URLSearchParams();
+    if (filtro.estados?.length) params.set('estado', filtro.estados.join(','));
+    if (filtro.projetoId) params.set('projetoId', filtro.projetoId);
+    const consulta = params.toString();
+    return this.req('GET', `/sessoes${consulta ? `?${consulta}` : ''}`, ListaSessoes);
   }
 
   private rotaInstrucoes(projetoId: string, resto = ''): string {

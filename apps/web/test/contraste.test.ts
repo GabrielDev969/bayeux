@@ -111,4 +111,11 @@ describe('cores de status', () => {
       },
     );
   }
+
+  for (const tema of ['claro', 'escuro'] as const) {
+    const t = tokensDoTema(tema);
+    it.each(['texto', 'texto-2'])(`tema ${tema}: %s no cartão de pergunta (aguardando a 10%% sobre superficie-2) tem pelo menos 4,5:1`, (cor) => {
+      expect(razaoContraste(t[cor]!, misturar(status.aguardando!, t['superficie-2']!, 0.1))).toBeGreaterThanOrEqual(MINIMO);
+    });
+  }
 });

@@ -6,6 +6,8 @@ export interface PonteBayeux {
   escolherPasta(titulo?: string): Promise<string | null>;
   /** Abre outra janela do app, já com o projeto em foco se for informado. */
   novaJanela(projetoId?: string): Promise<void>;
+  /** Clique numa notificação do sistema: abrir a tarefa. Devolve a função que para de ouvir. */
+  aoAbrirTarefa?(ouvinte: (alvo: { projetoId: string; tarefaId: string }) => void): () => void;
 }
 
 declare global {

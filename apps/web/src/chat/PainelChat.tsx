@@ -1,0 +1,293 @@
+'use client';
+
+import { ESTADOS_VIVOS, type EstadoSessao, type Evento, type Mensagem, type RespostaPergunta, type Tarefa } from '@bayeux/core';
+import { Bot, ChevronDown, ChevronUp, Info, Play, Send, Square, TriangleAlert, Wrench } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import { ErroDaemon } from '@/api/cliente';
+import { Aviso } from '@/componentes/Aviso';
+import { Botao } from '@/componentes/ui/botao';
+import { useApp } from '@/estado/AppContexto';
+import { cn } from '@/lib/utils';
+import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
+import { CartaoPergunta } from './CartaoPergunta';
+import { aplicarEvento, eventoDaTarefa, formatarCusto, LIMITE_RECOLHER, type Conversa } from './conversa';
+
+const ROTULO_ESTADO: Record<EstadoSessao, string> = {
+  rodando: 'Trabalhando',
+  aguardando: 'Aguardando você',
+  ociosa: 'Esperando mensagem',
+  interrompida: 'Interrompido',
+  erro: 'Parou com erro',
+};
+
+const mensagemDeErro = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
+
+function TextoMarkdown({ texto }: { texto: string }) {
+  return (
+    <div className="nota-markdown text-[13px] break-words text-texto">
+      <Markdown
+        components={{
+          // Links do agente não navegam dentro do app.
+          a: ({ children }) => <span className="underline">{children}</span>,
+        }}
+      >
+        {texto}
+      </Markdown>
+    </div>
+  );
+}
+
+function MensagemUsuario({ texto }: { texto: string }) {
+  const longa = texto.length > LIMITE_RECOLHER;
+  const [aberta, setAberta] = useState(!longa);
+  return (
+    <div className="ml-6 rounded-lg bg-azul-claro px-3 py-2 text-[13px] text-texto">
+      <p className={cn('whitespace-pre-wrap break-words', !aberta && 'line-clamp-4')}>{texto}</p>
+      {longa && (
+        <button type="button" onClick={() => setAberta((v) => !v)} className="mt-1 flex items-center gap-1 text-[12px] text-texto-2 hover:text-texto">
+          {aberta ? <ChevronUp size={12} strokeWidth={1.5} /> : <ChevronDown size={12} strokeWidth={1.5} />}
+          {aberta ? 'Recolher' : 'Mostrar tudo'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conversa; responder: (id: string, r: RespostaPergunta) => Promise<void> }) {
+  const c = m.conteudo;
+  switch (c.papel) {
+    case 'usuario':
+      return <MensagemUsuario texto={c.texto} />;
+    case 'agente':
+      return <TextoMarkdown texto={c.texto} />;
+    case 'ferramenta':
+      return (
+        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-texto-2" title={`${c.nome}: ${c.resumo}`}>
+          <Wrench size={12} strokeWidth={1.5} className="shrink-0" />
+          <span className="shrink-0 font-medium">{c.nome}</span>
+          <span className="truncate font-mono text-[11px]">{c.resumo}</span>
+        </p>
+      );
+    case 'pergunta': {
+      const p = conversa.detalhe.perguntas.find((x) => x.id === c.perguntaId);
+      return p ? <CartaoPergunta pergunta={p} responder={(r) => responder(p.id, r)} /> : null;
+    }
+    case 'sistema':
+      return (
+        <p className={cn('flex items-start gap-1.5 text-[12px]', c.nivel === 'erro' ? 'text-texto' : 'text-texto-2')}>
+          {c.nivel === 'erro' ? (
+            <TriangleAlert size={14} strokeWidth={1.5} className="mt-px shrink-0 text-status-falhou" />
+          ) : (
+            <Info size={14} strokeWidth={1.5} className="mt-px shrink-0" />
+          )}
+          <span className="break-words">{c.texto}</span>
+        </p>
+      );
+  }
+}
+
+/**
+ * Chat do agente com a tarefa, no painel da direita: mensagens, perguntas e permissões, texto ao vivo,
+ * campo de mensagem e interrupção. Sem conversa ainda, oferece iniciar o agente.
+ */
+export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
+  const { cliente, ouvirEventos, iniciarAgente } = useApp();
+  const [conversa, setConversa] = useState<Conversa | null>(null);
+  const [semSessao, setSemSessao] = useState(false);
+  const [tarefa, setTarefa] = useState<Tarefa | null>(null);
+  const [texto, setTexto] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const lista = useRef<HTMLDivElement>(null);
+  const noFim = useRef(true);
+  // Eventos que chegam antes da primeira leitura (ex.: logo depois de iniciar) não podem se perder.
+  const pendentes = useRef<Evento[]>([]);
+
+  const carregar = useCallback(async () => {
+    if (!cliente) return;
+    try {
+      const [detalhe, t] = await Promise.all([cliente.obterSessao(projetoId, tarefaId), cliente.obterTarefa(projetoId, tarefaId)]);
+      setTarefa(t.tarefa);
+      if (!detalhe) {
+        setSemSessao(true);
+        setConversa(null);
+        return;
+      }
+      setSemSessao(false);
+      let c: Conversa = { detalhe, parcial: '' };
+      for (const e of pendentes.current.splice(0)) c = aplicarEvento(c, tarefaId, e);
+      setConversa(c);
+    } catch (e) {
+      setErro(mensagemDeErro(e, 'Não foi possível abrir a conversa.'));
+    }
+  }, [cliente, projetoId, tarefaId]);
+
+  useEffect(() => {
+    void carregar();
+  }, [carregar]);
+
+  const conversaAtual = useRef<Conversa | null>(null);
+  conversaAtual.current = conversa;
+
+  useEffect(
+    () =>
+      ouvirEventos((e) => {
+        if (e.tipo === 'tarefa.atualizada' && e.tarefa.id === tarefaId) setTarefa(e.tarefa);
+        if (!eventoDaTarefa(e, tarefaId)) return;
+        if (conversaAtual.current) {
+          setConversa((c) => (c ? aplicarEvento(c, tarefaId, e) : c));
+          return;
+        }
+        // Ainda sem conversa carregada: guarda o evento e, se a conversa nasceu agora (outra janela,
+        // "Abrir em nova conversa"), lê da API.
+        pendentes.current.push(e);
+        if (e.tipo === 'sessao.atualizada') void carregar();
+      }),
+    [ouvirEventos, tarefaId, carregar],
+  );
+
+  // Rola para o fim quando chega conteúdo, se o usuário já estava no fim.
+  useLayoutEffect(() => {
+    const el = lista.current;
+    if (el && noFim.current) el.scrollTop = el.scrollHeight;
+  }, [conversa]);
+
+  async function acao(fazer: () => Promise<unknown>, padrao: string): Promise<boolean> {
+    setErro(null);
+    setOcupado(true);
+    try {
+      await fazer();
+      return true;
+    } catch (e) {
+      setErro(mensagemDeErro(e, padrao));
+      return false;
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  const aplicarDetalhe = (detalhe: Awaited<ReturnType<NonNullable<typeof cliente>['enviarMensagem']>>) =>
+    setConversa((c) => ({ detalhe, parcial: c?.parcial ?? '' }));
+
+  async function enviar() {
+    const t = texto.trim();
+    if (!cliente || !t) return;
+    noFim.current = true;
+    const ok = await acao(async () => aplicarDetalhe(await cliente.enviarMensagem(projetoId, tarefaId, t)), 'Não foi possível enviar a mensagem.');
+    if (ok) setTexto('');
+  }
+
+  const responder = async (perguntaId: string, r: RespostaPergunta) => {
+    if (!cliente) return;
+    await acao(async () => aplicarDetalhe(await cliente.responderPergunta(projetoId, tarefaId, perguntaId, r)), 'Não foi possível responder.');
+  };
+
+  const interromper = () =>
+    cliente && void acao(async () => aplicarDetalhe(await cliente.interromperSessao(projetoId, tarefaId)), 'Não foi possível interromper.');
+
+  const iniciar = () =>
+    void acao(async () => {
+      await iniciarAgente(projetoId, tarefaId);
+      await carregar();
+    }, 'Não foi possível iniciar o agente.');
+
+  const sessao = conversa?.detalhe.sessao;
+  const vivo = sessao ? ESTADOS_VIVOS.includes(sessao.estado) : false;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-borda px-3 py-2">
+        <span className="font-mono text-[12px] text-texto-2">{tarefa?.codigo}</span>
+        {tarefa && <EtiquetaStatus status={tarefa.status} />}
+        {sessao && (
+          <span className="ml-auto flex items-center gap-1.5 text-[11px] text-texto-2" aria-live="polite">
+            {vivo && <span className="size-1.5 animate-pulse rounded-full bg-primaria" aria-hidden="true" />}
+            {ROTULO_ESTADO[sessao.estado]}
+            <span title={`${sessao.tokensEntrada} tokens de entrada, ${sessao.tokensSaida} de saída`}>· {formatarCusto(sessao.custoUsd)}</span>
+          </span>
+        )}
+      </div>
+
+      {erro && (
+        <div className="px-3 pt-2">
+          <Aviso>{erro}</Aviso>
+        </div>
+      )}
+
+      {semSessao ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <Bot size={20} strokeWidth={1.5} className="text-texto-2" />
+          <p className="max-w-60 text-[13px] text-texto-2">
+            O agente do Claude Code faz esta tarefa com o prompt dela, muda o status sozinho e pergunta aqui quando precisar.
+          </p>
+          <Botao variante="primaria" tamanho="pequeno" disabled={ocupado} onClick={iniciar}>
+            <Play strokeWidth={1.5} />
+            {ocupado ? 'Iniciando…' : 'Iniciar com agente'}
+          </Botao>
+        </div>
+      ) : !conversa ? (
+        <p className="p-4 text-[13px] text-texto-2">Carregando…</p>
+      ) : (
+        <>
+          <div
+            ref={lista}
+            role="log"
+            aria-label="Conversa com o agente"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              noFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            }}
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3"
+          >
+            {conversa.detalhe.mensagens.map((m) => (
+              <ItemMensagem key={m.id} m={m} conversa={conversa} responder={responder} />
+            ))}
+            {conversa.parcial && (
+              <div aria-hidden="true" className="opacity-80">
+                <TextoMarkdown texto={conversa.parcial} />
+              </div>
+            )}
+          </div>
+
+          <form
+            className="border-t border-borda p-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void enviar();
+            }}
+          >
+            <textarea
+              aria-label="Mensagem para o agente"
+              rows={2}
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void enviar();
+                }
+              }}
+              placeholder={vivo ? 'O agente está trabalhando; a mensagem vai na próxima vez dele.' : 'Mensagem para o agente…'}
+              className="max-h-40 min-h-14 w-full resize-none rounded-lg border border-borda bg-superficie px-3 py-2 text-[13px] text-texto placeholder:text-texto-2 focus-visible:border-primaria"
+            />
+            <div className="mt-1.5 flex items-center gap-2">
+              <span className="text-[11px] text-texto-2">Enter envia · Shift+Enter quebra a linha</span>
+              <div className="flex-1" />
+              {vivo && (
+                <Botao tamanho="pequeno" variante="fantasma" disabled={ocupado} onClick={interromper}>
+                  <Square strokeWidth={1.5} />
+                  Interromper
+                </Botao>
+              )}
+              <Botao type="submit" tamanho="pequeno" variante="primaria" disabled={ocupado || !texto.trim()} aria-label="Enviar mensagem">
+                <Send strokeWidth={1.5} />
+                Enviar
+              </Botao>
+            </div>
+          </form>
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,12 +1,24 @@
 'use client';
 
 import { MessageSquare, X } from 'lucide-react';
+import { PainelChat } from '@/chat/PainelChat';
+import { useApp } from '@/estado/AppContexto';
 
-/** Painel do chat do agente da aba ativa. Na v0.1 fica reservado; o chat chega numa próxima versão. */
+/** Tarefa cuja conversa o painel mostra: a da aba de agente ativa ou a da página de tarefa aberta. */
+function useTarefaDoPainel(): { projetoId: string; tarefaId: string } | null {
+  const { abas, navegacao } = useApp();
+  const aba = abas.abas.find((a) => a.id === abas.ativa);
+  if (aba) return { projetoId: aba.destino.projetoId, tarefaId: aba.destino.tarefaId };
+  if (navegacao.pagina.tipo === 'tarefa' && navegacao.projetoId) return { projetoId: navegacao.projetoId, tarefaId: navegacao.pagina.tarefaId };
+  return null;
+}
+
+/** Painel da direita: o chat do agente da tarefa em foco. */
 export function PainelDireito({ aoFechar }: { aoFechar: () => void }) {
+  const alvo = useTarefaDoPainel();
   return (
-    <aside aria-label="Painel do agente" className="flex w-80 shrink-0 flex-col border-l border-borda bg-superficie-2">
-      <header className="flex h-11 items-center justify-between border-b border-borda px-3">
+    <aside aria-label="Painel do agente" className="flex w-[22rem] shrink-0 flex-col border-l border-borda bg-superficie-2">
+      <header className="flex h-11 shrink-0 items-center justify-between border-b border-borda px-3">
         <span className="text-[13px] font-medium">Agente</span>
         <button
           type="button"
@@ -17,12 +29,14 @@ export function PainelDireito({ aoFechar }: { aoFechar: () => void }) {
           <X size={16} strokeWidth={1.5} />
         </button>
       </header>
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-        <MessageSquare size={18} strokeWidth={1.5} className="text-texto-2" />
-        <p className="max-w-56 text-[13px] text-texto-2">
-          O chat do agente chega numa próxima versão. Aqui você vai conversar com o agente da aba ativa.
-        </p>
-      </div>
+      {alvo ? (
+        <PainelChat key={alvo.tarefaId} projetoId={alvo.projetoId} tarefaId={alvo.tarefaId} />
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <MessageSquare size={18} strokeWidth={1.5} className="text-texto-2" />
+          <p className="max-w-60 text-[13px] text-texto-2">Abra uma tarefa e escolha “Iniciar com agente”. A conversa com o agente aparece aqui.</p>
+        </div>
+      )}
     </aside>
   );
 }

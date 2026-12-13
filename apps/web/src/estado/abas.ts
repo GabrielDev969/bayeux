@@ -6,7 +6,7 @@ export type StatusAba = StatusTarefa;
 /**
  * As abas, como as de um navegador, são dos agentes: uma aba por agente trabalhando numa tarefa
  * (especificação, "Abas"). As telas do projeto (grafo, tarefas, instruções) abrem no centro, sem aba
- * (ver `navegacao.ts`). Na v0.4 ainda não há agentes, então nada abre aba; o agente chega na v0.5.
+ * (ver `navegacao.ts`). A aba mostra a tarefa no centro e a conversa no painel da direita.
  */
 export type DestinoAba = { tipo: 'agente'; projetoId: string; tarefaId: string };
 
@@ -24,6 +24,8 @@ export interface EstadoAbas {
 
 export type AcaoAbas =
   | { tipo: 'abrir'; aba: Aba }
+  /** Acrescenta a aba se ainda não existir, sem trocar a ativa (agentes que já estavam rodando). */
+  | { tipo: 'garantir'; aba: Aba }
   | { tipo: 'fechar'; id: string }
   | { tipo: 'ativar'; id: string }
   /** Volta para a página da janela, deixando as abas abertas. */
@@ -60,6 +62,10 @@ export function reduzirAbas(estado: EstadoAbas, acao: AcaoAbas): EstadoAbas {
         : [...estado.abas, acao.aba];
       return { abas, ativa: acao.aba.id };
     }
+    case 'garantir':
+      return estado.abas.some((a) => a.id === acao.aba.id)
+        ? estado
+        : { ...estado, abas: [...estado.abas, acao.aba] };
     case 'fechar': {
       const indice = estado.abas.findIndex((a) => a.id === acao.id);
       if (indice < 0) return estado;

@@ -66,7 +66,7 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
   const { abas, navegacao, projetoAtivo } = useApp();
   const aba = abas.abas.find((a) => a.id === abas.ativa);
 
-  // Aba de agente: na v0.4 ainda não há agentes; mostra a tarefa até o chat chegar (v0.5).
+  // Aba de agente: a tarefa no centro e a conversa no painel da direita.
   if (aba) {
     const { projetoId, tarefaId } = aba.destino;
     return <TelaTarefa key={tarefaId} projetoId={projetoId} tarefaId={tarefaId} />;

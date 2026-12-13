@@ -44,6 +44,11 @@ export function Shell() {
     return () => window.removeEventListener('keydown', aoTeclar);
   }, [recolhida, atualizarConfiguracoes, novaJanela]);
 
+  // Ativar uma aba de agente abre o painel com a conversa dela.
+  useEffect(() => {
+    if (abas.ativa) setPainelAberto(true);
+  }, [abas.ativa]);
+
   if (statusDaemon === 'sem-ponte') return <TelaSemPonte />;
 
   const vertical = configuracoes.posicaoAbas === 'vertical';

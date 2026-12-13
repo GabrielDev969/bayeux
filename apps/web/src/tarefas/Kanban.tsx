@@ -21,7 +21,7 @@ import {
   type StatusTarefa,
   type Tarefa,
 } from '@bayeux/core';
-import { GripVertical, ListTodo, MoreHorizontal, Plus } from 'lucide-react';
+import { GripVertical, ListTodo, MessageSquare, MoreHorizontal, Play, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -30,18 +30,20 @@ import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { FUNDO_STATUS } from './EtiquetaStatus';
-import { MenuStatus } from './MenuStatus';
+import { MenuStatus, type AcaoMenu } from './MenuStatus';
 import { agruparPorStatus, moverTarefa, juntarTarefa } from './quadro';
 
 function Cartao({
   tarefa,
   aoAbrir,
   aoMover,
+  acoes,
   fantasma = false,
 }: {
   tarefa: Tarefa;
   aoAbrir?: () => void;
   aoMover?: (status: StatusTarefa) => void;
+  acoes?: AcaoMenu[];
   fantasma?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: tarefa.id, disabled: fantasma });
@@ -73,7 +75,7 @@ function Cartao({
         </span>
       </button>
       {aoMover && (
-        <MenuStatus atual={tarefa.status} aoEscolher={aoMover}>
+        <MenuStatus atual={tarefa.status} aoEscolher={aoMover} acoes={acoes}>
           <button
             type="button"
             aria-label={`Mover ${tarefa.codigo}`}
@@ -107,7 +109,7 @@ function Coluna({ status, children, total }: { status: StatusTarefa; children: R
 
 /** Página "Tarefas": quadro Kanban com as cores de status; o status muda à mão (arrastar ou "Mover para…"). */
 export function Kanban({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, ir, ouvirEventos } = useApp();
+  const { cliente, projetos, ir, ouvirEventos, sessoes, iniciarAgente, abrirAgente } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
   const [tarefas, setTarefas] = useState<Tarefa[] | null>(null);
   const [arrastando, setArrastando] = useState<Tarefa | null>(null);
@@ -168,6 +170,29 @@ export function Kanban({ projetoId }: { projetoId: string }) {
   };
 
   const novaTarefa = () => ir({ tipo: 'nova-tarefa' });
+
+  const acoesDoCartao = (t: Tarefa): AcaoMenu[] => {
+    const alvo = { projetoId, tarefaId: t.id };
+    if (sessoes.some((s) => s.sessao.tarefaId === t.id)) {
+      return [
+        {
+          rotulo: 'Abrir conversa',
+          icone: <MessageSquare strokeWidth={1.5} />,
+          aoEscolher: () => void abrirAgente(alvo, t),
+        },
+      ];
+    }
+    return [
+      {
+        rotulo: 'Iniciar com agente',
+        icone: <Play strokeWidth={1.5} />,
+        aoEscolher: () =>
+          void iniciarAgente(projetoId, t.id).catch((e: unknown) =>
+            setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível iniciar o agente.'),
+          ),
+      },
+    ];
+  };
   const grupos = agruparPorStatus(tarefas ?? []);
 
   return (
@@ -214,6 +239,7 @@ export function Kanban({ projetoId }: { projetoId: string }) {
                     tarefa={t}
                     aoAbrir={() => ir({ tipo: 'tarefa', tarefaId: t.id })}
                     aoMover={(s) => void mover(t.id, s)}
+                    acoes={acoesDoCartao(t)}
                   />
                 ))}
               </Coluna>

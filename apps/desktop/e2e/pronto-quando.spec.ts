@@ -66,7 +66,7 @@ test.describe('v0.1 — abrir pasta e lembrar após reabrir', () => {
       origem: location.origin,
     }));
     // `contextBridge` só funciona com contextIsolation ligado: a ponte existir já prova o isolamento.
-    expect(naTela).toEqual({ require: 'undefined', process: 'undefined', ponte: ['conexao', 'escolherPasta', 'novaJanela'], origem: 'app://bayeux' });
+    expect(naTela).toEqual({ require: 'undefined', process: 'undefined', ponte: ['aoAbrirTarefa', 'conexao', 'escolherPasta', 'novaJanela'], origem: 'app://bayeux' });
     await app.close();
   });
 });

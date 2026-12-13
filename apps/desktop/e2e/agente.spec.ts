@@ -1,0 +1,143 @@
+import { expect, test, type ElectronApplication } from '@playwright/test';
+import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { abrirApp, simularEscolhaDePasta } from './app';
+
+const EXEMPLO = join(__dirname, '..', '..', '..', 'packages', 'indexer', 'test', 'exemplos', 'next-loja');
+
+/** Agente simulado (sem tokens), devagar o bastante para a interface mostrar cada passo; notificações registradas. */
+const AMBIENTE = { BAYEUX_PROVEDOR: 'fake', BAYEUX_FAKE_ATRASO_MS: '80', BAYEUX_REGISTRAR_NOTIFICACOES: '1' };
+
+async function notificacoes(app: ElectronApplication): Promise<{ titulo: string; corpo: string }[]> {
+  return app.evaluate(() => (globalThis as { __bayeuxNotificacoes?: { titulo: string; corpo: string }[] }).__bayeuxNotificacoes ?? []);
+}
+
+/**
+ * Pronto quando da v0.5 (parte automática, com o FakeProvider): a tarefa vai para o agente, que muda o
+ * status sozinho até Pronto, pergunta e pede permissão pelo app (com notificação do sistema), e a conversa
+ * continua depois de fechar e reabrir o app. A parte com o Claude Code real está em docs/roteiros/v0.5.md.
+ */
+test.describe('v0.5 — agente dentro do app', () => {
+  let raiz: string;
+  let pasta: string;
+
+  test.beforeEach(async () => {
+    raiz = await mkdtemp(join(tmpdir(), 'bayeux-e2e-agente-'));
+    pasta = join(raiz, 'next-loja');
+    await cp(EXEMPLO, pasta, { recursive: true });
+  });
+
+  test.afterEach(async () => {
+    await rm(raiz, { recursive: true, force: true });
+  });
+
+  test('o agente faz a tarefa até Pronto, pergunta pelo app e a conversa sobrevive a reabrir', async () => {
+    const home = join(raiz, 'home');
+    let { app, janela } = await abrirApp(home, AMBIENTE);
+    await simularEscolhaDePasta(app, pasta);
+    await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
+    await expect(janela.getByRole('heading', { name: 'next-loja' })).toBeVisible();
+
+    // Nova tarefa e "Abrir em nova conversa" (cria e entrega ao agente).
+    await janela.getByRole('button', { name: 'Nova tarefa em next-loja' }).click();
+    await janela.getByRole('radio', { name: 'Bug' }).click();
+    await janela.getByLabel('Título').fill('Cupom vencido sem mensagem');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByLabel(/O que acontece/).fill('Cupom vencido some sem aviso');
+    await janela.getByLabel(/Como deveria funcionar/).fill('Mostra uma mensagem de cupom vencido');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await expect(janela.getByRole('textbox', { name: 'Prompt gerado' })).toContainText('T-001');
+    await janela.getByRole('button', { name: 'Abrir em nova conversa' }).click();
+
+    // Aba do agente e chat no painel da direita.
+    const aba = janela.getByRole('tablist', { name: 'Agentes' }).getByRole('tab', { name: /T-001/ });
+    await expect(aba).toBeVisible();
+    const painel = janela.getByRole('complementary', { name: 'Painel do agente' });
+    const conversa = painel.getByRole('log', { name: 'Conversa com o agente' });
+    await expect(conversa).toContainText('Vou estudar a tarefa');
+
+    // Pedido de permissão para o terminal: aguardando você, com notificação do sistema.
+    const permissao = conversa.getByRole('region', { name: 'Pedido de permissão' });
+    await expect(permissao).toContainText('pnpm test');
+    await expect(aba.getByRole('img', { name: 'Aguardando você' })).toBeVisible();
+    await expect(janela.getByRole('contentinfo')).toContainText('1 aguardando você');
+    await expect.poll(async () => (await notificacoes(app)).map((n) => n.corpo).join('\n')).toContain('pnpm test');
+    await permissao.getByRole('button', { name: 'Permitir sempre nesta tarefa' }).click();
+    await expect(permissao).toContainText('Você respondeu: Permitido sempre nesta tarefa');
+
+    // Pergunta do agente (pedir_ajuda), respondida no chat.
+    const pergunta = conversa.getByRole('region', { name: 'Pergunta do agente' });
+    await expect(pergunta).toContainText('Qual mensagem devo mostrar quando o cupom estiver vencido?');
+    await pergunta.getByRole('textbox', { name: 'Sua resposta' }).fill('Este cupom venceu.');
+    await pergunta.getByRole('button', { name: 'Responder' }).click();
+    await expect(pergunta).toContainText('Você respondeu: Este cupom venceu.');
+
+    // O agente muda o status sozinho até Pronto, com os entregáveis e a memória.
+    await expect(conversa).toContainText('Pronto: todos os critérios de aceite foram atendidos.');
+    await expect(janela.getByRole('button', { name: 'Status: Pronto. Mudar status' })).toBeVisible();
+    await expect(aba.getByRole('img', { name: 'Pronto' })).toBeVisible();
+    await expect(janela.getByRole('complementary', { name: 'Detalhes da tarefa' })).toContainText('pelo agente');
+    await expect.poll(async () => (await notificacoes(app)).map((n) => n.titulo).join('\n')).toContain('T-001 · Pronto');
+    const [dir] = await readdir(join(pasta, '.bayeux', 'tarefas'));
+    expect(await readFile(join(pasta, '.bayeux', 'tarefas', dir!, 'testes.md'), 'utf8')).toContain('agente simulado');
+    expect(await readFile(join(pasta, '.bayeux', 'memoria', 'decisoes.md'), 'utf8')).toContain('Cupom vencido mostra a mensagem');
+
+    // Fecha e reabre o app no mesmo BAYEUX_HOME: a conversa continua.
+    await app.close();
+    ({ app, janela } = await abrirApp(home, AMBIENTE));
+    await janela.getByRole('button', { name: 'Escolher projeto' }).click();
+    await janela.getByRole('menuitem', { name: 'next-loja', exact: true }).click();
+    await janela.getByRole('navigation', { name: 'Projeto next-loja' }).getByRole('button', { name: /Tarefas/ }).click();
+    await janela.getByRole('main').getByRole('button', { name: /^T-001 Cupom vencido/ }).click();
+    await janela.getByRole('main').getByRole('button', { name: 'Abrir conversa' }).click();
+    const painel2 = janela.getByRole('complementary', { name: 'Painel do agente' });
+    const conversa2 = painel2.getByRole('log', { name: 'Conversa com o agente' });
+    await expect(conversa2).toContainText('Pronto: todos os critérios de aceite foram atendidos.');
+    await expect(conversa2.getByRole('region', { name: 'Pergunta do agente' })).toContainText('Você respondeu: Este cupom venceu.');
+
+    await painel2.getByRole('textbox', { name: 'Mensagem para o agente' }).fill('Confere o lint também?');
+    await painel2.getByRole('textbox', { name: 'Mensagem para o agente' }).press('Enter');
+    await expect(conversa2).toContainText('Recebi: Confere o lint também?');
+    await app.close();
+  });
+
+  test('fechar no meio de uma pergunta: a aba volta sozinha e responder retoma o agente', async () => {
+    const home = join(raiz, 'home');
+    let { app, janela } = await abrirApp(home, AMBIENTE);
+    await simularEscolhaDePasta(app, pasta);
+    await janela.getByRole('main').getByRole('button', { name: 'Abrir pasta' }).first().click();
+    await janela.getByRole('button', { name: 'Nova tarefa em next-loja' }).click();
+    await janela.getByRole('radio', { name: 'Bug' }).click();
+    await janela.getByLabel('Título').fill('Botão pagar sem foco');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByLabel(/O que acontece/).fill('O botão não recebe foco pelo teclado');
+    await janela.getByLabel(/Como deveria funcionar/).fill('O botão recebe foco');
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    await janela.getByRole('button', { name: 'Continuar' }).click();
+    // Cria sem agente e inicia pelo botão da tarefa.
+    await janela.getByRole('button', { name: 'Criar tarefa' }).click();
+    await janela.getByRole('main').getByRole('button', { name: 'Iniciar com agente' }).click();
+
+    const permissao = () => janela.getByRole('log', { name: 'Conversa com o agente' }).getByRole('region', { name: 'Pedido de permissão' });
+    await expect(permissao()).toContainText('pnpm test');
+    await app.close();
+
+    ({ app, janela } = await abrirApp(home, AMBIENTE));
+    await janela.getByRole('button', { name: 'Escolher projeto' }).click();
+    await janela.getByRole('menuitem', { name: 'next-loja', exact: true }).click();
+    // A sessão interrompida reabre a aba do agente.
+    const aba = janela.getByRole('tablist', { name: 'Agentes' }).getByRole('tab', { name: /T-001/ });
+    await aba.click();
+    const conversa = janela.getByRole('log', { name: 'Conversa com o agente' });
+    await expect(conversa).toContainText('Vou estudar a tarefa');
+    await expect(permissao()).toContainText('O agente parou antes da resposta');
+    await permissao().getByRole('button', { name: 'Permitir', exact: true }).click();
+    await expect(permissao()).toContainText('Você respondeu: Permitido');
+    await expect(conversa).toContainText(/Recebi: /);
+    await app.close();
+  });
+});
