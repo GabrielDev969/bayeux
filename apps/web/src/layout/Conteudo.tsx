@@ -89,7 +89,7 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
     case 'limites':
       return <PainelLimites />;
     case 'biblioteca':
-      return <TelaBiblioteca />;
+      return <TelaBiblioteca key={pagina.novoPacote ? `docs:${pagina.novoPacote.id}` : (pagina.aba ?? 'itens')} abaInicial={pagina.aba} novoPacote={pagina.novoPacote} />;
     case 'projeto':
       return <TelaProjeto key={id} id={id} />;
     case 'grafo':

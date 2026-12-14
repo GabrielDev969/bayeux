@@ -133,14 +133,14 @@ test.describe('v0.5.1 — contas e refinamentos', () => {
     await abas.getByRole('button', { name: 'Ações de T-001' }).click();
     await janela.getByRole('menuitem', { name: 'Abrir ao lado' }).click();
     const colunas = painel.getByTestId('colunas-conversa');
-    await expect(colunas.getByRole('region')).toHaveCount(2);
+    await expect(colunas.getByRole('region', { name: /^Conversa T-/ })).toHaveCount(2);
     await expect(colunas.getByTestId('conta-da-conversa')).toHaveText(['Claude Code (padrão)', 'Pessoal']);
 
     // Modo foco: só as abas e as conversas; Esc volta.
     await janela.getByRole('button', { name: 'Modo foco' }).click();
     await expect(janela.locator('[data-modo-foco="true"]')).toBeVisible();
     await expect(janela.getByRole('navigation', { name: 'Projeto next-loja' })).toHaveCount(0);
-    await expect(colunas.getByRole('region')).toHaveCount(2);
+    await expect(colunas.getByRole('region', { name: /^Conversa T-/ })).toHaveCount(2);
     await janela.keyboard.press('Escape');
     await expect(janela.locator('[data-modo-foco="true"]')).toHaveCount(0);
     await expect(janela.getByRole('navigation', { name: 'Projeto next-loja' })).toBeVisible();

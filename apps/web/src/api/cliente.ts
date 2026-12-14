@@ -56,12 +56,25 @@ import {
   PerfilStack,
   BibliotecaDoProjeto,
   DiffBiblioteca,
+  ListaDocs,
+  PacoteDocs,
+  PacoteDocsDetalhe,
+  CriacaoDocs,
+  PreviaImportacao,
+  DocsDoProjeto,
+  ComandoMcpDocs,
+  type ArquivoItem,
+  type CriarPacoteDocs,
   type CriarItem,
   type CriarPerfil,
   type NovaVersaoItem,
   type TipoItem,
 } from '@bayeux/core';
 import type { z } from 'zod';
+
+const rotaPacote = (id: string, versao: string) => `/biblioteca/docs/${encodeURIComponent(id)}/${encodeURIComponent(versao)}`;
+const rotaCriacao = (id: string) => `/biblioteca/docs/criacoes/${encodeURIComponent(id)}`;
+const rotaDocsProjeto = (projetoId: string) => `/projetos/${encodeURIComponent(projetoId)}/docs`;
 
 const rotaItem = (tipo: TipoItem, id: string) => `/biblioteca/itens/${tipo}/${encodeURIComponent(id)}`;
 
@@ -428,6 +441,80 @@ export class ClienteDaemon {
 
   removerDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
     return this.req('DELETE', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}`, BibliotecaDoProjeto);
+  }
+
+  // ── documentação versionada (v0.8) ─────────────────────────────────────────
+
+  listarDocs(): Promise<ListaDocs> {
+    return this.req('GET', '/biblioteca/docs', ListaDocs);
+  }
+
+  obterPacote(id: string, versao: string): Promise<PacoteDocsDetalhe> {
+    return this.req('GET', rotaPacote(id, versao), PacoteDocsDetalhe);
+  }
+
+  async removerPacote(id: string, versao: string): Promise<void> {
+    await this.req('DELETE', rotaPacote(id, versao), null);
+  }
+
+  marcarVerificado(id: string, versao: string, verificado: boolean): Promise<PacoteDocs> {
+    return this.req('POST', `${rotaPacote(id, versao)}/verificado`, PacoteDocs, { verificado });
+  }
+
+  comandoMcpDocs(): Promise<ComandoMcpDocs> {
+    return this.req('GET', '/biblioteca/docs/mcp-comando', ComandoMcpDocs);
+  }
+
+  listarCriacoes(): Promise<CriacaoDocs[]> {
+    return this.req('GET', '/biblioteca/docs/criacoes', CriacaoDocs.array());
+  }
+
+  criarPacote(corpo: CriarPacoteDocs): Promise<CriacaoDocs> {
+    return this.req('POST', '/biblioteca/docs/criacoes', CriacaoDocs, corpo);
+  }
+
+  obterCriacao(id: string): Promise<CriacaoDocs> {
+    return this.req('GET', rotaCriacao(id), CriacaoDocs);
+  }
+
+  salvarArquivosRascunho(id: string, arquivos: ArquivoItem[]): Promise<CriacaoDocs> {
+    return this.req('PUT', `${rotaCriacao(id)}/arquivos`, CriacaoDocs, { arquivos });
+  }
+
+  ajustarRascunho(id: string, pedido: string, arquivo?: string): Promise<CriacaoDocs> {
+    return this.req('POST', `${rotaCriacao(id)}/ajustar`, CriacaoDocs, { pedido, ...(arquivo ? { arquivo } : {}) });
+  }
+
+  salvarRascunho(id: string, opcoes: { confirmarAchados: boolean; substituir: boolean }): Promise<PacoteDocs> {
+    return this.req('POST', `${rotaCriacao(id)}/salvar`, PacoteDocs, opcoes);
+  }
+
+  async descartarCriacao(id: string): Promise<void> {
+    await this.req('DELETE', rotaCriacao(id), null);
+  }
+
+  previaImportacao(caminho: string): Promise<PreviaImportacao> {
+    return this.req('POST', '/biblioteca/docs/importar/previa', PreviaImportacao, { caminho });
+  }
+
+  importarPacote(caminho: string, opcoes: { confirmarAchados: boolean; substituir: boolean }): Promise<PacoteDocs> {
+    return this.req('POST', '/biblioteca/docs/importar', PacoteDocs, { caminho, ...opcoes });
+  }
+
+  docsDoProjeto(projetoId: string): Promise<DocsDoProjeto> {
+    return this.req('GET', rotaDocsProjeto(projetoId), DocsDoProjeto);
+  }
+
+  adicionarDocsAoProjeto(projetoId: string, ref: string): Promise<DocsDoProjeto> {
+    return this.req('POST', rotaDocsProjeto(projetoId), DocsDoProjeto, { ref });
+  }
+
+  removerDocsDoProjeto(projetoId: string, ref: string): Promise<DocsDoProjeto> {
+    return this.req('DELETE', `${rotaDocsProjeto(projetoId)}/${encodeURIComponent(ref)}`, DocsDoProjeto);
+  }
+
+  descartarPedidoDocs(projetoId: string, lib: string): Promise<DocsDoProjeto> {
+    return this.req('DELETE', `${rotaDocsProjeto(projetoId)}/pedidos/${encodeURIComponent(lib)}`, DocsDoProjeto);
   }
 
   private async req<T extends z.ZodType>(metodo: string, rota: string, schema: T, corpo?: unknown): Promise<z.infer<T>>;
