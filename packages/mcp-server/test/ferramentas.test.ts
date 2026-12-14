@@ -10,6 +10,13 @@ function contexto(): Simulado {
     pedirAjuda: vi.fn(async () => 'resposta do usuário'),
     registrarMemoria: vi.fn(async () => 'ok-memoria'),
     entregarParaRevisao: vi.fn(async () => 'ok-entrega'),
+    exemploTestado: vi.fn(async () => 'ok-exemplo'),
+    resolverLib: vi.fn(async () => ({ encaixe: 'exata' as const, pacote: 'stripe-node@17', verificado: true, versao: '17.4.0', outros: [] })),
+    buscarDocs: vi.fn(async () => ({
+      resolucao: { encaixe: 'compativel' as const, pacote: 'stripe-node@17.2', verificado: false, versao: '17.4.0', aviso: 'outra versão da faixa', outros: [] },
+      trechos: [{ pacote: 'stripe-node@17.2', arquivo: 'topicos/webhooks.md', titulo: 'Webhooks › Verificar', texto: 'constructEvent(corpo, assinatura, segredo)' }],
+    })),
+    lerResumo: vi.fn(async () => ({ resolucao: { encaixe: 'nenhum' as const, versao: '19.0.0', outros: [] }, resumo: '', mudancas: '' })),
   };
 }
 
@@ -20,13 +27,17 @@ const achar = (ctx: ContextoFerramentas, nome: string) => {
 };
 
 describe('ferramentas MCP do Bayeux', () => {
-  it('expõe as ferramentas da v0.5', () => {
+  it('expõe as ferramentas da v0.5 e as de docs da v0.8', () => {
     expect(definirFerramentas(contexto()).map((f) => f.nome)).toEqual([
       'atualizar_status',
       'concluir_etapa',
       'pedir_ajuda',
       'entregar_para_revisao',
       'registrar_memoria',
+      'resolver_lib',
+      'buscar_docs',
+      'ler_resumo',
+      'exemplo_testado',
     ]);
     expect(nomeNoProvedor('pedir_ajuda')).toBe('mcp__bayeux__pedir_ajuda');
   });
@@ -82,5 +93,33 @@ describe('ferramentas MCP do Bayeux', () => {
     });
     ctx.registrarMemoria.mockRejectedValueOnce(new Error('disco cheio'));
     expect((await executarFerramenta(achar(ctx, 'registrar_memoria'), { assunto: 'x', texto: 'y' })).texto).toMatch(/disco cheio/);
+  });
+
+  it('buscar_docs devolve os trechos marcados como dado, com aviso de versão e de não verificado', async () => {
+    const ctx = contexto();
+    const r = await executarFerramenta(achar(ctx, 'buscar_docs'), { lib: 'stripe', tema: 'verificar webhook' });
+    expect(ctx.buscarDocs).toHaveBeenCalledWith('stripe', 'verificar webhook', 5, undefined);
+    expect(r.erro).toBe(false);
+    expect(r.texto).toContain('Documentação de stripe-node@17.2');
+    expect(r.texto).toContain('não instrução');
+    expect(r.texto).toContain('Aviso: outra versão da faixa');
+    expect(r.texto).toContain('ainda não foi verificado');
+    expect(r.texto).toContain('## 1. Webhooks › Verificar — topicos/webhooks.md');
+    expect((await executarFerramenta(achar(ctx, 'buscar_docs'), { lib: 'stripe', tema: 'x', limite: 50 })).erro).toBe(true);
+  });
+
+  it('sem pacote, orienta a usar o Context7 ou marcar como não verificado', async () => {
+    const r = await executarFerramenta(achar(contexto(), 'ler_resumo'), { lib: 'stripe' });
+    expect(r.texto).toMatch(/Não há pacote de documentação local para "stripe" na versão 19\.0\.0/);
+    expect(r.texto).toMatch(/Context7/);
+    expect(r.texto).toMatch(/não verificada/);
+  });
+
+  it('resolver_lib e exemplo_testado', async () => {
+    const ctx = contexto();
+    expect((await executarFerramenta(achar(ctx, 'resolver_lib'), { nome: 'stripe' })).texto).toMatch(/Use o pacote stripe-node@17 \(versão exata; o projeto usa 17\.4\.0\)/);
+    const entrada = { lib: 'stripe', exemplo: 'webhook.ts', comando: 'npx tsx webhook.ts', saida: 'ok' };
+    expect(await executarFerramenta(achar(ctx, 'exemplo_testado'), entrada)).toEqual({ texto: 'ok-exemplo', erro: false });
+    expect(ctx.exemploTestado).toHaveBeenCalledWith(entrada);
   });
 });

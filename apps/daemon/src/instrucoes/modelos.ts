@@ -32,6 +32,8 @@ export interface Itens {
   skills: string[];
   /** Regras com escopo (`.bayeux/regras/`) e os arquivos que cada uma cobre (v0.6). */
   regras?: { nome: string; caminhos: string[] }[];
+  /** Pacotes de documentação versionada registrados no `bayeux.json` (`stripe-node@17`, v0.8). */
+  docs?: string[];
 }
 
 function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string {
@@ -57,6 +59,11 @@ function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string
   if (itens.regras?.length) {
     const lista = itens.regras.map((r) => `\`${r.nome}\` (${r.caminhos.map((c) => `\`${c}\``).join(', ')})`);
     linhas.push(`- Regras com escopo em \`.bayeux/regras/\`: ${lista.join('; ')}. Leia a regra antes de mexer nos arquivos que ela cobre.`);
+  }
+  if (itens.docs?.length) {
+    linhas.push(
+      `- Documentação versionada das bibliotecas: ${itens.docs.map((d) => `\`${d}\``).join(', ')}. Antes de usar a API delas, consulte com a ferramenta MCP \`buscar_docs\` (servidor \`bayeux\` no app ou \`bayeux-docs\` no terminal), que devolve só os trechos da versão do projeto.`,
+    );
   }
   return linhas.join('\n');
 }

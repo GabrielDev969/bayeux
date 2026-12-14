@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ListaContas } from './contas.js';
+import { CriacaoDocs } from './docs.js';
 import { Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
@@ -42,6 +43,12 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('biblioteca.atualizada'), contaId: z.uuid().nullable() }),
   /** Itens da biblioteca adicionados, atualizados ou removidos num projeto. */
   z.object({ tipo: z.literal('projeto.biblioteca'), projetoId: z.uuid() }),
+  /** Pacotes de documentação instalados, removidos ou marcados como verificados (v0.8). */
+  z.object({ tipo: z.literal('docs.atualizada') }),
+  /** Progresso de um pacote sendo criado a partir de link ou PDF. */
+  z.object({ tipo: z.literal('docs.criacao'), criacao: CriacaoDocs }),
+  /** Docs de um projeto mudaram (pacote adicionado, removido, dependência nova, busca sem pacote). */
+  z.object({ tipo: z.literal('projeto.docs'), projetoId: z.uuid() }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
   /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */
   z.object({ tipo: z.literal('tarefa.atualizada'), projetoId: z.uuid(), tarefa: Tarefa }),

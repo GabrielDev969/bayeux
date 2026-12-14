@@ -434,6 +434,7 @@ const ROTULO_ETAPA: Record<string, string> = {
   conversa: 'Conversa',
   'resumo-grafo': 'Resumos do grafo',
   'verificacao-limites': 'Verificação de limites',
+  'pacote-docs': 'Pacotes de documentação',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {

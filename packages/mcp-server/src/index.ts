@@ -1,5 +1,8 @@
-import { ARQUIVO_DA_ETAPA, EntradaEntrega, ETAPAS, PASTA_PROVAS } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, EntradaEntrega, ETAPAS, ExemploTestado, PASTA_PROVAS } from '@bayeux/core';
 import { z } from 'zod';
+import { definirFerramentasDocs, type ContextoDocs } from './docs.js';
+
+export { definirFerramentasDocs, formatarBusca, formatarResolucao, formatarResumo, type ContextoDocs } from './docs.js';
 
 /** Nome do servidor MCP do Bayeux nas sessões: as ferramentas aparecem como `mcp__bayeux__<nome>`. */
 export const NOME_SERVIDOR = 'bayeux';
@@ -22,7 +25,7 @@ export const ENTREGAVEIS = ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]) as [string, ..
  * O que as ferramentas fazem, implementado pelo daemon para a tarefa da sessão.
  * Cada função devolve o texto que o agente recebe; um erro vira resposta de erro da ferramenta.
  */
-export interface ContextoFerramentas {
+export interface ContextoFerramentas extends ContextoDocs {
   atualizarStatus(status: StatusDoAgente, motivo: string | undefined): Promise<string>;
   concluirEtapa(arquivo: string): Promise<string>;
   /** Só resolve quando o usuário responde; devolve a resposta. */
@@ -30,6 +33,8 @@ export interface ContextoFerramentas {
   registrarMemoria(assunto: string, texto: string): Promise<string>;
   /** Põe a tarefa em "Para revisar" com o resumo e as provas; volta na hora (o usuário revisa depois). */
   entregarParaRevisao(entrega: EntradaEntrega): Promise<string>;
+  /** Um exemplo do pacote de docs rodou com sucesso no projeto: o pacote vira verificado (v0.8). */
+  exemploTestado(entrada: ExemploTestado): Promise<string>;
 }
 
 /** Erro esperado (entrada inválida, arquivo vazio...): a mensagem vai para o agente. */
@@ -138,6 +143,17 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
         const { assunto, texto } = z.object(memoriaEntrada).parse(a);
         return ctx.registrarMemoria(assunto, texto);
       },
+    },
+    ...definirFerramentasDocs(ctx),
+    {
+      nome: 'exemplo_testado',
+      alteraProjeto: false,
+      descricao:
+        'Informa que um exemplo de um pacote de documentação (arquivo em exemplos/) rodou com sucesso neste projeto. ' +
+        'Mande o comando que rodou e a saída: o pacote passa a "verificado", com essa prova à vista do usuário. ' +
+        'Só use depois de rodar de verdade; o usuário pode desfazer.',
+      entrada: ExemploTestado.shape,
+      executar: (a) => ctx.exemploTestado(ExemploTestado.parse(a)),
     },
   ];
 }

@@ -361,3 +361,41 @@ export const itensBiblioteca = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.raiz, t.perfil, t.tipo, t.itemId] })],
 );
+
+/**
+ * Índice dos pacotes de documentação (v0.8). A fonte da verdade é a pasta `<base>/biblioteca/docs/`
+ * (`bayeux.doc.json` + conteúdo); a tabela e a busca `docs_trechos` (FTS5, criada na migração) são
+ * refeitas a partir dela.
+ */
+export const pacotesDocs = sqliteTable('pacotes_docs', {
+  /** `id@versao`, o nome da pasta. */
+  ref: text('ref').primaryKey(),
+  pacoteId: text('pacote_id').notNull(),
+  versao: text('versao').notNull(),
+  faixa: text('faixa').notNull(),
+  /** JSON (`string[]`): nomes nas dependências do projeto. */
+  dependencias: text('dependencias').notNull().default('[]'),
+  verificado: integer('verificado', { mode: 'boolean' }).notNull().default(false),
+  autor: text('autor'),
+  /** JSON (`string[]`). */
+  fontes: text('fontes').notNull().default('[]'),
+  sha256: text('sha256'),
+  checksumOk: integer('checksum_ok', { mode: 'boolean' }).notNull().default(false),
+  achados: integer('achados').notNull().default(0),
+  atualizadoEm: text('atualizado_em').notNull(),
+});
+
+/** Buscas de agentes que não acharam pacote: viram a sugestão "Criar pacote" no projeto (v0.8). */
+export const pedidosDocs = sqliteTable(
+  'pedidos_docs',
+  {
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    lib: text('lib').notNull(),
+    versao: text('versao'),
+    link: text('link'),
+    pedidoEm: text('pedido_em').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projetoId, t.lib] })],
+);
