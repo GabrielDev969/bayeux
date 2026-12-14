@@ -64,14 +64,14 @@ export function TelaProjeto({ id }: { id: string }) {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-10">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-semibold text-texto">{projeto.nome}</h1>
-          <p className="mt-1 truncate font-mono text-xs text-texto-2" title={projeto.caminho}>
+      <header className="flex flex-col gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold break-words text-texto">{projeto.nome}</h1>
+          <p className="mt-1 font-mono text-xs break-all text-texto-2" title={projeto.caminho}>
             {projeto.caminho}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Botao variante="primaria" tamanho="pequeno" onClick={() => ir({ tipo: 'grafo' })}>
             <Waypoints strokeWidth={1.5} />
             Ver grafo
