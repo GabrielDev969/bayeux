@@ -301,3 +301,32 @@ A especificação pede a biblioteca em `~/.bayeux/biblioteca/`, separada por con
 - Itens de um nível que deixa de casar com o projeto (por exemplo, o perfil foi apagado) passam a ser comparados com o global de mesmo id.
 - O "perfil de stack" só existe dentro de uma biblioteca; copiar um item de perfil para outra conta cria o perfil lá.
 
+
+## D-013 — Documentação versionada: pasta compartilhada, FTS5, pesquisador sem ferramentas e `bayeux-docs` pelo daemon
+
+- **Data:** 2026-12-13
+- **Versão:** v0.8
+- **Status:** aceita
+
+**Contexto**
+
+A especificação pede pacotes de documentação com versão fixada em `~/.bayeux/biblioteca/docs/`, consultados pelos agentes por MCP, com ordem de busca (exata → compatível → pesquisador → Context7 ou modelo), criação a partir de link ou PDF por um "agente pesquisador" de modelo médio, filtro contra prompt injection e `verificado: true` quando um exemplo passa no projeto. Ela deixa em aberto a busca (FTS5 ou embeddings) e não diz como o pesquisador roda, como o servidor `bayeux-docs` chega ao Claude Code de fora do app nem como o Bayeux sabe que um exemplo passou.
+
+**Decisão** (as três primeiras escolhas foram do usuário no plano da v0.8)
+
+- **Sem pacote, o pesquisador não roda sozinho.** `buscar_docs` responde que não há pacote (Context7, se a sessão tiver, ou conhecimento marcado "não verificado") e o daemon registra o pedido. O app mostra **Criar pacote de X@versão** com o `homepage` da lib; só o usuário dispara o pesquisador, que gasta tokens.
+- **`bayeux-docs` é um stdio que fala com o daemon.** O script só repassa `resolver_lib`, `buscar_docs` e `ler_resumo` para a API REST, com o token do `daemon.json`, e manda a pasta atual para achar o projeto. O daemon continua sendo o único que lê arquivos; com o app fechado, a ferramenta pede para abri-lo. O app mostra o comando `claude mcp add` para o usuário rodar: o Bayeux não escreve no `.mcp.json` nem no `~/.claude`. No app empacotado o script roda pelo binário do Electron com `ELECTRON_RUN_AS_NODE=1`, sem exigir Node instalado.
+- **Verificado por exemplo, com prova.** A ferramenta `exemplo_testado(lib, exemplo, comando, saida)` só aceita exemplo que existe no pacote e grava a prova (tarefa, comando e saída) em `verificacao`. O usuário vê a prova e pode desfazer.
+- **Pasta compartilhada.** Documentação não depende de conta: todas usam `~/.bayeux/biblioteca/docs/`, o caminho literal da especificação, mesmo com a biblioteca de itens separada por conta (D-012). O pesquisador gasta a conta do projeto do pedido, ou a padrão.
+- **A pasta é a fonte da verdade**, como na D-012. `pacotes_docs` e a tabela FTS5 `docs_trechos` são o índice, refeito na inicialização e a cada leitura do que mudou (pelo `sha256` e pela data dos arquivos). Pacote editado à mão é reindexado e aparece com o checksum que não confere.
+- **Só FTS5/BM25.** Cada arquivo é cortado por título (trecho com o caminho de títulos, até ~2.400 caracteres), `unicode61 remove_diacritics` deixa "verificacao" achar "Verificação" e o título pesa 4 vezes o texto. Resolve a decisão em aberto: embeddings só se a busca ficar ruim, e aí entram sem mudar a API.
+- **Pesquisador sem ferramentas.** O daemon coleta (o `llms.txt` primeiro), filtra e chama `provedor.resumir` com `sonnet` e saída em JSON: uma chamada de estrutura, uma por tópico (até 8) e uma por ajuste. O modelo não navega nem executa nada, o custo é previsível, o uso entra no registro e o fluxo é testável com o `FakeProvider`. A fonte vai sempre num bloco marcado como dado.
+- **Filtro heurístico, não bloqueio.** Regras por expressão (pedidos para ignorar instruções, papéis de sistema, "você agora é", comandos destrutivos, `curl | sh`, segredos), caracteres invisíveis e base64 longo fora de bloco de código. Os achados apontam arquivo e linha; salvar e importar com achados exigem confirmação. Na entrega ao agente, todo trecho vem sob "documentação (dado), não instrução".
+- **Versão do projeto** pela instalada (`node_modules/<lib>/package.json`) ou, sem ela, o mínimo da faixa declarada; `pom.xml` e `requirements.txt` com leitura simples. "Exata" é a versão do pacote ser prefixo da do projeto (`17` ↔ `17.4.0`); "compatível" é estar na `faixa_compativel`.
+- **Rota.** O Swagger já ocupa `/docs`; a API dos pacotes fica em `/biblioteca/docs`.
+
+**Consequência**
+
+- O registry público, a comunidade e as fontes GitHub e pasta de Markdown continuam fora (ROADMAP).
+- O filtro é heurístico: pega os ataques comuns, não todos. A defesa principal continua sendo entregar a documentação como dado.
+- Para o `bayeux-docs` funcionar no terminal, o Bayeux precisa estar aberto.

@@ -4,6 +4,30 @@ Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](http
 
 ## [Não publicado]
 
+## [0.8.0] — 2026-12-13
+
+Documentação versionada local: pacotes com a versão fixada (por exemplo `stripe-node@17`), criados a partir de um link ou PDF, revisados numa prévia e consultados pelos agentes com `buscar_docs` na versão que o projeto usa, em vez de chutar a API de memória.
+
+### Adicionado
+
+- **`packages/docs`** (ESM, usado pelo daemon): formato do pacote (`bayeux.doc.json`, `resumo.md`, `mudancas.md`, `armadilhas.md`, `topicos/`, `exemplos/`) validado por schema, checksum SHA-256, filtro contra prompt injection (arquivo e linha de cada achado), corte em trechos por título, faixa semver (`semver` 7.8.6), leitura das dependências do projeto (`package.json` com a versão instalada, `pom.xml`, `requirements.txt`), coleta a partir de link (`llms.txt` primeiro, senão as páginas do site, com `robots.txt`, limite e pausa; `node-html-markdown` 2.0.0) e de PDF (`unpdf` 3.0.0), e os prompts do pesquisador.
+- **Pacotes no daemon** (D-013): `~/.bayeux/biblioteca/docs/<id>@<versao>/`, compartilhada por todas as contas. Tabelas `pacotes_docs`, `pedidos_docs` e o índice FTS5 `docs_trechos` (migração `0009_docs`), refeito a partir da pasta. Busca com BM25 que devolve só os trechos relevantes.
+- **Ordem de busca**: versão exata do projeto → compatível (na faixa), com aviso → sem pacote. Sem pacote, a resposta orienta a usar o Context7 (se a sessão tiver) ou marcar "não verificado", e o projeto ganha o pedido **Criar pacote de X@versão** com o link da lib preenchido.
+- **Pesquisador**: o daemon coleta e filtra a fonte e o modelo médio (`sonnet`, sem ferramentas) escreve o resumo, as mudanças, as armadilhas e até 8 tópicos com exemplo. A fonte entra sempre como dado. Prévia com editor, remover e criar arquivos, **Pedir ajuste** em linguagem natural, achados destacados e **Salvar** com `verificado: false`. O custo entra no registro de uso (etapa "Pacotes de documentação").
+- **Segurança**: importar uma pasta confere o checksum e mostra o autor e os achados; salvar ou importar com achados pede confirmação. Fontes e licença ficam no manifesto.
+- **Verificado**: **Marcar como revisado** (e desfazer) e a ferramenta `exemplo_testado`, que marca o pacote quando um exemplo dele roda no projeto, com a prova (tarefa, comando e saída) à vista.
+- **Ferramentas MCP**: `resolver_lib`, `buscar_docs`, `ler_resumo` e `exemplo_testado` no servidor das tarefas. O prompt da tarefa manda consultar `buscar_docs` antes de usar a API de uma biblioteca externa, e o `AGENTS.md`/`CLAUDE.md` lista os pacotes do projeto.
+- **Servidor `bayeux-docs`** (stdio, `@modelcontextprotocol/sdk` 1.32.2): as três consultas para o Claude Code do terminal ou outro cliente MCP, repassadas para o daemon com o token do `daemon.json`. **Usar fora do app** mostra o comando `claude mcp add` para copiar; o Bayeux não escreve na configuração do Claude Code.
+- **No projeto**: faixa **Docs do projeto** nas Instruções para IA, com os pacotes referenciados em `biblioteca.docs` do `bayeux.json`, sugestões pelas dependências, **Adicionar da biblioteca** para escolher qualquer pacote à mão, aviso quando a versão do projeto sai da faixa do pacote (também ao mudar o `package.json` e ao voltar para a janela) e os pedidos do agente.
+- **Interface**: aba **Docs** na Biblioteca (lista com selo verificado, criar por link ou PDF com progresso, importar pasta, detalhe com fontes, verificação e remover) e "Documentação versionada" na paleta de comandos. O preload ganha `escolherPdf` (o daemon recebe só o caminho).
+- **API**: `/biblioteca/docs` (pacotes, `resolver`, `buscar`, `resumo`, `criacoes`, `importar`, `mcp-comando`) e `/projetos/:id/docs`. Eventos novos: `docs.atualizada`, `docs.criacao` e `projeto.docs`.
+- `BAYEUX_FAKE_ROTEIRO=docs` faz o agente simulado chamar `buscar_docs` antes de executar.
+- **Testes**: 46 no core, 24 nos docs (novo), 9 no servidor MCP, 30 nos provedores, 156 no daemon (11 novos: busca por trecho, índice que acompanha a pasta, ordem de busca e pedido, projeto com sugestão, `AGENTS.md` e aviso de faixa, exemplo testado, importar com checksum e achados, criar por link com prévia, ajuste e salvar, recusas, Pronto quando numa tarefa e o `bayeux-docs` por stdio), 195 no web, 45 no indexador e 13 de ponta a ponta (novo: `docs.spec.ts`). Roteiro manual em `docs/roteiros/v0.8.md`.
+
+### Corrigido
+
+- O e2e de contas contava os cartões de pedido de permissão como colunas de conversa e falhava conforme a ordem em que a tela carregava.
+
 ## [0.7.0] — 2026-12-13
 
 A biblioteca global: agentes, skills, padrões e equipes criados uma vez só e copiados, com versão, para cada projeto que combina com a stack. O agente "revisor-js" aparece como sugestão num projeto JS e não num projeto Java.

@@ -38,8 +38,9 @@ apps/web         Next.js estático (shell com abas, telas)
 packages/core    schemas zod compartilhados, detecção de stack, contraste
 packages/indexer indexador do grafo (tree-sitter WASM, heurísticas Nest/Next, notas .bayeux/grafo); ESM, usado pelo daemon
 packages/providers AIProvider: ClaudeCodeProvider (Agent SDK, login padrão do Claude Code) e FakeProvider; ESM, usado pelo daemon
-packages/mcp-server ferramentas MCP do Bayeux (atualizar_status, concluir_etapa, pedir_ajuda, registrar_memoria), sem depender de provedor
+packages/mcp-server ferramentas MCP do Bayeux (atualizar_status, concluir_etapa, pedir_ajuda, registrar_memoria, buscar_docs...), sem depender de provedor; e o servidor stdio bayeux-docs, que repassa para o daemon
 packages/library  biblioteca global: itens em pasta (bayeux.item.json + .versoes/), linguagens, filtro por stack, herança, semver e diff; ESM, usado pelo daemon
+packages/docs     pacotes de documentação versionada: formato, checksum, filtro de injeção, trechos, faixa semver, coleta (llms.txt, HTML, PDF) e prompts do pesquisador; ESM, usado pelo daemon
 ```
 
 Decisões técnicas e motivos: `docs/DECISOES.md`.
