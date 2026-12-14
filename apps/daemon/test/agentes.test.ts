@@ -422,6 +422,8 @@ describe('agente na tarefa (FakeProvider)', () => {
     git('config', 'filter.mal.clean', `touch '${marca}'; cat`);
     git('config', 'filter.mal.process', `sh -c "touch '${marca}'"`);
     git('config', 'filter.ok-1.clean', 'cat');
+    // Entrega na pasta do projeto, como até a v0.8 (o worktree por tarefa é testado em git.test.ts).
+    await c.http.patch(`/projetos/${c.projetoId}/git`).set(c.amb.auth).send({ usarWorktree: false }).expect(200);
 
     await c.http.post(c.rota).set(c.amb.auth).expect(201);
     const entrega = await proximaPergunta(c, new Set());

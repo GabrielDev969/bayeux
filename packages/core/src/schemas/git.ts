@@ -1,0 +1,295 @@
+import { z } from 'zod';
+import { AchadoInjecao } from './docs.js';
+import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
+
+/**
+ * Git e GitHub (v0.9): branch e worktree por tarefa, PR depois da aprovação do usuário, CI por
+ * polling, notificações por Telegram e ntfy e issues como tarefas. Decisões em `docs/DECISOES.md` (D-014).
+ */
+
+// ── Branch, PR e CI de uma tarefa ───────────────────────────────────────────
+
+export const EstadoPr = z.enum(['aberto', 'mergeado', 'fechado']);
+export type EstadoPr = z.infer<typeof EstadoPr>;
+
+export const EstadoCi = z.enum(['pendente', 'passou', 'falhou', 'sem-ci']);
+export type EstadoCi = z.infer<typeof EstadoCi>;
+
+export const ROTULO_ESTADO_CI: Record<EstadoCi, string> = {
+  pendente: 'CI rodando',
+  passou: 'CI passou',
+  falhou: 'CI falhou',
+  'sem-ci': 'Sem CI',
+};
+
+export const EstadoCheck = z.enum(['pendente', 'passou', 'falhou', 'neutro']);
+export type EstadoCheck = z.infer<typeof EstadoCheck>;
+
+/** Um check do PR (check-run do GitHub Actions ou status de commit). */
+export const CheckCi = z.object({
+  nome: z.string(),
+  estado: EstadoCheck,
+  url: z.string().nullable(),
+});
+export type CheckCi = z.infer<typeof CheckCi>;
+
+export const PrTarefa = z.object({
+  numero: z.number().int().positive(),
+  url: z.string(),
+  estado: EstadoPr,
+});
+export type PrTarefa = z.infer<typeof PrTarefa>;
+
+export const CiTarefa = z.object({
+  estado: EstadoCi,
+  checks: z.array(CheckCi),
+  verificadoEm: z.iso.datetime().nullable(),
+  /** Resumo da falha escrito pelo agente barato (opcional, `ci.resumirFalha`). */
+  resumo: z.string().nullable(),
+});
+export type CiTarefa = z.infer<typeof CiTarefa>;
+
+/** Branch, worktree, PR e CI de uma tarefa. */
+export const GitTarefa = z.object({
+  branch: z.string(),
+  /** Branch de onde a tarefa saiu e para onde vai o PR. */
+  base: z.string(),
+  /** Caminho absoluto do worktree; `null` depois de removido (a branch fica). */
+  worktree: z.string().nullable(),
+  /** `owner/nome` no GitHub; `null` quando o remoto não é do GitHub. */
+  repo: z.string().nullable(),
+  pr: PrTarefa.nullable(),
+  /** Último commit enviado (o CI lido é o dele). */
+  sha: z.string().nullable(),
+  ci: CiTarefa.nullable(),
+  /** Por que o último commit, push ou PR falhou (a tarefa fica em Para revisar). */
+  erroPublicacao: z.string().nullable(),
+  criadoEm: z.iso.datetime(),
+});
+export type GitTarefa = z.infer<typeof GitTarefa>;
+
+/** Resposta de `GET /projetos/:id/tarefas/:tid/git` (`git: null` antes do primeiro agente ou sem git). */
+export const GitDaTarefa = z.object({ git: GitTarefa.nullable() });
+export type GitDaTarefa = z.infer<typeof GitDaTarefa>;
+
+// ── Git do projeto ──────────────────────────────────────────────────────────
+
+/** Como o status do Bayeux aparece na issue de origem. */
+export const StatusNaIssue = z.enum(['label', 'comentario', 'nenhum']);
+export type StatusNaIssue = z.infer<typeof StatusNaIssue>;
+
+export const ConfigGitProjeto = z.object({
+  /** Branch e worktree por tarefa (padrão: ligado quando a pasta é um repositório git). */
+  usarWorktree: z.boolean(),
+  statusNaIssue: StatusNaIssue,
+});
+export type ConfigGitProjeto = z.infer<typeof ConfigGitProjeto>;
+
+export const ConfigGitProjetoPatch = ConfigGitProjeto.partial().strict();
+export type ConfigGitProjetoPatch = z.infer<typeof ConfigGitProjetoPatch>;
+
+export const GitDoProjeto = ConfigGitProjeto.extend({
+  /** A pasta é um repositório git. */
+  git: z.boolean(),
+  /** URL do remoto `origin`, sem credenciais. */
+  remoto: z.string().nullable(),
+  /** `owner/nome` quando o `origin` é do GitHub. */
+  repo: z.string().nullable(),
+  branchPadrao: z.string().nullable(),
+  /** As próximas tarefas rodam em worktree (repositório git e opção ligada). */
+  worktreeAtivo: z.boolean(),
+});
+export type GitDoProjeto = z.infer<typeof GitDoProjeto>;
+
+// ── Conexão com o GitHub ────────────────────────────────────────────────────
+
+export const OrigemConexaoGithub = z.enum(['app', 'token']);
+export type OrigemConexaoGithub = z.infer<typeof OrigemConexaoGithub>;
+
+export const ConexaoGithub = z.object({
+  conectado: z.boolean(),
+  login: z.string().nullable(),
+  origem: OrigemConexaoGithub.nullable(),
+  /** Client ID do GitHub App usado no login pelo navegador (não é segredo). */
+  clientId: z.string().nullable(),
+  /** Login pelo navegador em andamento. */
+  loginPendente: z
+    .object({ codigo: z.string(), url: z.string(), expiraEm: z.iso.datetime() })
+    .nullable(),
+  erro: z.string().nullable(),
+});
+export type ConexaoGithub = z.infer<typeof ConexaoGithub>;
+
+export const ConfigGithub = z.object({
+  clientId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._-]{1,100}$/, 'Client ID inválido.')
+    .nullable(),
+});
+export type ConfigGithub = z.infer<typeof ConfigGithub>;
+
+export const ConectarTokenGithub = z.object({ token: z.string().trim().min(10, 'Cole o token completo.').max(500) });
+export type ConectarTokenGithub = z.infer<typeof ConectarTokenGithub>;
+
+// ── Notificações ────────────────────────────────────────────────────────────
+
+/** Prioridades da tabela "Notificações" da especificação. */
+export const Prioridade = z.enum(['alta', 'normal', 'baixa']);
+export type Prioridade = z.infer<typeof Prioridade>;
+
+export const ROTULO_PRIORIDADE: Record<Prioridade, string> = { alta: 'Alta', normal: 'Normal', baixa: 'Baixa' };
+
+/** O que gerou a notificação (tabela "Notificações" da especificação). */
+export const EventoNotificacao = z.enum(['pergunta', 'ci-falhou', 'falhou', 'limite', 'pr-aberto', 'pronto', 'ci-passou', 'teste']);
+export type EventoNotificacao = z.infer<typeof EventoNotificacao>;
+
+export const PRIORIDADE_DO_EVENTO: Record<EventoNotificacao, Prioridade> = {
+  pergunta: 'alta',
+  'ci-falhou': 'alta',
+  falhou: 'alta',
+  limite: 'alta',
+  'pr-aberto': 'normal',
+  pronto: 'normal',
+  'ci-passou': 'baixa',
+  teste: 'normal',
+};
+
+export const Notificacao = z.object({
+  evento: EventoNotificacao,
+  prioridade: Prioridade,
+  titulo: z.string(),
+  corpo: z.string(),
+  projetoId: z.uuid().optional(),
+  tarefaId: z.uuid().optional(),
+  /** Link para abrir (PR, check do CI). */
+  url: z.string().optional(),
+});
+export type Notificacao = z.infer<typeof Notificacao>;
+
+export const CanalNotificacao = z.enum(['telegram', 'ntfy']);
+export type CanalNotificacao = z.infer<typeof CanalNotificacao>;
+
+const ChatIdTelegram = z
+  .string()
+  .trim()
+  .regex(/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/, 'Use o número do chat ou @canal.');
+const TopicoNtfy = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/, 'Use só letras, números, _ e - no tópico.');
+
+export const ConfigNotificacoes = z.object({
+  telegram: z.object({
+    ativo: z.boolean(),
+    chatId: ChatIdTelegram.nullable(),
+    prioridadeMinima: Prioridade,
+    /** O token do bot está no cofre (o valor nunca sai do daemon). */
+    temToken: z.boolean(),
+  }),
+  ntfy: z.object({
+    ativo: z.boolean(),
+    servidor: z.url({ protocol: /^https?$/ }),
+    topico: TopicoNtfy.nullable(),
+    prioridadeMinima: Prioridade,
+    temToken: z.boolean(),
+  }),
+  ci: z.object({
+    /** Um agente barato lê o log do CI que falhou, resume a causa e propõe a correção. */
+    resumirFalha: z.boolean(),
+  }),
+});
+export type ConfigNotificacoes = z.infer<typeof ConfigNotificacoes>;
+
+/** Mudança nas notificações. Tokens só entram (string grava, `null` apaga); nunca voltam na leitura. */
+export const SalvarNotificacoes = z
+  .object({
+    telegram: z
+      .object({
+        ativo: z.boolean(),
+        chatId: ChatIdTelegram.nullable(),
+        prioridadeMinima: Prioridade,
+        token: z.string().trim().min(10).max(200).nullable(),
+      })
+      .partial()
+      .strict(),
+    ntfy: z
+      .object({
+        ativo: z.boolean(),
+        servidor: z.url({ protocol: /^https?$/ }),
+        topico: TopicoNtfy.nullable(),
+        prioridadeMinima: Prioridade,
+        token: z.string().trim().min(1).max(200).nullable(),
+      })
+      .partial()
+      .strict(),
+    ci: z.object({ resumirFalha: z.boolean() }).partial().strict(),
+  })
+  .partial()
+  .strict();
+export type SalvarNotificacoes = z.infer<typeof SalvarNotificacoes>;
+
+export const TesteNotificacao = z.object({ canal: CanalNotificacao });
+export type TesteNotificacao = z.infer<typeof TesteNotificacao>;
+
+export const ResultadoTesteNotificacao = z.object({ ok: z.boolean(), mensagem: z.string() });
+export type ResultadoTesteNotificacao = z.infer<typeof ResultadoTesteNotificacao>;
+
+// ── Issues como tarefas ─────────────────────────────────────────────────────
+
+export const FiltroIssues = z.object({
+  label: z.string().trim().max(100).optional(),
+  milestone: z.string().trim().max(100).optional(),
+  /** Login do responsável (`assignee`). */
+  responsavel: z.string().trim().max(100).optional(),
+  /** GitHub Project: `org/12` ou `@me/3` (usuário). Sem ele, as issues do repositório do projeto. */
+  project: z
+    .string()
+    .trim()
+    .regex(/^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/, 'Use dono/número, como org/12.')
+    .optional(),
+});
+export type FiltroIssues = z.infer<typeof FiltroIssues>;
+
+export const PreviaIssue = z.object({
+  repo: z.string(),
+  numero: z.number().int().positive(),
+  titulo: z.string(),
+  url: z.string(),
+  autor: z.string(),
+  /** Autor de fora do repositório (não é dono, membro nem colaborador): o agente só roda com aprovação. */
+  externa: z.boolean(),
+  rotulos: z.array(z.string()),
+  /** Começo do texto da issue, para a prévia. */
+  trecho: z.string(),
+  tipoSugerido: TipoTarefa,
+  locaisSugeridos: z.array(LocalTarefa),
+  complexidadeSugerida: Complexidade,
+  achados: z.array(AchadoInjecao),
+  /** Já existe tarefa para esta issue. */
+  jaImportada: z.boolean(),
+});
+export type PreviaIssue = z.infer<typeof PreviaIssue>;
+
+export const ListaPreviaIssues = z.object({
+  issues: z.array(PreviaIssue),
+  /** Aviso (ex.: Project de usuário que o token não lê). */
+  aviso: z.string().nullable(),
+});
+export type ListaPreviaIssues = z.infer<typeof ListaPreviaIssues>;
+
+export const ItemImportarIssue = z.object({
+  repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
+  numero: z.number().int().positive(),
+  tipo: TipoTarefa.optional(),
+  locais: z.array(LocalTarefa).max(50).optional(),
+  complexidade: Complexidade.optional(),
+});
+export type ItemImportarIssue = z.infer<typeof ItemImportarIssue>;
+
+export const ImportarIssues = z.object({
+  issues: z.array(ItemImportarIssue).min(1).max(50),
+  /** Importa mesmo com trechos suspeitos de prompt injection. */
+  confirmarAchados: z.boolean().default(false),
+});
+export type ImportarIssues = z.infer<typeof ImportarIssues>;

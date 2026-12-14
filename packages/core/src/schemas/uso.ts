@@ -31,7 +31,7 @@ export type Roteamento = z.infer<typeof Roteamento>;
 
 // ── Registro de uso ──────────────────────────────────────────────────────────
 
-export const ETAPAS_USO = ['estudo', 'execucao', 'revisao', 'testes', 'conversa', 'resumo-grafo', 'verificacao-limites', 'pacote-docs'] as const;
+export const ETAPAS_USO = ['estudo', 'execucao', 'revisao', 'testes', 'conversa', 'resumo-grafo', 'verificacao-limites', 'pacote-docs', 'ci'] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;
 

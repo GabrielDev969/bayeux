@@ -35,6 +35,10 @@ export const projetos = sqliteTable('projetos', {
   mcpsPadrao: text('mcps_padrao'),
   /** JSON: servidores MCP vistos nas conversas do projeto (`string[]`), para os seletores (v0.6). */
   mcpsVistos: text('mcps_vistos').notNull().default('[]'),
+  /** Branch e worktree por tarefa (v0.9); `null` = automático (ligado quando a pasta é um repositório git). */
+  usarWorktree: integer('usar_worktree', { mode: 'boolean' }),
+  /** Como o status aparece na issue de origem: `label`, `comentario` ou `nenhum` (v0.9). */
+  statusNaIssue: text('status_na_issue').notNull().default('label'),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {
@@ -149,6 +153,8 @@ export const tarefas = sqliteTable(
     esforco: text('esforco'),
     /** JSON: servidores MCP ligados nesta tarefa (`string[]`); `null` usa o padrão do projeto (v0.6). */
     mcps: text('mcps'),
+    /** JSON: `OrigemTarefa` (issue do GitHub, v0.9); `null` nas criadas no formulário. */
+    origem: text('origem'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -398,4 +404,40 @@ export const pedidosDocs = sqliteTable(
     pedidoEm: text('pedido_em').notNull(),
   },
   (t) => [primaryKey({ columns: [t.projetoId, t.lib] })],
+);
+
+/**
+ * Branch, worktree, PR e CI de cada tarefa (v0.9). Criada quando a primeira sessão do agente abre o
+ * worktree; a branch e o PR ficam depois que o worktree é removido.
+ */
+export const tarefasGit = sqliteTable(
+  'tarefas_git',
+  {
+    tarefaId: text('tarefa_id')
+      .primaryKey()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    branch: text('branch').notNull(),
+    base: text('base').notNull(),
+    /** Caminho absoluto; `null` depois de removido. */
+    worktree: text('worktree'),
+    /** `owner/nome` no GitHub. */
+    repo: text('repo'),
+    prNumero: integer('pr_numero'),
+    prUrl: text('pr_url'),
+    prEstado: text('pr_estado'),
+    sha: text('sha'),
+    ciEstado: text('ci_estado'),
+    /** JSON: `CheckCi[]`. */
+    ciChecks: text('ci_checks').notNull().default('[]'),
+    ciVerificadoEm: text('ci_verificado_em'),
+    /** Voltas do polling sem nenhum check (depois de algumas, `sem-ci`). */
+    ciVoltasSemCheck: integer('ci_voltas_sem_check').notNull().default(0),
+    ciResumo: text('ci_resumo'),
+    erroPublicacao: text('erro_publicacao'),
+    criadoEm: text('criado_em').notNull(),
+  },
+  (t) => [index('tarefas_git_projeto').on(t.projetoId), index('tarefas_git_ci').on(t.ciEstado)],
 );

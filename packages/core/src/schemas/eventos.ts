@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ListaContas } from './contas.js';
 import { CriacaoDocs } from './docs.js';
+import { ConexaoGithub, GitTarefa, Notificacao } from './git.js';
 import { Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
@@ -45,6 +46,12 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('projeto.biblioteca'), projetoId: z.uuid() }),
   /** Pacotes de documentação instalados, removidos ou marcados como verificados (v0.8). */
   z.object({ tipo: z.literal('docs.atualizada') }),
+  /** Conexão com o GitHub mudou (v0.9). */
+  z.object({ tipo: z.literal('github.conexao'), conexao: ConexaoGithub }),
+  /** Branch, worktree, PR ou CI de uma tarefa mudou (v0.9). */
+  z.object({ tipo: z.literal('tarefa.git'), projetoId: z.uuid(), tarefaId: z.uuid(), git: GitTarefa }),
+  /** Notificação enviada aos canais (Telegram, ntfy); o desktop mostra as de PR e CI (v0.9). */
+  z.object({ tipo: z.literal('notificacao'), notificacao: Notificacao }),
   /** Progresso de um pacote sendo criado a partir de link ou PDF. */
   z.object({ tipo: z.literal('docs.criacao'), criacao: CriacaoDocs }),
   /** Docs de um projeto mudaram (pacote adicionado, removido, dependência nova, busca sem pacote). */

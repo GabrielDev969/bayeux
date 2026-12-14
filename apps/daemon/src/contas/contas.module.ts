@@ -15,6 +15,6 @@ import { TerminalService } from './terminal.service';
     ContasService,
     TerminalService,
   ],
-  exports: [ContasService],
+  exports: [ContasService, COFRE],
 })
 export class ContasModule {}

@@ -435,6 +435,7 @@ const ROTULO_ETAPA: Record<string, string> = {
   'resumo-grafo': 'Resumos do grafo',
   'verificacao-limites': 'Verificação de limites',
   'pacote-docs': 'Pacotes de documentação',
+  ci: 'Resumo de falhas do CI',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {

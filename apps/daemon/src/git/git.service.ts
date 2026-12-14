@@ -1,0 +1,322 @@
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  ARQUIVO_DA_ETAPA,
+  GitDoProjeto,
+  StatusNaIssue,
+  type ConfigGitProjetoPatch,
+  type GitTarefa,
+  type Tarefa,
+} from '@bayeux/core';
+import { eq } from 'drizzle-orm';
+import { cp, lstat, mkdir } from 'node:fs/promises';
+import { join, posix, relative, sep } from 'node:path';
+import { BANCO, type Banco } from '../banco/banco';
+import { projetos, tarefasGit } from '../banco/schema';
+import { lerTexto } from '../comum/arquivos';
+import { FilaPorChave } from '../comum/fila';
+import { git } from '../comum/git';
+import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
+import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
+import { EventosService } from '../eventos/eventos.service';
+import { NotificacoesService } from '../notificacoes/notificacoes.service';
+import { TarefasService } from '../tarefas/tarefas.service';
+import { GithubService } from './github.service';
+import { linhaGit, paraGitTarefa } from './linha';
+import {
+  ErroGit,
+  ambienteDeAutenticacao,
+  branchDaTarefa,
+  branchPadrao,
+  buscarBase,
+  commitarTudo,
+  criarWorktree,
+  enviar,
+  raizDoRepositorio,
+  rastreadoNaBase,
+  removerWorktree,
+  repoConfigurado,
+  repoDoGithub,
+  semCredenciais,
+  shaAtual,
+  temCommitsNovos,
+  tituloDoCommit,
+  urlDoOrigin,
+} from './repositorio';
+
+/** Trecho de um entregável no corpo do PR. */
+const LIMITE_SECAO = 3000;
+
+export interface PreparoTarefa {
+  /** Pasta onde o agente trabalha (worktree ou pasta do projeto). */
+  raiz: string;
+  /** Avisos para mostrar no chat (ex.: arquivos do Bayeux fora do git). */
+  avisos: string[];
+}
+
+function cortar(texto: string, max = LIMITE_SECAO): string {
+  const limpo = texto.trim();
+  return limpo.length > max ? `${limpo.slice(0, max - 1)}…` : limpo;
+}
+
+/** Corpo do PR: resumo da entrega, `execucao.md`, `revisao.md` e `Closes #N` (issue de origem). */
+export function corpoDoPr(dados: { codigo: string; entrega: string | null; execucao: string | null; revisao: string | null; fecha: number | null }): string {
+  const partes = [`Tarefa **${dados.codigo}**, feita por um agente no Bayeux e aprovada pelo usuário.`];
+  const entrega = dados.entrega?.replace(/^# .*\n+/, '').trim();
+  if (entrega) partes.push(`## Entrega\n\n${cortar(entrega)}`);
+  if (dados.execucao?.trim()) partes.push(`## Execução\n\n${cortar(dados.execucao.replace(/^# .*\n+/, ''))}`);
+  if (dados.revisao?.trim()) partes.push(`## Revisão\n\n${cortar(dados.revisao.replace(/^# .*\n+/, ''))}`);
+  if (dados.fecha) partes.push(`Closes #${dados.fecha}`);
+  return partes.join('\n\n');
+}
+
+/** Primeiro parágrafo da entrega, para o corpo do commit. */
+export function resumoDaEntrega(entrega: string | null): string {
+  if (!entrega) return '';
+  const sem = entrega.replace(/^# .*\n+/, '');
+  return cortar(sem.split(/\n\n|\n## /)[0] ?? '', 1000);
+}
+
+/**
+ * Git das tarefas (v0.9): worktree por tarefa e publicação (commit, push e PR) quando o usuário aprova
+ * a entrega. Sem repositório git (ou com a opção desligada), as tarefas seguem na pasta do projeto.
+ */
+@Injectable()
+export class GitService {
+  private readonly logger = new Logger('Git');
+  private readonly fila = new FilaPorChave();
+
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    @Inject(OPCOES_DAEMON) private readonly opcoes: OpcoesDaemon,
+    private readonly eventos: EventosService,
+    private readonly github: GithubService,
+    private readonly tarefas: TarefasService,
+    private readonly notificacoes: NotificacoesService,
+  ) {}
+
+  // ── projeto ─────────────────────────────────────────────────────────────
+
+  async doProjeto(projetoId: string): Promise<GitDoProjeto> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const topo = await raizDoRepositorio(projeto.caminho);
+    const remoto = topo ? await urlDoOrigin(topo) : null;
+    const repo = topo ? repoDoGithub(remoto, await repoConfigurado(topo)) : null;
+    const usarWorktree = projeto.usarWorktree ?? !!topo;
+    return GitDoProjeto.parse({
+      usarWorktree,
+      statusNaIssue: StatusNaIssue.catch('label').parse(projeto.statusNaIssue),
+      git: !!topo,
+      remoto: remoto ? semCredenciais(remoto) : null,
+      repo,
+      branchPadrao: topo ? await branchPadrao(topo) : null,
+      worktreeAtivo: !!topo && usarWorktree,
+    });
+  }
+
+  async configurarProjeto(projetoId: string, mudanca: ConfigGitProjetoPatch): Promise<GitDoProjeto> {
+    buscarProjeto(this.banco, projetoId);
+    const set: Partial<LinhaProjeto> = {};
+    if (mudanca.usarWorktree !== undefined) set.usarWorktree = mudanca.usarWorktree;
+    if (mudanca.statusNaIssue !== undefined) set.statusNaIssue = mudanca.statusNaIssue;
+    if (Object.keys(set).length) this.banco.update(projetos).set(set).where(eq(projetos.id, projetoId)).run();
+    return this.doProjeto(projetoId);
+  }
+
+  // ── tarefa ──────────────────────────────────────────────────────────────
+
+  obter(tarefaId: string): GitTarefa | null {
+    const l = linhaGit(this.banco, tarefaId);
+    return l ? paraGitTarefa(l) : null;
+  }
+
+  private avisar(projetoId: string, tarefaId: string): GitTarefa | null {
+    const git = this.obter(tarefaId);
+    if (git) this.eventos.emitir({ tipo: 'tarefa.git', projetoId, tarefaId, git });
+    return git;
+  }
+
+  private async autenticacao(topo: string): Promise<NodeJS.ProcessEnv> {
+    return ambienteDeAutenticacao(await urlDoOrigin(topo), await this.github.token());
+  }
+
+  /**
+   * Antes de uma sessão do agente: cria (ou reabre) o worktree da tarefa e copia a pasta da tarefa
+   * para ele. Sem worktree ativo no projeto, devolve a pasta do projeto.
+   */
+  preparar(tarefa: Tarefa): Promise<PreparoTarefa> {
+    return this.fila.rodar(tarefa.id, async () => {
+      const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+      const linha = linhaGit(this.banco, tarefa.id);
+      if (linha?.worktree && (await existe(linha.worktree))) return { raiz: linha.worktree, avisos: [] };
+
+      const topo = await raizDoRepositorio(projeto.caminho);
+      const usar = projeto.usarWorktree ?? !!topo;
+      // Projeto sem git (ou opção desligada) e tarefa que nunca teve worktree: como até a v0.8.
+      if (!topo || (!usar && !linha)) return { raiz: projeto.caminho, avisos: [] };
+
+      const branch = linha?.branch ?? branchDaTarefa(tarefa.pasta);
+      const base = linha?.base ?? (await branchPadrao(topo));
+      if (!base) throw new BadRequestException({ mensagem: 'O repositório não tem nenhum commit: faça o primeiro commit antes de rodar a tarefa num worktree.' });
+      const inicio = await buscarBase(topo, base, await this.autenticacao(topo));
+      const pastaWorktree = join(this.opcoes.dirBase, 'worktrees', tarefa.projetoId, posix.basename(tarefa.pasta));
+      await mkdir(join(this.opcoes.dirBase, 'worktrees', tarefa.projetoId), { recursive: true });
+      try {
+        await criarWorktree(topo, pastaWorktree, branch, inicio);
+      } catch (erro) {
+        if (erro instanceof ErroGit) throw new BadRequestException({ mensagem: `Não foi possível criar o worktree da tarefa: ${erro.message}` });
+        throw erro;
+      }
+      // Projeto numa subpasta do repositório: a tarefa trabalha na mesma subpasta dentro do worktree.
+      const dentro = relative(topo, projeto.caminho);
+      const raiz = dentro ? join(pastaWorktree, dentro) : pastaWorktree;
+      // Pasta da tarefa (pedido e entregáveis) vai junto; não sobrescreve o que já veio da branch.
+      await cp(join(projeto.caminho, tarefa.pasta), join(raiz, tarefa.pasta), { recursive: true, force: false, errorOnExist: false }).catch(() => undefined);
+
+      const agora = new Date().toISOString();
+      const remoto = await urlDoOrigin(topo);
+      const repo = repoDoGithub(remoto, await repoConfigurado(topo));
+      if (linha) {
+        this.banco.update(tarefasGit).set({ worktree: raiz }).where(eq(tarefasGit.tarefaId, tarefa.id)).run();
+      } else {
+        this.banco
+          .insert(tarefasGit)
+          .values({ tarefaId: tarefa.id, projetoId: tarefa.projetoId, branch, base, worktree: raiz, repo, criadoEm: agora })
+          .run();
+      }
+      this.avisar(tarefa.projetoId, tarefa.id);
+
+      const avisos: string[] = [];
+      const prefixo = dentro ? `${dentro.split(sep).join('/')}/` : '';
+      const faltando = [];
+      for (const caminho of ['AGENTS.md', '.bayeux/grafo']) if (!(await rastreadoNaBase(topo, inicio, `${prefixo}${caminho}`))) faltando.push(caminho);
+      if (faltando.length) {
+        avisos.push(
+          `${faltando.join(' e ')} não ${faltando.length > 1 ? 'estão commitados' : 'está commitado'} em ${base}: no worktree o agente não ${faltando.length > 1 ? 'os' : 'o'} vê pelo caminho normal (lê da pasta do projeto, só como contexto). Commite os arquivos do Bayeux para as próximas tarefas.`,
+        );
+      }
+      this.logger.log(`Worktree de ${tarefa.codigo}: ${branch} a partir de ${inicio}.`);
+      return { raiz, avisos };
+    });
+  }
+
+  /**
+   * O usuário aprovou a entrega: commit convencional, push e PR (ou só push, se o PR já existe).
+   * Falha: grava o motivo em `erroPublicacao` e lança (a tarefa fica em Para revisar).
+   */
+  publicar(tarefa: Tarefa): Promise<GitTarefa> {
+    return this.fila.rodar(tarefa.id, async () => {
+      const linha = linhaGit(this.banco, tarefa.id);
+      if (!linha?.worktree) throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
+      try {
+        const resultado = await this.publicarNoWorktree(tarefa, linha.worktree);
+        return resultado;
+      } catch (erro) {
+        const mensagem = erro instanceof BadRequestException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+        this.banco.update(tarefasGit).set({ erroPublicacao: mensagem }).where(eq(tarefasGit.tarefaId, tarefa.id)).run();
+        this.avisar(tarefa.projetoId, tarefa.id);
+        throw new BadRequestException({ mensagem: `Não foi possível abrir o PR: ${mensagem}` });
+      }
+    });
+  }
+
+  private async publicarNoWorktree(tarefa: Tarefa, raiz: string): Promise<GitTarefa> {
+    const linha = linhaGit(this.banco, tarefa.id)!;
+    if (!linha.repo) throw new Error('O remoto origin não é do GitHub (ou não existe).');
+    const provedor = await this.github.provedor();
+    const topo = (await raizDoRepositorio(raiz)) ?? raiz;
+
+    const [entrega, execucao, revisao] = await Promise.all([
+      lerTexto(raiz, `${tarefa.pasta}/entrega.md`),
+      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.execucao}`),
+      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.revisao}`),
+    ]);
+    try {
+      await commitarTudo(topo, tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo), resumoDaEntrega(entrega));
+    } catch (erro) {
+      throw new Error((erro as Error).message, { cause: erro });
+    }
+    const base = `refs/remotes/origin/${linha.base}`;
+    const temBaseRemota = (await git(topo, ['rev-parse', '--verify', '--quiet', base])).codigo === 0;
+    if (!(await temCommitsNovos(topo, linha.branch, temBaseRemota ? base : linha.base)) && linha.prNumero) {
+      // Nada novo e o PR já existe: só confere o estado.
+    } else {
+      await enviar(topo, linha.branch, await this.autenticacao(topo));
+    }
+    const sha = await shaAtual(topo);
+
+    let pr = linha.prNumero ? await provedor.lerPr(linha.repo, linha.prNumero).catch(() => null) : null;
+    if (!pr || pr.estado !== 'aberto') pr = await provedor.prDaBranch(linha.repo, linha.branch);
+    const novo = !pr || pr.estado !== 'aberto';
+    if (novo) {
+      pr = await provedor.criarPr(linha.repo, {
+        titulo: `${tarefa.codigo}: ${tarefa.titulo}`,
+        corpo: corpoDoPr({ codigo: tarefa.codigo, entrega, execucao, revisao, fecha: tarefa.origem?.repo === linha.repo ? tarefa.origem.numero : null }),
+        head: linha.branch,
+        base: linha.base,
+      });
+    }
+    const aberto = pr!;
+    this.banco
+      .update(tarefasGit)
+      .set({
+        prNumero: aberto.numero,
+        prUrl: aberto.url,
+        prEstado: aberto.estado,
+        sha,
+        ciEstado: 'pendente',
+        ciChecks: '[]',
+        ciVerificadoEm: null,
+        ciVoltasSemCheck: 0,
+        ciResumo: null,
+        erroPublicacao: null,
+      })
+      .where(eq(tarefasGit.tarefaId, tarefa.id))
+      .run();
+    const resultado = this.avisar(tarefa.projetoId, tarefa.id)!;
+    this.notificacoes.notificar({
+      evento: 'pr-aberto',
+      prioridade: 'normal',
+      titulo: `${tarefa.codigo} · ${novo ? 'PR aberto' : 'PR atualizado'}`,
+      corpo: `#${aberto.numero} ${tarefa.titulo}`,
+      projetoId: tarefa.projetoId,
+      tarefaId: tarefa.id,
+      url: aberto.url,
+    });
+    return resultado;
+  }
+
+  /** Remove o worktree (a branch e o PR ficam). */
+  removerWorktree(projetoId: string, tarefaId: string): Promise<GitTarefa> {
+    this.tarefas.obter(projetoId, tarefaId);
+    return this.fila.rodar(tarefaId, async () => {
+      const linha = linhaGit(this.banco, tarefaId);
+      if (!linha) throw new BadRequestException({ mensagem: 'A tarefa não tem branch nem worktree.' });
+      if (linha.worktree) {
+        const projeto = buscarProjeto(this.banco, projetoId);
+        const topo = (await raizDoRepositorio(projeto.caminho)) ?? projeto.caminho;
+        const pastaWorktree = (await raizDoRepositorio(linha.worktree)) ?? linha.worktree;
+        try {
+          await removerWorktree(topo, pastaWorktree);
+        } catch (erro) {
+          throw new BadRequestException({ mensagem: (erro as Error).message });
+        }
+        this.banco.update(tarefasGit).set({ worktree: null }).where(eq(tarefasGit.tarefaId, tarefaId)).run();
+      }
+      return this.avisar(projetoId, tarefaId)!;
+    });
+  }
+
+  /** Atualização vinda do polling do CI (estado, checks, PR mergeado/fechado). */
+  atualizar(projetoId: string, tarefaId: string, set: Partial<typeof tarefasGit.$inferInsert>): GitTarefa | null {
+    this.banco.update(tarefasGit).set(set).where(eq(tarefasGit.tarefaId, tarefaId)).run();
+    return this.avisar(projetoId, tarefaId);
+  }
+}
+
+async function existe(caminho: string): Promise<boolean> {
+  try {
+    return (await lstat(caminho)).isDirectory();
+  } catch {
+    return false;
+  }
+}

@@ -405,6 +405,7 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.esforco ? { effort: opts.esforco } : {}),
         ...(opts.agentes && Object.keys(opts.agentes).length ? { agents: opts.agentes } : {}),
         ...(opts.plugins?.length ? { plugins: opts.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
+        ...(opts.diretoriosAdicionais?.length ? { additionalDirectories: opts.diretoriosAdicionais } : {}),
         ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
         env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },

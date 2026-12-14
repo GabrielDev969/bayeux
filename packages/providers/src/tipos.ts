@@ -9,8 +9,10 @@ import type { UsoAcumulado, UsoModelo } from './uso.js';
 export type EsforcoProvedor = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface OpcoesSessao {
-  /** Pasta do projeto: o agente trabalha nela. */
+  /** Pasta do projeto (ou o worktree da tarefa, v0.9): o agente trabalha nela. */
   cwd: string;
+  /** Pastas extras que o agente pode ler (a pasta do projeto, quando trabalha num worktree). */
+  diretoriosAdicionais?: string[];
   /** Pasta dos entregáveis da tarefa, relativa ao `cwd`. */
   pastaTarefa: string;
   /** Instruções acrescentadas ao prompt de sistema do provedor. */

@@ -1,0 +1,144 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
+import {
+  ConectarTokenGithub,
+  ConfigGitProjetoPatch,
+  ConfigGithub,
+  FiltroIssues,
+  ImportarIssues,
+  type ConexaoGithub,
+  type GitDaTarefa,
+  type GitDoProjeto,
+  type GitTarefa,
+  type ListaPreviaIssues,
+  type TarefaDetalhe,
+} from '@bayeux/core';
+import type { z } from 'zod';
+import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
+import { TarefasService } from '../tarefas/tarefas.service';
+import { CiService } from './ci.service';
+import { GitService } from './git.service';
+import { GithubService } from './github.service';
+import { IssuesService } from './issues.service';
+
+@ApiBearerAuth()
+@Controller('github')
+export class GithubController {
+  constructor(private readonly github: GithubService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Conexão com o GitHub (login, origem, Client ID do App, login pelo navegador em andamento)' })
+  estado(): ConexaoGithub {
+    return this.github.estado();
+  }
+
+  @Put('config')
+  @ApiOperation({ summary: 'Client ID do GitHub App usado no login pelo navegador' })
+  @ApiBody({ schema: esquemaOpenApi(ConfigGithub) })
+  config(@Body(new ZodPipe(ConfigGithub)) corpo: z.infer<typeof ConfigGithub>): ConexaoGithub {
+    return this.github.salvarConfig(corpo);
+  }
+
+  @Post('login')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Começa o login pelo navegador (device flow): devolve o código para github.com/login/device' })
+  iniciarLogin(): Promise<ConexaoGithub> {
+    return this.github.iniciarLogin();
+  }
+
+  @Delete('login')
+  @ApiOperation({ summary: 'Cancela o login pelo navegador em andamento' })
+  cancelarLogin(): ConexaoGithub {
+    return this.github.cancelarLogin();
+  }
+
+  @Post('token')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Conecta com um token colado (fine-grained ou clássico); guardado no cofre do sistema' })
+  @ApiBody({ schema: esquemaOpenApi(ConectarTokenGithub) })
+  token(@Body(new ZodPipe(ConectarTokenGithub)) corpo: z.infer<typeof ConectarTokenGithub>): Promise<ConexaoGithub> {
+    return this.github.conectarToken(corpo.token);
+  }
+
+  @Delete()
+  @ApiOperation({ summary: 'Desconecta (apaga o token do cofre)' })
+  desconectar(): Promise<ConexaoGithub> {
+    return this.github.desconectar();
+  }
+}
+
+@ApiBearerAuth()
+@Controller('projetos/:id')
+export class GitProjetoController {
+  constructor(
+    private readonly git: GitService,
+    private readonly ci: CiService,
+    private readonly issues: IssuesService,
+    private readonly tarefas: TarefasService,
+  ) {}
+
+  @Get('git')
+  @ApiOperation({ summary: 'Repositório do projeto (git, origin, repo do GitHub, branch padrão) e opções de worktree e status na issue' })
+  doProjeto(@Param('id') id: string): Promise<GitDoProjeto> {
+    return this.git.doProjeto(id);
+  }
+
+  @Patch('git')
+  @ApiOperation({ summary: 'Liga ou desliga branch e worktree por tarefa; escolhe como o status aparece na issue' })
+  @ApiBody({ schema: esquemaOpenApi(ConfigGitProjetoPatch) })
+  configurar(@Param('id') id: string, @Body(new ZodPipe(ConfigGitProjetoPatch)) corpo: z.infer<typeof ConfigGitProjetoPatch>): Promise<GitDoProjeto> {
+    return this.git.configurarProjeto(id, corpo);
+  }
+
+  @Get('tarefas/:tarefaId/git')
+  @ApiOperation({ summary: 'Branch, worktree, PR e CI da tarefa (null antes do primeiro agente ou sem git)' })
+  daTarefa(@Param('id') id: string, @Param('tarefaId') tarefaId: string): GitDaTarefa {
+    this.tarefas.obter(id, tarefaId);
+    return { git: this.git.obter(tarefaId) };
+  }
+
+  @Post('tarefas/:tarefaId/git/publicar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Tenta de novo o commit, o push e o PR da entrega aprovada' })
+  async publicar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<GitTarefa> {
+    const { tarefa } = this.tarefas.obter(id, tarefaId);
+    const git = await this.git.publicar(tarefa);
+    if (tarefa.status === 'para-revisar') await this.tarefas.mudarStatus(id, tarefaId, 'pronto', 'usuario', 'PR aberto.');
+    return git;
+  }
+
+  @Post('tarefas/:tarefaId/git/ci')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Lê os checks do CI agora (sem esperar o polling)' })
+  async verificarCi(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<GitDaTarefa> {
+    this.tarefas.obter(id, tarefaId);
+    await this.ci.verificar();
+    return { git: this.git.obter(tarefaId) };
+  }
+
+  @Delete('tarefas/:tarefaId/git/worktree')
+  @ApiOperation({ summary: 'Remove o worktree da tarefa (a branch e o PR ficam)' })
+  removerWorktree(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<GitTarefa> {
+    return this.git.removerWorktree(id, tarefaId);
+  }
+
+  @Post('tarefas/:tarefaId/aprovar-origem')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Aprova a tarefa de uma issue de pessoa de fora: o agente pode iniciar' })
+  aprovarOrigem(@Param('id') id: string, @Param('tarefaId') tarefaId: string): TarefaDetalhe {
+    return this.tarefas.aprovarOrigem(id, tarefaId);
+  }
+
+  @Get('github/issues/previa')
+  @ApiOperation({ summary: 'Issues abertas (do repositório ou de um GitHub Project) com tipo, local, complexidade, achados e autor de fora' })
+  previa(@Param('id') id: string, @Query(new ZodPipe(FiltroIssues)) filtro: z.infer<typeof FiltroIssues>): Promise<ListaPreviaIssues> {
+    return this.issues.previa(id, filtro);
+  }
+
+  @Post('github/issues/importar')
+  @ApiOperation({ summary: 'Cria tarefas Na fila a partir das issues escolhidas (achados de injeção exigem confirmarAchados)' })
+  @ApiBody({ schema: esquemaOpenApi(ImportarIssues) })
+  importar(@Param('id') id: string, @Body(new ZodPipe(ImportarIssues)) corpo: z.infer<typeof ImportarIssues>): Promise<TarefaDetalhe[]> {
+    return this.issues.importar(id, corpo);
+  }
+}

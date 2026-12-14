@@ -5,6 +5,9 @@ export const COFRE = Symbol('COFRE');
 /**
  * Cofre do sistema operacional para as chaves de API (Keychain no macOS, Credential Manager no
  * Windows, Secret Service no Linux). Só o daemon lê, e só para passar a chave à sessão da conta.
+ *
+ * A partir da v0.9 também guarda os segredos das integrações, com ids `integracao:<nome>` (token do
+ * GitHub, do bot do Telegram e do ntfy); os das contas são os UUIDs delas.
  */
 export interface Cofre {
   guardar(contaId: string, segredo: string): Promise<void>;
@@ -14,12 +17,21 @@ export interface Cofre {
 
 const SERVICO = 'Bayeux';
 
+export const PREFIXO_INTEGRACAO = 'integracao:';
+
+/** Ids das integrações no cofre (v0.9). */
+export const SEGREDO = {
+  github: `${PREFIXO_INTEGRACAO}github`,
+  telegram: `${PREFIXO_INTEGRACAO}telegram`,
+  ntfy: `${PREFIXO_INTEGRACAO}ntfy`,
+} as const;
+
 export class CofreDoSistema implements Cofre {
   private readonly logger = new Logger('Cofre');
 
   private async entrada(contaId: string) {
     const { AsyncEntry } = await import('@napi-rs/keyring');
-    return new AsyncEntry(SERVICO, `conta:${contaId}`);
+    return new AsyncEntry(SERVICO, contaId.startsWith(PREFIXO_INTEGRACAO) ? contaId : `conta:${contaId}`);
   }
 
   async guardar(contaId: string, segredo: string): Promise<void> {
