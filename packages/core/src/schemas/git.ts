@@ -242,14 +242,55 @@ export type PreviaDaTarefa = z.infer<typeof PreviaDaTarefa>;
 export const StatusNaIssue = z.enum(['label', 'comentario', 'nenhum']);
 export type StatusNaIssue = z.infer<typeof StatusNaIssue>;
 
+/**
+ * Padrões de git do projeto (ajuste da v0.9). Os modelos aceitam `{tipo}` (feat, fix...), `{codigo}`
+ * (T-012), `{numero}` (12), `{issue}` (número da issue de origem), `{slug}`, `{titulo}`, `{escopo}` e
+ * `{resumo}` (os dois últimos o agente manda na entrega). Variável vazia some com o separador ao lado.
+ */
+export const VARIAVEIS_MODELO_GIT = [
+  'tipo',
+  'codigo',
+  'numero',
+  'issue',
+  'slug',
+  'titulo',
+  'escopo',
+  'resumo',
+] as const;
+export const PADROES_GIT_PADRAO = {
+  branchBase: null,
+  modeloBranch: 'bayeux/{codigo}-{slug}',
+  modeloCommit: '{tipo}({codigo}): {titulo}',
+  modeloTituloPr: '{codigo}: {titulo}',
+  skillPadroes: null,
+} as const;
+const modelo = (padrao: string) =>
+  z.string().trim().min(1, 'O modelo não pode ficar vazio.').max(200).default(padrao);
+export const PadroesGit = z.object({
+  /** Branch de onde as tarefas saem e para onde vão os PRs; `null` = a branch padrão do remoto. */
+  branchBase: z.string().trim().min(1).max(200).nullable().default(null),
+  modeloBranch: modelo(PADROES_GIT_PADRAO.modeloBranch),
+  modeloCommit: modelo(PADROES_GIT_PADRAO.modeloCommit),
+  modeloTituloPr: modelo(PADROES_GIT_PADRAO.modeloTituloPr),
+  /** Skill do projeto (`.claude/skills/<nome>/`) com os padrões de commit e PR, que o agente segue na entrega. */
+  skillPadroes: z.string().trim().min(1).max(200).nullable().default(null),
+});
+export type PadroesGit = z.infer<typeof PadroesGit>;
+
 export const ConfigGitProjeto = z.object({
   /** Branch e worktree por tarefa (padrão: ligado quando a pasta é um repositório git). */
   usarWorktree: z.boolean(),
   statusNaIssue: StatusNaIssue,
+  padroes: PadroesGit,
 });
 export type ConfigGitProjeto = z.infer<typeof ConfigGitProjeto>;
 
-export const ConfigGitProjetoPatch = ConfigGitProjeto.partial().strict();
+export const ConfigGitProjetoPatch = ConfigGitProjeto.partial()
+  .extend({
+    /** Repositório do GitHub (`dono/nome` ou URL): cria o `origin` se faltar; senão, liga o projeto a ele. */
+    repoGithub: z.string().trim().min(1).max(300).optional(),
+  })
+  .strict();
 export type ConfigGitProjetoPatch = z.infer<typeof ConfigGitProjetoPatch>;
 
 export const GitDoProjeto = ConfigGitProjeto.extend({
@@ -262,6 +303,13 @@ export const GitDoProjeto = ConfigGitProjeto.extend({
   branchPadrao: z.string().nullable(),
   /** As próximas tarefas rodam em worktree (repositório git e opção ligada). */
   worktreeAtivo: z.boolean(),
+  /** Skills do projeto (`.claude/skills/*`), para escolher a de padrões. */
+  skills: z.array(z.string()).default([]),
+  /** Como ficam os nomes com os padrões atuais, numa tarefa de exemplo. */
+  exemplos: z
+    .object({ branch: z.string(), commit: z.string(), tituloPr: z.string() })
+    .nullable()
+    .default(null),
 });
 export type GitDoProjeto = z.infer<typeof GitDoProjeto>;
 

@@ -53,7 +53,7 @@ import { EconomiaService } from '../uso/economia.service';
 import { DocsProjetoService } from '../docs/docs-projeto.service';
 import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
-import { GitService } from '../git/git.service';
+import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
 import { raizDaTarefa } from '../git/linha';
 import { tituloDoCommit } from '../git/repositorio';
 import { PrService } from '../git/pr.service';
@@ -992,7 +992,7 @@ ${r.resumo}
       cwd: raiz,
       ...(raiz !== projeto.caminho ? { diretoriosAdicionais: [projeto.caminho] } : {}),
       pastaTarefa: tarefa.pasta,
-      promptSistema: promptDoFluxo(tarefa, this.git.obter(tarefa.id)),
+      promptSistema: promptDoFluxo(tarefa, this.git.obter(tarefa.id), this.git.padroes(tarefa.projetoId)),
       ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
       regrasPermissao: [...regras],
       modo,
@@ -1034,6 +1034,8 @@ ${r.resumo}
         const alterados = await arquivosAlterados(raiz, this.git.obter(tarefaId)?.base);
         const data = new Date().toISOString().slice(0, 10);
         await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data)).catch(comoErroDaFerramenta);
+        // Textos de git no padrão do projeto: o commit e o PR da aprovação usam (fora do commit).
+        await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_GIT_ENTREGA}`, `${JSON.stringify(entrega.git ?? {}, null, 2)}\n`).catch(comoErroDaFerramenta);
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);

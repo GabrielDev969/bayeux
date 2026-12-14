@@ -39,6 +39,8 @@ export const projetos = sqliteTable('projetos', {
   usarWorktree: integer('usar_worktree', { mode: 'boolean' }),
   /** Como o status aparece na issue de origem: `label`, `comentario` ou `nenhum` (v0.9). */
   statusNaIssue: text('status_na_issue').notNull().default('label'),
+  /** Padrões de git do projeto (JSON de `PadroesGit`); `null` = os do Bayeux. */
+  padroesGit: text('padroes_git'),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {

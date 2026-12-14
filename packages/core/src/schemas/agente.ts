@@ -123,6 +123,23 @@ export const EntradaEntrega = z.object({
     .default([]),
   /** Prints em `<pasta da tarefa>/provas/`, pelo nome do arquivo. */
   provas: z.array(z.object({ arquivo: z.string().trim().min(1).max(200), legenda: z.string().max(300).default('') })).max(10).default([]),
+  /** Textos de git no padrão do projeto (ajuste da v0.9): usados no commit e no PR ao aprovar. */
+  git: z
+    .object({
+      /** Escopo do commit (`{escopo}`), ex.: o módulo. */
+      escopo: z
+        .string()
+        .trim()
+        .max(40)
+        .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'Escopo só com letras, números, ponto, hífen e sublinhado.')
+        .optional(),
+      /** Resumo curto do commit (`{resumo}`), uma linha. */
+      resumo: z.string().trim().min(1).max(100).regex(/^[^\n]*$/, 'O resumo é uma linha só.').optional(),
+      tituloPr: z.string().trim().min(1).max(120).regex(/^[^\n]*$/, 'O título é uma linha só.').optional(),
+      /** Descrição do PR em markdown, quando a skill de padrões define o formato. */
+      descricaoPr: z.string().trim().min(1).max(20_000).optional(),
+    })
+    .optional(),
 });
 export type EntradaEntrega = z.infer<typeof EntradaEntrega>;
 

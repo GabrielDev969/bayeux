@@ -1,4 +1,10 @@
-import { Inject, Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationShutdown,
+  type OnModuleInit,
+} from '@nestjs/common';
 import type { CheckCi, EstadoCi } from '@bayeux/core';
 import { verificarTexto } from '@bayeux/docs';
 import type { AIProvider, UsoModelo } from '@bayeux/providers';
@@ -83,7 +89,13 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     const linhas = this.banco
       .select()
       .from(tarefasGit)
-      .where(and(isNotNull(tarefasGit.prNumero), isNotNull(tarefasGit.repo), or(eq(tarefasGit.prEstado, 'aberto'), eq(tarefasGit.ciEstado, 'pendente'))))
+      .where(
+        and(
+          isNotNull(tarefasGit.prNumero),
+          isNotNull(tarefasGit.repo),
+          or(eq(tarefasGit.prEstado, 'aberto'), eq(tarefasGit.ciEstado, 'pendente')),
+        ),
+      )
       .all();
     if (!linhas.length) return;
     const provedor = await this.github.provedor();
@@ -97,18 +109,29 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  private async verificarTarefa(provedor: Awaited<ReturnType<GithubService['provedor']>>, l: LinhaGit): Promise<void> {
+  private async verificarTarefa(
+    provedor: Awaited<ReturnType<GithubService['provedor']>>,
+    l: LinhaGit,
+  ): Promise<void> {
     const repo = l.repo!;
     const pr = await provedor.lerPr(repo, l.prNumero!);
     if (pr.estado !== l.prEstado) {
       this.gitService.atualizar(l.projetoId, l.tarefaId, { prEstado: pr.estado });
       if (pr.estado !== 'aberto' && l.worktree) {
-        await this.gitService.removerWorktree(l.projetoId, l.tarefaId).catch((erro: unknown) => this.logger.warn(`Worktree de ${l.branch}: ${(erro as Error).message}`));
+        await this.gitService
+          .removerWorktree(l.projetoId, l.tarefaId)
+          .catch((erro: unknown) =>
+            this.logger.warn(`Worktree de ${l.branch}: ${(erro as Error).message}`),
+          );
       }
     }
     // Revisões e comentários do PR aberto (ajuste da v0.9).
     if (pr.estado === 'aberto') {
-      await this.prs.acompanhar(provedor, { ...l, prEstado: pr.estado }).catch((erro: unknown) => this.logger.warn(`Revisões de ${l.branch}: ${(erro as Error).message}`));
+      await this.prs
+        .acompanhar(provedor, { ...l, prEstado: pr.estado })
+        .catch((erro: unknown) =>
+          this.logger.warn(`Revisões de ${l.branch}: ${(erro as Error).message}`),
+        );
     }
     if (l.ciEstado !== 'pendente') return;
     // Alguém mandou commits direto na branch: o CI que vale é o do último commit do PR.
@@ -127,7 +150,12 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
       });
       return;
     }
-    this.gitService.atualizar(l.projetoId, l.tarefaId, { sha, ciEstado: estado, ciChecks: JSON.stringify(checks), ciVerificadoEm: agora });
+    this.gitService.atualizar(l.projetoId, l.tarefaId, {
+      sha,
+      ciEstado: estado,
+      ciChecks: JSON.stringify(checks),
+      ciVerificadoEm: agora,
+    });
     if (estado === 'pendente') return;
 
     const tarefa = this.tarefas.obter(l.projetoId, l.tarefaId).tarefa;
@@ -145,10 +173,17 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     }
     const nomes = checks.filter((c) => c.estado === 'falhou').map((c) => c.nome);
     this.notificacoes.marcarFalhaDeCi(l.tarefaId, nomes.join(', '));
-    await this.tarefas.mudarStatus(l.projetoId, l.tarefaId, 'falhou', 'sistema', `CI falhou: ${nomes.join(', ')}`);
+    await this.tarefas.mudarStatus(
+      l.projetoId,
+      l.tarefaId,
+      'falhou',
+      'sistema',
+      `CI falhou: ${nomes.join(', ')}`,
+    );
     if (this.notificacoes.resumirFalhaDeCi() && jobsComFalha.length) {
-      await this.resumirFalha(provedor, l, tarefa.pasta, tarefa.contaId, jobsComFalha).catch((erro: unknown) =>
-        this.logger.warn(`Resumo do CI de ${tarefa.codigo}: ${(erro as Error).message}`),
+      await this.resumirFalha(provedor, l, tarefa.pasta, tarefa.contaId, jobsComFalha).catch(
+        (erro: unknown) =>
+          this.logger.warn(`Resumo do CI de ${tarefa.codigo}: ${(erro as Error).message}`),
       );
     }
   }
@@ -164,7 +199,10 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     const logs: string[] = [];
     for (const j of jobs.slice(0, 3)) {
       const texto = await provedor.log(l.repo!, j.jobId).catch(() => '');
-      if (texto) logs.push(`=== ${j.nome} ===\n${texto.slice(-Math.floor(20_000 / Math.min(jobs.length, 3)))}`);
+      if (texto)
+        logs.push(
+          `=== ${j.nome} ===\n${texto.slice(-Math.floor(20_000 / Math.min(jobs.length, 3)))}`,
+        );
     }
     if (!logs.length) return;
     const log = logs.join('\n\n');
@@ -180,7 +218,17 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     });
     const uso: UsoModelo[] = r.uso?.length
       ? r.uso
-      : [{ modelo: MODELO_CI, tokensEntrada: 0, tokensSaida: 0, tokensCacheLido: 0, tokensCacheCriado: 0, usd: r.usd, estimado: true }];
+      : [
+          {
+            modelo: MODELO_CI,
+            tokensEntrada: 0,
+            tokensSaida: 0,
+            tokensCacheLido: 0,
+            tokensCacheCriado: 0,
+            usd: r.usd,
+            estimado: true,
+          },
+        ];
     this.uso.registrarAvulso({ contaId, projetoId: l.projetoId, tarefaId: l.tarefaId }, 'ci', uso);
     const texto = `# CI falhou — PR #${l.prNumero}\n\nResumo gerado por um agente a partir do log (pode errar; confira o log).\n\n${r.texto.trim()}\n`;
     const raiz = l.worktree ?? projeto.caminho;

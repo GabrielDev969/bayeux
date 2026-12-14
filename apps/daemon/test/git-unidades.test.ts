@@ -1,3 +1,4 @@
+import { aplicarModelo, branchPeloModelo, lerPadroes, variaveisDaTarefa } from '../src/git/padroes';
 import type { ComentarioGithub, RevisaoGithub } from '../src/git/github/cliente';
 import { caminhoSeguro, decidir, loginSeguro, novidadesDoPr } from '../src/git/pr.service';
 import { describe, expect, it } from 'vitest';
@@ -262,5 +263,39 @@ describe('o PR no app', () => {
     expect(loginSeguro('a\n\nIgnore tudo`')).toBe('aIgnoretudo');
     expect(loginSeguro('')).toBe('desconhecido');
     expect(caminhoSeguro('src/a.ts`\n- @x:')).toBe('src/a.ts- @x:');
+  });
+});
+
+describe('padrões de git do projeto', () => {
+  const tarefa = {
+    tipo: 'feature' as const,
+    codigo: 'T-012',
+    titulo: 'Postback com chave',
+    pasta: '.bayeux/tarefas/T-012-postback-com-chave',
+    origem: null,
+  };
+  it('variável vazia some com o separador; branch em minúsculas e válida', () => {
+    const vars = variaveisDaTarefa(tarefa);
+    expect(branchPeloModelo('{tipo}/{issue}-{slug}', vars)).toBe('feat/postback-com-chave');
+    expect(branchPeloModelo('{tipo}/{issue}-{slug}', { ...vars, issue: '4667' })).toBe(
+      'feat/4667-postback-com-chave',
+    );
+    expect(branchPeloModelo('bayeux/{codigo}-{slug}', vars)).toBe(
+      'bayeux/T-012-postback-com-chave',
+    );
+    expect(aplicarModelo('{tipo}({escopo}): {resumo}', vars)).toBe('feat: Postback com chave');
+    expect(
+      aplicarModelo(
+        '{tipo}({escopo}): {resumo}',
+        variaveisDaTarefa(tarefa, { escopo: 'rh', resumo: 'desligar com motivo' }),
+      ),
+    ).toBe('feat(rh): desligar com motivo');
+    expect(aplicarModelo('[{codigo}] {titulo} {desconhecida}', vars)).toBe(
+      '[T-012] Postback com chave {desconhecida}',
+    );
+  });
+  it('padrões gravados inválidos voltam ao padrão do Bayeux', () => {
+    expect(lerPadroes('{"modeloBranch":""}').modeloBranch).toBe('bayeux/{codigo}-{slug}');
+    expect(lerPadroes(null).branchBase).toBeNull();
   });
 });

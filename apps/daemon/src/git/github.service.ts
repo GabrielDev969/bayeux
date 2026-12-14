@@ -1,4 +1,10 @@
-import { BadRequestException, Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { ConexaoGithub, OrigemConexaoGithub, type ConfigGithub } from '@bayeux/core';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -51,7 +57,11 @@ export class GithubService implements OnModuleDestroy {
   }
 
   private lerGuardado(): Guardado {
-    const linha = this.banco.select().from(configuracoes).where(eq(configuracoes.chave, CHAVE)).get();
+    const linha = this.banco
+      .select()
+      .from(configuracoes)
+      .where(eq(configuracoes.chave, CHAVE))
+      .get();
     let base: Guardado = Guardado.parse({});
     if (linha) {
       try {
@@ -65,7 +75,11 @@ export class GithubService implements OnModuleDestroy {
   }
 
   private gravar(mudanca: Partial<Guardado>): void {
-    const linha = this.banco.select().from(configuracoes).where(eq(configuracoes.chave, CHAVE)).get();
+    const linha = this.banco
+      .select()
+      .from(configuracoes)
+      .where(eq(configuracoes.chave, CHAVE))
+      .get();
     let atual: Guardado = Guardado.parse({});
     if (linha) {
       try {
@@ -89,7 +103,13 @@ export class GithubService implements OnModuleDestroy {
       login: g.login,
       origem: g.origem,
       clientId: g.clientId,
-      loginPendente: this.pendente ? { codigo: this.pendente.codigo, url: this.pendente.url, expiraEm: new Date(this.pendente.expiraEm).toISOString() } : null,
+      loginPendente: this.pendente
+        ? {
+            codigo: this.pendente.codigo,
+            url: this.pendente.url,
+            expiraEm: new Date(this.pendente.expiraEm).toISOString(),
+          }
+        : null,
       erro: this.erro,
     });
   }
@@ -108,7 +128,10 @@ export class GithubService implements OnModuleDestroy {
   /** Começa o login pelo navegador: devolve o código que o usuário digita em `github.com/login/device`. */
   async iniciarLogin(): Promise<ConexaoGithub> {
     const { clientId } = this.lerGuardado();
-    if (!clientId) throw new BadRequestException({ mensagem: 'Informe o Client ID do GitHub App antes de conectar.' });
+    if (!clientId)
+      throw new BadRequestException({
+        mensagem: 'Informe o Client ID do GitHub App antes de conectar.',
+      });
     this.cancelarPendente();
     this.erro = null;
     let codigo;
@@ -124,7 +147,8 @@ export class GithubService implements OnModuleDestroy {
       url: codigo.url,
       expiraEm: Date.now() + codigo.expiraEmSegundos * 1000,
       // `BAYEUX_GITHUB_INTERVALO_MS` encurta a espera nos testes (o GitHub pede 5 s entre consultas).
-      intervaloMs: Number(process.env.BAYEUX_GITHUB_INTERVALO_MS) || codigo.intervaloSegundos * 1000,
+      intervaloMs:
+        Number(process.env.BAYEUX_GITHUB_INTERVALO_MS) || codigo.intervaloSegundos * 1000,
       temporizador: null,
     };
     this.agendar();
@@ -156,7 +180,10 @@ export class GithubService implements OnModuleDestroy {
       this.avisar();
       return;
     }
-    const r = await new ClienteGithub(this.enderecos, null).trocarDispositivo(p.clientId, p.deviceCode);
+    const r = await new ClienteGithub(this.enderecos, null).trocarDispositivo(
+      p.clientId,
+      p.deviceCode,
+    );
     if (this.pendente !== p) return;
     switch (r.tipo) {
       case 'pendente':
@@ -175,7 +202,12 @@ export class GithubService implements OnModuleDestroy {
         return;
       default:
         this.pendente = null;
-        this.erro = r.tipo === 'negado' ? 'O acesso foi negado no GitHub.' : r.tipo === 'expirado' ? 'O código expirou. Comece o login de novo.' : `Falha no login: ${r.mensagem}`;
+        this.erro =
+          r.tipo === 'negado'
+            ? 'O acesso foi negado no GitHub.'
+            : r.tipo === 'expirado'
+              ? 'O código expirou. Comece o login de novo.'
+              : `Falha no login: ${r.mensagem}`;
         this.avisar();
     }
   }

@@ -129,7 +129,8 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
         'Último passo da tarefa: entrega para o usuário revisar (status "Para revisar"; só ele põe Pronto). ' +
         'Mande o resumo do que foi feito, cada critério de aceite com atendido e como verificou, os comandos que rodou ' +
         `(testes, lint, build) com o resultado e, se a mudança for visual, os prints salvos em <pasta da tarefa>/${PASTA_PROVAS}/. ` +
-        'Os arquivos alterados o Bayeux pega do git. Depois de entregar, termine com um resumo curto e espere a revisão.',
+        'Os arquivos alterados o Bayeux pega do git. Em `git`, os textos de commit e PR no padrão do projeto, quando as instruções da tarefa pedirem. ' +
+        'Depois de entregar, termine com um resumo curto e espere a revisão.',
       entrada: EntradaEntrega.shape,
       executar: (a) => ctx.entregarParaRevisao(EntradaEntrega.parse(a)),
     },

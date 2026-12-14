@@ -22,7 +22,12 @@ export function paraGitTarefa(l: LinhaGit): GitTarefa {
     repo: l.repo,
     pr:
       l.prNumero && l.prUrl
-        ? { numero: l.prNumero, url: l.prUrl, estado: EstadoPr.parse(l.prEstado ?? 'aberto'), decisao: l.prDecisao ? DecisaoPr.parse(l.prDecisao) : null }
+        ? {
+            numero: l.prNumero,
+            url: l.prUrl,
+            estado: EstadoPr.parse(l.prEstado ?? 'aberto'),
+            decisao: l.prDecisao ? DecisaoPr.parse(l.prDecisao) : null,
+          }
         : null,
     sha: l.sha,
     ci: l.ciEstado

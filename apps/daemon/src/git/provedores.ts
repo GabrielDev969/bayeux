@@ -1,7 +1,13 @@
 import type { CheckCi, EstadoPr, StatusTarefa, StatusNaIssue } from '@bayeux/core';
 import { ROTULO_STATUS_TAREFA } from '@bayeux/core';
 import type { ArquivoPr, CommitPr } from '@bayeux/core';
-import type { CabecalhoPrGithub, ClienteGithub, ComentarioGithub, IssueGithub, RevisaoGithub } from './github/cliente';
+import type {
+  CabecalhoPrGithub,
+  ClienteGithub,
+  ComentarioGithub,
+  IssueGithub,
+  RevisaoGithub,
+} from './github/cliente';
 
 /**
  * Camadas da especificação ("GitHub, CI e notificações" e "Importar tarefas do repositório"): o resto
@@ -18,7 +24,10 @@ export interface PrRemoto {
 
 export interface GitProvider {
   readonly nome: string;
-  criarPr(repo: string, dados: { titulo: string; corpo: string; head: string; base: string }): Promise<PrRemoto>;
+  criarPr(
+    repo: string,
+    dados: { titulo: string; corpo: string; head: string; base: string },
+  ): Promise<PrRemoto>;
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null>;
   lerPr(repo: string, numero: number): Promise<PrRemoto>;
   cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub>;
@@ -27,7 +36,12 @@ export interface GitProvider {
   revisoesDoPr(repo: string, numero: number): Promise<RevisaoGithub[]>;
   comentariosDoPr(repo: string, numero: number): Promise<ComentarioGithub[]>;
   /** Comentário na conversa do PR (`linha`: resposta no fio de um comentário de linha). */
-  responderNoPr(repo: string, numero: number, texto: string, comentarioDeLinha?: number): Promise<void>;
+  responderNoPr(
+    repo: string,
+    numero: number,
+    texto: string,
+    comentarioDeLinha?: number,
+  ): Promise<void>;
 }
 
 export interface ChecksRemotos {
@@ -46,11 +60,20 @@ export type IssueRemota = IssueGithub;
 
 export interface TaskSourceProvider {
   readonly nome: string;
-  issues(repo: string, filtro: { label?: string; milestone?: string; responsavel?: string }): Promise<IssueRemota[]>;
+  issues(
+    repo: string,
+    filtro: { label?: string; milestone?: string; responsavel?: string },
+  ): Promise<IssueRemota[]>;
   issuesDoProject(project: string): Promise<IssueRemota[]>;
   issue(repo: string, numero: number): Promise<IssueRemota>;
   /** Mostra o status do Bayeux na issue (label `bayeux:<status>` ou comentário). */
-  marcarStatus(repo: string, numero: number, status: StatusTarefa, modo: StatusNaIssue, codigo: string): Promise<void>;
+  marcarStatus(
+    repo: string,
+    numero: number,
+    status: StatusTarefa,
+    modo: StatusNaIssue,
+    codigo: string,
+  ): Promise<void>;
 }
 
 export const PREFIXO_LABEL = 'bayeux:';
@@ -67,7 +90,10 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
 
   constructor(private readonly cliente: ClienteGithub) {}
 
-  criarPr(repo: string, dados: { titulo: string; corpo: string; head: string; base: string }): Promise<PrRemoto> {
+  criarPr(
+    repo: string,
+    dados: { titulo: string; corpo: string; head: string; base: string },
+  ): Promise<PrRemoto> {
     return this.cliente.criarPr(repo, dados);
   }
 
@@ -99,8 +125,15 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
     return this.cliente.comentariosDoPr(repo, numero);
   }
 
-  responderNoPr(repo: string, numero: number, texto: string, comentarioDeLinha?: number): Promise<void> {
-    return comentarioDeLinha ? this.cliente.responderComentarioDeLinha(repo, numero, comentarioDeLinha, texto) : this.cliente.comentar(repo, numero, texto);
+  responderNoPr(
+    repo: string,
+    numero: number,
+    texto: string,
+    comentarioDeLinha?: number,
+  ): Promise<void> {
+    return comentarioDeLinha
+      ? this.cliente.responderComentarioDeLinha(repo, numero, comentarioDeLinha, texto)
+      : this.cliente.comentar(repo, numero, texto);
   }
 
   checks(repo: string, sha: string): Promise<ChecksRemotos> {
@@ -111,7 +144,10 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
     return this.cliente.logDoJob(repo, jobId);
   }
 
-  issues(repo: string, filtro: { label?: string; milestone?: string; responsavel?: string }): Promise<IssueRemota[]> {
+  issues(
+    repo: string,
+    filtro: { label?: string; milestone?: string; responsavel?: string },
+  ): Promise<IssueRemota[]> {
     return this.cliente.issues(repo, filtro);
   }
 
@@ -123,16 +159,33 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
     return this.cliente.issue(repo, numero);
   }
 
-  async marcarStatus(repo: string, numero: number, status: StatusTarefa, modo: StatusNaIssue, codigo: string): Promise<void> {
+  async marcarStatus(
+    repo: string,
+    numero: number,
+    status: StatusTarefa,
+    modo: StatusNaIssue,
+    codigo: string,
+  ): Promise<void> {
     if (modo === 'nenhum') return;
     if (modo === 'comentario') {
-      await this.cliente.comentar(repo, numero, `Bayeux · ${codigo}: **${ROTULO_STATUS_TAREFA[status]}**`);
+      await this.cliente.comentar(
+        repo,
+        numero,
+        `Bayeux · ${codigo}: **${ROTULO_STATUS_TAREFA[status]}**`,
+      );
       return;
     }
     const nova = labelDoStatus(status);
     const atual = await this.cliente.issue(repo, numero);
-    await this.cliente.garantirLabel(repo, nova, COR_LABEL, `Status da tarefa no Bayeux: ${ROTULO_STATUS_TAREFA[status]}`);
-    for (const l of atual.rotulos) if (l.startsWith(PREFIXO_LABEL) && l !== nova) await this.cliente.removerLabel(repo, numero, l);
+    await this.cliente.garantirLabel(
+      repo,
+      nova,
+      COR_LABEL,
+      `Status da tarefa no Bayeux: ${ROTULO_STATUS_TAREFA[status]}`,
+    );
+    for (const l of atual.rotulos)
+      if (l.startsWith(PREFIXO_LABEL) && l !== nova)
+        await this.cliente.removerLabel(repo, numero, l);
     if (!atual.rotulos.includes(nova)) await this.cliente.adicionarLabels(repo, numero, [nova]);
   }
 }

@@ -85,6 +85,13 @@
       "when": 1797255496042,
       "tag": "0011_pr",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797259248848,
+      "tag": "0012_padroes_git",
+      "breakpoints": true
     }
   ]
 }

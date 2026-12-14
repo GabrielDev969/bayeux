@@ -674,6 +674,130 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     expect((await lerGit(c, rota)).pr?.decisao).toBe('aprovado');
   });
 
+  it('padrões do projeto: repositório ligado pela tela, base, modelos de branch, commit e PR, e a skill no prompt', async () => {
+    const roteiro: Roteiros = {
+      inicial: [
+        ...ROTEIRO.inicial.slice(0, -1),
+        {
+          tipo: 'bayeux',
+          nome: 'entregar_para_revisao',
+          args: {
+            resumo: 'Mensagem de cupom vencido.',
+            git: {
+              escopo: 'checkout',
+              resumo: 'mensagem de cupom vencido',
+              tituloPr: 'fix(checkout): cupom vencido',
+            },
+          },
+        },
+      ],
+      seguinte: [],
+    };
+    const c = await montar(roteiro);
+    await conectarPorToken(c);
+    // Sem origin: ligar pela tela cria o remoto apontando para o GitHub.
+    const g = gitEm(c.pasta);
+    g('remote', 'remove', 'origin');
+    g('config', '--unset', 'bayeux.github');
+    expect(
+      (await c.http.get(`/projetos/${c.projetoId}/git`).set(c.amb.auth).expect(200)).body,
+    ).toMatchObject({ repo: null, remoto: null });
+    await c.http
+      .patch(`/projetos/${c.projetoId}/git`)
+      .set(c.amb.auth)
+      .send({ repoGithub: 'não é repo' })
+      .expect(400);
+    const ligado = (
+      await c.http
+        .patch(`/projetos/${c.projetoId}/git`)
+        .set(c.amb.auth)
+        .send({ repoGithub: 'https://github.com/dono/loja' })
+        .expect(200)
+    ).body;
+    expect(ligado).toMatchObject({ repo: REPO });
+    expect(g('remote', 'get-url', 'origin').trim()).toMatch(/\/dono\/loja\.git$/);
+    // Para o push dos testes, o origin volta ao remoto local (o repositório continua ligado por bayeux.github).
+    g('remote', 'set-url', 'origin', c.remoto);
+    await c.http
+      .patch(`/projetos/${c.projetoId}/git`)
+      .set(c.amb.auth)
+      .send({ repoGithub: REPO })
+      .expect(200);
+
+    // develop no remoto, como base.
+    g('push', '-q', 'origin', 'main:develop');
+    await mkdir(join(c.pasta, '.claude', 'skills', 'padroes-git'), { recursive: true });
+    await writeFile(
+      join(c.pasta, '.claude', 'skills', 'padroes-git', 'SKILL.md'),
+      '---\nname: padroes-git\n---\n',
+    );
+    await c.http
+      .patch(`/projetos/${c.projetoId}/git`)
+      .set(c.amb.auth)
+      .send({
+        padroes: {
+          branchBase: 'develop',
+          modeloBranch: '{tipo}',
+          modeloCommit: '{tipo}({escopo}): {resumo}',
+          modeloTituloPr: '{titulo}',
+          skillPadroes: 'padroes-git',
+        },
+      })
+      .expect(400);
+    const configurado = (
+      await c.http
+        .patch(`/projetos/${c.projetoId}/git`)
+        .set(c.amb.auth)
+        .send({
+          padroes: {
+            branchBase: 'develop',
+            modeloBranch: '{tipo}/{issue}-{slug}',
+            modeloCommit: '{tipo}({escopo}): {resumo}',
+            modeloTituloPr: '{titulo}',
+            skillPadroes: 'padroes-git',
+          },
+        })
+        .expect(200)
+    ).body;
+    expect(configurado.skills).toEqual(['padroes-git']);
+    expect(configurado.exemplos).toEqual({
+      branch: 'feat/4667-desligar-com-motivo',
+      commit: 'feat(rh): desligar com motivo',
+      tituloPr: 'Desligar com motivo e ativar com data de volta',
+    });
+
+    const tarefa = await criarTarefa(c);
+    const rota = `/projetos/${c.projetoId}/tarefas/${tarefa.id}`;
+    await c.http.post(`${rota}/sessao`).set(c.amb.auth).expect(201);
+    const entrega = await proximaEntrega(c.eventos);
+    const git = await lerGit(c, rota);
+    expect(git).toMatchObject({ branch: 'fix/cupom-vencido-sem-mensagem', base: 'develop' });
+    expect(c.fake.opcoesRecebidas.at(-1)?.promptSistema).toContain('a skill `padroes-git`');
+    const previa = (await c.http.get(`${rota}/git/previa`).set(c.amb.auth).expect(200)).body.previa;
+    expect(previa).toMatchObject({
+      tituloCommit: 'fix(checkout): mensagem de cupom vencido',
+      tituloPr: 'fix(checkout): cupom vencido',
+      base: 'develop',
+    });
+
+    await c.http
+      .post(`${rota}/sessao/perguntas/${entrega.id}`)
+      .set(c.amb.auth)
+      .send({ tipo: 'permissao', decisao: 'permitir', motivo: '' })
+      .expect(200);
+    expect(
+      execFileSync('git', ['log', '--format=%s', '-1', 'fix/cupom-vencido-sem-mensagem'], {
+        cwd: c.remoto,
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('fix(checkout): mensagem de cupom vencido');
+    expect(github.prs[0]).toMatchObject({
+      title: 'fix(checkout): cupom vencido',
+      head: 'fix/cupom-vencido-sem-mensagem',
+      base: 'develop',
+    });
+  });
+
   it('projeto sem git: a tarefa roda na pasta do projeto, como antes', async () => {
     const fake = new FakeProvider(ROTEIRO);
     const amb = await criarAmbiente({ provedor: fake });
@@ -691,6 +815,13 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     const tarefa = await criarTarefa(c);
     await http.post(`/projetos/${projetoId}/tarefas/${tarefa.id}/sessao`).set(amb.auth).expect(201);
     await esperar(() => existsSync(join(pasta, 'src/cupom.ts')));
+    // Espera a entrega terminar (o agente ainda grava os entregáveis) antes de apagar a pasta.
+    await esperar(
+      async () =>
+        (await http.get(`/projetos/${projetoId}/tarefas/${tarefa.id}`).set(amb.auth)).body.tarefa
+          .status === 'para-revisar',
+    );
+    expect(existsSync(join(pasta, tarefa.pasta, 'git.json'))).toBe(true);
     expect(
       (await http.get(`/projetos/${projetoId}/tarefas/${tarefa.id}/git`).set(amb.auth).expect(200))
         .body,
