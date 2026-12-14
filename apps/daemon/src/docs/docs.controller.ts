@@ -1,6 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
+  GerarItemBiblioteca,
+  type ItemGerado,
   AdicionarDocsAoProjeto,
   AjustarRascunho,
   ArquivosRascunho,
@@ -31,6 +33,7 @@ import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { comandoMcpDocs } from './comando-mcp';
 import { DocsProjetoService } from './docs-projeto.service';
 import { DocsService } from './docs.service';
+import { GeradorItemService } from './gerador-item.service';
 import { PesquisadorService } from './pesquisador.service';
 
 const pipeId = new ZodPipe(NomeItem);
@@ -233,5 +236,19 @@ export class DocsProjetoController {
   @ApiOperation({ summary: 'Tira o pacote do bayeux.json do projeto' })
   remover(@Param('id') id: string, @Param('ref', new ZodPipe(RefPacote)) ref: string): Promise<DocsDoProjeto> {
     return this.docs.remover(id, ref);
+  }
+}
+
+@ApiBearerAuth()
+@Controller('biblioteca/gerar')
+export class GerarItemController {
+  constructor(private readonly gerador: GeradorItemService) {}
+
+  @Post()
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Escreve com IA um item da biblioteca (skill, agente ou padrão) a partir de link, PDF ou texto; devolve o rascunho para revisar' })
+  @ApiBody({ schema: esquemaOpenApi(GerarItemBiblioteca) })
+  gerar(@Body(new ZodPipe(GerarItemBiblioteca)) corpo: GerarItemBiblioteca): Promise<ItemGerado> {
+    return this.gerador.gerar(corpo);
   }
 }

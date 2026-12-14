@@ -1,7 +1,7 @@
 'use client';
 
 import type { Evento, ItemBiblioteca, ListaBiblioteca, TipoItem } from '@bayeux/core';
-import { Library, Plus } from 'lucide-react';
+import { Library, Plus, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -13,20 +13,25 @@ import type { PedidoNovoPacote } from '@/estado/navegacao';
 import { cn } from '@/lib/utils';
 import { AbaDocs } from './docs/AbaDocs';
 import { DialogoPerfil } from './DialogoPerfil';
+import { DialogoGerarItem } from './DialogoGerarItem';
 import { ORDEM_TIPOS, ROTULO_PLURAL, rotuloLinguagens } from './modelos';
 import { PainelItem, type SelecaoItem } from './PainelItem';
 
 type Filtro = 'todos' | TipoItem;
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
-const chave = (s: { tipo: TipoItem; id: string; perfil: string | null }) => `${s.perfil ?? ''}/${s.tipo}/${s.id}`;
+const chave = (s: { tipo: TipoItem; id: string; perfil: string | null }) =>
+  `${s.perfil ?? ''}/${s.tipo}/${s.id}`;
 
 /**
  * Biblioteca global (v0.7): padrões, skills, agentes e equipes que vivem uma vez só e são copiados, com
  * versão, para os projetos que combinam com a stack. Com a biblioteca separada por conta, escolhe a conta.
  * A aba Docs (v0.8) guarda os pacotes de documentação versionada.
  */
-export function TelaBiblioteca({ abaInicial, novoPacote }: { abaInicial?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote } = {}) {
+export function TelaBiblioteca({
+  abaInicial,
+  novoPacote,
+}: { abaInicial?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote } = {}) {
   const [aba, setAba] = useState<'itens' | 'docs'>(novoPacote ? 'docs' : (abaInicial ?? 'itens'));
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -56,6 +61,7 @@ function ItensBiblioteca() {
   const [filtro, setFiltro] = useState<Filtro>('todos');
   const [selecao, setSelecao] = useState<SelecaoItem | null>(null);
   const [novoPerfil, setNovoPerfil] = useState(false);
+  const [gerar, setGerar] = useState(false);
 
   const carregar = useCallback(async () => {
     if (!cliente) return;
@@ -87,7 +93,10 @@ function ItensBiblioteca() {
     return (lista?.itens ?? []).filter(
       (i) =>
         (filtro === 'todos' || i.tipo === filtro) &&
-        (!termo || [i.id, i.descricao, i.papel ?? '', ...i.tags, ...i.frameworks].some((t) => t.toLowerCase().includes(termo))),
+        (!termo ||
+          [i.id, i.descricao, i.papel ?? '', ...i.tags, ...i.frameworks].some((t) =>
+            t.toLowerCase().includes(termo),
+          )),
     );
   }, [lista, busca, filtro]);
 
@@ -100,14 +109,18 @@ function ItensBiblioteca() {
     setSelecao(null);
   }
 
-  const grupos = ORDEM_TIPOS.map((tipo) => [tipo, visiveis.filter((i) => i.tipo === tipo)] as const).filter(([, itens]) => itens.length > 0);
+  const grupos = ORDEM_TIPOS.map(
+    (tipo) => [tipo, visiveis.filter((i) => i.tipo === tipo)] as const,
+  ).filter(([, itens]) => itens.length > 0);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
         {lista && (
           <span className="text-[12px] text-texto-2">
-            {lista.compartilhada ? 'Compartilhada por todas as contas' : `Da conta ${listaContas.find((c) => c.id === lista.contaId)?.nome ?? ''}`}
+            {lista.compartilhada
+              ? 'Compartilhada por todas as contas'
+              : `Da conta ${listaContas.find((c) => c.id === lista.contaId)?.nome ?? ''}`}
           </span>
         )}
         <div className="flex-1" />
@@ -125,7 +138,15 @@ function ItensBiblioteca() {
             ))}
           </select>
         )}
-        <Botao variante="primaria" tamanho="pequeno" onClick={() => setSelecao({ novo: filtro === 'todos' ? 'agente' : filtro })} disabled={!lista}>
+        <Botao tamanho="pequeno" onClick={() => setGerar(true)} disabled={!lista}>
+          <Sparkles strokeWidth={1.5} /> Criar com IA
+        </Botao>
+        <Botao
+          variante="primaria"
+          tamanho="pequeno"
+          onClick={() => setSelecao({ novo: filtro === 'todos' ? 'agente' : filtro })}
+          disabled={!lista}
+        >
           <Plus strokeWidth={1.5} /> Novo item
         </Botao>
       </div>
@@ -142,8 +163,8 @@ function ItensBiblioteca() {
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <Library size={28} strokeWidth={1.5} className="text-texto-2" />
           <p className="max-w-md text-texto-2">
-            Guarde aqui agentes, skills, padrões e equipes que você usa em vários projetos. Cada projeto recebe uma cópia com versão, só do
-            que combina com a stack dele.
+            Guarde aqui agentes, skills, padrões e equipes que você usa em vários projetos. Cada
+            projeto recebe uma cópia com versão, só do que combina com a stack dele.
           </p>
           <Botao variante="primaria" onClick={() => setSelecao({ novo: 'agente' })}>
             <Plus strokeWidth={1.5} /> Criar o primeiro item
@@ -151,8 +172,17 @@ function ItensBiblioteca() {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Itens da biblioteca" className="flex w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-borda px-2 py-3">
-            <Entrada aria-label="Buscar na biblioteca" placeholder="Buscar" value={busca} onChange={(e) => setBusca(e.target.value)} className="h-8" />
+          <nav
+            aria-label="Itens da biblioteca"
+            className="flex w-60 shrink-0 flex-col gap-2 overflow-auto border-r border-borda px-2 py-3"
+          >
+            <Entrada
+              aria-label="Buscar na biblioteca"
+              placeholder="Buscar"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              className="h-8"
+            />
             <div role="group" aria-label="Tipo" className="flex flex-wrap gap-1">
               {(['todos', ...ORDEM_TIPOS] as Filtro[]).map((f) => (
                 <button
@@ -162,7 +192,9 @@ function ItensBiblioteca() {
                   onClick={() => setFiltro(f)}
                   className={cn(
                     'h-6 rounded-md px-2 text-[12px] transicao transition-colors',
-                    filtro === f ? 'bg-azul-claro text-item-ativo-texto' : 'text-texto-2 hover:bg-superficie-2 hover:text-texto',
+                    filtro === f
+                      ? 'bg-azul-claro text-item-ativo-texto'
+                      : 'text-texto-2 hover:bg-superficie-2 hover:text-texto',
                   )}
                 >
                   {f === 'todos' ? 'Todos' : ROTULO_PLURAL[f]}
@@ -170,13 +202,22 @@ function ItensBiblioteca() {
               ))}
             </div>
 
-            {grupos.length === 0 && <p className="px-2 text-[13px] text-texto-2">Nada encontrado.</p>}
+            {grupos.length === 0 && (
+              <p className="px-2 text-[13px] text-texto-2">Nada encontrado.</p>
+            )}
             {grupos.map(([tipo, itens]) => (
               <div key={tipo}>
-                <h2 className="px-2 pb-1 text-[11px] font-medium tracking-wide text-texto-2 uppercase">{ROTULO_PLURAL[tipo]}</h2>
+                <h2 className="px-2 pb-1 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+                  {ROTULO_PLURAL[tipo]}
+                </h2>
                 <ul>
                   {itens.map((i) => (
-                    <ItemLista key={chave(i)} item={i} ativo={!!selecao && 'id' in selecao && chave(selecao) === chave(i)} aoEscolher={() => setSelecao({ tipo: i.tipo, id: i.id, perfil: i.perfil })} />
+                    <ItemLista
+                      key={chave(i)}
+                      item={i}
+                      ativo={!!selecao && 'id' in selecao && chave(selecao) === chave(i)}
+                      aoEscolher={() => setSelecao({ tipo: i.tipo, id: i.id, perfil: i.perfil })}
+                    />
                   ))}
                 </ul>
               </div>
@@ -184,18 +225,33 @@ function ItensBiblioteca() {
 
             <div className="mt-2">
               <div className="flex items-center justify-between px-2 pb-1">
-                <h2 className="text-[11px] font-medium tracking-wide text-texto-2 uppercase">Perfis de stack</h2>
-                <Botao variante="fantasma" tamanho="icone" className="size-6" aria-label="Novo perfil de stack" title="Novo perfil de stack" onClick={() => setNovoPerfil(true)}>
+                <h2 className="text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+                  Perfis de stack
+                </h2>
+                <Botao
+                  variante="fantasma"
+                  tamanho="icone"
+                  className="size-6"
+                  aria-label="Novo perfil de stack"
+                  title="Novo perfil de stack"
+                  onClick={() => setNovoPerfil(true)}
+                >
                   <Plus strokeWidth={1.5} />
                 </Botao>
               </div>
               {lista.perfis.length === 0 ? (
-                <p className="px-2 text-[12px] text-texto-2">Itens de um perfil sobrescrevem os globais nos projetos das linguagens dele.</p>
+                <p className="px-2 text-[12px] text-texto-2">
+                  Itens de um perfil sobrescrevem os globais nos projetos das linguagens dele.
+                </p>
               ) : (
                 <ul className="text-[13px]">
                   {lista.perfis.map((p) => (
                     <li key={p.nome} className="px-2 py-1 text-texto">
-                      {p.nome} <span className="text-texto-2">· {rotuloLinguagens(p.linguagens)} · {p.itens} {p.itens === 1 ? 'item' : 'itens'}</span>
+                      {p.nome}{' '}
+                      <span className="text-texto-2">
+                        · {rotuloLinguagens(p.linguagens)} · {p.itens}{' '}
+                        {p.itens === 1 ? 'item' : 'itens'}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -206,11 +262,19 @@ function ItensBiblioteca() {
           <section className="flex min-w-0 flex-1 flex-col" aria-label="Item aberto">
             {selecao ? (
               <PainelItem
-                key={'novo' in selecao ? `novo:${selecao.novo}` : chave(selecao)}
+                key={
+                  'novo' in selecao
+                    ? `novo:${selecao.novo}:${selecao.gerado ? selecao.gerado.id + selecao.gerado.conteudo.length : ''}`
+                    : chave(selecao)
+                }
                 selecao={selecao}
                 contaId={lista.contaId}
                 perfis={lista.perfis}
-                outrasContas={separada && !lista.compartilhada ? listaContas.filter((c) => c.id !== lista.contaId) : []}
+                outrasContas={
+                  separada && !lista.compartilhada
+                    ? listaContas.filter((c) => c.id !== lista.contaId)
+                    : []
+                }
                 aoSalvar={(s) => {
                   setSelecao(s);
                   void carregar();
@@ -227,12 +291,37 @@ function ItensBiblioteca() {
         </div>
       )}
 
-      <DialogoPerfil aberto={novoPerfil} contaId={lista?.contaId} aoFechar={() => setNovoPerfil(false)} aoCriar={() => void carregar()} />
+      {gerar && (
+        <DialogoGerarItem
+          aberto
+          contaId={lista?.contaId}
+          tipoInicial={filtro === 'agente' || filtro === 'padrao' ? filtro : 'skill'}
+          aoFechar={() => setGerar(false)}
+          aoGerar={(item) => {
+            setGerar(false);
+            setSelecao({ novo: item.tipo, gerado: item });
+          }}
+        />
+      )}
+      <DialogoPerfil
+        aberto={novoPerfil}
+        contaId={lista?.contaId}
+        aoFechar={() => setNovoPerfil(false)}
+        aoCriar={() => void carregar()}
+      />
     </div>
   );
 }
 
-function ItemLista({ item, ativo, aoEscolher }: { item: ItemBiblioteca; ativo: boolean; aoEscolher: () => void }) {
+function ItemLista({
+  item,
+  ativo,
+  aoEscolher,
+}: {
+  item: ItemBiblioteca;
+  ativo: boolean;
+  aoEscolher: () => void;
+}) {
   return (
     <li>
       <button

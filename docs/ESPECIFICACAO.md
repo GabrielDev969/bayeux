@@ -1461,6 +1461,13 @@ A v0.9 liga as tarefas ao git e ao GitHub, no mesmo padrão (token, zod e Swagge
 - Polling: a cada volta, revisões e comentários dos PRs abertos. Novidades de outras pessoas emitem `tarefa.pr` (`numero`, `novidades`), entram no chat e notificam: `pr-mudancas` (alta, e a tarefa Pronto ou Falhou vai para Aguardando você), `pr-aprovado` e `pr-comentario` (normal). `GitTarefa.pr.decisao` guarda a decisão.
 - Desktop: `arrastarPrint` e `mostrarPrint` na ponte, só para imagens em `.bayeux/tarefas/<tarefa>/provas/`, sem link simbólico.
 
+**Ajuste da v0.9 — padrões de git, conjuntos de MCP e itens criados com IA**
+
+- `PATCH /projetos/:id/git` aceita `padroes` (`branchBase`, `modeloBranch`, `modeloCommit`, `modeloTituloPr`, `skillPadroes`) e `repoGithub` (`dono/nome` ou link: cria o `origin` se faltar; com outro `origin`, grava `bayeux.github`). Os modelos usam `{tipo}`, `{codigo}`, `{numero}`, `{issue}`, `{slug}`, `{titulo}`, `{escopo}` e `{resumo}`; variável vazia some com o separador ao lado. O modelo de branch precisa de `{codigo}`, `{numero}`, `{slug}` ou `{issue}`; nome repetido ganha o código da tarefa. `GitDoProjeto` traz `padroes`, `skills` do projeto e `exemplos`. Padrão: `bayeux/{codigo}-{slug}`, `{tipo}({codigo}): {titulo}` e `{codigo}: {titulo}` (como antes). Coluna `projetos.padroes_git` (migração `0012_padroes_git`).
+- `entregar_para_revisao` aceita `git` (`escopo`, `resumo`, `tituloPr`, `descricaoPr`), gravado em `<pasta da tarefa>/git.json` (fora do commit) e usado no commit e no PR da aprovação. O prompt da sessão explica os modelos e manda seguir a skill de padrões, quando houver. Com `descricaoPr`, o `Closes #N` da issue de origem é acrescentado se faltar.
+- `GET`, `PUT /mcps/conjuntos` (`ConjuntosMcp`): conjuntos com nome comuns a todos os projetos e o `padrao`. A tarefa liga a lista dela, senão a do projeto, senão o conjunto padrão, senão todos. `McpsProjeto.conjuntoPadrao`.
+- `POST /biblioteca/gerar` (`GerarItemBiblioteca`: `tipo` skill, agente ou padrão; `fonte` link, PDF ou texto; `pedido`) → `ItemGerado` (id, descrição, conteúdo, origem, páginas, `achadosFonte`, `achados`, custo). A coleta é a do pesquisador (proteções de rede, robots, até 30 páginas); o modelo médio roda sem ferramentas, com a fonte como dado; nada é gravado: o rascunho abre no editor da biblioteca. Uso na etapa `item-biblioteca`.
+
 **Variáveis para testes**: `BAYEUX_GITHUB_API` e `BAYEUX_GITHUB_WEB` (GitHub simulado), `BAYEUX_TELEGRAM_API`, `BAYEUX_CI_INTERVALO_MS` (`0` desliga o polling automático), `BAYEUX_CI_VOLTAS_SEM_CHECK` e `BAYEUX_GITHUB_INTERVALO_MS` (espera do device flow). `git config bayeux.github owner/repo` define o repositório do GitHub quando o `origin` não é do GitHub (espelhos e testes).
 
 ## Decisões em aberto

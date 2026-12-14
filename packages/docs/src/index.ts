@@ -39,3 +39,4 @@ export {
   type Topico,
   type TopicoPlanejado,
 } from './pesquisa.js';
+export { lerItem, MARCA_ITEM, promptItem, type TipoItemGerado } from './item.js';

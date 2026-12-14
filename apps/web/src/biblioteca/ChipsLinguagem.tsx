@@ -26,10 +26,18 @@ export function ChipsLinguagem({
             type="button"
             aria-pressed={marcado}
             disabled={desabilitado}
-            onClick={() => aoMudar(marcado ? valor.filter((x) => x !== l) : ORDEM_LINGUAGENS.filter((x) => x === l || valor.includes(x)))}
+            onClick={() =>
+              aoMudar(
+                marcado
+                  ? valor.filter((x) => x !== l)
+                  : ORDEM_LINGUAGENS.filter((x) => x === l || valor.includes(x)),
+              )
+            }
             className={cn(
               'h-7 rounded-md border px-2.5 text-[13px] transicao transition-colors disabled:opacity-50',
-              marcado ? 'border-primaria bg-azul-claro text-item-ativo-texto' : 'border-borda bg-superficie text-texto-2 hover:text-texto',
+              marcado
+                ? 'border-primaria bg-azul-claro text-item-ativo-texto'
+                : 'border-borda bg-superficie text-texto-2 hover:text-texto',
             )}
           >
             {ROTULO_LINGUAGEM[l]}

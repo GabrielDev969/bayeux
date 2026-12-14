@@ -41,6 +41,7 @@ export const ETAPAS_USO = [
   'verificacao-limites',
   'pacote-docs',
   'ci',
+  'item-biblioteca',
 ] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;

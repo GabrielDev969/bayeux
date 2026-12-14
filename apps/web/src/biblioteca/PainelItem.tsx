@@ -1,6 +1,17 @@
 'use client';
 
-import { NOME_ITEM, ROTULO_TIPO_ITEM, type ArquivoItem, type Conta, type MetadadosItem, type PerfilStack, type SubirVersao, type TipoItem, type VersoesItem } from '@bayeux/core';
+import {
+  NOME_ITEM,
+  ROTULO_TIPO_ITEM,
+  type ArquivoItem,
+  type Conta,
+  type ItemGerado,
+  type MetadadosItem,
+  type PerfilStack,
+  type SubirVersao,
+  type TipoItem,
+  type VersoesItem,
+} from '@bayeux/core';
 import { History, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -13,9 +24,18 @@ import { useApp } from '@/estado/AppContexto';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { ChipsLinguagem } from './ChipsLinguagem';
-import { ARQUIVO_PRINCIPAL, DESCRICAO_TIPO, ORDEM_TIPOS, lerLista, linguagemDoEditor, metadadosVazios, modeloDoTipo } from './modelos';
+import {
+  ARQUIVO_PRINCIPAL,
+  DESCRICAO_TIPO,
+  ORDEM_TIPOS,
+  lerLista,
+  linguagemDoEditor,
+  metadadosVazios,
+  modeloDoTipo,
+} from './modelos';
 
-export type SelecaoItem = { novo: TipoItem } | { tipo: TipoItem; id: string; perfil: string | null };
+export type SelecaoItem =
+  { novo: TipoItem; gerado?: ItemGerado } | { tipo: TipoItem; id: string; perfil: string | null };
 
 interface Props {
   selecao: SelecaoItem;
@@ -32,7 +52,11 @@ const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.me
 function Campo({ rotulo, id, children }: { rotulo: string; id?: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {id ? <Rotulo htmlFor={id}>{rotulo}</Rotulo> : <span className="text-[13px] font-medium text-texto">{rotulo}</span>}
+      {id ? (
+        <Rotulo htmlFor={id}>{rotulo}</Rotulo>
+      ) : (
+        <span className="text-[13px] font-medium text-texto">{rotulo}</span>
+      )}
       {children}
     </div>
   );
@@ -43,12 +67,22 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
   const { cliente } = useApp();
   const novo = 'novo' in selecao;
   const [tipo, setTipo] = useState<TipoItem>(novo ? selecao.novo : selecao.tipo);
-  const [meta, setMeta] = useState<MetadadosItem | null>(novo ? metadadosVazios(selecao.novo) : null);
+  const gerado = novo ? (selecao.gerado ?? null) : null;
+  const [meta, setMeta] = useState<MetadadosItem | null>(
+    novo
+      ? {
+          ...metadadosVazios(selecao.novo),
+          ...(gerado ? { id: gerado.id, descricao: gerado.descricao } : {}),
+        }
+      : null,
+  );
   const [perfil, setPerfil] = useState<string | null>(novo ? null : selecao.perfil);
-  const [conteudo, setConteudo] = useState<string | null>(novo ? modeloDoTipo(selecao.novo, '') : null);
+  const [conteudo, setConteudo] = useState<string | null>(
+    novo ? (gerado?.conteudo ?? modeloDoTipo(selecao.novo, '')) : null,
+  );
   /** Outros arquivos da skill (scripts, exemplos): vão junto sem mudança. */
   const [extras, setExtras] = useState<ArquivoItem[]>([]);
-  const [editado, setEditado] = useState(false);
+  const [editado, setEditado] = useState(!!gerado);
   const [versaoEditor, setVersaoEditor] = useState(0);
   const [frameworks, setFrameworks] = useState('');
   const [tags, setTags] = useState('');
@@ -79,7 +113,13 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
   }, [cliente, contaId]);
 
   if (!meta || conteudo === null) {
-    return erro ? <div className="p-4"><Aviso>{erro}</Aviso></div> : <p className="px-6 py-6 text-texto-2">Carregando…</p>;
+    return erro ? (
+      <div className="p-4">
+        <Aviso>{erro}</Aviso>
+      </div>
+    ) : (
+      <p className="px-6 py-6 text-texto-2">Carregando…</p>
+    );
   }
 
   const mudar = (parcial: Partial<MetadadosItem>) => setMeta({ ...meta, ...parcial });
@@ -93,28 +133,48 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
   }
 
   function metadadosFinais(): MetadadosItem {
-    return { ...meta!, tipo, frameworks: lerLista(frameworks), tags: lerLista(tags), noPerfil: tipo === 'agente' || tipo === 'skill' ? meta!.noPerfil : false };
+    return {
+      ...meta!,
+      tipo,
+      frameworks: lerLista(frameworks),
+      tags: lerLista(tags),
+      noPerfil: tipo === 'agente' || tipo === 'skill' ? meta!.noPerfil : false,
+    };
   }
 
   async function salvar() {
     if (!cliente) return;
     const m = metadadosFinais();
-    if (novo && !NOME_ITEM.test(m.id)) return setErro('Dê um id com letras minúsculas, números e hífens (ex.: revisor-js).');
+    if (novo && !NOME_ITEM.test(m.id))
+      return setErro('Dê um id com letras minúsculas, números e hífens (ex.: revisor-js).');
     const arquivos = [{ caminho: ARQUIVO_PRINCIPAL[tipo], conteudo: conteudo! }, ...extras];
     setOcupado(true);
     setErro(null);
     setFeito(null);
     try {
       if (novo) {
-        const criado = await cliente.criarItemBiblioteca({ contaId, ...(perfil ? { perfil } : {}), metadados: m, arquivos });
+        const criado = await cliente.criarItemBiblioteca({
+          contaId,
+          ...(perfil ? { perfil } : {}),
+          metadados: m,
+          arquivos,
+        });
         aoSalvar({ tipo: criado.tipo, id: criado.id, perfil: criado.perfil });
       } else {
         const { id: _i, tipo: _t, versao: _v, ...resto } = m;
-        const nova = await cliente.novaVersaoItem(tipo, m.id, { contaId, ...(perfil ? { perfil } : {}), subir, metadados: resto, arquivos });
+        const nova = await cliente.novaVersaoItem(tipo, m.id, {
+          contaId,
+          ...(perfil ? { perfil } : {}),
+          subir,
+          metadados: resto,
+          arquivos,
+        });
         setMeta({ ...m, versao: nova.versao });
         setEditado(false);
         setVersoes(null);
-        setFeito(`Publicado na versão ${nova.versao}. Os projetos que usam o item recebem o aviso de atualização.`);
+        setFeito(
+          `Publicado na versão ${nova.versao}. Os projetos que usam o item recebem o aviso de atualização.`,
+        );
         aoSalvar({ tipo, id: m.id, perfil });
       }
     } catch (e) {
@@ -158,9 +218,20 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
-        <span className="truncate text-sm font-medium text-texto">{novo ? `Novo ${ROTULO_TIPO_ITEM[tipo].toLowerCase()}` : meta.id}</span>
-        {!novo && <span className="rounded-md border border-borda bg-superficie-2 px-1.5 py-px font-mono text-[11px] text-texto-2">{meta.versao}</span>}
-        {!novo && <span className="text-[12px] text-texto-2">{ROTULO_TIPO_ITEM[tipo]}{perfil ? ` · perfil ${perfil}` : ' · global'}</span>}
+        <span className="truncate text-sm font-medium text-texto">
+          {novo ? `Novo ${ROTULO_TIPO_ITEM[tipo].toLowerCase()}` : meta.id}
+        </span>
+        {!novo && (
+          <span className="rounded-md border border-borda bg-superficie-2 px-1.5 py-px font-mono text-[11px] text-texto-2">
+            {meta.versao}
+          </span>
+        )}
+        {!novo && (
+          <span className="text-[12px] text-texto-2">
+            {ROTULO_TIPO_ITEM[tipo]}
+            {perfil ? ` · perfil ${perfil}` : ' · global'}
+          </span>
+        )}
         <div className="flex-1" />
         {!novo && (
           <>
@@ -182,7 +253,12 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
             />
           </>
         )}
-        <Botao variante="primaria" tamanho="pequeno" onClick={() => void salvar()} disabled={ocupado}>
+        <Botao
+          variante="primaria"
+          tamanho="pequeno"
+          onClick={() => void salvar()}
+          disabled={ocupado}
+        >
           {novo ? 'Criar' : 'Publicar nova versão'}
         </Botao>
       </div>
@@ -192,7 +268,11 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
           <Aviso>{erro}</Aviso>
         </div>
       )}
-      <p role="status" aria-live="polite" className={cn('px-4 pt-2 text-[13px] text-texto-2', !feito && 'sr-only')}>
+      <p
+        role="status"
+        aria-live="polite"
+        className={cn('px-4 pt-2 text-[13px] text-texto-2', !feito && 'sr-only')}
+      >
         {feito ?? ''}
       </p>
 
@@ -254,33 +334,71 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
             </Campo>
           )}
           <Campo rotulo="Descrição" id="descricao-item">
-            <Entrada id="descricao-item" value={meta.descricao} onChange={(e) => mudar({ descricao: e.target.value })} placeholder="O que o item faz" />
+            <Entrada
+              id="descricao-item"
+              value={meta.descricao}
+              onChange={(e) => mudar({ descricao: e.target.value })}
+              placeholder="O que o item faz"
+            />
           </Campo>
           <Campo rotulo="Linguagens">
-            <ChipsLinguagem rotulo="Linguagens do item" valor={meta.linguagens} aoMudar={(linguagens) => mudar({ linguagens })} />
-            <span className="text-[12px] text-texto-2">Só aparece como sugestão em projetos dessas linguagens. Nenhuma marcada: qualquer projeto.</span>
+            <ChipsLinguagem
+              rotulo="Linguagens do item"
+              valor={meta.linguagens}
+              aoMudar={(linguagens) => mudar({ linguagens })}
+            />
+            <span className="text-[12px] text-texto-2">
+              Só aparece como sugestão em projetos dessas linguagens. Nenhuma marcada: qualquer
+              projeto.
+            </span>
           </Campo>
           <Campo rotulo="Frameworks" id="frameworks-item">
-            <Entrada id="frameworks-item" value={frameworks} onChange={(e) => setFrameworks(e.target.value)} placeholder="next, nestjs" />
+            <Entrada
+              id="frameworks-item"
+              value={frameworks}
+              onChange={(e) => setFrameworks(e.target.value)}
+              placeholder="next, nestjs"
+            />
             <span className="text-[12px] text-texto-2">Ordenam as sugestões; não filtram.</span>
           </Campo>
           {tipo === 'agente' && (
             <Campo rotulo="Papel" id="papel-item">
-              <Entrada id="papel-item" value={meta.papel ?? ''} onChange={(e) => mudar({ papel: e.target.value || undefined })} placeholder="revisor" />
+              <Entrada
+                id="papel-item"
+                value={meta.papel ?? ''}
+                onChange={(e) => mudar({ papel: e.target.value || undefined })}
+                placeholder="revisor"
+              />
             </Campo>
           )}
           <Campo rotulo="Tags" id="tags-item">
-            <Entrada id="tags-item" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="revisão, segurança" />
+            <Entrada
+              id="tags-item"
+              value={tags}
+              onChange={(e) => setTags(e.target.value)}
+              placeholder="revisão, segurança"
+            />
           </Campo>
           <Campo rotulo="Autor" id="autor-item">
-            <Entrada id="autor-item" value={meta.autor ?? ''} onChange={(e) => mudar({ autor: e.target.value || undefined })} />
+            <Entrada
+              id="autor-item"
+              value={meta.autor ?? ''}
+              onChange={(e) => mudar({ autor: e.target.value || undefined })}
+            />
           </Campo>
           {(tipo === 'agente' || tipo === 'skill') && (
             <label className="flex items-start gap-2 text-[13px] text-texto">
-              <input type="checkbox" className="mt-0.5 accent-[var(--primaria)]" checked={meta.noPerfil} onChange={(e) => mudar({ noPerfil: e.target.checked })} />
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-[var(--primaria)]"
+                checked={meta.noPerfil}
+                onChange={(e) => mudar({ noPerfil: e.target.checked })}
+              />
               <span>
                 Instalar no perfil das contas
-                <span className="block text-[12px] text-texto-2">Copia para o Claude Code de cada conta, valendo em todos os projetos dela.</span>
+                <span className="block text-[12px] text-texto-2">
+                  Copia para o Claude Code de cada conta, valendo em todos os projetos dela.
+                </span>
               </span>
             </label>
           )}
@@ -318,7 +436,31 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
         </form>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="border-b border-borda px-4 py-1.5 font-mono text-xs text-texto-2">{ARQUIVO_PRINCIPAL[tipo]}</div>
+          {gerado && (
+            <div
+              className="flex flex-col gap-1 border-b border-borda bg-superficie-2 px-4 py-2 text-[12px] text-texto"
+              data-testid="item-gerado"
+            >
+              <span>
+                Escrito com IA a partir de <span className="font-mono">{gerado.origem}</span> (
+                {gerado.paginas} {gerado.paginas === 1 ? 'página' : 'páginas'}, US${' '}
+                {gerado.custoUsd.toFixed(2)}). Revise e ajuste antes de criar: nada foi salvo ainda.
+              </span>
+              {gerado.achadosFonte.length + gerado.achados.length > 0 && (
+                <span className="text-status-falhou">
+                  Trechos que parecem instruções para a IA:{' '}
+                  {[...gerado.achadosFonte, ...gerado.achados]
+                    .slice(0, 4)
+                    .map((a) => `${a.arquivo}:${a.linha} (${a.regra})`)
+                    .join('; ')}
+                  . Confira se nada disso foi parar no item.
+                </span>
+              )}
+            </div>
+          )}
+          <div className="border-b border-borda px-4 py-1.5 font-mono text-xs text-texto-2">
+            {ARQUIVO_PRINCIPAL[tipo]}
+          </div>
           <div className="min-h-0 flex-1">
             <Editor
               key={`${tipo}:${versaoEditor}`}
@@ -336,7 +478,10 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
       </div>
 
       <Dialogo open={versoes !== null} onOpenChange={(v) => !v && setVersoes(null)}>
-        <ConteudoDialogo titulo={`Histórico de ${meta.id}`} descricao="Cada versão publicada fica guardada na biblioteca.">
+        <ConteudoDialogo
+          titulo={`Histórico de ${meta.id}`}
+          descricao="Cada versão publicada fica guardada na biblioteca."
+        >
           <ul className="flex flex-col gap-1 text-[13px]" aria-label="Versões publicadas">
             {versoes?.versoes.map((v) => (
               <li key={v.versao} className="flex justify-between">
@@ -349,7 +494,10 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
       </Dialogo>
 
       <Dialogo open={confirmarRemocao} onOpenChange={setConfirmarRemocao}>
-        <ConteudoDialogo titulo={`Remover ${meta.id} da biblioteca?`} descricao="As cópias que já estão nos projetos ficam como estão.">
+        <ConteudoDialogo
+          titulo={`Remover ${meta.id} da biblioteca?`}
+          descricao="As cópias que já estão nos projetos ficam como estão."
+        >
           <div className="flex justify-end gap-2">
             <FecharDialogo asChild>
               <Botao variante="fantasma">Cancelar</Botao>

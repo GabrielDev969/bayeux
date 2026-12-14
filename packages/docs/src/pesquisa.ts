@@ -52,12 +52,12 @@ function cabecalho(meta: MetaPesquisa): string {
   return `Pacote: ${meta.id}@${meta.versao} (faixa ${meta.faixa})${meta.dependencias.length ? `; nas dependências do projeto aparece como ${meta.dependencias.join(', ')}` : ''}.`;
 }
 
-function bloco(paginas: { indice: number; pagina: Pagina; texto: string }[]): string {
+export function bloco(paginas: { indice: number; pagina: Pagina; texto: string }[]): string {
   return `<fonte>\n${paginas.map((p) => `### Página ${p.indice} — ${p.pagina.titulo} (${p.pagina.url})\n\n${p.texto}`).join('\n\n')}\n</fonte>`;
 }
 
 /** Corta as páginas para caber no orçamento, dando a cada uma a mesma fatia. */
-function caber(paginas: { indice: number; pagina: Pagina }[], orcamento: number): { indice: number; pagina: Pagina; texto: string }[] {
+export function caber(paginas: { indice: number; pagina: Pagina }[], orcamento: number): { indice: number; pagina: Pagina; texto: string }[] {
   if (paginas.length === 0) return [];
   const fatia = Math.max(1500, Math.floor(orcamento / paginas.length));
   let usado = 0;

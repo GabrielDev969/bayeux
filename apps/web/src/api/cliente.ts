@@ -48,6 +48,8 @@ import {
   RespostaUso,
   EstimativaTarefa,
   ConjuntosMcp,
+  type GerarItemBiblioteca,
+  ItemGerado,
   McpsProjeto,
   type AgrupamentoUso,
   type MudarEconomiaTarefa,
@@ -90,16 +92,19 @@ import {
 } from '@bayeux/core';
 import type { z } from 'zod';
 
-const rotaPacote = (id: string, versao: string) => `/biblioteca/docs/${encodeURIComponent(id)}/${encodeURIComponent(versao)}`;
+const rotaPacote = (id: string, versao: string) =>
+  `/biblioteca/docs/${encodeURIComponent(id)}/${encodeURIComponent(versao)}`;
 const rotaCriacao = (id: string) => `/biblioteca/docs/criacoes/${encodeURIComponent(id)}`;
 const rotaDocsProjeto = (projetoId: string) => `/projetos/${encodeURIComponent(projetoId)}/docs`;
 
-const rotaItem = (tipo: TipoItem, id: string) => `/biblioteca/itens/${tipo}/${encodeURIComponent(id)}`;
+const rotaItem = (tipo: TipoItem, id: string) =>
+  `/biblioteca/itens/${tipo}/${encodeURIComponent(id)}`;
 
 /** `?a=1&b=2` só com os valores definidos. */
 function consulta(params: Record<string, string | undefined>): string {
   const busca = new URLSearchParams();
-  for (const [chave, valor] of Object.entries(params)) if (valor !== undefined) busca.set(chave, valor);
+  for (const [chave, valor] of Object.entries(params))
+    if (valor !== undefined) busca.set(chave, valor);
   const texto = busca.toString();
   return texto === '' ? '' : `?${texto}`;
 }
@@ -145,23 +150,45 @@ export class ClienteDaemon {
   }
 
   estadoResumos(projetoId: string): Promise<EstadoResumos> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`, EstadoResumos);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`,
+      EstadoResumos,
+    );
   }
 
   resumirGrafo(projetoId: string): Promise<EstadoResumos> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`, EstadoResumos);
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos`,
+      EstadoResumos,
+    );
   }
 
   cancelarResumos(projetoId: string): Promise<EstadoResumos> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/cancelar`, EstadoResumos);
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/cancelar`,
+      EstadoResumos,
+    );
   }
 
   mudarResumosAutomaticos(projetoId: string, ligado: boolean): Promise<EstadoResumos> {
-    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/automaticos`, EstadoResumos, { ligado });
+    return this.req(
+      'PUT',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/resumos/automaticos`,
+      EstadoResumos,
+      { ligado },
+    );
   }
 
   indexarGrafo(projetoId: string, completo = false): Promise<EstadoIndexacao> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/grafo/indexar`, EstadoIndexacao, { completo });
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/indexar`,
+      EstadoIndexacao,
+      { completo },
+    );
   }
 
   obterGrafo(projetoId: string, tipos?: TipoNo[]): Promise<Grafo> {
@@ -170,15 +197,27 @@ export class ClienteDaemon {
   }
 
   obterNo(projetoId: string, noId: string): Promise<NoDetalhe> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/nos/${encodeURIComponent(noId)}`, NoDetalhe);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/nos/${encodeURIComponent(noId)}`,
+      NoDetalhe,
+    );
   }
 
   buscarNos(projetoId: string, termo: string): Promise<NoResumo[]> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`, ResultadoBusca);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`,
+      ResultadoBusca,
+    );
   }
 
   arvoreLocal(projetoId: string): Promise<ArvoreLocal> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/grafo/arvore-local`, ArvoreLocal);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/grafo/arvore-local`,
+      ArvoreLocal,
+    );
   }
 
   private rotaTarefas(projetoId: string, resto = ''): string {
@@ -198,22 +237,45 @@ export class ClienteDaemon {
   }
 
   obterTarefa(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
-    return this.req('GET', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}`), TarefaDetalhe);
+    return this.req(
+      'GET',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}`),
+      TarefaDetalhe,
+    );
   }
 
-  mudarStatusTarefa(projetoId: string, tarefaId: string, status: StatusTarefa): Promise<TarefaDetalhe> {
-    return this.req('PATCH', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/status`), TarefaDetalhe, { status });
+  mudarStatusTarefa(
+    projetoId: string,
+    tarefaId: string,
+    status: StatusTarefa,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/status`),
+      TarefaDetalhe,
+      { status },
+    );
   }
 
   editarPromptTarefa(projetoId: string, tarefaId: string, prompt: string): Promise<TarefaDetalhe> {
-    return this.req('PUT', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`), TarefaDetalhe, { prompt });
+    return this.req(
+      'PUT',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`),
+      TarefaDetalhe,
+      { prompt },
+    );
   }
 
   private rotaSessao(projetoId: string, tarefaId: string, resto = ''): string {
     return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
   }
 
-  iniciarSessao(projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string): Promise<SessaoDetalhe> {
+  iniciarSessao(
+    projetoId: string,
+    tarefaId: string,
+    modo?: ModoPermissao,
+    contaId?: string,
+  ): Promise<SessaoDetalhe> {
     return this.req('POST', this.rotaSessao(projetoId, tarefaId), SessaoDetalhe, {
       ...(modo ? { modo } : {}),
       ...(contaId ? { contaId } : {}),
@@ -254,13 +316,31 @@ export class ClienteDaemon {
     );
   }
 
-  diffDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<DiffArquivo> {
-    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/diff?arquivo=${encodeURIComponent(arquivo)}`);
+  diffDaEntrega(
+    projetoId: string,
+    tarefaId: string,
+    perguntaId: string,
+    arquivo: string,
+  ): Promise<DiffArquivo> {
+    const rota = this.rotaSessao(
+      projetoId,
+      tarefaId,
+      `/entregas/${encodeURIComponent(perguntaId)}/diff?arquivo=${encodeURIComponent(arquivo)}`,
+    );
     return this.req('GET', rota, DiffArquivo) as Promise<DiffArquivo>;
   }
 
-  provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
-    const rota = this.rotaSessao(projetoId, tarefaId, `/entregas/${encodeURIComponent(perguntaId)}/provas/${encodeURIComponent(arquivo)}`);
+  provaDaEntrega(
+    projetoId: string,
+    tarefaId: string,
+    perguntaId: string,
+    arquivo: string,
+  ): Promise<ImagemProva> {
+    const rota = this.rotaSessao(
+      projetoId,
+      tarefaId,
+      `/entregas/${encodeURIComponent(perguntaId)}/provas/${encodeURIComponent(arquivo)}`,
+    );
     return this.req('GET', rota, ImagemProva) as Promise<ImagemProva>;
   }
 
@@ -270,7 +350,11 @@ export class ClienteDaemon {
   }
 
   pararFundo(projetoId: string, tarefaId: string, fundoId: string): Promise<SessaoDetalhe> {
-    return this.req('POST', this.rotaSessao(projetoId, tarefaId, `/fundo/${encodeURIComponent(fundoId)}/parar`), SessaoDetalhe);
+    return this.req(
+      'POST',
+      this.rotaSessao(projetoId, tarefaId, `/fundo/${encodeURIComponent(fundoId)}/parar`),
+      SessaoDetalhe,
+    );
   }
 
   interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
@@ -292,11 +376,18 @@ export class ClienteDaemon {
   }
 
   gerarInstrucoes(projetoId: string, sobrescrever?: string[]): Promise<RelatorioGeracao> {
-    return this.req('POST', this.rotaInstrucoes(projetoId, '/gerar'), RelatorioGeracao, sobrescrever ? { sobrescrever } : {});
+    return this.req(
+      'POST',
+      this.rotaInstrucoes(projetoId, '/gerar'),
+      RelatorioGeracao,
+      sobrescrever ? { sobrescrever } : {},
+    );
   }
 
   mudarGerarArquivos(projetoId: string, gerarArquivos: boolean): Promise<RelatorioGeracao> {
-    return this.req('PUT', this.rotaInstrucoes(projetoId, '/gerar-arquivos'), RelatorioGeracao, { gerarArquivos });
+    return this.req('PUT', this.rotaInstrucoes(projetoId, '/gerar-arquivos'), RelatorioGeracao, {
+      gerarArquivos,
+    });
   }
 
   previaSemArquivos(projetoId: string): Promise<PreviaSemArquivos> {
@@ -308,19 +399,39 @@ export class ClienteDaemon {
   }
 
   lerArquivoInstrucao(projetoId: string, caminho: string): Promise<ConteudoArquivo> {
-    return this.req('GET', this.rotaInstrucoes(projetoId, `/arquivo?caminho=${encodeURIComponent(caminho)}`), ConteudoArquivo);
+    return this.req(
+      'GET',
+      this.rotaInstrucoes(projetoId, `/arquivo?caminho=${encodeURIComponent(caminho)}`),
+      ConteudoArquivo,
+    );
   }
 
-  salvarArquivoInstrucao(projetoId: string, caminho: string, conteudo: string): Promise<ResultadoSalvar> {
-    return this.req('PUT', this.rotaInstrucoes(projetoId, '/arquivo'), ResultadoSalvar, { caminho, conteudo });
+  salvarArquivoInstrucao(
+    projetoId: string,
+    caminho: string,
+    conteudo: string,
+  ): Promise<ResultadoSalvar> {
+    return this.req('PUT', this.rotaInstrucoes(projetoId, '/arquivo'), ResultadoSalvar, {
+      caminho,
+      conteudo,
+    });
   }
 
   compararInstrucao(projetoId: string, caminho: string): Promise<Comparacao> {
-    return this.req('GET', this.rotaInstrucoes(projetoId, `/comparar?caminho=${encodeURIComponent(caminho)}`), Comparacao);
+    return this.req(
+      'GET',
+      this.rotaInstrucoes(projetoId, `/comparar?caminho=${encodeURIComponent(caminho)}`),
+      Comparacao,
+    );
   }
 
   trazerParaFonte(projetoId: string, caminho: string): Promise<RelatorioGeracao> {
-    return this.req('POST', this.rotaInstrucoes(projetoId, '/trazer-para-fonte'), RelatorioGeracao, { caminho });
+    return this.req(
+      'POST',
+      this.rotaInstrucoes(projetoId, '/trazer-para-fonte'),
+      RelatorioGeracao,
+      { caminho },
+    );
   }
 
   lerProjetoMd(projetoId: string): Promise<DadosProjetoMd> {
@@ -339,25 +450,50 @@ export class ClienteDaemon {
 
   /** Chamada mínima para ler os limites agora (gasta um pouco da conta). */
   atualizarLimites(contaId: string): Promise<LimitesConta> {
-    return this.req('POST', `/contas/${encodeURIComponent(contaId)}/limites/atualizar`, LimitesConta);
+    return this.req(
+      'POST',
+      `/contas/${encodeURIComponent(contaId)}/limites/atualizar`,
+      LimitesConta,
+    );
   }
 
-  obterUso(consulta: { contaId?: string; dias: number; agrupar: AgrupamentoUso }): Promise<RespostaUso> {
+  obterUso(consulta: {
+    contaId?: string;
+    dias: number;
+    agrupar: AgrupamentoUso;
+  }): Promise<RespostaUso> {
     const params = new URLSearchParams({ dias: String(consulta.dias), agrupar: consulta.agrupar });
     if (consulta.contaId) params.set('contaId', consulta.contaId);
     return this.req('GET', `/uso?${params.toString()}`, RespostaUso);
   }
 
   estimativaTarefa(projetoId: string, tarefaId: string): Promise<EstimativaTarefa> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/estimativa`, EstimativaTarefa);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/estimativa`,
+      EstimativaTarefa,
+    );
   }
 
-  mudarEconomia(projetoId: string, tarefaId: string, dados: MudarEconomiaTarefa): Promise<TarefaDetalhe> {
-    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/economia`, TarefaDetalhe, dados);
+  mudarEconomia(
+    projetoId: string,
+    tarefaId: string,
+    dados: MudarEconomiaTarefa,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/economia`,
+      TarefaDetalhe,
+      dados,
+    );
   }
 
   obterMcps(projetoId: string): Promise<McpsProjeto> {
     return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto);
+  }
+
+  gerarItem(pedido: GerarItemBiblioteca): Promise<ItemGerado> {
+    return this.req('POST', '/biblioteca/gerar', ItemGerado, pedido);
   }
 
   conjuntosMcp(): Promise<ConjuntosMcp> {
@@ -369,7 +505,9 @@ export class ClienteDaemon {
   }
 
   mudarMcpsPadrao(projetoId: string, padrao: string[] | null): Promise<McpsProjeto> {
-    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto, { padrao });
+    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto, {
+      padrao,
+    });
   }
 
   // ── Contas ──────────────────────────────────────────────────────────────────
@@ -404,11 +542,22 @@ export class ClienteDaemon {
   }
 
   mudarContaProjeto(projetoId: string, contaId: string | null): Promise<Projeto> {
-    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/conta`, EsquemaProjeto, { contaId });
+    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/conta`, EsquemaProjeto, {
+      contaId,
+    });
   }
 
-  mudarContaTarefa(projetoId: string, tarefaId: string, contaId: string | null): Promise<TarefaDetalhe> {
-    return this.req('PATCH', this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/conta`), TarefaDetalhe, { contaId });
+  mudarContaTarefa(
+    projetoId: string,
+    tarefaId: string,
+    contaId: string | null,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/conta`),
+      TarefaDetalhe,
+      { contaId },
+    );
   }
 
   obterConfiguracoes(): Promise<Configuracoes> {
@@ -425,28 +574,69 @@ export class ClienteDaemon {
     return this.req('GET', `/biblioteca${consulta({ contaId })}`, ListaBiblioteca);
   }
 
-  obterItemBiblioteca(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<ItemBibliotecaDetalhe> {
-    return this.req('GET', `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`, ItemBibliotecaDetalhe);
+  obterItemBiblioteca(
+    tipo: TipoItem,
+    id: string,
+    contaId?: string,
+    perfil?: string | null,
+  ): Promise<ItemBibliotecaDetalhe> {
+    return this.req(
+      'GET',
+      `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`,
+      ItemBibliotecaDetalhe,
+    );
   }
 
   criarItemBiblioteca(corpo: CriarItem): Promise<ItemBibliotecaDetalhe> {
     return this.req('POST', '/biblioteca/itens', ItemBibliotecaDetalhe, corpo);
   }
 
-  novaVersaoItem(tipo: TipoItem, id: string, corpo: NovaVersaoItem): Promise<ItemBibliotecaDetalhe> {
+  novaVersaoItem(
+    tipo: TipoItem,
+    id: string,
+    corpo: NovaVersaoItem,
+  ): Promise<ItemBibliotecaDetalhe> {
     return this.req('PUT', rotaItem(tipo, id), ItemBibliotecaDetalhe, corpo);
   }
 
-  removerItemBiblioteca(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<void> {
-    return this.req('DELETE', `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`, null);
+  removerItemBiblioteca(
+    tipo: TipoItem,
+    id: string,
+    contaId?: string,
+    perfil?: string | null,
+  ): Promise<void> {
+    return this.req(
+      'DELETE',
+      `${rotaItem(tipo, id)}${consulta({ contaId, perfil: perfil ?? undefined })}`,
+      null,
+    );
   }
 
-  versoesItem(tipo: TipoItem, id: string, contaId?: string, perfil?: string | null): Promise<VersoesItem> {
-    return this.req('GET', `${rotaItem(tipo, id)}/versoes${consulta({ contaId, perfil: perfil ?? undefined })}`, VersoesItem);
+  versoesItem(
+    tipo: TipoItem,
+    id: string,
+    contaId?: string,
+    perfil?: string | null,
+  ): Promise<VersoesItem> {
+    return this.req(
+      'GET',
+      `${rotaItem(tipo, id)}/versoes${consulta({ contaId, perfil: perfil ?? undefined })}`,
+      VersoesItem,
+    );
   }
 
-  copiarItemBiblioteca(tipo: TipoItem, id: string, contaId: string, paraContaId: string, perfil?: string | null): Promise<ItemBibliotecaDetalhe> {
-    return this.req('POST', `${rotaItem(tipo, id)}/copiar`, ItemBibliotecaDetalhe, { contaId, paraContaId, ...(perfil ? { perfil } : {}) });
+  copiarItemBiblioteca(
+    tipo: TipoItem,
+    id: string,
+    contaId: string,
+    paraContaId: string,
+    perfil?: string | null,
+  ): Promise<ItemBibliotecaDetalhe> {
+    return this.req('POST', `${rotaItem(tipo, id)}/copiar`, ItemBibliotecaDetalhe, {
+      contaId,
+      paraContaId,
+      ...(perfil ? { perfil } : {}),
+    });
   }
 
   criarPerfilStack(corpo: CriarPerfil): Promise<PerfilStack> {
@@ -454,23 +644,52 @@ export class ClienteDaemon {
   }
 
   bibliotecaDoProjeto(projetoId: string): Promise<BibliotecaDoProjeto> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/biblioteca`, BibliotecaDoProjeto);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/biblioteca`,
+      BibliotecaDoProjeto,
+    );
   }
 
-  adicionarDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/biblioteca`, BibliotecaDoProjeto, { tipo, id });
+  adicionarDaBiblioteca(
+    projetoId: string,
+    tipo: TipoItem,
+    id: string,
+  ): Promise<BibliotecaDoProjeto> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/biblioteca`,
+      BibliotecaDoProjeto,
+      { tipo, id },
+    );
   }
 
   diffDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<DiffBiblioteca> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/diff`, DiffBiblioteca);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/diff`,
+      DiffBiblioteca,
+    );
   }
 
-  atualizarDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/atualizar`, BibliotecaDoProjeto);
+  atualizarDaBiblioteca(
+    projetoId: string,
+    tipo: TipoItem,
+    id: string,
+  ): Promise<BibliotecaDoProjeto> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}/atualizar`,
+      BibliotecaDoProjeto,
+    );
   }
 
   removerDaBiblioteca(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
-    return this.req('DELETE', `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}`, BibliotecaDoProjeto);
+    return this.req(
+      'DELETE',
+      `/projetos/${encodeURIComponent(projetoId)}/biblioteca/${tipo}/${encodeURIComponent(id)}`,
+      BibliotecaDoProjeto,
+    );
   }
 
   // ── documentação versionada (v0.8) ─────────────────────────────────────────
@@ -522,52 +741,123 @@ export class ClienteDaemon {
   }
 
   configurarGitProjeto(projetoId: string, mudanca: ConfigGitProjetoPatch): Promise<GitDoProjeto> {
-    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/git`, GitDoProjeto, mudanca);
+    return this.req(
+      'PATCH',
+      `/projetos/${encodeURIComponent(projetoId)}/git`,
+      GitDoProjeto,
+      mudanca,
+    );
   }
 
   async gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
-    return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`, GitDaTarefa)).git;
+    return (
+      await this.req(
+        'GET',
+        `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`,
+        GitDaTarefa,
+      )
+    ).git;
   }
 
   prDaTarefa(projetoId: string, tarefaId: string): Promise<PrDetalhe> {
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr`, PrDetalhe);
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr`,
+      PrDetalhe,
+    );
   }
 
-  async responderNoPr(projetoId: string, tarefaId: string, pedido: ResponderComentarioPr): Promise<void> {
-    await this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr/responder`, null, pedido);
+  async responderNoPr(
+    projetoId: string,
+    tarefaId: string,
+    pedido: ResponderComentarioPr,
+  ): Promise<void> {
+    await this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr/responder`,
+      null,
+      pedido,
+    );
   }
 
-  corrigirPeloPr(projetoId: string, tarefaId: string, pedido: CorrigirPeloPr): Promise<SessaoDetalhe> {
-    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/corrigir-pr'), SessaoDetalhe, pedido);
+  corrigirPeloPr(
+    projetoId: string,
+    tarefaId: string,
+    pedido: CorrigirPeloPr,
+  ): Promise<SessaoDetalhe> {
+    return this.req(
+      'POST',
+      this.rotaSessao(projetoId, tarefaId, '/corrigir-pr'),
+      SessaoDetalhe,
+      pedido,
+    );
   }
 
   async previaPublicacao(projetoId: string, tarefaId: string): Promise<PreviaPublicacao | null> {
-    return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/previa`, PreviaDaTarefa)).previa;
+    return (
+      await this.req(
+        'GET',
+        `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/previa`,
+        PreviaDaTarefa,
+      )
+    ).previa;
   }
 
   publicarTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/publicar`, GitTarefa);
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/publicar`,
+      GitTarefa,
+    );
   }
 
   async verificarCi(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
-    return (await this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/ci`, GitDaTarefa)).git;
+    return (
+      await this.req(
+        'POST',
+        `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/ci`,
+        GitDaTarefa,
+      )
+    ).git;
   }
 
   removerWorktree(projetoId: string, tarefaId: string): Promise<GitTarefa> {
-    return this.req('DELETE', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/worktree`, GitTarefa);
+    return this.req(
+      'DELETE',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/worktree`,
+      GitTarefa,
+    );
   }
 
   aprovarOrigem(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/aprovar-origem`, TarefaDetalhe);
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/aprovar-origem`,
+      TarefaDetalhe,
+    );
   }
 
   previaIssues(projetoId: string, filtro: FiltroIssues): Promise<ListaPreviaIssues> {
-    const q = consulta({ label: filtro.label || undefined, milestone: filtro.milestone || undefined, responsavel: filtro.responsavel || undefined, project: filtro.project || undefined });
-    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/github/issues/previa${q}`, ListaPreviaIssues);
+    const q = consulta({
+      label: filtro.label || undefined,
+      milestone: filtro.milestone || undefined,
+      responsavel: filtro.responsavel || undefined,
+      project: filtro.project || undefined,
+    });
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/github/issues/previa${q}`,
+      ListaPreviaIssues,
+    );
   }
 
   importarIssues(projetoId: string, corpo: ImportarIssues): Promise<TarefaDetalhe[]> {
-    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/github/issues/importar`, TarefaDetalhe.array(), corpo);
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/github/issues/importar`,
+      TarefaDetalhe.array(),
+      corpo,
+    );
   }
 
   notificacoes(): Promise<ConfigNotificacoes> {
@@ -583,7 +873,9 @@ export class ClienteDaemon {
   }
 
   decidirVerificacaoPendente(id: string, versao: string, confirmar: boolean): Promise<PacoteDocs> {
-    return this.req('POST', `${rotaPacote(id, versao)}/verificacao-pendente`, PacoteDocs, { confirmar });
+    return this.req('POST', `${rotaPacote(id, versao)}/verificacao-pendente`, PacoteDocs, {
+      confirmar,
+    });
   }
 
   comandoMcpDocs(): Promise<ComandoMcpDocs> {
@@ -607,10 +899,16 @@ export class ClienteDaemon {
   }
 
   ajustarRascunho(id: string, pedido: string, arquivo?: string): Promise<CriacaoDocs> {
-    return this.req('POST', `${rotaCriacao(id)}/ajustar`, CriacaoDocs, { pedido, ...(arquivo ? { arquivo } : {}) });
+    return this.req('POST', `${rotaCriacao(id)}/ajustar`, CriacaoDocs, {
+      pedido,
+      ...(arquivo ? { arquivo } : {}),
+    });
   }
 
-  salvarRascunho(id: string, opcoes: { confirmarAchados: boolean; substituir: boolean }): Promise<PacoteDocs> {
+  salvarRascunho(
+    id: string,
+    opcoes: { confirmarAchados: boolean; substituir: boolean },
+  ): Promise<PacoteDocs> {
     return this.req('POST', `${rotaCriacao(id)}/salvar`, PacoteDocs, opcoes);
   }
 
@@ -622,7 +920,10 @@ export class ClienteDaemon {
     return this.req('POST', '/biblioteca/docs/importar/previa', PreviaImportacao, { caminho });
   }
 
-  importarPacote(caminho: string, opcoes: { confirmarAchados: boolean; substituir: boolean }): Promise<PacoteDocs> {
+  importarPacote(
+    caminho: string,
+    opcoes: { confirmarAchados: boolean; substituir: boolean },
+  ): Promise<PacoteDocs> {
     return this.req('POST', '/biblioteca/docs/importar', PacoteDocs, { caminho, ...opcoes });
   }
 
@@ -635,16 +936,34 @@ export class ClienteDaemon {
   }
 
   removerDocsDoProjeto(projetoId: string, ref: string): Promise<DocsDoProjeto> {
-    return this.req('DELETE', `${rotaDocsProjeto(projetoId)}/${encodeURIComponent(ref)}`, DocsDoProjeto);
+    return this.req(
+      'DELETE',
+      `${rotaDocsProjeto(projetoId)}/${encodeURIComponent(ref)}`,
+      DocsDoProjeto,
+    );
   }
 
   descartarPedidoDocs(projetoId: string, lib: string): Promise<DocsDoProjeto> {
-    return this.req('DELETE', `${rotaDocsProjeto(projetoId)}/pedidos/${encodeURIComponent(lib)}`, DocsDoProjeto);
+    return this.req(
+      'DELETE',
+      `${rotaDocsProjeto(projetoId)}/pedidos/${encodeURIComponent(lib)}`,
+      DocsDoProjeto,
+    );
   }
 
-  private async req<T extends z.ZodType>(metodo: string, rota: string, schema: T, corpo?: unknown): Promise<z.infer<T>>;
+  private async req<T extends z.ZodType>(
+    metodo: string,
+    rota: string,
+    schema: T,
+    corpo?: unknown,
+  ): Promise<z.infer<T>>;
   private async req(metodo: string, rota: string, schema: null, corpo?: unknown): Promise<void>;
-  private async req(metodo: string, rota: string, schema: z.ZodType | null, corpo?: unknown): Promise<unknown> {
+  private async req(
+    metodo: string,
+    rota: string,
+    schema: z.ZodType | null,
+    corpo?: unknown,
+  ): Promise<unknown> {
     let resposta: Response;
     try {
       resposta = await fetch(`${this.url}${rota}`, {
@@ -661,13 +980,19 @@ export class ClienteDaemon {
 
     if (!resposta.ok) {
       const erro = ErroApi.safeParse(await resposta.json().catch(() => null));
-      throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
+      throw new ErroDaemon(
+        erro.success ? erro.data.mensagem : `Erro ${resposta.status}`,
+        resposta.status,
+      );
     }
     if (schema === null || resposta.status === 204) return undefined;
     const dados = schema.safeParse(await resposta.json().catch(() => null));
     if (!dados.success) {
       // Em dev, o daemon só reinicia ao reabrir o Electron e pode estar numa versão anterior à da tela.
-      throw new ErroDaemon('O daemon respondeu num formato que esta tela não conhece. Feche e abra o app para atualizar o daemon.', 0);
+      throw new ErroDaemon(
+        'O daemon respondeu num formato que esta tela não conhece. Feche e abra o app para atualizar o daemon.',
+        0,
+      );
     }
     return dados.data;
   }
