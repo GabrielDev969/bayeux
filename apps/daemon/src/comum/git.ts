@@ -24,6 +24,10 @@ const GIT_SEGURO = [
   'tag.gpgSign=false',
   '-c',
   'credential.helper=',
+  '-c',
+  'core.askPass=',
+  '-c',
+  'core.sshCommand=',
   // Rede: só https, ssh e caminho local; nada de `ext::` (roda comando), proxy por programa ou
   // upload/receive-pack trocados pelo `.git/config`.
   '-c',
@@ -49,8 +53,10 @@ const GIT_SEGURO = [
 const ARVORE_VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 function ambienteGit(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  // Nada de programa para pedir senha (nem o do ambiente, nem o do `.git/config`).
+  const { GIT_ASKPASS: _a, SSH_ASKPASS: _s, ...ambiente } = process.env;
   return {
-    ...process.env,
+    ...ambiente,
     GIT_ATTR_SOURCE: ARVORE_VAZIA,
     GIT_ATTR_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
