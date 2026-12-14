@@ -1,6 +1,6 @@
 {
   "name": "@bayeux/daemon",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "commonjs",
   "main": "./dist/main.js",
@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@bayeux/core": "workspace:*",
+    "@bayeux/docs": "workspace:*",
     "@bayeux/indexer": "workspace:*",
     "@bayeux/library": "workspace:*",
     "@bayeux/mcp-server": "workspace:*",
@@ -38,6 +39,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/testing": "12.6.3",
     "@swc/core": "1.16.30",
     "@types/better-sqlite3": "9.6.0",

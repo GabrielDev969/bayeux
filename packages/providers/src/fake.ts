@@ -105,6 +105,64 @@ export const ROTEIRO_PADRAO: Roteiros = {
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
 };
 
+/**
+ * Roteiro do "Pronto quando" da v0.8: antes de mexer no código, o agente consulta a documentação
+ * local do Stripe com `buscar_docs`, em vez de escrever a API de memória.
+ */
+export const ROTEIRO_COM_DOCS: Roteiros = {
+  inicial: [
+    ROTEIRO_PADRAO.inicial[0]!,
+    ROTEIRO_PADRAO.inicial[1]!,
+    { tipo: 'texto', texto: 'Antes de usar a API do Stripe, vou consultar a documentação da versão do projeto.' },
+    { tipo: 'bayeux', nome: 'buscar_docs', args: { lib: 'stripe', tema: 'verificar assinatura do webhook' } },
+    ...ROTEIRO_PADRAO.inicial.slice(2),
+  ],
+  seguinte: ROTEIRO_PADRAO.seguinte,
+};
+
+const slug = (t: string) =>
+  t
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'topico';
+
+/**
+ * Resposta simulada do pesquisador de pacotes de docs (v0.8), em JSON como o modelo real devolveria,
+ * montada só com o que está no prompt (títulos e textos das páginas). `null` se não for um pedido dele.
+ */
+function respostaDoPesquisador(opts: OpcoesResumo): string | null {
+  const etapa = /bayeux:pacote-docs:(estrutura|topico|ajuste)/.exec(opts.sistema)?.[1];
+  if (!etapa) return null;
+  const paginas = [...opts.prompt.matchAll(/^### Página (\d+) — (.+?) \((\S+)\)\n\n([\s\S]*?)(?=\n\n### Página |\n<\/fonte>)/gm)].map((m) => ({
+    n: Number(m[1]),
+    titulo: m[2]!,
+    texto: m[4]!.trim(),
+  }));
+  if (etapa === 'estrutura') {
+    const primeira = paginas[0]?.texto.slice(0, 300) ?? '';
+    return JSON.stringify({
+      resumo: `# Resumo simulado\n\n${primeira}`,
+      mudancas: '# Mudanças\n\nResumo simulado: a fonte não detalha mudanças.',
+      armadilhas: '# Armadilhas\n\n- Resumo simulado: confira a documentação oficial.',
+      topicos: paginas.slice(1, 3).map((p) => ({ arquivo: slug(p.titulo), titulo: p.titulo, paginas: [p.n] })),
+    });
+  }
+  if (etapa === 'topico') {
+    const t = /^Tópico: (.+) \(arquivo topicos\/(.+)\.md\)$/m.exec(opts.prompt);
+    const titulo = t?.[1] ?? 'Tópico';
+    return JSON.stringify({
+      conteudo: `# ${titulo}\n\n## Da fonte\n\n${paginas.map((p) => p.texto).join('\n\n').slice(0, 1500)}`,
+      exemplos: [{ arquivo: `${t?.[2] ?? 'exemplo'}.ts`, conteudo: `// Exemplo simulado: ${titulo}\n` }],
+    });
+  }
+  const pedido = /^Pedido do usuário: (.+)$/m.exec(opts.prompt)?.[1] ?? '';
+  const alvo = /^Arquivo a ajustar: (.+)$/m.exec(opts.prompt)?.[1] ?? 'resumo.md';
+  const atual = new RegExp(`=== ${alvo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ===\n([\\s\\S]*?)(?=\n\n=== |\n\nMaterial da fonte:|$)`).exec(opts.prompt)?.[1] ?? '';
+  return JSON.stringify({ arquivos: [{ caminho: alvo, conteudo: `${atual.trimEnd()}\n\n## Ajuste\n\n${pedido}\n` }] });
+}
+
 interface Registro {
   opts: OpcoesSessao;
   vezes: number;
@@ -143,6 +201,8 @@ export class FakeProvider implements AIProvider {
     private readonly atrasoMs = 0,
   ) {}
 
+  /** Resultado de cada ferramenta do Bayeux chamada pelo roteiro (o que o agente "leu"), na ordem. */
+  readonly resultados: { nome: string; texto: string; erro: boolean }[] = [];
   /** Pedidos de resumo recebidos, na ordem. */
   readonly resumos: OpcoesResumo[] = [];
   /** Limites que o agente simulado informa a cada vez e no "Atualizar agora" (`null` = não informa). */
@@ -176,6 +236,8 @@ export class FakeProvider implements AIProvider {
   resumir(opts: OpcoesResumo): Promise<Resumo> {
     if (opts.sinal?.aborted) return Promise.reject(new ErroProvedor('Resumo cancelado.'));
     this.resumos.push(opts);
+    const pesquisa = respostaDoPesquisador(opts);
+    if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     const titulo = /^#+ (.+)$/m.exec(opts.prompt)?.[1] ?? 'trecho';
     return Promise.resolve({ texto: `Resumo simulado (${opts.modelo}) de ${titulo}.`, usd: 0.001 });
   }
@@ -351,6 +413,10 @@ export class FakeProvider implements AIProvider {
             new Promise<null>((ok) => (exec.acordar = () => ok(null))),
           ]);
           if (!resultado) return { tipo: 'fim', resultado: 'interrompida' };
+          this.resultados.push({ nome: passo.nome, ...resultado });
+          if (passo.nome === 'buscar_docs') {
+            canal.enviar({ tipo: 'texto', texto: `Consultei a documentação: ${resultado.texto.split('\n')[0]}` });
+          }
           if (passo.nome === 'pedir_ajuda' && !resultado.erro) {
             const texto = `Obrigado. Vou seguir com: ${resultado.texto}`;
             canal.enviar({ tipo: 'texto', texto });

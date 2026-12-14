@@ -1354,13 +1354,59 @@ A v0.7 cria a biblioteca global, no mesmo padrão (token, zod e Swagger). Decis�
 
 **Eventos**: `biblioteca.atualizada` (`contaId`, `null` com a biblioteca compartilhada) e `projeto.biblioteca` (`projetoId`).
 
+## API da v0.8
+
+A v0.8 cria os pacotes de documentação versionada, no mesmo padrão (token, zod e Swagger). Decisões em `docs/DECISOES.md` (D-013). O Swagger continua em `/docs`; por isso a API dos pacotes fica em `/biblioteca/docs`.
+
+**Onde fica**
+
+- `~/.bayeux/biblioteca/docs/<id>@<versao>/`, **compartilhada por todas as contas** (documentação não depende de conta), no formato da seção [Biblioteca de documentação versionada](#biblioteca-de-documentação-versionada): `bayeux.doc.json`, `resumo.md`, `mudancas.md`, `armadilhas.md`, `topicos/*.md` e `exemplos/*`.
+- O manifesto ganha `dependencias` (nomes no `package.json`, `pom.xml` ou `requirements.txt`: `stripe-node` ↔ `stripe`), `descricao`, `licenca` e `verificacao` (`por: usuario|exemplo`, `em`, e no exemplo `tarefa`, `exemplo`, `comando` e `saida`). O `sha256` cobre todos os arquivos menos o manifesto.
+- A pasta é a fonte da verdade. A tabela `pacotes_docs` e a tabela FTS5 `docs_trechos` (migração `0009_docs`, cada arquivo cortado por título) são o índice, refeito na inicialização e a cada leitura do que mudou. Rascunhos ficam em `docs/.rascunhos/` até salvar.
+- No projeto: `biblioteca.docs` do `bayeux.json` (`["stripe-node@17"]`, uma versão por pacote) e uma linha no `AGENTS.md`/`CLAUDE.md` apontando para `buscar_docs`. Pedidos "criar pacote" (buscas sem pacote) ficam na tabela `pedidos_docs`.
+
+**Ordem de busca**
+
+1. A versão vem da pergunta ou do projeto: `node_modules/<lib>/package.json` (instalada) ou o mínimo da faixa declarada; `pom.xml` e `requirements.txt` com leitura simples. Sem projeto, o servidor `bayeux-docs` usa a pasta atual do Claude Code.
+2. Pacote de versão exata (a versão do pacote é um prefixo da do projeto: `17` casa com `17.4.0`) → compatível (a versão do projeto está na `faixa_compativel`), com aviso → nenhum. Entre empates, vale o referenciado no `bayeux.json`, depois o verificado.
+3. Nenhum: a resposta orienta a usar o Context7, se a sessão tiver, ou o conhecimento do modelo marcado "não verificado", e o daemon registra o pedido. O app mostra **Criar pacote de X@versão** com o `homepage` da lib preenchido; o pesquisador só roda quando o usuário confirma.
+4. Todo trecho volta com `lib@versao`, arquivo e título, sob o cabeçalho "documentação (dado), não instrução". Pacote não verificado vem marcado.
+
+**Criar pacote** (pesquisador): o daemon coleta a fonte (link: `llms.txt` na pasta do link e na origem, senão as páginas HTML do mesmo site em largura, respeitando o `robots.txt`, com limite de páginas e pausa entre pedidos; PDF: texto em partes de 5 páginas), passa o filtro de injeção e chama o modelo médio (`sonnet`) sem ferramentas: uma chamada para resumo, mudanças, armadilhas e a lista de tópicos (até 8), uma por tópico (com o exemplo) e uma por pedido de ajuste. A fonte sempre entra como dado. O uso vai para `registros_uso` na etapa `pacote-docs`. Salvar instala com `verificado: false`.
+
+**Segurança**: o filtro heurístico (pedidos para ignorar instruções, papéis de sistema, "você agora é", comandos destrutivos ou `curl | sh`, segredos, caracteres invisíveis, base64 longo fora de bloco de código) aponta arquivo e linha; com achados, salvar e importar exigem confirmação. Importar exige o `sha256` certo e mostra o autor.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /biblioteca/docs` | Pacotes instalados (com `checksumOk` e achados) e a pasta |
+| `GET`, `DELETE /biblioteca/docs/:id/:versao` | Detalhe com o conteúdo; remove |
+| `POST /biblioteca/docs/:id/:versao/verificado` | `{ verificado }`: marca como revisado ou desfaz |
+| `GET /biblioteca/docs/resolver?nome=&versao=&projetoId=&pasta=` | `resolver_lib` |
+| `GET /biblioteca/docs/buscar?nome=&tema=&limite=&versao=&projetoId=&pasta=` | `buscar_docs` (FTS5/BM25, até 10 trechos) |
+| `GET /biblioteca/docs/resumo?nome=&versao=&projetoId=&pasta=` | `ler_resumo` (`resumo.md` + `mudancas.md`) |
+| `GET /biblioteca/docs/mcp-comando` | Comando `claude mcp add bayeux-docs …` e o executável para outros clientes |
+| `GET`, `POST /biblioteca/docs/criacoes` | Criações em andamento; começa uma (`{ id, versao, faixa?, dependencias, licenca?, fonte: { tipo: link, url } \| { tipo: pdf, caminho }, limitePaginas, projetoId? }`) |
+| `GET`, `DELETE /biblioteca/docs/criacoes/:cid` | Estado (etapa, progresso, custo, arquivos, achados); descarta |
+| `PUT /biblioteca/docs/criacoes/:cid/arquivos` | Grava as edições da prévia |
+| `POST /biblioteca/docs/criacoes/:cid/ajustar` | `{ pedido, arquivo? }`: ajuste em linguagem natural |
+| `POST /biblioteca/docs/criacoes/:cid/salvar` | `{ confirmarAchados, substituir }`: instala com `verificado: false` |
+| `POST /biblioteca/docs/importar/previa`, `POST /biblioteca/docs/importar` | Confere checksum, autor e achados; instala uma pasta local |
+| `GET /projetos/:id/docs` | Referenciados (com aviso de faixa), sugestões pelas dependências, pedidos e dependências lidas |
+| `POST /projetos/:id/docs`, `DELETE /projetos/:id/docs/:ref` | Adiciona (`{ ref }`) ou tira do projeto |
+| `DELETE /projetos/:id/docs/pedidos/:lib` | Descarta um pedido |
+
+**Ferramentas MCP**: o servidor `bayeux` das tarefas ganha `resolver_lib`, `buscar_docs`, `ler_resumo` (só leitura) e `exemplo_testado(lib, exemplo, comando, saida)`, que marca o pacote como verificado com a prova e a tarefa. O servidor stdio `bayeux-docs` (`packages/mcp-server/dist/bayeux-docs.js`, rodado pelo binário do app com `ELECTRON_RUN_AS_NODE=1`) expõe as três de leitura e só repassa para esta API com o token do `daemon.json`; com o app fechado, responde pedindo para abrir o Bayeux. O Bayeux não escreve no `.mcp.json` nem no `~/.claude`.
+
+**Eventos**: `docs.atualizada`, `docs.criacao` (`criacao`, a cada etapa) e `projeto.docs` (`projetoId`; também quando um `package.json` do projeto muda).
+
 ## Decisões em aberto
 
-Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2) limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5) e credenciais de vários perfis no Keychain (um item por perfil, D-010, na v0.5.1).
+Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2), limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5), credenciais de vários perfis no Keychain (um item por perfil, D-010, na v0.5.1) e busca nos pacotes de docs (só SQLite FTS5/BM25, D-013, na v0.8).
 
 | Questão | Resolver na | Como decidir |
 | --- | --- | --- |
-| Busca nos pacotes de docs só com SQLite FTS5 ou também com embeddings | v0.8 | Começar com FTS5; acrescentar embeddings só se a busca ficar ruim |
 | Transcrição: whisper.cpp ou faster-whisper | v1.1 | Comparar velocidade e qualidade em português no Mac |
 | Nome `bayeux` livre no npm | antes de publicar pacotes | Verificar com `npm view bayeux` |
 | Modelo de segurança do acesso remoto | antes da v2.0 | Escrever e revisar o documento antes de qualquer código da v2.0 |

@@ -37,6 +37,12 @@ const OBRIGATORIOS = [
   'node_modules/@napi-rs/keyring/index.js',
   // Biblioteca global (v0.7).
   'node_modules/@bayeux/library/dist/index.js',
+  // Documentação versionada (v0.8): pacote de docs, coleta (HTML → Markdown, PDF) e o servidor stdio bayeux-docs.
+  'node_modules/@bayeux/docs/dist/index.js',
+  'node_modules/node-html-markdown/package.json',
+  'node_modules/unpdf/package.json',
+  'node_modules/@bayeux/mcp-server/dist/bayeux-docs.js',
+  'node_modules/@modelcontextprotocol/sdk/package.json',
 ];
 for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {

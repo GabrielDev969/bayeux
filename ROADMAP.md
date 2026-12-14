@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.8 — Documentação versionada (local)** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.9 — Git e GitHub** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -27,7 +27,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.5.1](#v051--contas-e-refinamentos) | Contas e refinamentos | concluída |
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
-| [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | — |
+| [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
 | [v0.9](#v09--git-e-github) | Git e GitHub | — |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
@@ -591,20 +591,20 @@ Fecha a principal fonte de alucinação que sobra depois do grafo: APIs de bibli
 
 ### Tarefas
 
-- [ ] Formato do pacote (`bayeux.doc.json`, `resumo.md`, `mudancas.md`, `armadilhas.md`, `topicos/`, `exemplos/`) validado por schema
-- [ ] Tabela `pacotes_docs`; instalação em `~/.bayeux/biblioteca/docs/` e referência em `bayeux.json`
-- [ ] Índice de busca com SQLite FTS5/BM25
-- [ ] Servidor MCP `bayeux-docs`: `resolver_lib`, `buscar_docs` (só trechos relevantes), `ler_resumo`
-- [ ] Ferramenta `buscar_docs` também no servidor MCP do daemon
-- [ ] Ordem de busca: versão exata → versão compatível com aviso → agente pesquisador gera pacote `verificado: false` → Context7 (se configurado) ou conhecimento do modelo marcado como "não verificado"
-- [ ] Criar pacote a partir de link (percorre páginas, prioriza `llms.txt`) ou PDF, com agente pesquisador de modelo médio
-- [ ] Prévia do pacote: ler, editar, remover, pedir ajustes em linguagem natural
-- [ ] `verificado: true` quando o usuário marca como revisado ou um exemplo passa no projeto
-- [ ] Segurança: checksum, autor visível e filtro contra prompt injection antes de instalar
-- [ ] Registro das fontes e licença de cada pacote
-- [ ] Aviso quando a versão no `package.json` sai da faixa do pacote instalado
-- [ ] Testes: busca por trecho, ordem de busca, validação do formato, filtro de injeção
-- [ ] `CHANGELOG.md` e tag `v0.8.0`
+- [x] Formato do pacote (`bayeux.doc.json`, `resumo.md`, `mudancas.md`, `armadilhas.md`, `topicos/`, `exemplos/`) validado por schema (`packages/docs`; o manifesto ganha `dependencias`, `licenca` e `verificacao`)
+- [x] Tabela `pacotes_docs`; instalação em `~/.bayeux/biblioteca/docs/` (compartilhada por todas as contas, D-013) e referência em `bayeux.json` (`biblioteca.docs`, citada no `AGENTS.md`)
+- [x] Índice de busca com SQLite FTS5/BM25 (trechos cortados por título; embeddings ficam de fora)
+- [x] Servidor MCP `bayeux-docs`: `resolver_lib`, `buscar_docs` (só trechos relevantes), `ler_resumo` (stdio que repassa para o daemon; o app mostra o comando `claude mcp add`)
+- [x] Ferramenta `buscar_docs` também no servidor MCP do daemon (com `resolver_lib`, `ler_resumo` e `exemplo_testado`)
+- [x] Ordem de busca: versão exata → versão compatível com aviso → sem pacote, pedido "Criar pacote de X@versão" no projeto (o pesquisador gera `verificado: false` quando o usuário confirma) → Context7 (se configurado) ou conhecimento do modelo marcado como "não verificado"
+- [x] Criar pacote a partir de link (percorre páginas, prioriza `llms.txt`) ou PDF, com agente pesquisador de modelo médio (sem ferramentas: o daemon coleta e o modelo escreve, D-013)
+- [x] Prévia do pacote: ler, editar, remover, pedir ajustes em linguagem natural
+- [x] `verificado: true` quando o usuário marca como revisado ou um exemplo passa no projeto (`exemplo_testado`, com a prova e a tarefa)
+- [x] Segurança: checksum, autor visível e filtro contra prompt injection antes de instalar
+- [x] Registro das fontes e licença de cada pacote
+- [x] Aviso quando a versão no `package.json` sai da faixa do pacote instalado
+- [x] Testes: busca por trecho, ordem de busca, validação do formato, filtro de injeção
+- [x] `CHANGELOG.md` e tag `v0.8.0`
 
 ### Fora de escopo
 
@@ -616,8 +616,8 @@ Fecha a principal fonte de alucinação que sobra depois do grafo: APIs de bibli
 
 > crio o pacote do Stripe a partir do link, e numa tarefa o agente consulta o pacote em vez de chutar a API.
 
-- [ ] Pacote do Stripe criado a partir do link, com prévia e salvo (verificação manual)
-- [ ] Numa tarefa, o agente chama `buscar_docs` no pacote (registro da sessão + teste com `FakeProvider`)
+- [x] Pacote do Stripe criado a partir do link, com prévia e salvo (teste automatizado com link local + manual com `https://docs.stripe.com`, validado pelo usuário em 2026-12-13)
+- [x] Numa tarefa, o agente chama `buscar_docs` no pacote (registro da sessão + teste com `FakeProvider`: `apps/daemon/test/docs.test.ts`; visto pelo usuário numa tarefa real do PersonalOrganizer)
 
 ---
 

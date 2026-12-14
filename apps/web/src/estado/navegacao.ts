@@ -4,13 +4,25 @@
  * As abas ficam para os agentes (especificação, "Abas").
  */
 
+/** Criação de pacote de docs pedida a partir de um projeto (busca do agente sem pacote). */
+export interface PedidoNovoPacote {
+  id: string;
+  versao: string;
+  dependencias: string[];
+  link: string | null;
+  projetoId?: string;
+}
+
 export type Pagina =
   | { tipo: 'projetos' }
   | { tipo: 'configuracoes' }
   /** Painel de limites e consumo de todas as contas (v0.6). */
   | { tipo: 'limites' }
-  /** Biblioteca global de padrões, skills, agentes e equipes (v0.7). */
-  | { tipo: 'biblioteca' }
+  /**
+   * Biblioteca global de padrões, skills, agentes e equipes (v0.7) e dos pacotes de documentação (v0.8).
+   * `novoPacote` abre a criação de pacote já preenchida (pedido vindo de um projeto).
+   */
+  | { tipo: 'biblioteca'; aba?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote }
   /** Visão geral do projeto em foco. */
   | { tipo: 'projeto' }
   /** `noId`: nó a selecionar ao abrir (paleta de comandos). */

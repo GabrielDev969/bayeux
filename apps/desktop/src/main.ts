@@ -61,6 +61,19 @@ function registrarIpc(): void {
     return resultado.canceled ? null : (resultado.filePaths[0] ?? null);
   });
 
+  // Seletor de PDF para criar um pacote de docs (v0.8): só devolve o caminho; quem lê o arquivo é o daemon.
+  ipcMain.handle('bayeux:escolher-pdf', async (evento, titulo: unknown) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    const dono = BrowserWindow.fromWebContents(evento.sender);
+    const opcoes: Electron.OpenDialogOptions = {
+      title: typeof titulo === 'string' ? titulo.slice(0, 100) : 'Escolher PDF',
+      properties: ['openFile'],
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    };
+    const resultado = dono ? await dialog.showOpenDialog(dono, opcoes) : await dialog.showOpenDialog(opcoes);
+    return resultado.canceled ? null : (resultado.filePaths[0] ?? null);
+  });
+
   ipcMain.handle('bayeux:nova-janela', (evento, projetoId: unknown) => {
     if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
     criarJanela(typeof projetoId === 'string' && UUID.test(projetoId) ? projetoId : null);

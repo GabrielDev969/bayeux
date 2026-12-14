@@ -1,6 +1,6 @@
 {
   "name": "@bayeux/mcp-server",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -9,9 +9,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./bayeux-docs": {
+      "types": "./dist/bayeux-docs.d.ts",
+      "default": "./dist/bayeux-docs.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
@@ -21,6 +27,7 @@
   },
   "dependencies": {
     "@bayeux/core": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.7"
   },
   "devDependencies": {

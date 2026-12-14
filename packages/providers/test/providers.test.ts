@@ -296,6 +296,10 @@ describe('FakeProvider', () => {
     pedirAjuda: (p) => (chamadas.push(`ajuda:${p}`), new Promise((ok) => (ajuda = ok))),
     registrarMemoria: async (a) => (chamadas.push(`memoria:${a}`), 'ok'),
     entregarParaRevisao: async (e) => (chamadas.push(`entrega:${e.resumo}`), 'ok'),
+    exemploTestado: async (e) => (chamadas.push(`exemplo:${e.exemplo}`), 'ok'),
+    resolverLib: async () => ({ encaixe: 'nenhum', versao: null, outros: [] }),
+    buscarDocs: async (lib) => (chamadas.push(`docs:${lib}`), { resolucao: { encaixe: 'nenhum', versao: null, outros: [] }, trechos: [] }),
+    lerResumo: async () => ({ resolucao: { encaixe: 'nenhum', versao: null, outros: [] }, resumo: '', mudancas: '' }),
   };
 
   const opcoes = (): OpcoesSessao => ({

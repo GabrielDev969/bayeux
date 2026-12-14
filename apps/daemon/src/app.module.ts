@@ -9,6 +9,7 @@ import { FiltroErros } from './comum/filtro-erros';
 import { OPCOES_DAEMON, type OpcoesDaemon } from './config';
 import { ConfiguracoesModule } from './configuracoes/configuracoes.module';
 import { ContasModule } from './contas/contas.module';
+import { DocsModule } from './docs/docs.module';
 import { EventosModule } from './eventos/eventos.module';
 import { GrafoModule } from './grafo/grafo.module';
 import { InstrucoesModule } from './instrucoes/instrucoes.module';
@@ -23,7 +24,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, TarefasModule, AgentesModule],
+      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, DocsModule, TarefasModule, AgentesModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

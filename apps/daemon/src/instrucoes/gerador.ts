@@ -1,5 +1,7 @@
 import {
   ARQUIVO_GERADOS,
+  ARQUIVO_MANIFESTO,
+  ManifestoBayeux,
   NOME_ITEM,
   PASTA_BAYEUX,
   RegistroGerados,
@@ -281,6 +283,18 @@ export class GeradorInstrucoes {
     relatorio.criados.push(caminho);
   }
 
+  /** Pacotes de docs registrados no `bayeux.json` (lista vazia se o manifesto faltar ou for inválido). */
+  private async docsDoManifesto(): Promise<string[]> {
+    const texto = await lerTexto(this.raiz, `${PASTA_BAYEUX}/${ARQUIVO_MANIFESTO}`);
+    if (texto === null) return [];
+    try {
+      const m = ManifestoBayeux.safeParse(JSON.parse(texto));
+      return m.success ? m.data.biblioteca.docs : [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Cria as fontes que faltam e atualiza os trechos mantidos pelo Bayeux. */
   private async garantirFontes(primeira: boolean, relatorio: RelatorioGeracao): Promise<void> {
     if (primeira) {
@@ -293,6 +307,7 @@ export class GeradorInstrucoes {
       agentes: (await listarArquivos(this.raiz, AGENTES, 1)).filter((a) => classificar(a)?.grupo === 'agentes').map((a) => posix.basename(a, '.md')),
       skills: (await listarPastas(this.raiz, SKILLS)).filter((n) => NOME_ITEM.test(n)),
       regras: await this.regrasDaFonte(),
+      docs: await this.docsDoManifesto(),
     };
     const agents = await lerTexto(this.raiz, 'AGENTS.md');
     await this.gravarSeMudou('AGENTS.md', agents === null ? agentsMdInicial(dados, itens) : atualizarAgentsMd(agents, dados, itens), relatorio);

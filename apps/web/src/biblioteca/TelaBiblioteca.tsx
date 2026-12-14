@@ -7,8 +7,11 @@ import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { Entrada } from '@/componentes/ui/campo';
+import { Segmentado } from '@/componentes/ui/segmentado';
 import { useApp } from '@/estado/AppContexto';
+import type { PedidoNovoPacote } from '@/estado/navegacao';
 import { cn } from '@/lib/utils';
+import { AbaDocs } from './docs/AbaDocs';
 import { DialogoPerfil } from './DialogoPerfil';
 import { ORDEM_TIPOS, ROTULO_PLURAL, rotuloLinguagens } from './modelos';
 import { PainelItem, type SelecaoItem } from './PainelItem';
@@ -21,8 +24,30 @@ const chave = (s: { tipo: TipoItem; id: string; perfil: string | null }) => `${s
 /**
  * Biblioteca global (v0.7): padrões, skills, agentes e equipes que vivem uma vez só e são copiados, com
  * versão, para os projetos que combinam com a stack. Com a biblioteca separada por conta, escolhe a conta.
+ * A aba Docs (v0.8) guarda os pacotes de documentação versionada.
  */
-export function TelaBiblioteca() {
+export function TelaBiblioteca({ abaInicial, novoPacote }: { abaInicial?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote } = {}) {
+  const [aba, setAba] = useState<'itens' | 'docs'>(novoPacote ? 'docs' : (abaInicial ?? 'itens'));
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-3 border-b border-borda px-4 py-2">
+        <h1 className="truncate text-sm font-semibold text-texto">Biblioteca</h1>
+        <Segmentado
+          rotulo="Seção da biblioteca"
+          valor={aba}
+          aoMudar={setAba}
+          opcoes={[
+            { valor: 'itens', rotulo: 'Itens' },
+            { valor: 'docs', rotulo: 'Docs' },
+          ]}
+        />
+      </div>
+      {aba === 'docs' ? <AbaDocs novoPacote={novoPacote} /> : <ItensBiblioteca />}
+    </div>
+  );
+}
+
+function ItensBiblioteca() {
   const { cliente, contas, configuracoes, ouvirEventos } = useApp();
   const [contaId, setContaId] = useState<string | undefined>(undefined);
   const [lista, setLista] = useState<ListaBiblioteca | null>(null);
@@ -78,9 +103,8 @@ export function TelaBiblioteca() {
   const grupos = ORDEM_TIPOS.map((tipo) => [tipo, visiveis.filter((i) => i.tipo === tipo)] as const).filter(([, itens]) => itens.length > 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
-        <h1 className="mr-2 truncate text-sm font-semibold text-texto">Biblioteca</h1>
         {lista && (
           <span className="text-[12px] text-texto-2">
             {lista.compartilhada ? 'Compartilhada por todas as contas' : `Da conta ${listaContas.find((c) => c.id === lista.contaId)?.nome ?? ''}`}

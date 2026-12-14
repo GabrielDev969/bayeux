@@ -458,6 +458,8 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
     if (this.encerrando) return;
     const projeto = this.banco.select({ caminho: projetos.caminho }).from(projetos).where(eq(projetos.id, projetoId)).get();
     if (!projeto) return;
+    // Dependências podem ter mudado: os pacotes de docs do projeto são conferidos de novo (v0.8).
+    if (caminhos.some((c) => c === 'package.json' || c.endsWith('/package.json'))) this.eventos.emitir({ tipo: 'projeto.docs', projetoId });
     const indexados = new Map(
       this.banco
         .select({ caminho: arquivosIndexados.caminho, tamanho: arquivosIndexados.tamanho, mtimeMs: arquivosIndexados.mtimeMs })

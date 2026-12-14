@@ -72,6 +72,7 @@ export function PaletaComandos({ aberta, aoMudarAberta }: { aberta: boolean; aoM
       { id: 'abrir-pasta', grupo: 'Projetos', rotulo: 'Abrir pasta…', palavras: 'abrir projeto', executar: () => void abrirPasta() },
       { id: 'todos', grupo: 'Projetos', rotulo: 'Todos os projetos', palavras: 'lista', executar: () => ir({ tipo: 'projetos' }) },
       { id: 'biblioteca', grupo: 'Projetos', rotulo: 'Biblioteca', palavras: 'agentes skills padrões equipes reaproveitar', executar: () => ir({ tipo: 'biblioteca' }) },
+      { id: 'biblioteca-docs', grupo: 'Projetos', rotulo: 'Documentação versionada', palavras: 'docs pacotes biblioteca llms.txt pdf versão', executar: () => ir({ tipo: 'biblioteca', aba: 'docs' }) },
     );
     for (const p of projetos) {
       if (p.id === projeto?.id) continue;

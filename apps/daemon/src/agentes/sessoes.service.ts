@@ -46,6 +46,7 @@ import { ContasService } from '../contas/contas.service';
 import { EFFORT } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
 import { EconomiaService } from '../uso/economia.service';
+import { DocsProjetoService } from '../docs/docs-projeto.service';
 import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
@@ -167,6 +168,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly instrucoes: InstrucoesService,
     private readonly uso: UsoService,
     private readonly economia: EconomiaService,
+    private readonly docs: DocsProjetoService,
   ) {}
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
@@ -838,6 +840,12 @@ ${r.resumo}
           throw new ErroFerramenta((erro as Error).message);
         }
       },
+      // Documentação versionada (v0.8): a versão de cada lib vem das dependências do projeto da tarefa.
+      resolverLib: (nome, versao) => this.docs.resolver({ nome, ...(versao ? { versao } : {}), projetoId }).catch(comoErroDaFerramenta),
+      buscarDocs: (lib, tema, limite, versao) =>
+        this.docs.buscar({ nome: lib, tema, limite, ...(versao ? { versao } : {}), projetoId }).catch(comoErroDaFerramenta),
+      lerResumo: (lib, versao) => this.docs.lerResumo({ nome: lib, ...(versao ? { versao } : {}), projetoId }).catch(comoErroDaFerramenta),
+      exemploTestado: (entrada) => this.docs.exemploTestado(projetoId, codigo, entrada).catch(comoErroDaFerramenta),
     };
   }
 
