@@ -4,6 +4,25 @@ Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](http
 
 ## [Não publicado]
 
+Git e GitHub: cada tarefa trabalha na própria branch e num worktree; aprovar a entrega faz o commit, o push e abre o PR; o CI do PR é acompanhado e, se falhar, a tarefa vai para Falhou com notificação no sistema, no Telegram e no ntfy. Issues do GitHub viram tarefas.
+
+### Adicionado
+
+- **Branch e worktree por tarefa** (D-014): `bayeux/T-xxx-slug` em `~/.bayeux/worktrees/<projeto>/`, criados na primeira sessão do agente a partir da `origin/<branch padrão>`; a pasta da tarefa vai junto e a pasta do projeto entra só como contexto. Ligado por padrão em repositório git, com a opção **Branch e worktree por tarefa** na tela do projeto. Sem git, tudo continua como na v0.8. Tabela `tarefas_git` e `tarefas.origem` (migração `0010_git`).
+- **PR na aprovação**: **Aprovar e abrir PR** no cartão da entrega faz o commit convencional (pelo tipo da tarefa), o push sem hooks e o PR com a entrega, a execução, a revisão e `Closes #N`. Ajustes depois viram commits no mesmo PR. Falha na publicação deixa a tarefa em Para revisar com **Tentar de novo**.
+- **Conexão com o GitHub**: login pelo navegador com o GitHub App do usuário (device flow, só o Client ID) ou token fine-grained; o token fica no cofre do sistema. Camadas `GitProvider`, `CIProvider` e `TaskSourceProvider` com a implementação do GitHub (REST e GraphQL com `fetch`).
+- **CI por polling** (30 s): checks e statuses do último commit; CI falhou → Falhou com notificação alta; passou → baixa; sem checks → "sem CI"; PR mergeado ou fechado remove o worktree. Opcional: o Haiku resume a falha a partir do log (`ci.md`, etapa de uso "Resumo de falhas do CI").
+- **Notificações** por Telegram e ntfy, com prioridade mínima por canal, **Enviar teste** e as prioridades da especificação. O desktop mostra também PR aberto, CI falhou e CI passou.
+- **Issues como tarefas**: **Importar do GitHub** nas Tarefas, com filtros (label, milestone, responsável, GitHub Project), prévia com tipo, lugares do grafo e complexidade editáveis, achados do filtro de injeção e a marca de pessoa de fora. Issue de pessoa de fora só inicia o agente depois de **Aprovar issue de pessoa de fora**. O status volta para a issue por label `bayeux:<status>` ou comentário.
+- **Interface**: seções **GitHub** e **Notificações** nas Configurações; seção **Git** e **Origem** no detalhe da tarefa (branch, worktree, PR, selo e checks do CI, resumo da falha, remover worktree); **Git e GitHub** na tela do projeto. Links do GitHub abrem no navegador do sistema.
+- **API**: `/github`, `/projetos/:id/git`, `/projetos/:id/tarefas/:tid/git` (`publicar`, `ci`, `worktree`), `aprovar-origem`, `/projetos/:id/github/issues` (`previa`, `importar`) e `/notificacoes`. Eventos novos: `github.conexao`, `tarefa.git` e `notificacao`.
+- **Testes**: integração com repositório git temporário, remoto bare e GitHub, Telegram e ntfy simulados (`apps/daemon/test/git.test.ts`: device flow e token, PR aberto na aprovação, CI que falha leva a Falhou com notificação, merge remove o worktree, publicação sem conexão e "tentar de novo", projeto sem git, importação com achados, pessoa de fora e labels) e unitários das regras (`git-unidades.test.ts`). Roteiro manual em `docs/roteiros/v0.9.md`.
+
+### Corrigido
+
+- **Segurança (achados da v0.8)**: a coleta de páginas recusa endereços internos (loopback, rede privada, link-local, metadados de nuvem), conferindo o endereço na conexão e a cada redirecionamento; as regras do `robots.txt` são comparadas sem `RegExp` (tempo linear); `exemplo_testado` só registra a prova como pendente, e o pacote vira verificado quando o usuário confirma na Biblioteca. Os nomes das ferramentas do Bayeux entram no filtro de injeção.
+- O git rodado pelo daemon não executa programas indicados pelo `.git/config` do projeto (`askPass`, `sshCommand`, proxy, `upload-pack`) e só usa os protocolos https, ssh e caminho local.
+
 ## [0.8.0] — 2026-12-13
 
 Documentação versionada local: pacotes com a versão fixada (por exemplo `stripe-node@17`), criados a partir de um link ou PDF, revisados numa prévia e consultados pelos agentes com `buscar_docs` na versão que o projeto usa, em vez de chutar a API de memória.

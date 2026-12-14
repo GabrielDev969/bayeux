@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent, shell } from 'electron';
 import { join } from 'node:path';
 import { juntarPath, pathDoShell } from './ambiente';
 import { pastaWeb } from './caminhos';
@@ -86,6 +86,16 @@ function registrarIpc(): void {
 }
 
 /** Clique numa notificação: traz a janela do projeto (ou abre uma) e pede para ela mostrar a tarefa. */
+/** Só `https://github.com/...` sai do app (v0.9); qualquer outro link é ignorado. */
+export function linkExternoPermitido(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.hostname === 'github.com' && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
 function abrirTarefa(alvo: AlvoNotificacao): void {
   if (!UUID.test(alvo.projetoId) || !UUID.test(alvo.tarefaId)) return;
   const janela = janelaPara(alvo.projetoId, janelas);
@@ -141,7 +151,11 @@ function criarJanela(projetoId: string | null = null): BrowserWindow {
   janela.webContents.on('will-navigate', (evento, url) => {
     if (!daOrigemPermitida(url)) evento.preventDefault();
   });
-  janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Links do GitHub (PR, issue, checks, login pelo navegador) abrem no navegador do sistema; o resto é negado.
+  janela.webContents.setWindowOpenHandler(({ url }) => {
+    if (linkExternoPermitido(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
 
   janelas.add(janela);
   janela.once('ready-to-show', () => janela.show());

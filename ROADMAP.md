@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.9 — Git e GitHub** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.9 — Git e GitHub** · status: em validação (plano aprovado em 2026-12-13; falta a verificação manual do usuário)
 
 ## Regras do roadmap
 
@@ -28,7 +28,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
-| [v0.9](#v09--git-e-github) | Git e GitHub | — |
+| [v0.9](#v09--git-e-github) | Git e GitHub | em validação |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
@@ -638,32 +638,32 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 **Git e GitHub**
 
-- [ ] Camada `GitProvider` com implementação GitHub
-- [ ] Conexão por GitHub App (preferido) ou OAuth; credencial no cofre do sistema operacional
-- [ ] Branch `bayeux/T-xxx-slug` e git worktree por tarefa
-- [ ] Commits convencionais, push e PR com resumo de `execucao.md` e `revisao.md`
+- [x] Camada `GitProvider` com implementação GitHub
+- [x] Conexão por GitHub App (preferido) ou OAuth; credencial no cofre do sistema operacional (GitHub App pelo navegador, com token fine-grained como alternativa: D-014)
+- [x] Branch `bayeux/T-xxx-slug` e git worktree por tarefa
+- [x] Commits convencionais, push e PR com resumo de `execucao.md` e `revisao.md`
 
 **CI**
 
-- [ ] Camada `CIProvider` com GitHub Actions; leitura dos checks do PR por polling
-- [ ] CI falhou: tarefa vai para Falhou e notificação é enviada
-- [ ] Opcional: agente barato lê o log, resume a causa e propõe correção
+- [x] Camada `CIProvider` com GitHub Actions; leitura dos checks do PR por polling
+- [x] CI falhou: tarefa vai para Falhou e notificação é enviada
+- [x] Opcional: agente barato lê o log, resume a causa e propõe correção
 
 **Notificações**
 
-- [ ] Canais Telegram e ntfy, além das notificações do sistema
-- [ ] Prioridades da tabela da especificação
+- [x] Canais Telegram e ntfy, além das notificações do sistema
+- [x] Prioridades da tabela da especificação
 
 **Issues como tarefas**
 
-- [ ] Camada `TaskSourceProvider` com GitHub Issues e GitHub Projects
-- [ ] Importação filtrada por label, milestone ou responsável, com prévia; sugestão de local no grafo e complexidade
-- [ ] Mão dupla: label `bayeux:<status>` ou comentário na issue; PR com `Closes #123`
-- [ ] Texto da issue passa pelo filtro contra prompt injection; issues de pessoas de fora não disparam agentes sem aprovação
+- [x] Camada `TaskSourceProvider` com GitHub Issues e GitHub Projects
+- [x] Importação filtrada por label, milestone ou responsável, com prévia; sugestão de local no grafo e complexidade
+- [x] Mão dupla: label `bayeux:<status>` ou comentário na issue; PR com `Closes #123`
+- [x] Texto da issue passa pelo filtro contra prompt injection; issues de pessoas de fora não disparam agentes sem aprovação
 
 **Testes e entrega**
 
-- [ ] Integração com repositório git local de teste (branch, worktree, commit) e GitHub simulado (PR, checks, issues)
+- [x] Integração com repositório git local de teste (branch, worktree, commit) e GitHub simulado (PR, checks, issues)
 - [ ] Verificação manual num repositório real do usuário
 - [ ] `CHANGELOG.md` e tag `v0.9.0`
 

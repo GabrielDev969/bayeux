@@ -4,6 +4,8 @@ import type { IconeApp, PosicaoAbas, Tema } from '@bayeux/core';
 import type { ReactNode } from 'react';
 import { Segmentado } from '@/componentes/ui/segmentado';
 import { SecaoContas } from '@/contas/SecaoContas';
+import { SecaoGithub } from '@/git/SecaoGithub';
+import { SecaoNotificacoes } from '@/git/SecaoNotificacoes';
 import { useApp } from '@/estado/AppContexto';
 import { ehMac } from '@/lib/utils';
 
@@ -30,6 +32,8 @@ export function TelaConfiguracoes() {
       <h1 className="text-xl font-semibold text-texto">Configurações</h1>
       <div className="mt-6 divide-y divide-borda">
         <SecaoContas />
+        <SecaoGithub />
+        <SecaoNotificacoes />
         <Linha titulo="Tema" descricao="Sistema segue a aparência do sistema operacional.">
           <Segmentado<Tema>
             rotulo="Tema"

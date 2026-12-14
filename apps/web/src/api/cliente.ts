@@ -69,6 +69,18 @@ import {
   type CriarPerfil,
   type NovaVersaoItem,
   type TipoItem,
+  ConexaoGithub,
+  ConfigNotificacoes,
+  GitDaTarefa,
+  GitDoProjeto,
+  GitTarefa,
+  ListaPreviaIssues,
+  ResultadoTesteNotificacao,
+  type CanalNotificacao,
+  type ConfigGitProjetoPatch,
+  type FiltroIssues,
+  type ImportarIssues,
+  type SalvarNotificacoes,
 } from '@bayeux/core';
 import type { z } from 'zod';
 
@@ -459,6 +471,81 @@ export class ClienteDaemon {
 
   marcarVerificado(id: string, versao: string, verificado: boolean): Promise<PacoteDocs> {
     return this.req('POST', `${rotaPacote(id, versao)}/verificado`, PacoteDocs, { verificado });
+  }
+
+  // ── Git e GitHub (v0.9) ──────────────────────────────────────────────────
+
+  conexaoGithub(): Promise<ConexaoGithub> {
+    return this.req('GET', '/github', ConexaoGithub);
+  }
+
+  salvarClientIdGithub(clientId: string | null): Promise<ConexaoGithub> {
+    return this.req('PUT', '/github/config', ConexaoGithub, { clientId });
+  }
+
+  iniciarLoginGithub(): Promise<ConexaoGithub> {
+    return this.req('POST', '/github/login', ConexaoGithub);
+  }
+
+  cancelarLoginGithub(): Promise<ConexaoGithub> {
+    return this.req('DELETE', '/github/login', ConexaoGithub);
+  }
+
+  conectarTokenGithub(token: string): Promise<ConexaoGithub> {
+    return this.req('POST', '/github/token', ConexaoGithub, { token });
+  }
+
+  desconectarGithub(): Promise<ConexaoGithub> {
+    return this.req('DELETE', '/github', ConexaoGithub);
+  }
+
+  gitDoProjeto(projetoId: string): Promise<GitDoProjeto> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/git`, GitDoProjeto);
+  }
+
+  configurarGitProjeto(projetoId: string, mudanca: ConfigGitProjetoPatch): Promise<GitDoProjeto> {
+    return this.req('PATCH', `/projetos/${encodeURIComponent(projetoId)}/git`, GitDoProjeto, mudanca);
+  }
+
+  async gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
+    return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`, GitDaTarefa)).git;
+  }
+
+  publicarTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/publicar`, GitTarefa);
+  }
+
+  async verificarCi(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
+    return (await this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/ci`, GitDaTarefa)).git;
+  }
+
+  removerWorktree(projetoId: string, tarefaId: string): Promise<GitTarefa> {
+    return this.req('DELETE', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/worktree`, GitTarefa);
+  }
+
+  aprovarOrigem(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/aprovar-origem`, TarefaDetalhe);
+  }
+
+  previaIssues(projetoId: string, filtro: FiltroIssues): Promise<ListaPreviaIssues> {
+    const q = consulta({ label: filtro.label || undefined, milestone: filtro.milestone || undefined, responsavel: filtro.responsavel || undefined, project: filtro.project || undefined });
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/github/issues/previa${q}`, ListaPreviaIssues);
+  }
+
+  importarIssues(projetoId: string, corpo: ImportarIssues): Promise<TarefaDetalhe[]> {
+    return this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/github/issues/importar`, TarefaDetalhe.array(), corpo);
+  }
+
+  notificacoes(): Promise<ConfigNotificacoes> {
+    return this.req('GET', '/notificacoes', ConfigNotificacoes);
+  }
+
+  salvarNotificacoes(mudanca: SalvarNotificacoes): Promise<ConfigNotificacoes> {
+    return this.req('PUT', '/notificacoes', ConfigNotificacoes, mudanca);
+  }
+
+  testarNotificacao(canal: CanalNotificacao): Promise<ResultadoTesteNotificacao> {
+    return this.req('POST', '/notificacoes/teste', ResultadoTesteNotificacao, { canal });
   }
 
   decidirVerificacaoPendente(id: string, versao: string, confirmar: boolean): Promise<PacoteDocs> {

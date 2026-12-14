@@ -330,3 +330,32 @@ A especificação pede pacotes de documentação com versão fixada em `~/.bayeu
 - O registry público, a comunidade e as fontes GitHub e pasta de Markdown continuam fora (ROADMAP).
 - O filtro é heurístico: pega os ataques comuns, não todos. A defesa principal continua sendo entregar a documentação como dado.
 - Para o `bayeux-docs` funcionar no terminal, o Bayeux precisa estar aberto.
+
+
+## D-014 — Git e GitHub: worktree fora do projeto, PR na aprovação, GitHub App com token e CI por polling
+
+- **Data:** 2026-12-13
+- **Versão:** v0.9
+- **Status:** aceita
+
+**Contexto**
+
+A especificação pede branch por tarefa, commits convencionais, PR com o resumo, leitura do CI (webhook pelo túnel ou polling), notificações por Telegram e ntfy e issues como tarefas, com conexão por GitHub App (preferido) ou OAuth. Ela não diz onde fica o worktree, em que momento o PR abre, como o push se autentica nem como o daemon se protege de um repositório hostil.
+
+**Decisão** (as três primeiras escolhas foram do usuário no plano da v0.9)
+
+- **PR só depois da aprovação do usuário.** O agente entrega em Para revisar; aprovar faz o commit, o push e o PR e põe Pronto. Ajustes depois (CI falhou) viram novos commits no mesmo PR. O agente nunca faz commit nem push.
+- **Worktree fora do projeto**, em `~/.bayeux/worktrees/<projetoId>/T-xxx-slug`: não polui a pasta, o observador do grafo nem o `git status` do usuário. A pasta da tarefa é copiada para o worktree e vai no PR. O worktree sai quando o PR é mergeado ou fechado; a branch fica.
+- **GitHub App pelo navegador, com token como alternativa** (no lugar de OAuth). O device flow não precisa de servidor nem de segredo do app: basta o Client ID, que o usuário cola depois de registrar o próprio App (o Bayeux é local e open source, sem App central). O token fine-grained cobre quem não quer registrar um App. Em ambos, o token fica no cofre do sistema e nunca volta na API. Divergência da especificação ("OAuth"): o device flow do GitHub App é OAuth por baixo, sem o segredo.
+- **Polling, não webhook.** Sem túnel até a v2.0, o daemon lê os checks a cada 30 s só das tarefas com PR aberto e CI pendente.
+- **Push sem hooks e sem configuração do repositório que execute programas.** Os hooks (husky, commitlint) não rodam no commit e no push do Bayeux, e o `.git/config` não pode trocar `askPass`, `sshCommand`, proxy, `upload-pack`/`receive-pack` nem protocolos (só https, ssh e caminho local). O token vai por `GIT_CONFIG_*` só para o host do GitHub, nunca na linha de comando (visível no `ps`).
+- **Issue é dado.** O texto da issue entra no pedido citado e marcado como dado, passa pelo filtro de injeção da D-013 e, com achados, a importação pede confirmação. Issue de pessoa de fora (ou de outro repositório) não inicia agente sem aprovação.
+- **Fetch sem Octokit.** O cliente do GitHub usa `fetch` (REST e GraphQL), com a base trocável para o GitHub simulado dos testes.
+
+**Consequência**
+
+- O worktree vem sem `node_modules`: a primeira sessão instala as dependências (o agente pede permissão), e é mais lenta.
+- Validações dos hooks do projeto (commitlint, lint-staged) não rodam no commit do Bayeux; o CI do PR continua valendo.
+- Projects v2 de usuário podem não aceitar o token do GitHub App; a tela avisa e o token fine-grained (ou clássico com `read:project`) resolve.
+- O Bayeux depende de um App registrado pelo próprio usuário para o login pelo navegador; quem não quiser, usa o token.
+

@@ -1402,6 +1402,49 @@ A v0.8 cria os pacotes de documentação versionada, no mesmo padrão (token, zo
 
 **Eventos**: `docs.atualizada`, `docs.criacao` (`criacao`, a cada etapa) e `projeto.docs` (`projetoId`; também quando um `package.json` do projeto muda).
 
+## API da v0.9
+
+A v0.9 liga as tarefas ao git e ao GitHub, no mesmo padrão (token, zod e Swagger). Decisões em `docs/DECISOES.md` (D-014).
+
+**Branch e worktree por tarefa**
+
+- Ligado por padrão quando a pasta do projeto é um repositório git (`projetos.usar_worktree`, `null` = automático). Sem git, ou com a opção desligada, a tarefa trabalha na pasta do projeto, como até a v0.8.
+- Na primeira sessão do agente, o daemon busca a base (`origin/HEAD`, senão a branch atual), cria a branch `bayeux/T-012-slug` e o worktree em `~/.bayeux/worktrees/<projetoId>/T-012-slug`, e copia para ele a pasta da tarefa (`.bayeux/tarefas/T-012-…`). O agente roda com `cwd` no worktree e a pasta do projeto como diretório adicional (só contexto). Um aviso no chat diz quando o `AGENTS.md` ou o `.bayeux/grafo` não estão commitados na base (no worktree o agente não os veria).
+- A tabela `tarefas_git` (migração `0010_git`) guarda branch, base, worktree, `owner/repo`, PR (número, url, estado), último sha enviado, CI (estado, checks, resumo) e o erro da última publicação. A tarefa ganha `origem` (issue do GitHub).
+- O git do daemon roda sem hooks, sem fsmonitor, filtros, `askPass`, `sshCommand` e assinatura do `.git/config`, só com os protocolos https, ssh e caminho local, e com nomes de branch validados. O token do push vai por `GIT_CONFIG_*` (`http.<origin>/.extraheader`), nunca na linha de comando, e só para o host do GitHub; remoto ssh usa o ssh da máquina com `BatchMode=yes`.
+
+**Aprovar a entrega**: com worktree e GitHub conectados, aprovar a entrega (Para revisar) faz `git add -A`, o commit convencional (`fix(T-012): título`; feature e melhoria → `feat`, bug → `fix`, refatoração → `refactor`, documentação → `docs`, outro → `chore`; o corpo é o resumo da entrega), o push e o PR (título `T-012: título`; corpo com a entrega, a execução, a revisão e `Closes #N` quando a tarefa veio de uma issue do mesmo repositório). Se o PR já existe, só faz o push. Depois põe Pronto e o CI fica pendente. Se algo falha (sem conexão, push recusado), a tarefa fica em Para revisar, com a mensagem no chat e o "Tentar de novo".
+
+**CI por polling** (`BAYEUX_CI_INTERVALO_MS`, padrão 30 s): para cada PR aberto com CI pendente, lê os check-runs e os statuses do último sha e o estado do PR. Falhou → tarefa em Falhou (origem sistema, motivo "CI falhou: nomes") e notificação alta; passou → notificação baixa; sem checks depois de 10 voltas → `sem-ci`. PR mergeado ou fechado → o worktree é removido (a branch fica). Com `ci.resumirFalha`, o `haiku` lê o fim dos logs dos jobs que falharam (até 20 KB, como dado, depois do filtro de injeção) e escreve `ci.md` na pasta da tarefa; o uso entra em `registros_uso` na etapa `ci`.
+
+**Notificações**: o daemon assina os eventos e manda pelos canais ligados (Telegram com o token do bot e o chat; ntfy com servidor, tópico e token opcional), cada um com prioridade mínima. Alta: pergunta ou permissão, CI falhou, Falhou, limite; normal: PR aberto ou Pronto (sem PR); baixa: CI passou. No Telegram, a baixa vai sem som; no ntfy, alta = 4, normal = 3, baixa = 2. O texto leva só código, título e evento. Tokens ficam no cofre do sistema (`integracao:github`, `integracao:telegram`, `integracao:ntfy`) e nunca voltam na API. O desktop mostra no sistema as de Falhou, CI falhou, PR aberto e CI passou (além das perguntas e dos limites).
+
+**Issues como tarefas**: a prévia traz as issues abertas do repositório do projeto (ou os itens de um GitHub Project, `org/12` ou `@me/3`) com tipo pelos rótulos, até 3 lugares do grafo pelas palavras do título e do texto, complexidade, achados do filtro de injeção e `externa` (autor fora de OWNER, MEMBER e COLLABORATOR, ou issue de outro repositório). Importar cria as tarefas Na fila com o texto da issue citado como dado; com achados, exige confirmação. Tarefa de issue externa só inicia o agente depois de `aprovar-origem` (antes, 409). A cada mudança de status, a issue recebe a label `bayeux:<status>` (as outras `bayeux:*` saem) ou um comentário, conforme o projeto.
+
+**Endpoints**
+
+| Método e rota | Faz |
+| --- | --- |
+| `GET /github` | Conexão (`conectado`, `login`, `origem: app\|token`, `clientId`, `loginPendente`, `erro`) |
+| `PUT /github/config` | `{ clientId }` do GitHub App (também por `BAYEUX_GITHUB_CLIENT_ID`) |
+| `POST /github/login`, `DELETE /github/login` | Começa o login pelo navegador (device flow: código e `github.com/login/device`) ou cancela |
+| `POST /github/token` | `{ token }`: conecta com token fine-grained (conferido em `/user`) |
+| `DELETE /github` | Desconecta e apaga o token do cofre |
+| `GET`, `PATCH /projetos/:id/git` | Git do projeto (`git`, `remoto`, `repo`, `branchPadrao`, `worktreeAtivo`); `{ usarWorktree?, statusNaIssue?: label\|comentario\|nenhum }` |
+| `GET /projetos/:id/tarefas/:tid/git` | `{ git }`: branch, worktree, PR e CI da tarefa (`null` antes do primeiro agente) |
+| `POST /projetos/:id/tarefas/:tid/git/publicar` | Tenta de novo o commit, o push e o PR; em Para revisar, põe Pronto |
+| `POST /projetos/:id/tarefas/:tid/git/ci` | Verifica o CI agora |
+| `DELETE /projetos/:id/tarefas/:tid/git/worktree` | Remove o worktree (a branch fica) |
+| `POST /projetos/:id/tarefas/:tid/aprovar-origem` | Aprova a issue de pessoa de fora |
+| `GET /projetos/:id/github/issues/previa?label=&milestone=&responsavel=&project=` | Prévia da importação |
+| `POST /projetos/:id/github/issues/importar` | `{ issues: [{ repo, numero, tipo?, locais?, complexidade? }], confirmarAchados }` |
+| `GET`, `PUT /notificacoes` | Canais, prioridade mínima e `ci.resumirFalha`; tokens só entram (`null` apaga) |
+| `POST /notificacoes/teste` | `{ canal: telegram\|ntfy }`: manda uma mensagem de teste |
+
+**Eventos**: `github.conexao` (`conexao`), `tarefa.git` (`projetoId`, `tarefaId`, `git`) e `notificacao` (`notificacao`: evento, prioridade, título, corpo, tarefa e link).
+
+**Variáveis para testes**: `BAYEUX_GITHUB_API` e `BAYEUX_GITHUB_WEB` (GitHub simulado), `BAYEUX_TELEGRAM_API`, `BAYEUX_CI_INTERVALO_MS` (`0` desliga o polling automático), `BAYEUX_CI_VOLTAS_SEM_CHECK` e `BAYEUX_GITHUB_INTERVALO_MS` (espera do device flow). `git config bayeux.github owner/repo` define o repositório do GitHub quando o `origin` não é do GitHub (espelhos e testes).
+
 ## Decisões em aberto
 
 Pontos que ainda precisam de teste ou escolha; cada um tem a versão em que deve ser resolvido. Já resolvidas: biblioteca do grafo (Sigma.js, D-005, na v0.2), limites de uso no Agent SDK (expostos pelo `rate_limit_event`, D-008, na v0.5), credenciais de vários perfis no Keychain (um item por perfil, D-010, na v0.5.1) e busca nos pacotes de docs (só SQLite FTS5/BM25, D-013, na v0.8).

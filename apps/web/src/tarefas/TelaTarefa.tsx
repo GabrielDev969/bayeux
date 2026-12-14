@@ -25,6 +25,7 @@ import { SeletorEconomia } from './SeletorEconomia';
 import { SeletorConta } from '@/contas/SeletorConta';
 import { contaDoProjeto } from '@/estado/contas';
 import { useCopiar } from './useCopiar';
+import { OrigemTarefa, PainelGitTarefa } from '@/git/PainelGitTarefa';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
@@ -197,6 +198,9 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             <dt className="text-texto-2">Criada</dt>
             <dd className="text-texto">{formatarData(tarefa.criadaEm)}</dd>
           </dl>
+
+          <OrigemTarefa projetoId={projetoId} tarefa={tarefa} aoAtualizar={aplicar} aoErro={setErro} />
+          <PainelGitTarefa projetoId={projetoId} tarefaId={tarefa.id} aoErro={setErro} />
 
           <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Modelo e esforço</h2>
           <SeletorEconomia
