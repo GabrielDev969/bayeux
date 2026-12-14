@@ -54,11 +54,48 @@ export interface Roteiros {
   inicial: PassoRoteiro[];
   /** Resposta a uma mensagem nova; `{mensagem}` é trocado pelo texto do usuário. */
   seguinte: PassoRoteiro[];
+  /**
+   * Equipes (v0.10): o roteiro inicial de cada etapa, um por rodada (a 1ª sessão da etapa usa o
+   * primeiro, a 2ª o segundo...; depois do último, repete o último). Sessões sem etapa usam `inicial`.
+   */
+  porEtapa?: Partial<Record<string, PassoRoteiro[][]>>;
 }
+
+/**
+ * Roteiro antigo (um agente faz tudo) rodando numa equipe: corta `inicial` nos `concluir_etapa`. Cada
+ * etapa fica com os passos até o seu entregável; a última leva o resto (memória, provas, entrega). As
+ * etapas que julgam (revisão, testes, segurança) aprovam.
+ */
+export function roteiroDaEtapa(inicial: PassoRoteiro[], etapa: string, ultima: boolean, julgaEtapa = julga(etapa)): PassoRoteiro[] {
+  const arquivo = `${etapa}.md`;
+  const fim = inicial.findIndex((p) => p.tipo === 'bayeux' && p.nome === 'concluir_etapa' && p.args.arquivo === arquivo);
+  if (fim < 0) return [{ tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo, conteudo: `# ${etapa}\n`, ...(julgaEtapa ? { resultado: 'aprovado' } : {}) } }];
+  let inicio = 0;
+  for (let i = fim - 1; i >= 0; i--) {
+    const p = inicial[i]!;
+    if (p.tipo === 'bayeux' && p.nome === 'concluir_etapa') {
+      inicio = i + 1;
+      break;
+    }
+  }
+  const passos = inicial.slice(inicio, ultima ? inicial.length : fim + 1).map((p, i) =>
+    i === fim - inicio && p.tipo === 'bayeux' && julga(etapa) ? { ...p, args: { ...p.args, resultado: 'aprovado' } } : p,
+  );
+  // A última etapa não deve concluir as outras de novo: só a sua.
+  return passos.filter((p, i) => i <= fim - inicio || !(p.tipo === 'bayeux' && p.nome === 'concluir_etapa'));
+}
+
+const julga = (etapa: string) => etapa === 'revisao' || etapa === 'testes' || etapa === 'seguranca';
 
 const entregavel = (etapa: string, arquivo: string): PassoRoteiro[] => [
   { tipo: 'escrever', arquivo, texto: `# ${etapa}\n\nEscrito pelo agente simulado do Bayeux.\n` },
   { tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo } },
+];
+
+/** Etapa de equipe que só escreve e conclui (o agente de leitura manda o conteúdo pela ferramenta). */
+const etapaLeitura = (status: string, arquivo: string, texto: string, extra: Record<string, unknown> = {}): PassoRoteiro[] => [
+  { tipo: 'bayeux', nome: 'atualizar_status', args: { status } },
+  { tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo, conteudo: texto, ...extra } },
 ];
 
 /** Print mínimo (PNG 1×1) para o roteiro simulado entregar como prova. */
@@ -139,6 +176,57 @@ export const ROTEIRO_PADRAO: Roteiros = {
     },
   ],
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
+};
+
+/**
+ * Roteiro do "Pronto quando" da v0.10: cada etapa é um agente. Na 1ª rodada a revisão reprova e a
+ * tarefa volta para a execução; na 2ª aprova, os testes passam e o testador entrega para revisão.
+ */
+export const ROTEIRO_EQUIPE: Roteiros = {
+  inicial: ROTEIRO_PADRAO.inicial,
+  seguinte: ROTEIRO_PADRAO.seguinte,
+  porEtapa: {
+    estudo: [
+      [
+        { tipo: 'texto', texto: 'Sou o analista: vou ler o pedido e as notas do grafo.' },
+        ...etapaLeitura('estudando', 'estudo.md', '# Estudo\n\nPlano: mostrar a mensagem de cupom vencido e cobrir com um teste.\n'),
+      ],
+    ],
+    execucao: [
+      [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom-vencido.ts', texto: "export const MENSAGEM_CUPOM_VENCIDO = 'Cupom vencido';\n" },
+        ...entregavel('Execução', 'execucao.md'),
+      ],
+      [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom-vencido.ts', texto: "export const MENSAGEM_CUPOM_VENCIDO = 'Este cupom venceu.';\n" },
+        ...entregavel('Execução (ajustada)', 'execucao.md'),
+      ],
+    ],
+    revisao: [
+      etapaLeitura('revisando', 'revisao.md', '# Revisão\n\nReprovada: a mensagem não segue o texto combinado.\n', {
+        resultado: 'reprovado',
+        motivo: 'A mensagem deve ser a frase completa "Este cupom venceu."',
+      }),
+      etapaLeitura('revisando', 'revisao.md', '# Revisão\n\nAprovada.\n', { resultado: 'aprovado' }),
+    ],
+    testes: [
+      [
+        ...etapaLeitura('testando', 'testes.md', '# Testes\n\n12 testes passaram.\n', { resultado: 'aprovado' }),
+        {
+          tipo: 'bayeux',
+          nome: 'entregar_para_revisao',
+          args: {
+            resumo: 'O checkout mostra "Este cupom venceu." quando o cupom está vencido.',
+            criterios: [{ criterio: 'O comportamento esperado acontece', atendido: true, como: 'Teste do cupom vencido.' }],
+            comandos: [{ comando: 'pnpm test', ok: true, resultado: '12 testes passaram.' }],
+          },
+        },
+        { tipo: 'texto', texto: 'Testes passaram; entreguei para revisão.' },
+      ],
+    ],
+  },
 };
 
 /**
@@ -235,6 +323,8 @@ interface Registro {
     fundo: Map<string, () => void>;
   } | null;
   perguntas: Map<string, (r: RespostaPergunta | null) => void>;
+  /** Rodada da etapa (0 = primeira sessão dela nesta tarefa). */
+  rodada: number;
 }
 
 export interface ChamadaFake {
@@ -277,6 +367,10 @@ export class FakeProvider implements AIProvider {
   readonly verificacoes: { cwd: string; ambiente?: Record<string, string | undefined> }[] = [];
   /** Sessões compactadas, na ordem. */
   readonly compactacoes: string[] = [];
+  /** Custo simulado de cada vez, em US$ (testes de orçamento). */
+  usdPorVez = 0.001;
+  /** Sessões iniciadas por pasta de tarefa e etapa, para escolher o roteiro da rodada. */
+  private readonly rodadas = new Map<string, number>();
 
   verificarLimites(opts: {
     cwd: string;
@@ -328,6 +422,7 @@ export class FakeProvider implements AIProvider {
     this.resumos.push(opts);
     const pesquisa = respostaDoPesquisador(opts);
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
+    if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
     if (item) {
       // Item simulado: o pedido e o início da primeira página da fonte, no formato do tipo.
@@ -355,7 +450,13 @@ export class FakeProvider implements AIProvider {
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);
     const id = randomUUID();
-    this.sessoes.set(id, this.novoRegistro(opts, 0));
+    const registro = this.novoRegistro(opts, 0);
+    if (opts.etapa) {
+      const chave = `${opts.pastaTarefa}#${opts.etapa}`;
+      registro.rodada = this.rodadas.get(chave) ?? 0;
+      this.rodadas.set(chave, registro.rodada + 1);
+    }
+    this.sessoes.set(id, registro);
     return Promise.resolve({ id });
   }
 
@@ -378,7 +479,28 @@ export class FakeProvider implements AIProvider {
       retomada: r.vezes > 0,
       ambiente: { ...(r.opts.ambiente ?? {}) },
     });
-    const roteiro = r.vezes === 0 ? this.roteiros.inicial : this.roteiros.seguinte;
+    const daEtapa = r.opts.etapa ? this.roteiros.porEtapa?.[r.opts.etapa] : undefined;
+    // Retorno numa conversa retomada (a execução continua com o contexto): é a próxima rodada da etapa.
+    const retorno = r.vezes > 0 && !!r.opts.etapa && /<retorno>/.test(mensagem);
+    if (retorno) r.rodada += 1;
+    const roteiro =
+      retorno
+        ? daEtapa?.length
+          ? daEtapa[Math.min(r.rodada, daEtapa.length - 1)]!
+          : roteiroDaEtapa(this.roteiros.inicial, r.opts.etapa!, false)
+        : r.vezes > 0
+        ? this.roteiros.seguinte
+        : daEtapa?.length
+          ? daEtapa[Math.min(r.rodada, daEtapa.length - 1)]!
+          : r.opts.etapa
+            ? roteiroDaEtapa(
+                this.roteiros.inicial,
+                r.opts.etapa,
+                /Você é a última etapa/.test(r.opts.promptSistema ?? ''),
+                // Etapa própria de julgamento ou teste: o prompt pede o `resultado`.
+                julga(r.opts.etapa) || /`resultado: "aprovado"`/.test(r.opts.promptSistema ?? ''),
+              )
+            : this.roteiros.inicial;
     r.vezes += 1;
 
     const canal = new Canal<EventoAgente>();
@@ -477,6 +599,7 @@ export class FakeProvider implements AIProvider {
       usoAcumulado: { ...(opts.usoAcumulado ?? {}) },
       rodando: null,
       perguntas: new Map(),
+      rodada: 0,
     };
   }
 
@@ -489,7 +612,7 @@ export class FakeProvider implements AIProvider {
       tokensSaida: 20,
       tokensCacheLido: 0,
       tokensCacheCriado: 0,
-      usd: 0.001,
+      usd: this.usdPorVez,
     };
     r.usoAcumulado = {
       ...r.usoAcumulado,
@@ -673,4 +796,46 @@ export class FakeProvider implements AIProvider {
       canal.enviar({ tipo: 'pergunta', id, conteudo });
     });
   }
+}
+
+/**
+ * Assistente simulado ("Montar com IA", v0.10): propõe uma equipe com a etapa de UX e o agente
+ * `revisor-ux`. "pergunte" no pedido faz só perguntar; "fake-invalida" manda uma equipe sem o tipo da
+ * etapa própria na 1ª vez (o daemon pede a correção com `<erros>`).
+ */
+export function respostaDoAssistente(opts: OpcoesResumo): string {
+  const pedido = /<pedido>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
+  if (/pergunte/i.test(pedido)) return 'Em quais telas a revisão de UX deve rodar?';
+  const agente = `<proposta tipo="agente" id="revisor-ux">
+---
+papel: Revisa UX e acessibilidade das telas alteradas.
+nivel_modelo: medio
+esforco: medio
+ferramentas: [leitura]
+max_voltas: 10
+---
+Confira contraste, foco do teclado e textos dos botões. Cada achado com caminho:linha.
+</proposta>`;
+  const emEdicaoAgente = /^Agente em edição: ([a-z0-9-]+)$/m.exec(opts.sistema)?.[1];
+  if (/Agente em edição|Criando um agente novo/.test(opts.sistema)) {
+    return `Criei um revisor de acessibilidade.\n\n${emEdicaoAgente ? agente.replace('id="revisor-ux"', `id="${emEdicaoAgente}"`) : agente}`;
+  }
+  const id = /^Equipe em edição: ([a-z0-9-]+)$/m.exec(opts.sistema)?.[1] ?? 'com-ux';
+  const invalida = /fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt);
+  const equipe = `<proposta tipo="equipe" id="${id}">
+nome: ${id}
+etapas:
+  - estudo: { agente: analista }
+  - execucao: { agente: dev }
+  - ux:${invalida ? '' : '\n      tipo: julgamento'}
+      nome: UX e acessibilidade
+      agente: revisor-ux
+      se_reprovar: execucao
+  - revisao: { agente: revisor, se_reprovar: execucao }
+  - testes: { agente: testador, se_falhar: execucao }
+max_paralelo: 3
+orcamento_por_tarefa_usd: 2
+max_retornos: 3
+</proposta>`;
+  return `Coloquei uma etapa de UX e acessibilidade depois da execução, com um revisor próprio.\n\n${agente}\n\n${equipe}`;
 }

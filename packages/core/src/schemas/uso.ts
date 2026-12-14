@@ -42,6 +42,7 @@ export const ETAPAS_USO = [
   'pacote-docs',
   'ci',
   'item-biblioteca',
+  'assistente',
 ] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;
@@ -68,7 +69,7 @@ export const RegistroUso = z.object({
 });
 export type RegistroUso = z.infer<typeof RegistroUso>;
 
-export const AGRUPAMENTOS_USO = ['projeto', 'modelo', 'tipo', 'etapa', 'dia'] as const;
+export const AGRUPAMENTOS_USO = ['projeto', 'modelo', 'tipo', 'etapa', 'agente', 'dia'] as const;
 export const AgrupamentoUso = z.enum(AGRUPAMENTOS_USO);
 export type AgrupamentoUso = z.infer<typeof AgrupamentoUso>;
 

@@ -76,7 +76,8 @@ BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho   # g
 ```
 
 - `BAYEUX_HOME=/caminho` isola o diretório base (`~/.bayeux`) em dev e nos testes.
-- `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes e e2e, sem gastar tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera. Sem ela, o agente usa o login do Claude Code da máquina e gasta a conta do usuário.
+- `BAYEUX_PROVEDOR=fake` troca o Claude Code pelo agente simulado (testes e e2e, sem gastar tokens); `BAYEUX_FAKE_ATRASO_MS` o desacelera e `BAYEUX_FAKE_ROTEIRO=equipe` usa o roteiro da v0.10 (a revisão reprova na 1ª rodada). Sem ela, o agente usa o login do Claude Code da máquina e gasta a conta do usuário.
+- `BAYEUX_EQUIPE_PADRAO` troca a equipe embutida para projetos sem equipe (os e2e das versões anteriores usam `agente-unico`).
 - `BAYEUX_COFRE=memoria` troca o cofre do sistema (chaves de API das contas) por um em memória; `BAYEUX_CLAUDE_BIN` e `BAYEUX_COMANDO_LOGIN` trocam o Claude Code e o comando de login das contas (testes com scripts falsos). Os testes nunca usam o Keychain real.
 - `BAYEUX_GITHUB_API` (e `BAYEUX_GITHUB_WEB`) e `BAYEUX_TELEGRAM_API` apontam para o GitHub e o Telegram simulados dos testes; `BAYEUX_CI_INTERVALO_MS=0` desliga o polling do CI. Worktrees das tarefas ficam em `~/.bayeux/worktrees/` (D-014).
 - No `pnpm dev`, mudanças no daemon são recompiladas, mas o daemon só reinicia ao reabrir o Electron.

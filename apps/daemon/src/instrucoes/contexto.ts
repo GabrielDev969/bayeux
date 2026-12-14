@@ -59,7 +59,7 @@ async function nomesNaPasta(pasta: string): Promise<Set<string>> {
   }
 }
 
-function gerenciadorDe(arquivos: Set<string>, pkg: PackageJson | null): Gerenciador | null {
+export function gerenciadorDe(arquivos: Set<string>, pkg: PackageJson | null): Gerenciador | null {
   if (typeof pkg?.packageManager === 'string') {
     const nome = pkg.packageManager.split('@')[0];
     if (nome === 'pnpm' || nome === 'npm' || nome === 'yarn' || nome === 'bun') return nome;

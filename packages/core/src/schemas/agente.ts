@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ID_CONTA_PADRAO } from './contas.js';
-import { StatusTarefa } from './tarefas.js';
+import { NomeEtapa, StatusTarefa } from './tarefas.js';
 
 // ── Sessão ────────────────────────────────────────────────────────────────────
 
@@ -83,6 +83,13 @@ export const Sessao = z.object({
   /** Contexto ocupado na última resposta e o tamanho da janela (anel interno do chat); 0 = sem dado. */
   contextoTokens: z.number().int().nonnegative().default(0),
   contextoJanela: z.number().int().nonnegative().default(0),
+  /** Etapa e agente da equipe (v0.10); `null` = conversa de agente único, que passa por todas as etapas. */
+  etapa: NomeEtapa.nullable().default(null),
+  agente: z.string().nullable().default(null),
+  /** Vez desta etapa na tarefa (1 = primeira; sobe a cada retorno). */
+  rodada: z.number().int().positive().default(1),
+  /** Degraus subidos pela escalada automática. */
+  degrau: z.number().int().nonnegative().default(0),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });

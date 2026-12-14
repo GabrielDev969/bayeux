@@ -5,12 +5,19 @@ import {
   Complexidade,
   DetalhesTarefa,
   ETAPAS,
+  ETAPAS_BASE,
+  TIPO_DA_ETAPA,
+  TipoEtapa,
+  ehEtapaEmbutida,
+  rotuloPadraoDaEtapa,
   Esforco,
   ModeloAgente,
   LocalTarefa,
   MudancaStatus,
   NomeEtapa,
   OrigemTarefa,
+  ResultadoEtapa,
+  type MudarEquipeTarefa,
   type OrigemStatus,
   PASTA_BAYEUX,
   StatusEtapa,
@@ -31,7 +38,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { etapas, tarefas } from '../banco/schema';
-import { lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
+import { gravar, lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
@@ -52,6 +59,12 @@ const ETAPA_DO_STATUS: Partial<Record<StatusTarefa, NomeEtapa>> = {
   revisando: 'revisao',
   testando: 'testes',
 };
+
+/** Posição das embutidas quando a linha não tem ordem (tarefas sem equipe ou anteriores aos tipos). */
+function ordemPadrao(etapa: string): number {
+  const i = (ETAPAS as readonly string[]).indexOf(etapa);
+  return i < 0 ? 500 : i * 10;
+}
 
 /** Arquivos prováveis no máximo, para o prompt continuar curto. */
 export const MAX_ARQUIVOS = 20;
@@ -82,6 +95,8 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
     mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
     origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
+    equipe: l.equipe ?? null,
+    urgente: l.urgente,
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -172,7 +187,7 @@ export class TarefasService {
             atualizadaEm: em,
           })
           .run();
-        for (const etapa of ETAPAS) {
+        for (const etapa of ETAPAS_BASE) {
           tx.insert(etapas)
             .values({ tarefaId: id, etapa, arquivo: `${pasta}/${ARQUIVO_DA_ETAPA[etapa]}`, status: 'pendente', atualizadaEm: em })
             .run();
@@ -234,12 +249,18 @@ export class TarefasService {
       .all()
       .map((e) => ({
         etapa: NomeEtapa.parse(e.etapa),
+        nome: e.nome ?? rotuloPadraoDaEtapa(e.etapa),
+        tipo: e.tipo ? TipoEtapa.parse(e.tipo) : ehEtapaEmbutida(e.etapa) ? TIPO_DA_ETAPA[e.etapa] : 'escrita',
+        ordem: e.ordem ?? ordemPadrao(e.etapa),
         arquivo: e.arquivo,
         status: StatusEtapa.parse(e.status),
         tentativas: e.tentativas,
+        resultado: e.resultado === null ? null : ResultadoEtapa.parse(e.resultado),
+        motivo: e.motivo,
         atualizadaEm: e.atualizadaEm,
       }))
-      .sort((a, b) => ETAPAS.indexOf(a.etapa) - ETAPAS.indexOf(b.etapa));
+      .sort((a, b) => a.ordem - b.ordem)
+      .map(({ ordem: _ordem, ...e }) => e);
     return {
       tarefa: paraTarefa(linha),
       etapas: lista,
@@ -257,6 +278,8 @@ export class TarefasService {
     status: StatusTarefa,
     origem: OrigemStatus = 'usuario',
     motivo?: string,
+    /** Etapa que o status representa (com equipe, uma etapa própria de julgamento também é "Revisando"). */
+    etapaDoStatus?: NomeEtapa,
   ): Promise<TarefaDetalhe> {
     this.linha(projetoId, tarefaId);
     return this.fila.rodar(projetoId, async () => {
@@ -272,7 +295,7 @@ export class TarefasService {
         .where(eq(tarefas.id, tarefaId))
         .run();
       // Entrar numa etapa conta uma tentativa: mais de uma = a etapa foi refeita (v0.6).
-      const etapa = ETAPA_DO_STATUS[status];
+      const etapa = etapaDoStatus ?? ETAPA_DO_STATUS[status];
       if (etapa) {
         this.banco
           .update(etapas)
@@ -281,7 +304,7 @@ export class TarefasService {
           .run();
       }
       const detalhe = this.obter(projetoId, tarefaId);
-      this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status, origem });
+      this.eventos.emitir({ tipo: 'tarefa.status', projetoId, tarefaId, de, para: status, origem, ...(motivo ? { motivo } : {}) });
       this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
       return detalhe;
     });
@@ -289,28 +312,59 @@ export class TarefasService {
 
   /**
    * Marca a etapa do entregável como concluída. O arquivo (só o nome, ex.: `estudo.md`) tem que ser
-   * um entregável da tarefa e não pode estar vazio.
+   * um entregável da tarefa e não pode estar vazio. Com `conteudo`, o daemon grava o entregável (agentes
+   * só de leitura, v0.10). Com equipe, a sessão da etapa só conclui a própria etapa e, se ela julga
+   * (`se_reprovar`/`se_falhar`), manda `resultado` e `motivo`.
    */
-  concluirEtapa(projetoId: string, tarefaId: string, arquivo: string): Promise<TarefaDetalhe> {
+  concluirEtapa(
+    projetoId: string,
+    tarefaId: string,
+    arquivo: string,
+    extra: { conteudo?: string; resultado?: ResultadoEtapa; motivo?: string; etapaDaSessao?: NomeEtapa | null; julga?: boolean } = {},
+  ): Promise<TarefaDetalhe> {
     const projeto = this.projeto(projetoId);
-    this.linha(projetoId, tarefaId);
-    const etapa = ETAPAS.find((e) => ARQUIVO_DA_ETAPA[e] === arquivo);
+    const atual = this.linha(projetoId, tarefaId);
+    // Entregáveis da tarefa: os das linhas de etapa (etapas próprias da equipe) e os das embutidas.
+    const linhas = this.banco.select().from(etapas).where(eq(etapas.tarefaId, tarefaId)).all();
+    const nomeArquivo = arquivo.replace(/^.*\//, '');
+    const etapa =
+      linhas.find((l) => l.arquivo === `${atual.pasta}/${nomeArquivo}`)?.etapa ?? ETAPAS.find((e) => ARQUIVO_DA_ETAPA[e] === nomeArquivo);
     if (!etapa) {
+      const lista = [...new Set([...linhas.map((l) => l.arquivo.replace(/^.*\//, '')), ...ETAPAS_BASE.map((e) => ARQUIVO_DA_ETAPA[e])])];
+      throw new BadRequestException({ mensagem: `${arquivo} não é um entregável. Use ${lista.join(', ')}.` });
+    }
+    arquivo = nomeArquivo;
+    if (extra.etapaDaSessao && extra.etapaDaSessao !== etapa) {
+      const daSessao = linhas.find((l) => l.etapa === extra.etapaDaSessao)?.arquivo.replace(/^.*\//, '') ?? `${extra.etapaDaSessao}.md`;
+      throw new BadRequestException({ mensagem: `Você é o agente da etapa ${extra.etapaDaSessao}: conclua com ${daSessao}.` });
+    }
+    if (extra.julga && !extra.resultado) {
       throw new BadRequestException({
-        mensagem: `${arquivo} não é um entregável. Use ${ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]).join(', ')}.`,
+        mensagem: 'Informe `resultado` (`aprovado` ou `reprovado`) e, se reprovar, o `motivo` com o que precisa mudar.',
       });
+    }
+    if (extra.resultado === 'reprovado' && !extra.motivo?.trim()) {
+      throw new BadRequestException({ mensagem: 'Ao reprovar, diga no `motivo` o que precisa mudar.' });
     }
     return this.fila.rodar(projetoId, async () => {
       const linha = this.linha(projetoId, tarefaId);
       const caminho = `${linha.pasta}/${arquivo}`;
-      const conteudo = await lerTexto(raizDaTarefa(this.banco, tarefaId, projeto.caminho), caminho);
+      const raiz = raizDaTarefa(this.banco, tarefaId, projeto.caminho);
+      if (extra.conteudo?.trim()) await gravar(raiz, caminho, extra.conteudo.endsWith('\n') ? extra.conteudo : `${extra.conteudo}\n`);
+      const conteudo = await lerTexto(raiz, caminho);
       if (conteudo === null || conteudo.trim() === '') {
-        throw new BadRequestException({ mensagem: `Escreva o entregável em ${caminho} antes de concluir a etapa.` });
+        throw new BadRequestException({ mensagem: `Escreva o entregável em ${caminho} (ou mande \`conteudo\`) antes de concluir a etapa.` });
       }
       const em = new Date().toISOString();
+      this.garantirEtapa(tarefaId, linha.pasta, etapa, em);
       this.banco
         .update(etapas)
-        .set({ status: 'concluida', atualizadaEm: em })
+        .set({
+          status: 'concluida',
+          resultado: extra.julga || extra.resultado ? (extra.resultado ?? null) : null,
+          motivo: extra.motivo?.trim() || null,
+          atualizadaEm: em,
+        })
         .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa)))
         .run();
       this.banco.update(tarefas).set({ atualizadaEm: em }).where(eq(tarefas.id, tarefaId)).run();
@@ -318,6 +372,108 @@ export class TarefasService {
       this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
       return detalhe;
     });
+  }
+
+  /** A etapa existe na tarefa (`seguranca` e as próprias só aparecem quando a equipe as declara). */
+  private garantirEtapa(tarefaId: string, pasta: string, etapa: NomeEtapa, em: string): void {
+    if (!ehEtapaEmbutida(etapa)) {
+      const existe = this.banco.select({ e: etapas.etapa }).from(etapas).where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa))).get();
+      if (!existe) throw new BadRequestException({ mensagem: `A etapa "${etapa}" não é desta tarefa.` });
+      return;
+    }
+    this.banco
+      .insert(etapas)
+      .values({ tarefaId, etapa, arquivo: `${pasta}/${ARQUIVO_DA_ETAPA[etapa]}`, status: 'pendente', atualizadaEm: em })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  /**
+   * Etapas da equipe na tarefa (ajuste da v0.10): cria as que faltam (próprias, com nome, tipo e entregável),
+   * põe na ordem da equipe e marca como puladas as embutidas que a equipe não tem.
+   */
+  definirEtapas(
+    projetoId: string,
+    tarefaId: string,
+    defs: { etapa: NomeEtapa; nome: string; tipo: TipoEtapa; entregavel: string }[],
+  ): Promise<TarefaDetalhe> {
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const em = new Date().toISOString();
+      defs.forEach((d, i) => {
+        const embutida = ehEtapaEmbutida(d.etapa);
+        const valores = {
+          nome: embutida && d.nome === rotuloPadraoDaEtapa(d.etapa) ? null : d.nome,
+          tipo: embutida ? null : d.tipo,
+          ordem: i * 10,
+        };
+        this.banco
+          .insert(etapas)
+          .values({ tarefaId, etapa: d.etapa, arquivo: `${linha.pasta}/${d.entregavel}`, status: 'pendente', atualizadaEm: em, ...valores })
+          .onConflictDoUpdate({ target: [etapas.tarefaId, etapas.etapa], set: { ...valores, atualizadaEm: em } })
+          .run();
+      });
+      const nomes = new Set(defs.map((d) => d.etapa));
+      for (const l of this.banco.select().from(etapas).where(eq(etapas.tarefaId, tarefaId)).all()) {
+        if (nomes.has(l.etapa) || l.status !== 'pendente') continue;
+        this.banco
+          .update(etapas)
+          .set({ status: 'pulada', motivo: 'A equipe desta tarefa não tem esta etapa.', ordem: 1000 + ordemPadrao(l.etapa), atualizadaEm: em })
+          .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, l.etapa)))
+          .run();
+      }
+      const detalhe = this.obter(projetoId, tarefaId);
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+      return detalhe;
+    });
+  }
+
+  /** A condição (`quando`) da etapa não bateu: ela fica pulada, com o motivo. */
+  pularEtapa(projetoId: string, tarefaId: string, etapa: NomeEtapa, motivo: string): Promise<void> {
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const em = new Date().toISOString();
+      this.garantirEtapa(tarefaId, linha.pasta, etapa, em);
+      this.banco
+        .update(etapas)
+        .set({ status: 'pulada', resultado: null, motivo, atualizadaEm: em })
+        .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa)))
+        .run();
+      const detalhe = this.obter(projetoId, tarefaId);
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    });
+  }
+
+  /** Nova rodada da etapa (v0.10): volta a pendente, sem julgamento, para o orquestrador ver quando o agente concluir. */
+  reabrirEtapa(projetoId: string, tarefaId: string, etapa: NomeEtapa): Promise<void> {
+    return this.fila.rodar(projetoId, async () => {
+      const linha = this.linha(projetoId, tarefaId);
+      const em = new Date().toISOString();
+      this.garantirEtapa(tarefaId, linha.pasta, etapa, em);
+      this.banco
+        .update(etapas)
+        .set({ status: 'pendente', resultado: null, motivo: null, atualizadaEm: em })
+        .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, etapa)))
+        .run();
+      const detalhe = this.obter(projetoId, tarefaId);
+      this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    });
+  }
+
+  /** Equipe e urgência da tarefa (v0.10); a equipe vale na próxima orquestração. */
+  mudarEquipe(projetoId: string, tarefaId: string, corpo: MudarEquipeTarefa): TarefaDetalhe {
+    this.linha(projetoId, tarefaId);
+    const mudancas: Partial<LinhaTarefa> = {};
+    if (corpo.equipe !== undefined) mudancas.equipe = corpo.equipe;
+    if (corpo.urgente !== undefined) mudancas.urgente = corpo.urgente;
+    this.banco
+      .update(tarefas)
+      .set({ ...mudancas, atualizadaEm: new Date().toISOString() })
+      .where(eq(tarefas.id, tarefaId))
+      .run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
   }
 
   /** O usuário aprova a tarefa de uma issue de pessoa de fora: o agente pode iniciar. */

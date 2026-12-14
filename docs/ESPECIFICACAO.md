@@ -388,7 +388,7 @@ Cada etapa grava seu entregável e chama `concluir_etapa`; o orquestrador acorda
 | --- | --- |
 | `ver_quadro` | Ver tarefas, etapas e quem está fazendo o quê |
 | `atualizar_status` | Mudar o status da tarefa atual |
-| `concluir_etapa(arquivo)` | Entregar a etapa e liberar o próximo agente |
+| `concluir_etapa(arquivo, conteudo?, resultado?, motivo?)` | Entregar a etapa e liberar o próximo agente. Agentes só de leitura mandam o entregável em `conteudo`; revisão e testes informam `resultado` (aprovado ou reprovado) e, reprovando, o `motivo` |
 | `enviar_mensagem(agente, texto)` | Pergunta pontual a outro agente, registrada no quadro |
 | `pedir_ajuda(pergunta)` | Pausar e notificar o usuário (status Aguardando você) |
 | `registrar_memoria(assunto, texto)` | Acrescentar uma decisão ou convenção em `.bayeux/memoria/` |
@@ -998,6 +998,12 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 - **Entra:** definição de equipe, passagem de bastão com entregáveis, retornos (revisão reprovada, teste falhou), travas por área, limite de agentes simultâneos e de orçamento (seção "Agentes, equipes e orquestração").
 - **Pronto quando:** uma tarefa passa sozinha por estudo, execução, revisão e testes, volta para execução quando a revisão reprova, e duas tarefas rodam em paralelo sem conflito.
 
+### v0.11 — Bay, o assistente geral
+
+- **Objetivo:** um assistente que comanda o Bayeux por conversa ("Olá, Bay, o que temos para hoje?").
+- **Entra:** olhar todos os projetos (tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites), responder e agir (começar tarefas, montar equipes e agentes), confirmando antes o que gasta ou muda algo. Reaproveita o motor do "Montar com IA" da v0.10. Voz e acesso pelo celular ficam para depois da v2.0.
+- **Pronto quando:** definido no plano da versão.
+
 ### v1.0 — Versão estável no desktop
 
 - **Objetivo:** consolidar, sem funcionalidades novas.
@@ -1469,6 +1475,90 @@ A v0.9 liga as tarefas ao git e ao GitHub, no mesmo padrão (token, zod e Swagge
 - `POST /biblioteca/gerar` (`GerarItemBiblioteca`: `tipo` skill, agente ou padrão; `fonte` link, PDF ou texto; `pedido`) → `ItemGerado` (id, descrição, conteúdo, origem, páginas, `achadosFonte`, `achados`, custo). A coleta é a do pesquisador (proteções de rede, robots, até 30 páginas); o modelo médio roda sem ferramentas, com a fonte como dado; nada é gravado: o rascunho abre no editor da biblioteca. Uso na etapa `item-biblioteca`.
 
 **Variáveis para testes**: `BAYEUX_GITHUB_API` e `BAYEUX_GITHUB_WEB` (GitHub simulado), `BAYEUX_TELEGRAM_API`, `BAYEUX_CI_INTERVALO_MS` (`0` desliga o polling automático), `BAYEUX_CI_VOLTAS_SEM_CHECK` e `BAYEUX_GITHUB_INTERVALO_MS` (espera do device flow). `git config bayeux.github owner/repo` define o repositório do GitHub quando o `origin` não é do GitHub (espelhos e testes).
+
+## API da v0.10
+
+A v0.10 põe as equipes para rodar, no mesmo padrão (token, zod e Swagger). Decisões em `docs/DECISOES.md` (D-015).
+
+**Etapa = agente numa conversa própria**
+
+- Cada etapa da equipe é uma sessão própria, com o modelo, o esforço e as ferramentas do agente. Numa tarefa, só um agente roda por vez; o paralelismo é entre tarefas.
+- O orquestrador age quando a vez do agente termina, nunca dentro da ferramenta: etapa concluída e aprovada → próxima etapa; reprovada → a etapa de `se_reprovar`/`se_falhar`, numa conversa nova com o motivo na primeira mensagem. Depois de `max_retornos`, a tarefa fica em Aguardando você com "Mais uma rodada" e "Assumir eu".
+- Equipe da tarefa: a escolhida nela, senão a padrão do projeto (`bayeux.json` → `equipe`), senão a embutida do Bayeux (analista → dev → revisor → testador, `max_paralelo 3`, orçamento US$ 2,00, `max_retornos 3`). O agente único (um agente faz tudo, como até a v0.9) continua como opção (`agente-unico`), por tarefa ou como padrão do projeto.
+- Agentes: `.bayeux/agentes/<id>.md` (formato neutro da v0.3) ou os embutidos (`analista`, `dev`, `revisor`, `testador`, `revisor-seguranca`). O `dev` segue a complexidade da tarefa; os outros têm modelo e esforço próprios.
+- Ferramentas por etapa: estudo, revisão e segurança só `Read, Grep, Glob`; testes também `Bash`; execução todas, no worktree. As do agente só restringem mais; as MCP do Bayeux ficam ligadas.
+- Escalada: a cada duas reprovações ou falhas na mesma etapa, o próximo agente dela sobe um degrau (esforço baixo → médio → alto, depois modelo haiku → sonnet → opus).
+- "Pedir ajustes" na entrega volta para a execução numa rodada nova.
+
+**Economia (gastar menos sem perder qualidade)**
+
+- Retorno para a execução continua a conversa do dev (ele já leu o projeto), com o motivo numa mensagem nova; se a escalada mudou o modelo ou o esforço, a conversa é nova. Revisão e testes começam de novo a cada rodada (olhar fresco, contexto pequeno).
+- O revisor recebe o diff da tarefa pronto na primeira mensagem (até 40 mil caracteres), com o `verificacao.md`, e só abre arquivos quando o diff não basta.
+- Modelo pelo tamanho da etapa: testador em Haiku; estudo de tarefa simples um modelo abaixo do agente; revisor em Sonnet (é onde a qualidade se decide); dev pela complexidade da tarefa. `enviar_mensagem` responde em Haiku.
+- Limite de voltas por etapa: estudo 15, revisão e segurança 12, testes 15; a execução não tem limite. Estourou (ou a vez parou com erro), o orquestrador pede uma vez para o agente entregar o que tem; na segunda, Falhou.
+- O prompt de cada etapa começa pelas regras fixas da equipe, iguais em toda tarefa, para o cache do provedor reaproveitar esse começo; o que muda (tarefa, etapa, git) vem depois. Os entregáveis são curtos (até umas 40 linhas), com `caminho:linha`.
+- Testes já verificados: quando a verificação do daemon roda um comando de testes confirmado e ele passa, a etapa de testes por IA fica de fora. A etapa antes dela (a revisão) vira a última e entrega para revisão; o `testes.md` sai do relatório da verificação. Sem testes confirmados, o testador roda normalmente.
+
+**Admissão, travas e limites**
+
+- Fila por ordem de chegada, com vagas da máquina (`maxAgentesSimultaneos` nas configurações, padrão 3) e da equipe (`max_paralelo`).
+- Área de uma tarefa: o módulo do grafo cuja pasta contém cada arquivo dos lugares escolhidos; sem módulo, a pasta do arquivo. Área ocupada por outra tarefa ativa → status Bloqueado ("T-003 está mexendo em checkout"); a tarefa começa sozinha quando a área solta (Para revisar, Falhou, interrompida). Tarefa sem lugares não trava.
+- Orçamento: o gasto da tarefa desde o início da equipe; passou de `orcamento_por_tarefa_usd` → Falhou.
+- Limites da conta: com 95% numa janela, a tarefa não urgente espera (ou pausa, compactando) até a renovação; com 80%, testes e estudo de tarefa simples descem um modelo. `urgente` na tarefa ignora a espera.
+
+**Verificação determinística e segurança**
+
+- Depois da execução, o daemon roda os comandos **confirmados** do projeto no worktree, sem shell, com tempo limite. Sem lista confirmada, nada roda. A tela sugere os scripts `lint`, `typecheck` e `test` do `package.json` (com a instalação antes, porque o worktree vem sem `node_modules`).
+- `gitleaks` (nos arquivos alterados) e `npm|pnpm|yarn audit` rodam se estiverem instalados; sem eles, um aviso com a sugestão de instalação. O audit só informa.
+- O resultado vai para `verificacao.md` na pasta da tarefa e entra como dado na primeira mensagem do revisor. Comando com erro ou segredo encontrado → volta para a execução com a saída, sem gastar tokens.
+
+**Ferramentas MCP novas**
+
+- `ver_quadro()`: tarefas abertas do projeto com status, etapa, agente, rodada, áreas e as últimas mensagens entre agentes.
+- `enviar_mensagem(agente, texto)`: pergunta pontual a um agente que já trabalhou na tarefa (`revisor`) ou em outra do projeto (`T-003/dev`). Responde uma chamada única, sem ferramentas, com o papel e o entregável do agente perguntado como dado; fica no quadro.
+
+**Equipes e agentes configuráveis (ajuste da v0.10, D-016)**
+
+- Cada etapa tem um **tipo**: `leitura` (estuda, não edita; coluna Estudando; `Read, Grep, Glob`; 15 voltas), `escrita` (edita o código; Executando; todas as ferramentas, no worktree; sem limite), `julgamento` (aprova ou reprova; Revisando; `Read, Grep, Glob`; 12 voltas) e `teste` (roda e relata; Testando; também `Bash`; 15 voltas). As embutidas: estudo (leitura), execucao (escrita), revisao e seguranca (julgamento), testes (teste); o tipo e o entregável delas não mudam.
+- Etapa própria: id em letras minúsculas, números e hífens, com `tipo`, `nome` (na tela), `entregavel` (padrão `<id>.md`), `agente`, `instrucoes` (só desta etapa) e `quando`. `se_reprovar` só em julgamento e `se_falhar` só em teste, sempre para uma etapa de escrita anterior. Pelo menos uma etapa de escrita. Entregáveis únicos; `pedido.md`, `verificacao.md` e `git.json` são reservados.
+- `quando: { complexidade?, tipos?, caminhos? }`: todas precisam bater; os caminhos são globs (`apps/web/**`) comparados com os arquivos dos lugares da tarefa. Etapa que recebe retorno não pode ter `quando`. A etapa que não roda fica `pulada`, com o motivo.
+- Agente (formato neutro, todos opcionais além de `papel`): `modelo` (haiku, sonnet, opus, fable; vale mais que `nivel_modelo`), `seguir_complexidade`, `max_voltas`, `skills` (do projeto), `docs` (pacotes do projeto, `id` ou `id@versao`), `mcp` (conjuntos salvos) e `recebe: { diff?, verificacao?, entregaveis?: anteriores | todos | [arquivos] }`. Embutidos: `analista`, `dev`, `dev-completo` (estuda e executa na mesma conversa), `revisor`, `testador` e `revisor-seguranca`; um arquivo do projeto com o mesmo id substitui o embutido.
+- Modelos de equipe: Padrão (estudo → execução → revisão → testes), Enxuta (dev-completo → revisor), Com segurança (com a revisão de segurança) e Vazia.
+- Tela do projeto, cartão "Equipe e verificação": equipes do projeto (nova a partir de um modelo, editar, apagar) e agentes (embutidos à vista com "Personalizar", "Voltar ao padrão", novo agente). O editor de equipe tem formulário (arrastar as etapas, validação na hora) e aba YAML com o mesmo conteúdo; o de agente, formulário e texto. A Biblioteca usa os mesmos editores no item de equipe.
+- **Montar com IA:** chat ao lado dos editores. A IA pergunta o que falta e propõe a equipe e os agentes novos de uma vez, em blocos validados no daemon (uma correção automática quando há erro; filtro de injeção). A proposta mostra as diferenças; "Ver no editor" leva ao formulário sem gravar, "Aplicar" grava no projeto (com os agentes novos da mesma resposta) e "Desfazer" volta ao arquivo anterior. Na Biblioteca, só "Ver no editor". Cada mensagem é uma chamada Sonnet sem ferramentas, registrada no uso como "Montar com IA".
+
+**Rotas**
+
+| Método e rota | O que faz |
+| --- | --- |
+| `POST /projetos/:id/equipes/validar` | Valida um YAML de equipe sem gravar (`{ equipe, erros, yaml }`) |
+| `POST /projetos/:id/equipes` | Cria a equipe (`{ id, modelo?, copiarDe? }`) |
+| `PUT`, `DELETE /projetos/:id/equipes/:equipeId` | Grava (`{ equipe }` ou `{ yaml }`, validado) ou apaga (a padrão do projeto não) |
+| `GET /projetos/:id/agentes-equipe` | Agentes (embutidos, do projeto e personalizados, com onde são usados) e o catálogo de skills, docs e conjuntos MCP |
+| `PUT`, `DELETE /projetos/:id/agentes-equipe/:agenteId` | Grava o agente (`{ texto }`, validado) ou apaga; num personalizado, volta ao padrão; em uso numa equipe, recusa |
+| `POST /projetos/:id/agentes-equipe/:agenteId/personalizar` | Copia o embutido para o projeto |
+| `POST /assistente/conversas` | Conversa do "Montar com IA" (`{ escopo: equipe \| agente, destino: projeto \| biblioteca, projetoId?, alvo?, contaId? }`) |
+| `GET /assistente/conversas?projetoId=` e `GET /assistente/conversas/:id` | Conversas recentes do projeto e uma conversa (mensagens e propostas) |
+| `POST /assistente/conversas/:id/mensagens` | Manda `{ texto, rascunho? }`; a IA responde e pode propor |
+| `POST /assistente/conversas/:id/propostas/:n/aplicar` e `/desfazer` | Grava a proposta no projeto ou volta ao que havia |
+| `POST /projetos/:id/tarefas/:tid/iniciar` | Inicia a tarefa (`{ modo?, contaId?, equipe? }`): com equipe, entra na fila do orquestrador; com agente único, a conversa começa na hora. `POST .../sessao` continua sendo o início do agente único |
+| `GET /projetos/:id/tarefas/:tid/orquestracao` | Estado da equipe: etapa, agente, conversa da vez (`sessaoId`), rodada, retornos, degrau, fila, bloqueio, custo, orçamento, `testesVerificados` e as rodadas |
+| `POST .../orquestracao/continuar` | Mais uma rodada depois de `max_retornos`, ou retoma a equipe parada |
+| `POST .../orquestracao/assumir` | Encerra a equipe; a tarefa e a última conversa ficam com o usuário |
+| `GET .../sessoes` e `GET .../sessoes/:sessaoId` | Todas as conversas da tarefa e uma delas (rodadas anteriores, só leitura) |
+| `PATCH .../tarefas/:tid/equipe` | Equipe (`id`, `agente-unico` ou `null`) e urgência da tarefa |
+| `GET /projetos/:id/orquestracoes` | Resumo da equipe de cada tarefa (cartões do quadro) |
+| `GET /projetos/:id/quadro` | O mesmo do `ver_quadro`, com as mensagens |
+| `GET`, `PUT /projetos/:id/equipe` | Equipes do projeto (`.bayeux/equipes/*.yaml`, com os erros das inválidas) e a padrão |
+| `GET`, `PUT /projetos/:id/verificacao` | Comandos confirmados, detectados e ferramentas instaladas |
+
+Eventos novos no `/eventos`: `orquestracao.atualizada` e `quadro.mensagem`; `tarefa.status` passa a trazer o `motivo`. Notificações novas: tarefa liberada do bloqueio e equipe pausada pelo limite.
+
+**Interface**
+
+- Kanban: linha "Revisão · revisor · rodada 2" (ou fila com a posição, bloqueio com quem bloqueia, pausa com a hora), selos de retornos, escalada e urgente.
+- Aba da tarefa: continua uma por tarefa, acompanhando o agente da vez. A faixa de etapas e rodadas no topo abre a conversa de cada agente que já trabalhou (só leitura), com o motivo das reprovações, o custo × orçamento e os botões "Continuar" e "Assumir eu".
+- Tela da tarefa: seção Equipe (equipe, urgente, estado, retornos, gasto e mensagens entre agentes). Tela do projeto: cartão "Equipe e verificação". Configurações: agentes ao mesmo tempo.
 
 ## Decisões em aberto
 

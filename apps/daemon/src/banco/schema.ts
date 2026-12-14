@@ -41,6 +41,9 @@ export const projetos = sqliteTable('projetos', {
   statusNaIssue: text('status_na_issue').notNull().default('label'),
   /** Padrões de git do projeto (JSON de `PadroesGit`); `null` = os do Bayeux. */
   padroesGit: text('padroes_git'),
+  /** Verificação determinística (JSON de `ConfigVerificacao`); `null` = nunca confirmada, não roda (v0.10). */
+  verificacao: text('verificacao'),
+  verificacaoConfirmadaEm: text('verificacao_confirmada_em'),
 });
 
 export const configuracoes = sqliteTable('configuracoes', {
@@ -157,6 +160,10 @@ export const tarefas = sqliteTable(
     mcps: text('mcps'),
     /** JSON: `OrigemTarefa` (issue do GitHub, v0.9); `null` nas criadas no formulário. */
     origem: text('origem'),
+    /** Equipe da tarefa (v0.10): id da equipe do projeto, `agente-unico` ou `null` (a do projeto, senão a padrão). */
+    equipe: text('equipe'),
+    /** Urgente não é pausada perto do limite (v0.10). */
+    urgente: integer('urgente', { mode: 'boolean' }).notNull().default(false),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -175,12 +182,22 @@ export const etapas = sqliteTable(
     status: text('status').notNull(),
     /** Quantas vezes o agente entrou na etapa: 1 = feita de primeira (v0.6). */
     tentativas: integer('tentativas').notNull().default(0),
+    /** Último julgamento de revisão ou testes (`aprovado`, `reprovado`) e o motivo (v0.10). */
+    resultado: text('resultado'),
+    motivo: text('motivo'),
+    /** Etapas próprias da equipe (ajuste da v0.10): nome, tipo e posição; `null` nas embutidas = os padrões. */
+    nome: text('nome'),
+    tipo: text('tipo'),
+    ordem: integer('ordem'),
     atualizadaEm: text('atualizada_em').notNull(),
   },
   (t) => [primaryKey({ columns: [t.tarefaId, t.etapa] })],
 );
 
-/** Conversa do agente de cada tarefa (uma por tarefa). O histórico do Claude Code fica com ele; aqui fica o que o app mostra. */
+/**
+ * Conversas dos agentes de cada tarefa: uma só no modo agente único; com equipe (v0.10), uma por etapa e rodada.
+ * O histórico do Claude Code fica com ele; aqui fica o que o app mostra.
+ */
 export const sessoes = sqliteTable(
   'sessoes',
   {
@@ -212,10 +229,103 @@ export const sessoes = sqliteTable(
     /** Contexto ocupado na última resposta e o tamanho da janela de contexto (anel interno do chat). */
     contextoTokens: integer('contexto_tokens').notNull().default(0),
     contextoJanela: integer('contexto_janela').notNull().default(0),
+    /** Etapa e agente da equipe (v0.10); `null` no modo agente único. */
+    etapa: text('etapa'),
+    agente: text('agente'),
+    rodada: integer('rodada').notNull().default(1),
+    degrau: integer('degrau').notNull().default(0),
+    /** Julgamento que o agente desta rodada deu em `concluir_etapa` (revisão, testes). */
+    resultado: text('resultado'),
+    motivo: text('motivo'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
-  (t) => [uniqueIndex('sessoes_tarefa').on(t.tarefaId), index('sessoes_estado').on(t.estado)],
+  (t) => [index('sessoes_tarefa').on(t.tarefaId, t.criadaEm), index('sessoes_estado').on(t.estado)],
+);
+
+/** Orquestração da equipe de cada tarefa (v0.10): etapa da vez, retornos, escalada, fila, bloqueio e pausa. */
+export const orquestracoes = sqliteTable(
+  'orquestracoes',
+  {
+    tarefaId: text('tarefa_id')
+      .primaryKey()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    /** JSON: `Equipe` resolvida no início (mudar o YAML vale para a próxima orquestração). */
+    equipe: text('equipe').notNull(),
+    estado: text('estado').notNull(),
+    etapa: text('etapa'),
+    agente: text('agente'),
+    rodada: integer('rodada').notNull().default(0),
+    retornos: integer('retornos').notNull().default(0),
+    /** JSON: reprovações e falhas por etapa (`Record<etapa, number>`). */
+    falhas: text('falhas').notNull().default('{}'),
+    /** Motivo do último retorno, entregue ao próximo agente da etapa. */
+    motivoRetorno: text('motivo_retorno'),
+    /** JSON: `{ tarefaId, codigo, area }` de quem bloqueia. */
+    bloqueadaPor: text('bloqueada_por'),
+    /** Quando entrou na fila (ordem FIFO). */
+    filaDesde: text('fila_desde'),
+    retomarEm: text('retomar_em'),
+    aviso: text('aviso'),
+    /** Conversa do agente da vez (um retorno pode retomar uma conversa anterior da mesma etapa). */
+    sessaoId: text('sessao_id'),
+    /** Os testes passaram na verificação depois da última execução: pula o testador por IA. */
+    testesVerificados: integer('testes_verificados', { mode: 'boolean' }).notNull().default(false),
+    /** Modo de permissão escolhido ao iniciar, usado em todas as etapas. */
+    modo: text('modo').notNull().default('aceitar-edicoes'),
+    contaId: text('conta_id'),
+    criadaEm: text('criada_em').notNull(),
+    atualizadaEm: text('atualizada_em').notNull(),
+  },
+  (t) => [index('orquestracoes_estado').on(t.estado)],
+);
+
+/** Perguntas pontuais entre agentes (`enviar_mensagem`), registradas no quadro (v0.10). */
+export const mensagensQuadro = sqliteTable(
+  'mensagens_quadro',
+  {
+    id: text('id').primaryKey(),
+    projetoId: text('projeto_id')
+      .notNull()
+      .references(() => projetos.id, { onDelete: 'cascade' }),
+    tarefaId: text('tarefa_id')
+      .notNull()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    de: text('de').notNull(),
+    para: text('para').notNull(),
+    texto: text('texto').notNull(),
+    resposta: text('resposta'),
+    custoUsd: real('custo_usd').notNull().default(0),
+    em: text('em').notNull(),
+  },
+  (t) => [index('mensagens_quadro_projeto').on(t.projetoId, t.em)],
+);
+
+/**
+ * Conversas com o assistente do Bayeux (ajuste da v0.10): montar equipes e agentes com IA. O Bay (v0.11)
+ * reaproveita a tabela com o escopo `geral`. As mensagens e as propostas ficam num JSON só.
+ */
+export const conversasAssistente = sqliteTable(
+  'conversas_assistente',
+  {
+    id: text('id').primaryKey(),
+    /** `equipe` | `agente` (v0.10); `geral` (Bay, v0.11). */
+    escopo: text('escopo').notNull(),
+    projetoId: text('projeto_id').references(() => projetos.id, { onDelete: 'cascade' }),
+    /** Id da equipe ou do agente em edição; `null` = criando um novo. */
+    alvo: text('alvo'),
+    /** Onde as propostas são aplicadas: `projeto` ou `biblioteca`. */
+    destino: text('destino').notNull().default('projeto'),
+    contaId: text('conta_id'),
+    mensagens: text('mensagens').notNull().default('[]'),
+    custoUsd: real('custo_usd').notNull().default(0),
+    criadaEm: text('criada_em').notNull(),
+    atualizadaEm: text('atualizada_em').notNull(),
+  },
+  (t) => [index('conversas_assistente_projeto').on(t.projetoId, t.atualizadaEm)],
 );
 
 /** Mensagens da conversa, na ordem em que aconteceram. */
@@ -295,6 +405,8 @@ export const registrosUso = sqliteTable(
     complexidade: text('complexidade'),
     modelo: text('modelo').notNull(),
     esforco: text('esforco'),
+    /** Agente da equipe que gastou (v0.10); `null` no agente único e fora de tarefas. */
+    agente: text('agente'),
     tokensEntrada: integer('tokens_entrada').notNull().default(0),
     tokensSaida: integer('tokens_saida').notNull().default(0),
     tokensCacheLido: integer('tokens_cache_lido').notNull().default(0),

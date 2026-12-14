@@ -1,5 +1,5 @@
 import type { JanelaLimite } from '@bayeux/core';
-import { ClaudeCodeProvider, FakeProvider, ROTEIRO_COM_DOCS, ROTEIRO_PADRAO, type AIProvider } from '@bayeux/providers';
+import { ClaudeCodeProvider, FakeProvider, ROTEIRO_COM_DOCS, ROTEIRO_EQUIPE, ROTEIRO_PADRAO, type AIProvider } from '@bayeux/providers';
 
 export const PROVEDOR = Symbol('PROVEDOR');
 
@@ -25,13 +25,13 @@ export function limitesFalsos(texto: string | undefined, agora = Date.now()): Ja
 /**
  * Provedor do daemon. `BAYEUX_PROVEDOR=fake` usa o agente simulado (testes e2e, sem gastar tokens);
  * `BAYEUX_FAKE_ATRASO_MS` desacelera o roteiro para a interface mostrar cada passo,
- * `BAYEUX_FAKE_LIMITES` simula os limites da conta e `BAYEUX_FAKE_ROTEIRO=docs` usa o roteiro que
+ * `BAYEUX_FAKE_LIMITES` simula os limites da conta e `BAYEUX_FAKE_ROTEIRO=docs` (ou `equipe`, o da v0.10, com a revisão reprovando na 1ª rodada) usa o roteiro que
  * consulta a documentação (`buscar_docs`) antes de mexer no código (v0.8).
  */
 export function criarProvedor(env: NodeJS.ProcessEnv = process.env): AIProvider {
   if (env.BAYEUX_PROVEDOR === 'fake') {
     const atraso = Number(env.BAYEUX_FAKE_ATRASO_MS ?? 0);
-    const fake = new FakeProvider(env.BAYEUX_FAKE_ROTEIRO === 'docs' ? ROTEIRO_COM_DOCS : ROTEIRO_PADRAO, Number.isFinite(atraso) && atraso > 0 ? atraso : 0);
+    const fake = new FakeProvider(env.BAYEUX_FAKE_ROTEIRO === 'docs' ? ROTEIRO_COM_DOCS : env.BAYEUX_FAKE_ROTEIRO === 'equipe' ? ROTEIRO_EQUIPE : ROTEIRO_PADRAO, Number.isFinite(atraso) && atraso > 0 ? atraso : 0);
     fake.limites = limitesFalsos(env.BAYEUX_FAKE_LIMITES);
     return fake;
   }

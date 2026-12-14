@@ -20,6 +20,8 @@ export const Configuracoes = z.object({
   iconeApp: IconeApp,
   /** Biblioteca global separada por conta (padrão) ou uma só para todas (v0.7). */
   bibliotecaPorConta: z.boolean(),
+  /** Agentes de equipe rodando ao mesmo tempo na máquina, somando todos os projetos (v0.10). */
+  maxAgentesSimultaneos: z.number().int().min(1).max(20),
 });
 export type Configuracoes = z.infer<typeof Configuracoes>;
 
@@ -33,4 +35,5 @@ export const CONFIGURACOES_PADRAO: Configuracoes = {
   barraLateralRecolhida: false,
   iconeApp: 'escuro',
   bibliotecaPorConta: true,
+  maxAgentesSimultaneos: 3,
 };

@@ -1,7 +1,7 @@
 import {
   ARQUIVO_DA_ETAPA,
   ARQUIVO_PEDIDO,
-  ETAPAS,
+  ETAPAS_BASE,
   ROTULO_COMPLEXIDADE,
   ROTULO_TIPO_TAREFA,
   type Complexidade,
@@ -101,7 +101,7 @@ export function montarPrompt(p: DadosPrompt): string {
     ...campos(p.detalhes).map(([rotulo, valor]) => campo(rotulo, valor)),
     'Critérios de aceite:',
     ...(p.detalhes.criterios.length > 0 ? p.detalhes.criterios : criteriosPadrao(p.detalhes)).map((c) => `- [ ] ${c}`),
-    `Entregáveis: ${p.pasta}/ (${[ARQUIVO_PEDIDO, ...ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e])].join(', ')})`,
+    `Entregáveis: ${p.pasta}/ (${[ARQUIVO_PEDIDO, ...ETAPAS_BASE.map((e) => ARQUIVO_DA_ETAPA[e])].join(', ')})`,
     REGRAS,
   ];
   return `${linhas.filter((l): l is string => l !== null).join('\n')}\n`;

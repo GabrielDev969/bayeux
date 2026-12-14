@@ -52,6 +52,8 @@ export interface DonoUso {
   tipoTarefa?: string | null;
   complexidade?: string | null;
   esforco?: string | null;
+  /** Agente da equipe (v0.10). */
+  agente?: string | null;
 }
 
 const HORA = 3_600_000;
@@ -160,6 +162,7 @@ export class UsoService {
       tipoTarefa: d.tipoTarefa ?? null,
       complexidade: d.complexidade ?? null,
       esforco: d.esforco ?? null,
+      agente: d.agente ?? null,
     };
   }
 
@@ -508,6 +511,8 @@ function colunaDoAgrupamento(a: AgrupamentoUso) {
       return registrosUso.tipoTarefa;
     case 'etapa':
       return registrosUso.etapa;
+    case 'agente':
+      return registrosUso.agente;
     case 'dia':
       // Dia local do daemon (o mesmo relógio do usuário).
       return sql<string>`date(${registrosUso.criadoEm}, 'localtime')`;
@@ -524,11 +529,14 @@ const ROTULO_ETAPA: Record<string, string> = {
   'verificacao-limites': 'Verificação de limites',
   'pacote-docs': 'Pacotes de documentação',
   ci: 'Resumo de falhas do CI',
+  seguranca: 'Segurança',
+  'item-biblioteca': 'Itens da biblioteca com IA',
+  assistente: 'Montar com IA',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {
   if (chave === 'sem')
-    return a === 'projeto' ? 'Sem projeto' : a === 'tipo' ? 'Fora de tarefas' : '—';
+    return a === 'projeto' ? 'Sem projeto' : a === 'tipo' ? 'Fora de tarefas' : a === 'agente' ? 'Agente único' : '—';
   if (a === 'projeto') return nomes.get(chave) ?? 'Projeto removido';
   if (a === 'etapa') return ROTULO_ETAPA[chave] ?? chave;
   if (a === 'tipo') return ROTULO_TIPO_TAREFA[chave as keyof typeof ROTULO_TIPO_TAREFA] ?? chave;

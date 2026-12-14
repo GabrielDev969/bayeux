@@ -7,6 +7,7 @@ import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
+import { MensagemQuadro, Orquestracao } from './equipes.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
 export type StatusDaemon = z.infer<typeof StatusDaemon>;
@@ -68,6 +69,8 @@ export const Evento = z.discriminatedUnion('tipo', [
     de: StatusTarefa,
     para: StatusTarefa,
     origem: OrigemStatus.optional(),
+    /** Por que mudou (orçamento estourado, bloqueio...), quando o Bayeux sabe. */
+    motivo: z.string().optional(),
   }),
   /** Sessão criada ou mudou de estado/custo. */
   z.object({ tipo: z.literal('sessao.atualizada'), projetoId: z.uuid(), sessao: Sessao }),
@@ -106,6 +109,10 @@ export const Evento = z.discriminatedUnion('tipo', [
   }),
   /** Pergunta respondida ou expirada. */
   z.object({ tipo: z.literal('sessao.pergunta.atualizada'), projetoId: z.uuid(), pergunta: Pergunta }),
+  /** Orquestração da equipe mudou: etapa, agente, rodada, fila, bloqueio, pausa (v0.10). */
+  z.object({ tipo: z.literal('orquestracao.atualizada'), projetoId: z.uuid(), orquestracao: Orquestracao }),
+  /** Pergunta de um agente a outro, registrada no quadro (`enviar_mensagem`, v0.10). */
+  z.object({ tipo: z.literal('quadro.mensagem'), projetoId: z.uuid(), mensagem: MensagemQuadro }),
 ]);
 export type Evento = z.infer<typeof Evento>;
 

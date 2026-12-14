@@ -2,6 +2,7 @@
 
 import {
   ROTULO_COMPLEXIDADE,
+  rotuloPadraoDaEtapa,
   ROTULO_DO_TIPO,
   ROTULO_TIPO_TAREFA,
   type Evento,
@@ -28,18 +29,12 @@ import { useCopiar } from './useCopiar';
 import { OrigemTarefa, PainelGitTarefa } from '@/git/PainelGitTarefa';
 import { AbaPr } from '@/git/AbaPr';
 import { useGitDaTarefa } from '@/git/useGitDaTarefa';
+import { SecaoEquipe } from './SecaoEquipe';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
   agente: 'pelo agente',
   sistema: 'pelo Bayeux',
-} as const;
-
-const ROTULO_ETAPA = {
-  estudo: 'Estudo',
-  execucao: 'Execução',
-  revisao: 'Revisão',
-  testes: 'Testes',
 } as const;
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
@@ -308,6 +303,13 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
           />
           <PainelGitTarefa projetoId={projetoId} tarefaId={tarefa.id} aoErro={setErro} />
 
+          <SecaoEquipe
+            projetoId={projetoId}
+            tarefa={tarefa}
+            aoAtualizar={aplicar}
+            aoErro={setErro}
+          />
+
           <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
             Modelo e esforço
           </h2>
@@ -358,12 +360,16 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
           <ul className="flex flex-col gap-1">
             {etapas.map((e) => (
               <li key={e.etapa} className="flex items-center gap-2">
-                <span className="text-texto">{ROTULO_ETAPA[e.etapa]}</span>
+                <span className="text-texto">{e.nome || rotuloPadraoDaEtapa(e.etapa)}</span>
                 <span className="truncate font-mono text-[11px] text-texto-2" title={e.arquivo}>
                   {e.arquivo.split('/').at(-1)}
                 </span>
-                <span className="ml-auto text-[11px] text-texto-2">
-                  {e.status === 'pendente' ? 'pendente' : 'concluída'}
+                <span
+                  className="ml-auto text-[11px] text-texto-2"
+                  title={e.status === 'pulada' ? (e.motivo ?? undefined) : undefined}
+                  data-testid={`status-etapa-${e.etapa}`}
+                >
+                  {e.status === 'pendente' ? 'pendente' : e.status === 'pulada' ? 'pulada' : 'concluída'}
                 </span>
               </li>
             ))}

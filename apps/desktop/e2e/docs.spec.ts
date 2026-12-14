@@ -46,7 +46,7 @@ test.describe('v0.8 — documentação versionada', () => {
 
   test('cria o pacote do Stripe a partir do link, revisa, salva e adiciona ao projeto', async () => {
     const home = join(raiz, 'home');
-    const { app, janela } = await abrirApp(home, { BAYEUX_PROVEDOR: 'fake', BAYEUX_DOCS_REDE_LOCAL: '1' });
+    const { app, janela } = await abrirApp(home, { BAYEUX_PROVEDOR: 'fake', BAYEUX_EQUIPE_PADRAO: 'agente-unico', BAYEUX_DOCS_REDE_LOCAL: '1' });
     const lateral = janela.getByRole('complementary', { name: 'Barra lateral' });
 
     await lateral.getByRole('button', { name: 'Biblioteca' }).click();

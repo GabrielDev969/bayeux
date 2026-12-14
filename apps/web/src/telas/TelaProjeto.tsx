@@ -12,6 +12,7 @@ import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
 import { McpsPadrao } from './McpsPadrao';
 import { GitDoProjeto } from '@/git/GitDoProjeto';
+import { EquipeEVerificacao } from './EquipeEVerificacao';
 
 export function TelaProjeto({ id }: { id: string }) {
   const { cliente, projetos, despacharAbas, ir, contas } = useApp();
@@ -120,6 +121,8 @@ export function TelaProjeto({ id }: { id: string }) {
       <McpsPadrao projetoId={id} />
 
       <GitDoProjeto projetoId={id} />
+
+      <EquipeEVerificacao projetoId={id} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-[13px] font-medium text-texto">Stack detectada</h2>
