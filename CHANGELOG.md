@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [Não publicado]
+## [0.9.0] — 2026-12-14
 
 Git e GitHub: cada tarefa trabalha na própria branch e num worktree; aprovar a entrega faz o commit, o push e abre o PR; o CI do PR é acompanhado e, se falhar, a tarefa vai para Falhou com notificação no sistema, no Telegram e no ntfy. Issues do GitHub viram tarefas.
 

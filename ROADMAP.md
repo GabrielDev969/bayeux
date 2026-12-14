@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.9 — Git e GitHub** · status: em validação (plano aprovado em 2026-12-13; falta a verificação manual do usuário)
+**v0.10 — Equipes de agentes** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -28,7 +28,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
-| [v0.9](#v09--git-e-github) | Git e GitHub | em validação |
+| [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
@@ -667,8 +667,8 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 - [x] Ajuste pedido no teste (2026-12-14): ver o que o agente está fazendo (ferramenta rodando com tempo, segundo plano com "Parar", resultado de cada ferramenta), prévia do commit e do PR na revisão, CI na conversa e rolagem no modo foco
 - [x] Ajuste pedido no teste (2026-12-14): o PR no app (aba do PR com commits, arquivos, descrição, revisões e comentários; responder; mandar para o agente com "Corrigido em"; prints para arrastar à descrição) e commit só com o código
 - [x] Ajustes pedidos no teste (2026-12-14): padrões de branch, commit e PR por projeto e ligar o repositório pela tela; conjuntos de servidores MCP; criar skill, agente ou padrão com IA a partir de link, PDF ou texto
-- [ ] Verificação manual num repositório real do usuário
-- [ ] `CHANGELOG.md` e tag `v0.9.0`
+- [x] Verificação manual: GitHub App conectado e notificação do Telegram testados no app; o usuário fechou a versão em 2026-12-14 e segue testando o fluxo de PR e CI no uso (correções entram como ajustes)
+- [x] `CHANGELOG.md` e tag `v0.9.0`
 
 ### Fora de escopo
 
@@ -681,8 +681,8 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 > uma tarefa termina com PR aberto no GitHub e, se o CI falhar, a tarefa vai para "Falhou" com notificação.
 
-- [ ] Tarefa termina com PR aberto no GitHub (verificação manual + integração simulada)
-- [ ] CI falhando leva a tarefa para "Falhou" e dispara notificação (integração simulada + manual)
+- [x] Tarefa termina com PR aberto no GitHub (integração simulada; a verificação manual segue no uso, decisão do usuário em 2026-12-14)
+- [x] CI falhando leva a tarefa para "Falhou" e dispara notificação (integração simulada; notificação do Telegram testada no app)
 
 ---
 
