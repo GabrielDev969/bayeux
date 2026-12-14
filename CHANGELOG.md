@@ -2,6 +2,24 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.10.0] — 2026-12-14
+
+Equipes de agentes: cada etapa da tarefa é um agente numa conversa própria, o bastão passa pelos entregáveis, a revisão reprovada volta para a execução e várias tarefas rodam em paralelo em worktrees separados, com travas por módulo do grafo. Equipes e agentes são configuráveis, pelo formulário, pelo YAML ou conversando com a IA.
+
+### Adicionado
+
+- **Orquestrador** (D-015): uma etapa = uma sessão, com o modelo, o esforço e as ferramentas do agente. O orquestrador age quando a vez termina: avança, ou devolve a tarefa à etapa de `se_reprovar`/`se_falhar` com o motivo. Depois de `max_retornos`, Aguardando você com **Continuar** e **Assumir eu**. "Pedir ajustes" volta para a execução numa rodada nova. Tabelas `orquestracoes` e `mensagens_quadro`, várias sessões por tarefa (migração `0013_equipes`).
+- **Equipe padrão** do Bayeux (analista → dev → revisor → testador, orçamento US$ 2,00, `max_retornos 3`) para projetos sem equipe; agente único continua como opção por tarefa ou padrão do projeto.
+- **Admissão**: fila por ordem de chegada, **Agentes ao mesmo tempo** nas Configurações (padrão 3) e `max_paralelo` da equipe; travas por área (o módulo do grafo de cada lugar da tarefa), com o status Bloqueado e quem bloqueia; orçamento por tarefa (estouro → Falhou); escalada após duas reprovações (esforço, depois modelo); perto do limite, a tarefa não urgente espera a renovação e as etapas rotineiras descem um modelo. Tarefa **Urgente**.
+- **Verificação determinística** pelo daemon, só com os comandos confirmados no projeto (sugeridos do `package.json`), no worktree e sem shell; `gitleaks` e `audit` quando instalados. Falhou → volta para a execução sem gastar tokens. Relatório em `verificacao.md`.
+- **Ferramentas MCP** `ver_quadro` e `enviar_mensagem`; `concluir_etapa` com `conteudo`, `resultado` e `motivo` (estudo e revisão rodam só com `Read, Grep, Glob`).
+- **Economia**: o retorno continua a conversa do dev; o revisor recebe o diff pronto; testador em Haiku, estudo de tarefa simples um modelo abaixo; limite de voltas por etapa; prompt com a parte fixa primeiro (cache); o testador por IA fica de fora quando os testes confirmados passaram na verificação.
+- **Equipes configuráveis** (D-016): etapas próprias com tipo (leitura, escrita, julgamento, teste), nome, entregável, instruções e condição `quando` (complexidade, tipo da tarefa, caminhos); a etapa que não roda fica "pulada", com o motivo. Agente com modelo exato, limite de voltas, skills, pacotes de docs, conjuntos MCP e o que recebe ao começar. Agentes embutidos à vista com **Personalizar** e **Voltar ao padrão**; agente `dev-completo`. Editor visual de equipe (arrastar, validação na hora, aba YAML, modelos Padrão, Enxuta, Com segurança e Vazia) e editor de agente, no projeto e na Biblioteca.
+- **Montar com IA**: chat ao lado dos editores que pergunta, propõe a equipe e os agentes novos, mostra as diferenças e só grava em **Aplicar**, com **Desfazer**. Propostas validadas no daemon, com uma correção automática e o filtro de injeção. Uso registrado como "Montar com IA" (migração `0014_assistente`).
+- **Interface**: no Kanban, etapa, agente e rodada de cada tarefa, fila, bloqueio, pausa e selos de retornos, escalada e urgente; na aba da tarefa, a faixa de etapas e rodadas abre a conversa de cada agente (só leitura); na tela da tarefa, a seção Equipe; na tela do projeto, o cartão "Equipe e verificação". Notificações de tarefa liberada do bloqueio e de equipe pausada pelo limite.
+- **API**: `iniciar`, `orquestracao` (`continuar`, `assumir`), `sessoes`, `equipe` da tarefa, `orquestracoes`, `quadro`, `equipe` e `verificacao` do projeto, `equipes` (`validar`, criar, gravar, apagar), `agentes-equipe` (`personalizar`) e `/assistente/conversas` (mensagens, `aplicar`, `desfazer`). Eventos `orquestracao.atualizada` e `quadro.mensagem`.
+- **Testes**: integração do daemon com o `FakeProvider` (`equipes.test.ts`: fluxo completo, retorno, escalada, orçamento, paralelo com travas, fila, limites, verificação, quadro, etapas próprias, condições, edição de equipes e agentes, assistente), unitários do core e da web, e2e `equipes.spec.ts` e `equipes-config.spec.ts`. Roteiro manual em `docs/roteiros/v0.10.md`.
+
 ## [0.9.0] — 2026-12-14
 
 Git e GitHub: cada tarefa trabalha na própria branch e num worktree; aprovar a entrega faz o commit, o push e abre o PR; o CI do PR é acompanhado e, se falhar, a tarefa vai para Falhou com notificação no sistema, no Telegram e no ntfy. Issues do GitHub viram tarefas.

@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.10 — Equipes de agentes** · status: em validação (implementada; falta a verificação manual do usuário)
+**v0.11 — Bay, o assistente geral** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -29,7 +29,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
 | [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
-| [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
+| [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
@@ -724,7 +724,8 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
   - [x] Editor visual de equipe (arrastar, validação na hora, aba YAML, modelos Padrão, Enxuta, Com segurança e Vazia) no projeto e na Biblioteca
   - [x] Etapas com condição (`quando`: complexidade, tipo da tarefa, caminhos); a que não roda fica "pulada", com o motivo
   - [x] "Montar com IA": chat ao lado dos editores que pergunta, propõe e mostra as diferenças; grava só em "Aplicar", com "Desfazer"
-- [ ] `CHANGELOG.md` e tag `v0.10.0`
+- [x] Verificação manual: o usuário validou no app e fechou a versão em 2026-12-14
+- [x] `CHANGELOG.md` e tag `v0.10.0`
 
 ### Fora de escopo
 
@@ -737,7 +738,7 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 > uma tarefa passa sozinha por estudo, execução, revisão e testes, volta para execução quando a revisão reprova, e duas tarefas rodam em paralelo sem conflito.
 
-- [ ] Tarefa passa sozinha por estudo, execução, revisão e testes (integração com `FakeProvider` ✓ + manual, pendente: `docs/roteiros/v0.10.md`)
+- [x] Tarefa passa sozinha por estudo, execução, revisão e testes (integração com `FakeProvider` e validação do usuário no app)
 - [x] Revisão reprovada devolve a tarefa para execução (integração)
 - [x] Duas tarefas rodam em paralelo sem conflito (integração com worktrees e travas)
 
