@@ -146,7 +146,7 @@ export function SecaoGithub() {
             <summary className="cursor-pointer">Como registrar o GitHub App</summary>
             <ol className="mt-1.5 ml-4 list-decimal space-y-0.5">
               <li>No GitHub: Settings → Developer settings → GitHub Apps → New GitHub App.</li>
-              <li>Marque “Enable Device Flow”. A URL de callback e o webhook podem ficar vazios (desligue o webhook).</li>
+              <li>Homepage URL: qualquer endereço (por exemplo, o do seu perfil no GitHub). Deixe a Callback URL vazia, desmarque “Expire user authorization tokens” e marque “Enable Device Flow”. Desligue o webhook (Active).</li>
               <li>
                 Permissões de repositório: Contents, Pull requests e Issues (leitura e escrita); Checks, Actions e Metadata (leitura). Para GitHub
                 Projects: Projects (leitura).
