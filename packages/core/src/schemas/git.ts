@@ -33,10 +33,22 @@ export const CheckCi = z.object({
 });
 export type CheckCi = z.infer<typeof CheckCi>;
 
+/** Decisão das revisões do PR: a última de cada revisor que aprovou ou pediu mudanças. */
+export const DecisaoPr = z.enum(['aprovado', 'mudancas', 'pendente']);
+export type DecisaoPr = z.infer<typeof DecisaoPr>;
+
+export const ROTULO_DECISAO_PR: Record<DecisaoPr, string> = {
+  aprovado: 'Aprovado',
+  mudancas: 'Mudanças pedidas',
+  pendente: 'Aguardando revisão',
+};
+
 export const PrTarefa = z.object({
   numero: z.number().int().positive(),
   url: z.string(),
   estado: EstadoPr,
+  /** Decisão das revisões lida no último polling (`null` antes da primeira leitura). */
+  decisao: DecisaoPr.nullable().default(null),
 });
 export type PrTarefa = z.infer<typeof PrTarefa>;
 
@@ -67,6 +79,116 @@ export const GitTarefa = z.object({
   criadoEm: z.iso.datetime(),
 });
 export type GitTarefa = z.infer<typeof GitTarefa>;
+
+// ── O PR no app (ajuste da v0.9) ────────────────────────────────────────────
+
+export const CommitPr = z.object({
+  sha: z.string(),
+  mensagem: z.string(),
+  autor: z.string(),
+  em: z.iso.datetime().nullable(),
+  url: z.string(),
+});
+export type CommitPr = z.infer<typeof CommitPr>;
+
+export const ArquivoPr = z.object({
+  caminho: z.string(),
+  /** `added`, `modified`, `removed`, `renamed`... como o GitHub informa. */
+  situacao: z.string(),
+  adicoes: z.number().int().nonnegative(),
+  remocoes: z.number().int().nonnegative(),
+});
+export type ArquivoPr = z.infer<typeof ArquivoPr>;
+
+export const EstadoRevisao = z.enum(['aprovado', 'mudancas', 'comentario', 'dispensado', 'pendente']);
+export type EstadoRevisao = z.infer<typeof EstadoRevisao>;
+
+export const RevisaoPr = z.object({
+  id: z.number().int(),
+  autor: z.string(),
+  estado: EstadoRevisao,
+  /** Texto do revisor: conteúdo externo, mostrado como dado. */
+  corpo: z.string(),
+  em: z.iso.datetime().nullable(),
+  url: z.string(),
+});
+export type RevisaoPr = z.infer<typeof RevisaoPr>;
+
+/** Comentário da conversa do PR (`conversa`) ou numa linha do código (`linha`). */
+export const ComentarioPr = z.object({
+  id: z.number().int(),
+  tipo: z.enum(['conversa', 'linha']),
+  autor: z.string(),
+  corpo: z.string(),
+  em: z.iso.datetime().nullable(),
+  url: z.string(),
+  caminho: z.string().nullable(),
+  linha: z.number().int().nullable(),
+  /** Comentário de linha que este responde (o fio da conversa). */
+  respostaA: z.number().int().nullable(),
+  /** Escrito pela conta conectada ao Bayeux. */
+  meu: z.boolean(),
+});
+export type ComentarioPr = z.infer<typeof ComentarioPr>;
+
+/** Print da entrega aprovada, para arrastar para a descrição do PR no navegador. */
+export const ProvaPr = z.object({
+  arquivo: z.string(),
+  /** Caminho absoluto (o desktop arrasta o arquivo dali). */
+  caminho: z.string(),
+  descricao: z.string(),
+  perguntaId: z.uuid(),
+});
+export type ProvaPr = z.infer<typeof ProvaPr>;
+
+/** `GET /projetos/:id/tarefas/:tid/git/pr`: o PR como está no GitHub agora. */
+export const PrDetalhe = z.object({
+  numero: z.number().int(),
+  url: z.string(),
+  titulo: z.string(),
+  corpo: z.string(),
+  estado: EstadoPr,
+  rascunho: z.boolean(),
+  autor: z.string(),
+  head: z.string(),
+  base: z.string(),
+  repo: z.string(),
+  decisao: DecisaoPr,
+  commits: z.array(CommitPr),
+  arquivos: z.array(ArquivoPr),
+  revisoes: z.array(RevisaoPr),
+  comentarios: z.array(ComentarioPr),
+  provas: z.array(ProvaPr),
+});
+export type PrDetalhe = z.infer<typeof PrDetalhe>;
+
+export const ResponderComentarioPr = z.object({
+  tipo: z.enum(['conversa', 'linha', 'revisao']),
+  id: z.number().int(),
+  texto: z.string().trim().min(1, 'Escreva a resposta.').max(10_000),
+});
+export type ResponderComentarioPr = z.infer<typeof ResponderComentarioPr>;
+
+/** "Mandar para o agente": os comentários (e revisões) que ele deve resolver. */
+export const CorrigirPeloPr = z.object({
+  itens: z.array(z.object({ tipo: z.enum(['conversa', 'linha', 'revisao']), id: z.number().int() })).min(1, 'Escolha ao menos um comentário.'),
+  instrucao: z.string().trim().max(5000).optional(),
+  /** Ao enviar a correção ao PR, responder em cada comentário "Corrigido em <sha>". */
+  responderAoEnviar: z.boolean().default(true),
+});
+export type CorrigirPeloPr = z.infer<typeof CorrigirPeloPr>;
+
+/** Novidade no PR vinda de outra pessoa (polling): revisão ou comentário. */
+export const NovidadePr = z.object({
+  tipo: z.enum(['revisao', 'conversa', 'linha']),
+  id: z.number().int(),
+  autor: z.string(),
+  estado: EstadoRevisao.nullable(),
+  trecho: z.string(),
+  url: z.string(),
+  caminho: z.string().nullable(),
+});
+export type NovidadePr = z.infer<typeof NovidadePr>;
 
 /** Resposta de `GET /projetos/:id/tarefas/:tid/git` (`git: null` antes do primeiro agente ou sem git). */
 export const GitDaTarefa = z.object({ git: GitTarefa.nullable() });
@@ -160,7 +282,20 @@ export type Prioridade = z.infer<typeof Prioridade>;
 export const ROTULO_PRIORIDADE: Record<Prioridade, string> = { alta: 'Alta', normal: 'Normal', baixa: 'Baixa' };
 
 /** O que gerou a notificação (tabela "Notificações" da especificação). */
-export const EventoNotificacao = z.enum(['pergunta', 'ci-falhou', 'falhou', 'limite', 'pr-aberto', 'pronto', 'ci-passou', 'teste']);
+export const EventoNotificacao = z.enum([
+  'pergunta',
+  'ci-falhou',
+  'falhou',
+  'limite',
+  'pr-aberto',
+  'pronto',
+  'ci-passou',
+  'teste',
+  /** Ajuste da v0.9: revisões e comentários no PR. */
+  'pr-mudancas',
+  'pr-aprovado',
+  'pr-comentario',
+]);
 export type EventoNotificacao = z.infer<typeof EventoNotificacao>;
 
 export const PRIORIDADE_DO_EVENTO: Record<EventoNotificacao, Prioridade> = {
@@ -172,6 +307,9 @@ export const PRIORIDADE_DO_EVENTO: Record<EventoNotificacao, Prioridade> = {
   pronto: 'normal',
   'ci-passou': 'baixa',
   teste: 'normal',
+  'pr-mudancas': 'alta',
+  'pr-aprovado': 'normal',
+  'pr-comentario': 'normal',
 };
 
 export const Notificacao = z.object({

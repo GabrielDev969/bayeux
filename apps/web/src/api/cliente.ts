@@ -74,6 +74,9 @@ import {
   GitDaTarefa,
   PreviaDaTarefa,
   type PreviaPublicacao,
+  PrDetalhe,
+  type ResponderComentarioPr,
+  type CorrigirPeloPr,
   GitDoProjeto,
   GitTarefa,
   ListaPreviaIssues,
@@ -515,6 +518,18 @@ export class ClienteDaemon {
 
   async gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
     return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`, GitDaTarefa)).git;
+  }
+
+  prDaTarefa(projetoId: string, tarefaId: string): Promise<PrDetalhe> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr`, PrDetalhe);
+  }
+
+  async responderNoPr(projetoId: string, tarefaId: string, pedido: ResponderComentarioPr): Promise<void> {
+    await this.req('POST', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr/responder`, null, pedido);
+  }
+
+  corrigirPeloPr(projetoId: string, tarefaId: string, pedido: CorrigirPeloPr): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/corrigir-pr'), SessaoDetalhe, pedido);
   }
 
   async previaPublicacao(projetoId: string, tarefaId: string): Promise<PreviaPublicacao | null> {

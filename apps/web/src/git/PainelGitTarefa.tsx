@@ -1,6 +1,6 @@
 'use client';
 
-import { ROTULO_ESTADO_CI, type EstadoCheck, type GitTarefa, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
+import { ROTULO_DECISAO_PR, ROTULO_ESTADO_CI, type EstadoCheck, type GitTarefa, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
 import { Check, CircleAlert, CircleDashed, ExternalLink, GitBranch, GitPullRequest, Minus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -134,6 +134,9 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
             <GitPullRequest size={13} strokeWidth={1.5} className="shrink-0 text-texto-2" />
             PR #{git.pr.numero}
             <span className="text-texto-2">· {ROTULO_PR[git.pr.estado]}</span>
+            {git.pr.estado === 'aberto' && git.pr.decisao && git.pr.decisao !== 'pendente' && (
+              <span className={git.pr.decisao === 'mudancas' ? 'text-status-falhou' : 'text-status-pronto'}>· {ROTULO_DECISAO_PR[git.pr.decisao]}</span>
+            )}
             <ExternalLink size={12} strokeWidth={1.5} className="text-texto-2" />
           </a>
           {previa && (

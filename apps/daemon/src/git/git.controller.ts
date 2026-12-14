@@ -11,6 +11,8 @@ import {
   type GitDoProjeto,
   type GitTarefa,
   type PreviaPublicacao,
+  type PrDetalhe,
+  ResponderComentarioPr,
   type ListaPreviaIssues,
   type TarefaDetalhe,
 } from '@bayeux/core';
@@ -21,6 +23,7 @@ import { CiService } from './ci.service';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
 import { IssuesService } from './issues.service';
+import { PrService } from './pr.service';
 
 @ApiBearerAuth()
 @Controller('github')
@@ -76,6 +79,7 @@ export class GitProjetoController {
     private readonly ci: CiService,
     private readonly issues: IssuesService,
     private readonly tarefas: TarefasService,
+    private readonly prs: PrService,
   ) {}
 
   @Get('git')
@@ -103,6 +107,24 @@ export class GitProjetoController {
   async previaPublicacao(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<{ previa: PreviaPublicacao | null }> {
     const { tarefa } = this.tarefas.obter(id, tarefaId);
     return { previa: await this.git.previa(tarefa) };
+  }
+
+  @Get('tarefas/:tarefaId/git/pr')
+  @ApiOperation({ summary: 'O PR da tarefa como está no GitHub: commits, arquivos, descrição, revisões, comentários e prints a anexar' })
+  pr(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<PrDetalhe> {
+    return this.prs.detalhe(id, tarefaId);
+  }
+
+  @Post('tarefas/:tarefaId/git/pr/responder')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Responde um comentário do PR pelo app (no fio do comentário de linha, ou na conversa citando o autor)' })
+  @ApiBody({ schema: esquemaOpenApi(ResponderComentarioPr) })
+  async responderNoPr(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(ResponderComentarioPr)) corpo: z.infer<typeof ResponderComentarioPr>,
+  ): Promise<void> {
+    await this.prs.responder(id, tarefaId, corpo);
   }
 
   @Post('tarefas/:tarefaId/git/publicar')

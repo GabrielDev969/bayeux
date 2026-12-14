@@ -1,7 +1,14 @@
 'use client';
 
 import type { GitDoProjeto, PreviaPublicacao as Previa } from '@bayeux/core';
-import { ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, GitPullRequest, Info } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
+  Info,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import { useApp } from '@/estado/AppContexto';
@@ -24,7 +31,12 @@ export function MarkdownDoPr({ texto }: { texto: string }) {
 }
 
 /** Prévia lida do daemon; refaz quando `chave` muda (uma entrega nova). */
-export function usePreviaPublicacao(projetoId: string, tarefaId: string, ligado: boolean, chave?: string): Previa | null {
+export function usePreviaPublicacao(
+  projetoId: string,
+  tarefaId: string,
+  ligado: boolean,
+  chave?: string,
+): Previa | null {
   const { cliente } = useApp();
   const [previa, setPrevia] = useState<Previa | null>(null);
   useEffect(() => {
@@ -45,7 +57,17 @@ export function usePreviaPublicacao(projetoId: string, tarefaId: string, ligado:
  * "Ao aprovar": o commit, a branch e o PR que a aprovação vai criar, com o corpo do PR em markdown.
  * Sem worktree num projeto git, explica por que aprovar não abre PR.
  */
-export function AoAprovar({ projetoId, tarefaId, comWorktree, chave }: { projetoId: string; tarefaId: string; comWorktree: boolean; chave?: string }) {
+export function AoAprovar({
+  projetoId,
+  tarefaId,
+  comWorktree,
+  chave,
+}: {
+  projetoId: string;
+  tarefaId: string;
+  comWorktree: boolean;
+  chave?: string;
+}) {
   const { cliente } = useApp();
   const previa = usePreviaPublicacao(projetoId, tarefaId, comWorktree, chave);
   const [projeto, setProjeto] = useState<GitDoProjeto | null>(null);
@@ -66,12 +88,17 @@ export function AoAprovar({ projetoId, tarefaId, comWorktree, chave }: { projeto
   if (!comWorktree) {
     if (!projeto?.git) return null;
     return (
-      <p className="flex items-start gap-1.5 rounded-md border border-borda bg-superficie p-2 text-[12px] text-texto-2" data-testid="sem-worktree">
+      <p
+        className="flex items-start gap-1.5 rounded-md border border-borda bg-superficie p-2 text-[12px] text-texto-2"
+        data-testid="sem-worktree"
+      >
         <Info size={14} strokeWidth={1.5} className="mt-px shrink-0" />
         <span>
-          Esta tarefa trabalha direto na pasta do projeto, sem branch própria: a conversa começou antes da v0.9
-          {projeto.usarWorktree ? '' : ' ou a opção “Branch e worktree por tarefa” está desligada'}. Aprovar não faz commit nem abre PR; as
-          mudanças ficam na pasta para você commitar. Para ter branch e PR, crie uma tarefa nova.
+          Esta tarefa trabalha direto na pasta do projeto, sem branch própria: a conversa começou
+          antes da v0.9
+          {projeto.usarWorktree ? '' : ' ou a opção “Branch e worktree por tarefa” está desligada'}.
+          Aprovar não faz commit nem abre PR; as mudanças ficam na pasta para você commitar. Para
+          ter branch e PR, crie uma tarefa nova.
         </span>
       </p>
     );
@@ -84,7 +111,10 @@ export function AoAprovar({ projetoId, tarefaId, comWorktree, chave }: { projeto
       <p className="flex min-w-0 items-center gap-1.5 text-texto-2">
         <GitCommitHorizontal size={14} strokeWidth={1.5} className="shrink-0" />
         <span className="shrink-0">Commit</span>
-        <code className="min-w-0 truncate font-mono text-[11px] text-texto" title={previa.tituloCommit}>
+        <code
+          className="min-w-0 truncate font-mono text-[11px] text-texto"
+          title={previa.tituloCommit}
+        >
           {previa.tituloCommit}
         </code>
       </p>
@@ -118,7 +148,11 @@ export function AoAprovar({ projetoId, tarefaId, comWorktree, chave }: { projeto
             aria-expanded={aberto}
             className="flex items-center gap-1 self-start text-texto-2 hover:text-texto"
           >
-            {aberto ? <ChevronDown size={12} strokeWidth={1.5} /> : <ChevronRight size={12} strokeWidth={1.5} />}
+            {aberto ? (
+              <ChevronDown size={12} strokeWidth={1.5} />
+            ) : (
+              <ChevronRight size={12} strokeWidth={1.5} />
+            )}
             Ver a descrição do PR
           </button>
           {aberto && <MarkdownDoPr texto={previa.corpoPr} />}
@@ -126,7 +160,12 @@ export function AoAprovar({ projetoId, tarefaId, comWorktree, chave }: { projeto
       )}
       {previa.corpoCommit && (
         <p className="text-[11px] text-texto-2">
-          Corpo do commit: <span className="text-texto">{previa.corpoCommit.length > 160 ? `${previa.corpoCommit.slice(0, 159)}…` : previa.corpoCommit}</span>
+          Corpo do commit:{' '}
+          <span className="text-texto">
+            {previa.corpoCommit.length > 160
+              ? `${previa.corpoCommit.slice(0, 159)}…`
+              : previa.corpoCommit}
+          </span>
         </p>
       )}
     </div>

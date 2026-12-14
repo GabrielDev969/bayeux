@@ -1452,6 +1452,15 @@ A v0.9 liga as tarefas ao git e ao GitHub, no mesmo padrão (token, zod e Swagge
 - Evento novo: `sessao.atividade` (`projetoId`, `tarefaId`, `atividade`).
 - A aprovação escreve no chat o commit, o sha, a branch e o link do PR. O resultado do CI (passou, falhou, sem CI) e o resumo da falha também entram na conversa da tarefa.
 
+**Ajuste da v0.9 — o PR no app**
+
+- O commit do PR leva só o código: `.bayeux/tarefas` (entregáveis e prints) fica fora (`:(exclude).bayeux/tarefas`).
+- `GET /projetos/:id/tarefas/:tid/git/pr` → `PrDetalhe`: número, link, título, corpo, estado, rascunho, autor, head, base, repo, `decisao` (`aprovado`, `mudancas`, `pendente`: a última revisão de cada pessoa), `commits`, `arquivos`, `revisoes`, `comentarios` (`conversa` ou `linha`, com caminho, linha, `respostaA` e `meu`) e `provas` (prints da última entrega, com caminho absoluto para arrastar). 404 sem PR.
+- `POST .../git/pr/responder` (`tipo`, `id`, `texto`): no fio do comentário de linha; para conversa e revisão, um comentário na conversa citando o autor.
+- `POST .../sessao/corrigir-pr` (`itens`, `instrucao?`, `responderAoEnviar`): manda ao agente os comentários citados como dado e põe a tarefa em Trabalhando; no próximo envio ao mesmo PR, cada item recebe "Corrigido em <sha>".
+- Polling: a cada volta, revisões e comentários dos PRs abertos. Novidades de outras pessoas emitem `tarefa.pr` (`numero`, `novidades`), entram no chat e notificam: `pr-mudancas` (alta, e a tarefa Pronto ou Falhou vai para Aguardando você), `pr-aprovado` e `pr-comentario` (normal). `GitTarefa.pr.decisao` guarda a decisão.
+- Desktop: `arrastarPrint` e `mostrarPrint` na ponte, só para imagens em `.bayeux/tarefas/<tarefa>/provas/`, sem link simbólico.
+
 **Variáveis para testes**: `BAYEUX_GITHUB_API` e `BAYEUX_GITHUB_WEB` (GitHub simulado), `BAYEUX_TELEGRAM_API`, `BAYEUX_CI_INTERVALO_MS` (`0` desliga o polling automático), `BAYEUX_CI_VOLTAS_SEM_CHECK` e `BAYEUX_GITHUB_INTERVALO_MS` (espera do device flow). `git config bayeux.github owner/repo` define o repositório do GitHub quando o `origin` não é do GitHub (espelhos e testes).
 
 ## Decisões em aberto

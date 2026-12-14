@@ -14,6 +14,7 @@ import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { UsoService } from '../uso/uso.service';
 import { GitService } from './git.service';
+import { PrService } from './pr.service';
 import { GithubService } from './github.service';
 import type { LinhaGit } from './linha';
 
@@ -54,6 +55,7 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     private readonly notificacoes: NotificacoesService,
     private readonly contas: ContasService,
     private readonly uso: UsoService,
+    private readonly prs: PrService,
   ) {}
 
   onModuleInit(): void {
@@ -103,6 +105,10 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
       if (pr.estado !== 'aberto' && l.worktree) {
         await this.gitService.removerWorktree(l.projetoId, l.tarefaId).catch((erro: unknown) => this.logger.warn(`Worktree de ${l.branch}: ${(erro as Error).message}`));
       }
+    }
+    // Revisões e comentários do PR aberto (ajuste da v0.9).
+    if (pr.estado === 'aberto') {
+      await this.prs.acompanhar(provedor, { ...l, prEstado: pr.estado }).catch((erro: unknown) => this.logger.warn(`Revisões de ${l.branch}: ${(erro as Error).message}`));
     }
     if (l.ciEstado !== 'pendente') return;
     // Alguém mandou commits direto na branch: o CI que vale é o do último commit do PR.

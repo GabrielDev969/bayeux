@@ -1,4 +1,4 @@
-import type { CheckCi, EstadoPr } from '@bayeux/core';
+import type { ArquivoPr, CheckCi, CommitPr, EstadoPr, EstadoRevisao } from '@bayeux/core';
 
 /**
  * Cliente mínimo do GitHub (REST e GraphQL) feito com `fetch`, sem Octokit. Os endereços vêm de
@@ -33,6 +33,45 @@ export interface PrGithub {
   estado: EstadoPr;
   sha: string;
 }
+
+/** Dados do PR para a aba do PR (sem commits, arquivos, revisões e comentários). */
+export interface CabecalhoPrGithub extends PrGithub {
+  titulo: string;
+  corpo: string;
+  rascunho: boolean;
+  autor: string;
+  head: string;
+  base: string;
+}
+
+export interface RevisaoGithub {
+  id: number;
+  autor: string;
+  estado: EstadoRevisao;
+  corpo: string;
+  em: string | null;
+  url: string;
+}
+
+export interface ComentarioGithub {
+  id: number;
+  tipo: 'conversa' | 'linha';
+  autor: string;
+  corpo: string;
+  em: string | null;
+  url: string;
+  caminho: string | null;
+  linha: number | null;
+  respostaA: number | null;
+}
+
+const ESTADO_REVISAO: Record<string, EstadoRevisao> = {
+  APPROVED: 'aprovado',
+  CHANGES_REQUESTED: 'mudancas',
+  COMMENTED: 'comentario',
+  DISMISSED: 'dispensado',
+  PENDING: 'pendente',
+};
 
 export interface IssueGithub {
   repo: string;
@@ -380,6 +419,109 @@ export class ClienteGithub {
   async comentar(repo: string, numero: number, texto: string): Promise<void> {
     const [dono, nome] = separarRepo(repo);
     await this.req('POST', `/repos/${dono}/${nome}/issues/${numero}/comments`, { body: texto });
+  }
+
+  // ── o PR no app ─────────────────────────────────────────────────────────
+
+  async cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub> {
+    const [dono, nome] = separarRepo(repo);
+    const p = await this.req<
+      Parameters<ClienteGithub['paraPr']>[0] & { title: string; body: string | null; draft?: boolean; user: { login: string } | null; head: { sha: string; ref: string }; base: { ref: string } }
+    >('GET', `/repos/${dono}/${nome}/pulls/${numero}`);
+    return {
+      ...this.paraPr(p),
+      titulo: p.title,
+      corpo: p.body ?? '',
+      rascunho: p.draft === true,
+      autor: p.user?.login ?? '',
+      head: p.head.ref,
+      base: p.base.ref,
+    };
+  }
+
+  async commitsDoPr(repo: string, numero: number): Promise<CommitPr[]> {
+    const [dono, nome] = separarRepo(repo);
+    const lista = await this.req<{ sha: string; html_url: string; author: { login: string } | null; commit: { message: string; author: { name?: string; date?: string } | null } }[]>(
+      'GET',
+      `/repos/${dono}/${nome}/pulls/${numero}/commits?per_page=100`,
+    );
+    return lista.map((c) => ({
+      sha: c.sha,
+      mensagem: c.commit.message,
+      autor: c.author?.login ?? c.commit.author?.name ?? '',
+      em: c.commit.author?.date ?? null,
+      url: c.html_url,
+    }));
+  }
+
+  async arquivosDoPr(repo: string, numero: number): Promise<ArquivoPr[]> {
+    const [dono, nome] = separarRepo(repo);
+    const lista = await this.req<{ filename: string; status: string; additions: number; deletions: number }[]>(
+      'GET',
+      `/repos/${dono}/${nome}/pulls/${numero}/files?per_page=100`,
+    );
+    return lista.map((a) => ({ caminho: a.filename, situacao: a.status, adicoes: a.additions, remocoes: a.deletions }));
+  }
+
+  async revisoesDoPr(repo: string, numero: number): Promise<RevisaoGithub[]> {
+    const [dono, nome] = separarRepo(repo);
+    const lista = await this.req<{ id: number; user: { login: string } | null; state: string; body: string | null; submitted_at?: string | null; html_url: string }[]>(
+      'GET',
+      `/repos/${dono}/${nome}/pulls/${numero}/reviews?per_page=100`,
+    );
+    return lista.map((r) => ({
+      id: r.id,
+      autor: r.user?.login ?? '',
+      estado: ESTADO_REVISAO[r.state] ?? 'comentario',
+      corpo: r.body ?? '',
+      em: r.submitted_at ?? null,
+      url: r.html_url,
+    }));
+  }
+
+  /** Comentários nas linhas do código e na conversa do PR, em ordem de data. */
+  async comentariosDoPr(repo: string, numero: number): Promise<ComentarioGithub[]> {
+    const [dono, nome] = separarRepo(repo);
+    const [linhas, conversa] = await Promise.all([
+      this.req<
+        { id: number; user: { login: string } | null; body: string; created_at: string; html_url: string; path: string; line?: number | null; original_line?: number | null; in_reply_to_id?: number }[]
+      >('GET', `/repos/${dono}/${nome}/pulls/${numero}/comments?per_page=100`),
+      this.req<{ id: number; user: { login: string } | null; body: string | null; created_at: string; html_url: string }[]>(
+        'GET',
+        `/repos/${dono}/${nome}/issues/${numero}/comments?per_page=100`,
+      ),
+    ]);
+    const todos: ComentarioGithub[] = [
+      ...linhas.map((c) => ({
+        id: c.id,
+        tipo: 'linha' as const,
+        autor: c.user?.login ?? '',
+        corpo: c.body,
+        em: c.created_at,
+        url: c.html_url,
+        caminho: c.path,
+        linha: c.line ?? c.original_line ?? null,
+        respostaA: c.in_reply_to_id ?? null,
+      })),
+      ...conversa.map((c) => ({
+        id: c.id,
+        tipo: 'conversa' as const,
+        autor: c.user?.login ?? '',
+        corpo: c.body ?? '',
+        em: c.created_at,
+        url: c.html_url,
+        caminho: null,
+        linha: null,
+        respostaA: null,
+      })),
+    ];
+    return todos.sort((a, b) => (a.em ?? '').localeCompare(b.em ?? ''));
+  }
+
+  /** Resposta no fio de um comentário de linha. */
+  async responderComentarioDeLinha(repo: string, numero: number, comentarioId: number, texto: string): Promise<void> {
+    const [dono, nome] = separarRepo(repo);
+    await this.req('POST', `/repos/${dono}/${nome}/pulls/${numero}/comments/${comentarioId}/replies`, { body: texto });
   }
 }
 

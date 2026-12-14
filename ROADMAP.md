@@ -665,6 +665,7 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 - [x] Integração com repositório git local de teste (branch, worktree, commit) e GitHub simulado (PR, checks, issues)
 - [x] Ajuste pedido no teste (2026-12-14): ver o que o agente está fazendo (ferramenta rodando com tempo, segundo plano com "Parar", resultado de cada ferramenta), prévia do commit e do PR na revisão, CI na conversa e rolagem no modo foco
+- [x] Ajuste pedido no teste (2026-12-14): o PR no app (aba do PR com commits, arquivos, descrição, revisões e comentários; responder; mandar para o agente com "Corrigido em"; prints para arrastar à descrição) e commit só com o código
 - [ ] Verificação manual num repositório real do usuário
 - [ ] `CHANGELOG.md` e tag `v0.9.0`
 

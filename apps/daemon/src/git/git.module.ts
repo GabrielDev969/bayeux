@@ -8,11 +8,12 @@ import { GitProjetoController, GithubController } from './git.controller';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
 import { IssuesService } from './issues.service';
+import { PrService } from './pr.service';
 
 @Module({
   imports: [EventosModule, TarefasModule, GrafoModule, NotificacoesModule],
   controllers: [GithubController, GitProjetoController],
-  providers: [GithubService, GitService, CiService, IssuesService],
-  exports: [GitService, GithubService],
+  providers: [GithubService, GitService, CiService, IssuesService, PrService],
+  exports: [GitService, GithubService, PrService],
 })
 export class GitModule {}

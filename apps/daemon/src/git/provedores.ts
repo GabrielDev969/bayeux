@@ -1,6 +1,7 @@
 import type { CheckCi, EstadoPr, StatusTarefa, StatusNaIssue } from '@bayeux/core';
 import { ROTULO_STATUS_TAREFA } from '@bayeux/core';
-import type { ClienteGithub, IssueGithub } from './github/cliente';
+import type { ArquivoPr, CommitPr } from '@bayeux/core';
+import type { CabecalhoPrGithub, ClienteGithub, ComentarioGithub, IssueGithub, RevisaoGithub } from './github/cliente';
 
 /**
  * Camadas da especificação ("GitHub, CI e notificações" e "Importar tarefas do repositório"): o resto
@@ -20,6 +21,13 @@ export interface GitProvider {
   criarPr(repo: string, dados: { titulo: string; corpo: string; head: string; base: string }): Promise<PrRemoto>;
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null>;
   lerPr(repo: string, numero: number): Promise<PrRemoto>;
+  cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub>;
+  commitsDoPr(repo: string, numero: number): Promise<CommitPr[]>;
+  arquivosDoPr(repo: string, numero: number): Promise<ArquivoPr[]>;
+  revisoesDoPr(repo: string, numero: number): Promise<RevisaoGithub[]>;
+  comentariosDoPr(repo: string, numero: number): Promise<ComentarioGithub[]>;
+  /** Comentário na conversa do PR (`linha`: resposta no fio de um comentário de linha). */
+  responderNoPr(repo: string, numero: number, texto: string, comentarioDeLinha?: number): Promise<void>;
 }
 
 export interface ChecksRemotos {
@@ -69,6 +77,30 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
 
   lerPr(repo: string, numero: number): Promise<PrRemoto> {
     return this.cliente.lerPr(repo, numero);
+  }
+
+  cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub> {
+    return this.cliente.cabecalhoPr(repo, numero);
+  }
+
+  commitsDoPr(repo: string, numero: number): Promise<CommitPr[]> {
+    return this.cliente.commitsDoPr(repo, numero);
+  }
+
+  arquivosDoPr(repo: string, numero: number): Promise<ArquivoPr[]> {
+    return this.cliente.arquivosDoPr(repo, numero);
+  }
+
+  revisoesDoPr(repo: string, numero: number): Promise<RevisaoGithub[]> {
+    return this.cliente.revisoesDoPr(repo, numero);
+  }
+
+  comentariosDoPr(repo: string, numero: number): Promise<ComentarioGithub[]> {
+    return this.cliente.comentariosDoPr(repo, numero);
+  }
+
+  responderNoPr(repo: string, numero: number, texto: string, comentarioDeLinha?: number): Promise<void> {
+    return comentarioDeLinha ? this.cliente.responderComentarioDeLinha(repo, numero, comentarioDeLinha, texto) : this.cliente.comentar(repo, numero, texto);
   }
 
   checks(repo: string, sha: string): Promise<ChecksRemotos> {

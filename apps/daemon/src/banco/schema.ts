@@ -437,6 +437,12 @@ export const tarefasGit = sqliteTable(
     ciVoltasSemCheck: integer('ci_voltas_sem_check').notNull().default(0),
     ciResumo: text('ci_resumo'),
     erroPublicacao: text('erro_publicacao'),
+    /** Decisão das revisões do PR no último polling (`aprovado`, `mudancas`, `pendente`). */
+    prDecisao: text('pr_decisao'),
+    /** JSON: chaves das revisões e comentários já vistos (`revisao:1`, `linha:2`, `conversa:3`). */
+    prVistos: text('pr_vistos').notNull().default('[]'),
+    /** JSON: comentários a responder "Corrigido em <sha>" no próximo envio ao PR. */
+    prAResponder: text('pr_a_responder').notNull().default('[]'),
     criadoEm: text('criado_em').notNull(),
   },
   (t) => [index('tarefas_git_projeto').on(t.projetoId), index('tarefas_git_ci').on(t.ciEstado)],

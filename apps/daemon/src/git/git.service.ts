@@ -23,6 +23,8 @@ import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { enderecosGithub } from './github/cliente';
 import { GithubService } from './github.service';
+import { PrService } from './pr.service';
+import type { GitProvider } from './provedores';
 import { linhaGit, paraGitTarefa } from './linha';
 import {
   ErroGit,
@@ -94,6 +96,7 @@ export class GitService {
     private readonly github: GithubService,
     private readonly tarefas: TarefasService,
     private readonly notificacoes: NotificacoesService,
+    private readonly prs: PrService,
   ) {}
 
   // ── projeto ─────────────────────────────────────────────────────────────
@@ -278,6 +281,7 @@ export class GitService {
       });
     }
     const aberto = pr!;
+    if (!novo) await this.responderCorrigidos(provedor, linha.repo, aberto.numero, tarefa.id, sha);
     this.banco
       .update(tarefasGit)
       .set({
@@ -305,6 +309,19 @@ export class GitService {
       url: aberto.url,
     });
     return resultado;
+  }
+
+  /** Responde "Corrigido em <sha>" nos comentários que o usuário mandou o agente corrigir. */
+  private async responderCorrigidos(provedor: GitProvider, repo: string, numero: number, tarefaId: string, sha: string): Promise<void> {
+    const itens = this.prs.tirarAResponder(tarefaId);
+    if (!itens.length) return;
+    const texto = `Corrigido em ${sha.slice(0, 7)}.`;
+    try {
+      for (const i of itens.filter((x) => x.tipo === 'linha')) await provedor.responderNoPr(repo, numero, texto, i.id);
+      if (itens.some((x) => x.tipo !== 'linha')) await provedor.responderNoPr(repo, numero, `${texto} (comentários da conversa e das revisões)`);
+    } catch (erro) {
+      this.logger.warn(`Respostas no PR #${numero}: ${(erro as Error).message}`);
+    }
   }
 
   /** Remove o worktree (a branch e o PR ficam). */

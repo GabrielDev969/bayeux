@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ListaContas } from './contas.js';
 import { CriacaoDocs } from './docs.js';
-import { ConexaoGithub, GitTarefa, Notificacao } from './git.js';
+import { ConexaoGithub, GitTarefa, Notificacao, NovidadePr } from './git.js';
 import { AtividadeSessao, Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
@@ -50,6 +50,8 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('github.conexao'), conexao: ConexaoGithub }),
   /** Branch, worktree, PR ou CI de uma tarefa mudou (v0.9). */
   z.object({ tipo: z.literal('tarefa.git'), projetoId: z.uuid(), tarefaId: z.uuid(), git: GitTarefa }),
+  /** Revisões e comentários novos no PR, de outras pessoas (o app recarrega a aba do PR). */
+  z.object({ tipo: z.literal('tarefa.pr'), projetoId: z.uuid(), tarefaId: z.uuid(), numero: z.number().int(), novidades: z.array(NovidadePr) }),
   /** Notificação enviada aos canais (Telegram, ntfy); o desktop mostra as de PR e CI (v0.9). */
   z.object({ tipo: z.literal('notificacao'), notificacao: Notificacao }),
   /** Progresso de um pacote sendo criado a partir de link ou PDF. */

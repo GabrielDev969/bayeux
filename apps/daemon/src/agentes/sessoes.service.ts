@@ -12,6 +12,7 @@ import {
 import {
   atividadeParada,
   type AtividadeSessao,
+  type CorrigirPeloPr,
   type Evento,
   ConteudoMensagem,
   ConteudoPergunta,
@@ -55,6 +56,7 @@ import { EventosService } from '../eventos/eventos.service';
 import { GitService } from '../git/git.service';
 import { raizDaTarefa } from '../git/linha';
 import { tituloDoCommit } from '../git/repositorio';
+import { PrService } from '../git/pr.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
@@ -180,6 +182,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly economia: EconomiaService,
     private readonly docs: DocsProjetoService,
     private readonly git: GitService,
+    private readonly prs: PrService,
   ) {}
 
   /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
@@ -217,10 +220,36 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     }
   }
 
+  /** Revisões e comentários novos no PR aparecem na conversa (o texto é de terceiros: só um trecho, como dado). */
+  private aoPrDaTarefa(e: Extract<Evento, { tipo: 'tarefa.pr' }>): void {
+    const linha = this.linhaDaTarefa(e.projetoId, e.tarefaId);
+    if (!linha) return;
+    const linhas = e.novidades.map((n) => {
+      const acao =
+        n.tipo === 'revisao'
+          ? n.estado === 'aprovado'
+            ? 'aprovou'
+            : n.estado === 'mudancas'
+              ? 'pediu mudanças'
+              : 'revisou'
+          : n.caminho
+            ? `comentou em ${n.caminho}`
+            : 'comentou';
+      return `- @${n.autor} ${acao}${n.trecho ? `: “${n.trecho}”` : ''}`;
+    });
+    const mudancas = e.novidades.some((n) => n.tipo === 'revisao' && n.estado === 'mudancas');
+    this.gravarMensagem(linha.id, {
+      papel: 'sistema',
+      nivel: mudancas ? 'erro' : 'info',
+      texto: `Novidades no PR #${e.numero}:\n${linhas.join('\n')}\nVeja e responda na aba PR da tarefa; “Mandar para o agente” pede a correção aqui.`,
+    });
+  }
+
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
   onModuleInit(): void {
     this.eventos.ouvir((e) => {
       if (e.tipo === 'tarefa.git') this.aoGitDaTarefa(e);
+      if (e.tipo === 'tarefa.pr') this.aoPrDaTarefa(e);
     });
     const agora = new Date().toISOString();
     const afetadas = this.banco
@@ -361,6 +390,21 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (viva) viva.fila.push(texto);
     else await this.retomarEComecar(linha, texto);
     return this.detalhe(this.linha(linha.id));
+  }
+
+  /** "Mandar para o agente" na aba do PR: os comentários vão citados, e a tarefa volta a Trabalhando. */
+  async corrigirPeloPr(projetoId: string, tarefaId: string, pedido: CorrigirPeloPr): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente. Inicie o agente primeiro.' });
+    if (!this.git.obter(tarefaId)?.worktree) {
+      throw new ConflictException({ mensagem: 'O worktree da tarefa foi removido (PR mergeado ou fechado): crie uma tarefa nova para corrigir.' });
+    }
+    const texto = await this.prs.pedidoDeCorrecao(projetoId, tarefaId, pedido);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    if (tarefa.status !== 'trabalhando') {
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'trabalhando', 'usuario', 'Correção pedida pelos comentários do PR.').catch(() => undefined);
+    }
+    return this.enviar(projetoId, tarefaId, texto);
   }
 
   async responder(projetoId: string, tarefaId: string, perguntaId: string, resposta: RespostaPergunta): Promise<SessaoDetalhe> {

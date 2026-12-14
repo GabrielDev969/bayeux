@@ -155,8 +155,14 @@ export function tituloDoCommit(tipo: TipoTarefa, codigo: string, titulo: string)
  * `git add -A` e commit no worktree. Devolve `false` quando não havia nada para commitar. Sem
  * `user.name`/`user.email` configurados, o autor fica "Bayeux".
  */
+/**
+ * O PR leva só o código: a pasta das tarefas (`.bayeux/tarefas`, com entregáveis e prints) fica no
+ * worktree e no Bayeux, fora do commit (decisão do usuário, 2026-12-14).
+ */
+export const FORA_DO_COMMIT = ':(exclude).bayeux/tarefas';
+
 export async function commitarTudo(pasta: string, titulo: string, corpo: string): Promise<boolean> {
-  await exigir(pasta, ['add', '-A'], 'Não foi possível preparar os arquivos para o commit.');
+  await exigir(pasta, ['add', '-A', '--', '.', FORA_DO_COMMIT], 'Não foi possível preparar os arquivos para o commit.');
   const vazio = await git(pasta, ['diff', '--cached', '--quiet']);
   if (vazio.codigo === 0) return false;
   const temEmail = (await git(pasta, ['config', '--get', 'user.email'])).saida.trim() !== '';

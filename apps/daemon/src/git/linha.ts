@@ -1,4 +1,4 @@
-import { CheckCi, EstadoCi, EstadoPr, type GitTarefa } from '@bayeux/core';
+import { CheckCi, DecisaoPr, EstadoCi, EstadoPr, type GitTarefa } from '@bayeux/core';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Banco } from '../banco/banco';
@@ -20,7 +20,10 @@ export function paraGitTarefa(l: LinhaGit): GitTarefa {
     base: l.base,
     worktree: l.worktree,
     repo: l.repo,
-    pr: l.prNumero && l.prUrl ? { numero: l.prNumero, url: l.prUrl, estado: EstadoPr.parse(l.prEstado ?? 'aberto') } : null,
+    pr:
+      l.prNumero && l.prUrl
+        ? { numero: l.prNumero, url: l.prUrl, estado: EstadoPr.parse(l.prEstado ?? 'aberto'), decisao: l.prDecisao ? DecisaoPr.parse(l.prDecisao) : null }
+        : null,
     sha: l.sha,
     ci: l.ciEstado
       ? {

@@ -46,7 +46,32 @@ export class GithubFalso {
   prs: PrFalso[] = [];
   issues: IssueFalsa[] = [];
   labels = new Set<string>();
-  comentarios: { repo: string; numero: number; texto: string }[] = [];
+  comentarios: {
+    repo: string;
+    numero: number;
+    texto: string;
+    id?: number;
+    autor?: string;
+    em?: string;
+  }[] = [];
+  /** Revisões dos PRs (aprovou, pediu mudanças, comentou). */
+  revisoes: { pr: number; id: number; autor: string; state: string; body: string; em?: string }[] =
+    [];
+  /** Comentários nas linhas do código (e as respostas no fio). */
+  comentariosDeLinha: {
+    pr: number;
+    id: number;
+    autor: string;
+    body: string;
+    path: string;
+    line: number;
+    in_reply_to_id?: number;
+    em?: string;
+  }[] = [];
+  arquivosDoPr: { filename: string; status: string; additions: number; deletions: number }[] = [
+    { filename: 'src/cupom.ts', status: 'added', additions: 1, deletions: 0 },
+  ];
+  private proximoId = 5000;
   checks = new Map<string, CheckFalso[]>();
   logs = new Map<number, string>();
   telegram: { token: string; corpo: Record<string, unknown> }[] = [];
@@ -87,6 +112,8 @@ export class GithubFalso {
       merged_at: p.merged ? '2026-12-13T00:00:00Z' : null,
       head: { ref: p.head, sha: p.sha },
       base: { ref: p.base },
+      draft: false,
+      user: { login: this.login },
     };
   }
 
@@ -124,15 +151,24 @@ export class GithubFalso {
     // Login pelo navegador
     if (rota === '/login/device/code') {
       const c = await this.corpo(req);
-      if (c.client_id !== 'Iv1.teste') return this.json(res, 200, { error: 'incorrect_client_credentials' });
-      return this.json(res, 200, { device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 1 });
+      if (c.client_id !== 'Iv1.teste')
+        return this.json(res, 200, { error: 'incorrect_client_credentials' });
+      return this.json(res, 200, {
+        device_code: 'dc',
+        user_code: 'ABCD-1234',
+        verification_uri: 'https://github.com/login/device',
+        expires_in: 900,
+        interval: 1,
+      });
     }
     if (rota === '/login/oauth/access_token') {
-      if (this.pendentesNoLogin-- > 0) return this.json(res, 200, { error: 'authorization_pending' });
+      if (this.pendentesNoLogin-- > 0)
+        return this.json(res, 200, { error: 'authorization_pending' });
       return this.json(res, 200, { access_token: this.token, token_type: 'bearer' });
     }
 
-    if (req.headers.authorization !== `Bearer ${this.token}`) return this.json(res, 401, { message: 'Bad credentials' });
+    if (req.headers.authorization !== `Bearer ${this.token}`)
+      return this.json(res, 401, { message: 'Bad credentials' });
     if (rota === '/user') return this.json(res, 200, { login: this.login });
 
     if (rota === '/graphql') {
@@ -154,7 +190,11 @@ export class GithubFalso {
         },
       }));
       const projeto = { items: { nodes: nos } };
-      return this.json(res, 200, { data: String(c.query).includes('viewer') ? { viewer: { projectV2: projeto } } : { organization: { projectV2: projeto } } });
+      return this.json(res, 200, {
+        data: String(c.query).includes('viewer')
+          ? { viewer: { projectV2: projeto } }
+          : { organization: { projectV2: projeto } },
+      });
     }
 
     const m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(rota);
@@ -165,26 +205,124 @@ export class GithubFalso {
     if (resto === '/pulls' && metodo === 'POST') {
       const c = await this.corpo(req);
       const head = String(c.head);
-      if (this.prs.some((p) => p.head === head && p.state === 'open')) return this.json(res, 422, { message: 'Validation Failed', errors: [{ message: 'A pull request already exists' }] });
-      const pr: PrFalso = { number: this.prs.length + 100, title: String(c.title), body: String(c.body), head, base: String(c.base), state: 'open', merged: false, sha: this.shaDaBranch(head) };
+      if (this.prs.some((p) => p.head === head && p.state === 'open'))
+        return this.json(res, 422, {
+          message: 'Validation Failed',
+          errors: [{ message: 'A pull request already exists' }],
+        });
+      const pr: PrFalso = {
+        number: this.prs.length + 100,
+        title: String(c.title),
+        body: String(c.body),
+        head,
+        base: String(c.base),
+        state: 'open',
+        merged: false,
+        sha: this.shaDaBranch(head),
+      };
       this.prs.push(pr);
       return this.json(res, 201, this.paraPr(repo, pr));
     }
     if (resto === '/pulls' && metodo === 'GET') {
       const head = url.searchParams.get('head')?.split(':')[1];
-      return this.json(res, 200, this.prs.filter((p) => !head || p.head === head).map((p) => this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) })));
+      return this.json(
+        res,
+        200,
+        this.prs
+          .filter((p) => !head || p.head === head)
+          .map((p) => this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) })),
+      );
     }
     const pr = /^\/pulls\/(\d+)$/.exec(resto);
     if (pr) {
       const p = this.prs.find((x) => x.number === Number(pr[1]));
-      return p ? this.json(res, 200, this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) })) : this.json(res, 404, { message: 'Not Found' });
+      return p
+        ? this.json(res, 200, this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) }))
+        : this.json(res, 404, { message: 'Not Found' });
+    }
+    const subPr = /^\/pulls\/(\d+)\/(commits|files|reviews|comments)$/.exec(resto);
+    if (subPr) {
+      const numero = Number(subPr[1]);
+      const p = this.prs.find((x) => x.number === numero);
+      if (!p) return this.json(res, 404, { message: 'Not Found' });
+      const em = (e?: string) => e ?? '2026-12-14T10:00:00Z';
+      switch (subPr[2]) {
+        case 'commits':
+          return this.json(res, 200, [
+            {
+              sha: this.shaDaBranch(p.head),
+              html_url: `https://github.com/${repo}/commit/${this.shaDaBranch(p.head)}`,
+              author: { login: this.login },
+              commit: { message: p.title, author: { name: 'Gabriel', date: em() } },
+            },
+          ]);
+        case 'files':
+          return this.json(res, 200, this.arquivosDoPr);
+        case 'reviews':
+          return this.json(
+            res,
+            200,
+            this.revisoes
+              .filter((r) => r.pr === numero)
+              .map((r) => ({
+                id: r.id,
+                user: { login: r.autor },
+                state: r.state,
+                body: r.body,
+                submitted_at: em(r.em),
+                html_url: `https://github.com/${repo}/pull/${numero}#review-${r.id}`,
+              })),
+          );
+        case 'comments':
+          return this.json(
+            res,
+            200,
+            this.comentariosDeLinha
+              .filter((c) => c.pr === numero)
+              .map((c) => ({
+                id: c.id,
+                user: { login: c.autor },
+                body: c.body,
+                path: c.path,
+                line: c.line,
+                in_reply_to_id: c.in_reply_to_id,
+                created_at: em(c.em),
+                html_url: `https://github.com/${repo}/pull/${numero}#discussion_r${c.id}`,
+              })),
+          );
+      }
+    }
+    const resposta = /^\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(resto);
+    if (resposta && metodo === 'POST') {
+      const c = await this.corpo(req);
+      const original = this.comentariosDeLinha.find((x) => x.id === Number(resposta[2]));
+      if (!original) return this.json(res, 404, { message: 'Not Found' });
+      const id = this.proximoId++;
+      this.comentariosDeLinha.push({
+        pr: Number(resposta[1]),
+        id,
+        autor: this.login,
+        body: String(c.body),
+        path: original.path,
+        line: original.line,
+        in_reply_to_id: original.id,
+        em: '2026-12-14T11:00:00Z',
+      });
+      return this.json(res, 201, { id });
     }
     const runs = /^\/commits\/([^/]+)\/check-runs$/.exec(resto);
     if (runs) {
       const lista = this.checks.get(runs[1]!) ?? [];
-      return this.json(res, 200, { total_count: lista.length, check_runs: lista.map((c) => ({ ...c, html_url: `https://github.com/${repo}/runs/${c.id}` })) });
+      return this.json(res, 200, {
+        total_count: lista.length,
+        check_runs: lista.map((c) => ({
+          ...c,
+          html_url: `https://github.com/${repo}/runs/${c.id}`,
+        })),
+      });
     }
-    if (/^\/commits\/[^/]+\/status$/.test(resto)) return this.json(res, 200, { state: 'pending', statuses: [] });
+    if (/^\/commits\/[^/]+\/status$/.test(resto))
+      return this.json(res, 200, { state: 'pending', statuses: [] });
     const log = /^\/actions\/jobs\/(\d+)\/logs$/.exec(resto);
     if (log) {
       res.writeHead(200, { 'content-type': 'text/plain' }).end(this.logs.get(Number(log[1])) ?? '');
@@ -192,16 +330,25 @@ export class GithubFalso {
     }
     if (resto === '/issues' && metodo === 'GET') {
       const label = url.searchParams.get('labels');
-      return this.json(res, 200, this.issues.filter((i) => i.repo === repo && (!label || i.labels.includes(label))).map((i) => this.paraIssue(i)));
+      return this.json(
+        res,
+        200,
+        this.issues
+          .filter((i) => i.repo === repo && (!label || i.labels.includes(label)))
+          .map((i) => this.paraIssue(i)),
+      );
     }
     const issue = /^\/issues\/(\d+)$/.exec(resto);
     if (issue) {
       const i = this.issues.find((x) => x.repo === repo && x.number === Number(issue[1]));
-      return i ? this.json(res, 200, this.paraIssue(i)) : this.json(res, 404, { message: 'Not Found' });
+      return i
+        ? this.json(res, 200, this.paraIssue(i))
+        : this.json(res, 404, { message: 'Not Found' });
     }
     if (resto === '/labels' && metodo === 'POST') {
       const c = await this.corpo(req);
-      if (this.labels.has(String(c.name))) return this.json(res, 422, { message: 'Validation Failed' });
+      if (this.labels.has(String(c.name)))
+        return this.json(res, 422, { message: 'Validation Failed' });
       this.labels.add(String(c.name));
       return this.json(res, 201, { name: c.name });
     }
@@ -212,20 +359,52 @@ export class GithubFalso {
       if (metodo === 'POST') {
         const c = await this.corpo(req);
         for (const l of c.labels as string[]) if (!i.labels.includes(l)) i.labels.push(l);
-        return this.json(res, 200, i.labels.map((name) => ({ name })));
+        return this.json(
+          res,
+          200,
+          i.labels.map((name) => ({ name })),
+        );
       }
       if (metodo === 'DELETE') {
         const nome = decodeURIComponent(labelsIssue[2] ?? '');
-        if (!i.labels.includes(nome)) return this.json(res, 404, { message: 'Label does not exist' });
+        if (!i.labels.includes(nome))
+          return this.json(res, 404, { message: 'Label does not exist' });
         i.labels = i.labels.filter((l) => l !== nome);
-        return this.json(res, 200, i.labels.map((name) => ({ name })));
+        return this.json(
+          res,
+          200,
+          i.labels.map((name) => ({ name })),
+        );
       }
     }
     const comentario = /^\/issues\/(\d+)\/comments$/.exec(resto);
     if (comentario && metodo === 'POST') {
       const c = await this.corpo(req);
-      this.comentarios.push({ repo, numero: Number(comentario[1]), texto: String(c.body) });
-      return this.json(res, 201, { id: 1 });
+      const id = this.proximoId++;
+      this.comentarios.push({
+        repo,
+        numero: Number(comentario[1]),
+        texto: String(c.body),
+        id,
+        autor: this.login,
+        em: '2026-12-14T11:00:00Z',
+      });
+      return this.json(res, 201, { id });
+    }
+    if (comentario && metodo === 'GET') {
+      return this.json(
+        res,
+        200,
+        this.comentarios
+          .filter((x) => x.repo === repo && x.numero === Number(comentario[1]))
+          .map((x, i) => ({
+            id: x.id ?? i + 1,
+            user: { login: x.autor ?? this.login },
+            body: x.texto,
+            created_at: x.em ?? '2026-12-14T10:00:00Z',
+            html_url: `https://github.com/${repo}/pull/${x.numero}#issuecomment-${x.id ?? i + 1}`,
+          })),
+      );
     }
     return this.json(res, 404, { message: 'Not Found' });
   }

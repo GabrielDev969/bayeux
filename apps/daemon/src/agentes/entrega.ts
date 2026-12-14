@@ -105,7 +105,7 @@ function extensao(nome: string): (typeof EXTENSOES_PROVA)[number] | null {
 }
 
 /** Caminho do print, relativo à raiz: só o nome do arquivo, dentro de `<pasta da tarefa>/provas/`. */
-function caminhoDaProva(pastaTarefa: string, arquivo: string): string {
+export function caminhoDaProva(pastaTarefa: string, arquivo: string): string {
   if (!/^[\w.\- ]+$/.test(arquivo) || arquivo.startsWith('.') || !extensao(arquivo)) {
     throw new BadRequestException({
       mensagem: `Print inválido: ${arquivo}. Use só o nome de um arquivo ${EXTENSOES_PROVA.join(', ')} salvo em ${pastaTarefa}/${PASTA_PROVAS}/.`,
