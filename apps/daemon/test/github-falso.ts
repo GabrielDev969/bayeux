@@ -55,10 +55,18 @@ export class GithubFalso {
     em?: string;
   }[] = [];
   /** Revisões dos PRs (aprovou, pediu mudanças, comentou). */
-  revisoes: { pr: number; id: number; autor: string; state: string; body: string; em?: string }[] =
-    [];
+  revisoes: {
+    pr: number;
+    id: number;
+    autor: string;
+    state: string;
+    body: string;
+    em?: string;
+    associacao?: string;
+  }[] = [];
   /** Comentários nas linhas do código (e as respostas no fio). */
   comentariosDeLinha: {
+    associacao?: string;
     pr: number;
     id: number;
     autor: string;
@@ -267,6 +275,7 @@ export class GithubFalso {
               .map((r) => ({
                 id: r.id,
                 user: { login: r.autor },
+                author_association: r.associacao ?? 'MEMBER',
                 state: r.state,
                 body: r.body,
                 submitted_at: em(r.em),
@@ -282,6 +291,7 @@ export class GithubFalso {
               .map((c) => ({
                 id: c.id,
                 user: { login: c.autor },
+                author_association: c.associacao ?? 'MEMBER',
                 body: c.body,
                 path: c.path,
                 line: c.line,
@@ -400,6 +410,7 @@ export class GithubFalso {
           .map((x, i) => ({
             id: x.id ?? i + 1,
             user: { login: x.autor ?? this.login },
+            author_association: 'OWNER',
             body: x.texto,
             created_at: x.em ?? '2026-12-14T10:00:00Z',
             html_url: `https://github.com/${repo}/pull/${x.numero}#issuecomment-${x.id ?? i + 1}`,

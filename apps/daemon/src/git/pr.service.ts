@@ -1,4 +1,11 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   ConteudoPergunta,
   type ComentarioPr,
@@ -14,6 +21,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { verificarTexto } from '@bayeux/docs';
 import { caminhoDaProva } from '../agentes/entrega';
 import { BANCO, type Banco } from '../banco/banco';
 import { perguntas, tarefasGit } from '../banco/schema';
@@ -23,6 +31,7 @@ import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import type { ComentarioGithub, RevisaoGithub } from './github/cliente';
 import { GithubService } from './github.service';
+import { issueExterna } from './externa';
 import { linhaGit, type LinhaGit } from './linha';
 import type { GitProvider } from './provedores';
 
@@ -34,6 +43,19 @@ export const ItemAResponder = z.object({
 export type ItemAResponder = z.infer<typeof ItemAResponder>;
 
 const chave = (tipo: string, id: number) => `${tipo}:${id}`;
+
+/** Login do GitHub em caracteres seguros (letras, números, hífen e o sufixo [bot]). */
+export const loginSeguro = (login: string) =>
+  login.replace(/[^A-Za-z0-9\-[\]]/g, '').slice(0, 60) || 'desconhecido';
+/** Caminho de arquivo sem crase, quebra de linha nem caracteres de controle, para citar no pedido. */
+export const caminhoSeguro = (caminho: string) =>
+  [...caminho]
+    .filter((ch) => ch !== '`' && ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) !== 0x7f)
+    .join('')
+    .slice(0, 300);
+/** Achados de prompt injection no texto de um revisor (mesmo filtro das issues e dos docs). */
+export const achadosDoComentario = (rotulo: string, corpo: string) => verificarTexto(rotulo, corpo);
+const normalizar = (texto: string) => texto.replace(/\r\n/g, '\n').trim();
 const TRECHO = 280;
 const trecho = (texto: string) => {
   const limpo = texto.replace(/\s+/g, ' ').trim();
@@ -150,8 +172,19 @@ export class PrService {
       decisao,
       commits,
       arquivos,
-      revisoes: revisoes.filter((r) => r.estado !== 'pendente'),
-      comentarios: comentarios.map((c): ComentarioPr => ({ ...c, meu: !!eu && c.autor === eu })),
+      revisoes: revisoes
+        .filter((r) => r.estado !== 'pendente')
+        .map(({ associacao, ...r }): RevisaoPr => ({
+          ...r,
+          externo: issueExterna(associacao),
+          achados: achadosDoComentario(`revisao:${r.id}`, r.corpo),
+        })),
+      comentarios: comentarios.map(({ associacao, ...c }): ComentarioPr => ({
+        ...c,
+        meu: !!eu && c.autor === eu,
+        externo: issueExterna(associacao),
+        achados: achadosDoComentario(`${c.tipo}:${c.id}`, c.corpo),
+      })),
       provas: this.provas(projetoId, tarefaId, l),
     };
   }
@@ -203,7 +236,7 @@ export class PrService {
     }
     const origem = await this.acharItem(provedor, l, pedido);
     const citacao = origem
-      ? `> @${origem.autor}: ${trecho(origem.corpo).replace(/\n/g, ' ')}\n\n`
+      ? `> @${loginSeguro(origem.autor)}: ${trecho(origem.corpo).replace(/\n/g, ' ')}\n\n`
       : '';
     await provedor.responderNoPr(l.repo, l.prNumero, `${citacao}${pedido.texto}`);
   }
@@ -214,18 +247,29 @@ export class PrService {
     item: ItemAResponder,
   ): Promise<{
     autor: string;
+    associacao: string;
     corpo: string;
     caminho: string | null;
     linha: number | null;
   } | null> {
     if (item.tipo === 'revisao') {
       const r = (await provedor.revisoesDoPr(l.repo, l.prNumero)).find((x) => x.id === item.id);
-      return r ? { autor: r.autor, corpo: r.corpo, caminho: null, linha: null } : null;
+      return r
+        ? { autor: r.autor, associacao: r.associacao, corpo: r.corpo, caminho: null, linha: null }
+        : null;
     }
     const c = (await provedor.comentariosDoPr(l.repo, l.prNumero)).find(
       (x) => x.id === item.id && x.tipo === item.tipo,
     );
-    return c ? { autor: c.autor, corpo: c.corpo, caminho: c.caminho, linha: c.linha } : null;
+    return c
+      ? {
+          autor: c.autor,
+          associacao: c.associacao,
+          corpo: c.corpo,
+          caminho: c.caminho,
+          linha: c.linha,
+        }
+      : null;
   }
 
   /**
@@ -240,21 +284,36 @@ export class PrService {
     const l = this.linhaComPr(projetoId, tarefaId);
     const provedor = await this.github.provedor();
     const blocos: string[] = [];
+    const suspeitos: string[] = [];
     for (const item of pedido.itens) {
       const achado = await this.acharItem(provedor, l, item);
       if (!achado)
         throw new BadRequestException({ mensagem: 'Um dos comentários não existe mais no PR.' });
+      // O texto que vai ao agente é o que o usuário leu: se alguém editou no GitHub depois, recusa.
+      if (normalizar(achado.corpo) !== normalizar(item.corpo))
+        throw new ConflictException({
+          mensagem: `O comentário de @${loginSeguro(achado.autor)} mudou no GitHub depois que você o leu. Atualize o PR e confira antes de mandar.`,
+        });
+      const autor = loginSeguro(achado.autor);
+      if (issueExterna(achado.associacao)) suspeitos.push(`@${autor} não é do repositório`);
+      if (achadosDoComentario(`${item.tipo}:${item.id}`, achado.corpo).length)
+        suspeitos.push(`o comentário de @${autor} tem trechos suspeitos de instrução`);
       const onde = achado.caminho
-        ? ` em \`${achado.caminho}${achado.linha ? `:${achado.linha}` : ''}\``
+        ? ` em \`${caminhoSeguro(achado.caminho)}${achado.linha ? `:${achado.linha}` : ''}\``
         : '';
       const texto = achado.corpo.trim() || '(sem texto)';
       blocos.push(
-        `- @${achado.autor}${onde}:\n\n${texto
+        `- @${autor}${onde}:\n\n${texto
           .split('\n')
           .map((x) => `  > ${x}`)
           .join('\n')}`,
       );
     }
+    if (suspeitos.length && !pedido.confirmarAchados)
+      throw new ConflictException({
+        mensagem: `Confirme antes de mandar ao agente: ${suspeitos.join('; ')}.`,
+        precisaConfirmar: true,
+      });
     if (pedido.responderAoEnviar) {
       const atuais = z.array(ItemAResponder).parse(JSON.parse(l.prAResponder));
       const novos = pedido.itens.filter(

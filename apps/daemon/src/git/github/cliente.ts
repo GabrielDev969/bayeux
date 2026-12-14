@@ -14,7 +14,9 @@ export interface EnderecosGithub {
 
 export function enderecosGithub(env: NodeJS.ProcessEnv = process.env): EnderecosGithub {
   const api = (env.BAYEUX_GITHUB_API || 'https://api.github.com').replace(/\/+$/, '');
-  const web = (env.BAYEUX_GITHUB_WEB || (env.BAYEUX_GITHUB_API ? api : 'https://github.com')).replace(/\/+$/, '');
+  const web = (
+    env.BAYEUX_GITHUB_WEB || (env.BAYEUX_GITHUB_API ? api : 'https://github.com')
+  ).replace(/\/+$/, '');
   return { api, web };
 }
 
@@ -47,6 +49,8 @@ export interface CabecalhoPrGithub extends PrGithub {
 export interface RevisaoGithub {
   id: number;
   autor: string;
+  /** `author_association` (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE...). */
+  associacao: string;
   estado: EstadoRevisao;
   corpo: string;
   em: string | null;
@@ -57,6 +61,7 @@ export interface ComentarioGithub {
   id: number;
   tipo: 'conversa' | 'linha';
   autor: string;
+  associacao: string;
   corpo: string;
   em: string | null;
   url: string;
@@ -118,7 +123,14 @@ function separarRepo(repo: string): [string, string] {
   return [encodeURIComponent(dono), encodeURIComponent(nome)];
 }
 
-const ESTADOS_FALHA = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'error']);
+const ESTADOS_FALHA = new Set([
+  'failure',
+  'timed_out',
+  'cancelled',
+  'action_required',
+  'startup_failure',
+  'error',
+]);
 
 export class ClienteGithub {
   constructor(
@@ -126,7 +138,12 @@ export class ClienteGithub {
     private readonly token: string | null,
   ) {}
 
-  private async req<T>(metodo: string, rota: string, corpo?: unknown, aceitar = 'application/vnd.github+json'): Promise<T> {
+  private async req<T>(
+    metodo: string,
+    rota: string,
+    corpo?: unknown,
+    aceitar = 'application/vnd.github+json',
+  ): Promise<T> {
     const r = await fetch(`${this.enderecos.api}${rota}`, {
       method: metodo,
       signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
@@ -145,7 +162,9 @@ export class ClienteGithub {
       let mensagem = texto.slice(0, 300);
       try {
         const j = JSON.parse(texto) as { message?: string; errors?: { message?: string }[] };
-        mensagem = [j.message, ...(j.errors ?? []).map((e) => e.message)].filter(Boolean).join(' — ') || mensagem;
+        mensagem =
+          [j.message, ...(j.errors ?? []).map((e) => e.message)].filter(Boolean).join(' — ') ||
+          mensagem;
       } catch {
         // corpo não é JSON
       }
@@ -156,8 +175,13 @@ export class ClienteGithub {
   }
 
   private async graphql<T>(consulta: string, variaveis: Record<string, unknown>): Promise<T> {
-    const r = await this.req<{ data?: T; errors?: { message: string; type?: string }[] }>('POST', '/graphql', { query: consulta, variables: variaveis });
-    if (r.errors?.length) throw new ErroGithub(`GitHub (GraphQL): ${r.errors.map((e) => e.message).join(' — ')}`, 200);
+    const r = await this.req<{ data?: T; errors?: { message: string; type?: string }[] }>(
+      'POST',
+      '/graphql',
+      { query: consulta, variables: variaveis },
+    );
+    if (r.errors?.length)
+      throw new ErroGithub(`GitHub (GraphQL): ${r.errors.map((e) => e.message).join(' — ')}`, 200);
     return r.data as T;
   }
 
@@ -174,7 +198,11 @@ export class ClienteGithub {
     const r = await fetch(`${this.enderecos.web}/login/device/code`, {
       method: 'POST',
       signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'Bayeux' },
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Bayeux',
+      },
       body: JSON.stringify({ client_id: clientId }),
     });
     const j = (await r.json().catch(() => ({}))) as {
@@ -187,10 +215,19 @@ export class ClienteGithub {
       error_description?: string;
     };
     if (!r.ok || !j.device_code || !j.user_code || !j.verification_uri) {
-      const motivo = j.error === 'device_flow_disabled' ? 'Ligue "Enable Device Flow" nas configurações do GitHub App.' : (j.error_description ?? j.error ?? `status ${r.status}`);
+      const motivo =
+        j.error === 'device_flow_disabled'
+          ? 'Ligue "Enable Device Flow" nas configurações do GitHub App.'
+          : (j.error_description ?? j.error ?? `status ${r.status}`);
       throw new ErroGithub(`Não foi possível começar o login no GitHub: ${motivo}`, r.status);
     }
-    return { deviceCode: j.device_code, userCode: j.user_code, url: j.verification_uri, expiraEmSegundos: j.expires_in ?? 900, intervaloSegundos: j.interval ?? 5 };
+    return {
+      deviceCode: j.device_code,
+      userCode: j.user_code,
+      url: j.verification_uri,
+      expiraEmSegundos: j.expires_in ?? 900,
+      intervaloSegundos: j.interval ?? 5,
+    };
   }
 
   async trocarDispositivo(clientId: string, deviceCode: string): Promise<RespostaDispositivo> {
@@ -199,13 +236,26 @@ export class ClienteGithub {
       r = await fetch(`${this.enderecos.web}/login/oauth/access_token`, {
         method: 'POST',
         signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'Bayeux' },
-        body: JSON.stringify({ client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }),
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Bayeux',
+        },
+        body: JSON.stringify({
+          client_id: clientId,
+          device_code: deviceCode,
+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        }),
       });
     } catch (erro) {
       return { tipo: 'erro', mensagem: (erro as Error).message };
     }
-    const j = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string; interval?: number; error_description?: string };
+    const j = (await r.json().catch(() => ({}))) as {
+      access_token?: string;
+      error?: string;
+      interval?: number;
+      error_description?: string;
+    };
     if (j.access_token) return { tipo: 'token', token: j.access_token };
     switch (j.error) {
       case 'authorization_pending':
@@ -223,19 +273,34 @@ export class ClienteGithub {
 
   // ── pull requests ───────────────────────────────────────────────────────
 
-  private paraPr(p: { number: number; html_url: string; state: string; merged_at?: string | null; merged?: boolean; head: { sha: string } }): PrGithub {
-    const estado: EstadoPr = p.merged || p.merged_at ? 'mergeado' : p.state === 'closed' ? 'fechado' : 'aberto';
+  private paraPr(p: {
+    number: number;
+    html_url: string;
+    state: string;
+    merged_at?: string | null;
+    merged?: boolean;
+    head: { sha: string };
+  }): PrGithub {
+    const estado: EstadoPr =
+      p.merged || p.merged_at ? 'mergeado' : p.state === 'closed' ? 'fechado' : 'aberto';
     return { numero: p.number, url: p.html_url, estado, sha: p.head.sha };
   }
 
-  async criarPr(repo: string, dados: { titulo: string; corpo: string; head: string; base: string }): Promise<PrGithub> {
+  async criarPr(
+    repo: string,
+    dados: { titulo: string; corpo: string; head: string; base: string },
+  ): Promise<PrGithub> {
     const [dono, nome] = separarRepo(repo);
-    const p = await this.req<Parameters<ClienteGithub['paraPr']>[0]>('POST', `/repos/${dono}/${nome}/pulls`, {
-      title: dados.titulo,
-      body: dados.corpo,
-      head: dados.head,
-      base: dados.base,
-    });
+    const p = await this.req<Parameters<ClienteGithub['paraPr']>[0]>(
+      'POST',
+      `/repos/${dono}/${nome}/pulls`,
+      {
+        title: dados.titulo,
+        body: dados.corpo,
+        head: dados.head,
+        base: dados.base,
+      },
+    );
     return this.paraPr(p);
   }
 
@@ -261,12 +326,18 @@ export class ClienteGithub {
   async checks(repo: string, sha: string): Promise<ChecksGithub> {
     const [dono, nome] = separarRepo(repo);
     const runs = await this.req<{
-      check_runs: { id: number; name: string; status: string; conclusion: string | null; html_url: string | null; details_url?: string | null }[];
+      check_runs: {
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        html_url: string | null;
+        details_url?: string | null;
+      }[];
     }>('GET', `/repos/${dono}/${nome}/commits/${encodeURIComponent(sha)}/check-runs?per_page=100`);
-    const status = await this.req<{ statuses: { context: string; state: string; target_url: string | null }[] }>(
-      'GET',
-      `/repos/${dono}/${nome}/commits/${encodeURIComponent(sha)}/status`,
-    );
+    const status = await this.req<{
+      statuses: { context: string; state: string; target_url: string | null }[];
+    }>('GET', `/repos/${dono}/${nome}/commits/${encodeURIComponent(sha)}/status`);
     const checks: CheckCi[] = [];
     const jobsComFalha: ChecksGithub['jobsComFalha'] = [];
     for (const c of runs.check_runs ?? []) {
@@ -280,7 +351,8 @@ export class ClienteGithub {
       if (estado === 'falhou') jobsComFalha.push({ nome: c.name, jobId: c.id });
     }
     for (const s of status.statuses ?? []) {
-      const estado: CheckCi['estado'] = s.state === 'pending' ? 'pendente' : s.state === 'success' ? 'passou' : 'falhou';
+      const estado: CheckCi['estado'] =
+        s.state === 'pending' ? 'pendente' : s.state === 'success' ? 'passou' : 'falhou';
       checks.push({ nome: s.context, estado, url: s.target_url });
     }
     return { checks, jobsComFalha };
@@ -289,7 +361,12 @@ export class ClienteGithub {
   /** Fim do log de um job do Actions (até 20 KB). */
   async logDoJob(repo: string, jobId: number): Promise<string> {
     const [dono, nome] = separarRepo(repo);
-    const texto = await this.req<string>('GET', `/repos/${dono}/${nome}/actions/jobs/${jobId}/logs`, undefined, 'application/vnd.github.v3.raw');
+    const texto = await this.req<string>(
+      'GET',
+      `/repos/${dono}/${nome}/actions/jobs/${jobId}/logs`,
+      undefined,
+      'application/vnd.github.v3.raw',
+    );
     return texto.length > LIMITE_LOG ? texto.slice(-LIMITE_LOG) : texto;
   }
 
@@ -304,13 +381,18 @@ export class ClienteGithub {
       url: i.html_url,
       autor: i.user?.login ?? 'desconhecido',
       associacao: i.author_association ?? 'NONE',
-      rotulos: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : (l.name ?? ''))).filter(Boolean),
+      rotulos: (i.labels ?? [])
+        .map((l) => (typeof l === 'string' ? l : (l.name ?? '')))
+        .filter(Boolean),
       milestone: i.milestone?.title ?? null,
       responsaveis: (i.assignees ?? []).map((a) => a.login),
     };
   }
 
-  async issues(repo: string, filtro: { label?: string; milestone?: string; responsavel?: string }): Promise<IssueGithub[]> {
+  async issues(
+    repo: string,
+    filtro: { label?: string; milestone?: string; responsavel?: string },
+  ): Promise<IssueGithub[]> {
     const [dono, nome] = separarRepo(repo);
     const q = new URLSearchParams({ state: 'open', per_page: '100' });
     if (filtro.label) q.set('labels', filtro.label);
@@ -318,20 +400,31 @@ export class ClienteGithub {
     if (filtro.milestone) {
       if (/^\d+$/.test(filtro.milestone)) q.set('milestone', filtro.milestone);
       else {
-        const marcos = await this.req<{ number: number; title: string }[]>('GET', `/repos/${dono}/${nome}/milestones?state=open&per_page=100`);
-        const achado = marcos.find((m) => m.title.toLowerCase() === filtro.milestone!.toLowerCase());
+        const marcos = await this.req<{ number: number; title: string }[]>(
+          'GET',
+          `/repos/${dono}/${nome}/milestones?state=open&per_page=100`,
+        );
+        const achado = marcos.find(
+          (m) => m.title.toLowerCase() === filtro.milestone!.toLowerCase(),
+        );
         if (!achado) return [];
         q.set('milestone', String(achado.number));
       }
     }
-    const lista = await this.req<RespostaIssue[]>('GET', `/repos/${dono}/${nome}/issues?${q.toString()}`);
+    const lista = await this.req<RespostaIssue[]>(
+      'GET',
+      `/repos/${dono}/${nome}/issues?${q.toString()}`,
+    );
     // A API de issues também devolve PRs.
     return lista.filter((i) => !i.pull_request).map((i) => this.paraIssue(repo, i));
   }
 
   async issue(repo: string, numero: number): Promise<IssueGithub> {
     const [dono, nome] = separarRepo(repo);
-    return this.paraIssue(repo, await this.req<RespostaIssue>('GET', `/repos/${dono}/${nome}/issues/${numero}`));
+    return this.paraIssue(
+      repo,
+      await this.req<RespostaIssue>('GET', `/repos/${dono}/${nome}/issues/${numero}`),
+    );
   }
 
   /** Issues abertas de um GitHub Project (v2) de organização (`org/12`) ou do usuário (`@me/3`). */
@@ -364,20 +457,32 @@ export class ClienteGithub {
     };
     let nos: No[];
     if (dono === '@me') {
-      const r = await this.graphql<{ viewer: { projectV2: { items: { nodes: No[] } } | null } }>(`query($n: Int!) { viewer { projectV2(number: $n) { ${campos} } } }`, { n: numero });
+      const r = await this.graphql<{ viewer: { projectV2: { items: { nodes: No[] } } | null } }>(
+        `query($n: Int!) { viewer { projectV2(number: $n) { ${campos} } } }`,
+        { n: numero },
+      );
       if (!r.viewer.projectV2) throw new ErroGithub(`Project ${project} não encontrado.`, 404);
       nos = r.viewer.projectV2.items.nodes;
     } else {
-      const r = await this.graphql<{ organization: { projectV2: { items: { nodes: No[] } } | null } | null }>(
+      const r = await this.graphql<{
+        organization: { projectV2: { items: { nodes: No[] } } | null } | null;
+      }>(
         `query($o: String!, $n: Int!) { organization(login: $o) { projectV2(number: $n) { ${campos} } } }`,
         { o: dono, n: numero },
       );
-      if (!r.organization?.projectV2) throw new ErroGithub(`Project ${project} não encontrado (ou o token não tem acesso a Projects).`, 404);
+      if (!r.organization?.projectV2)
+        throw new ErroGithub(
+          `Project ${project} não encontrado (ou o token não tem acesso a Projects).`,
+          404,
+        );
       nos = r.organization.projectV2.items.nodes;
     }
     return nos
       .map((n) => n.content)
-      .filter((c): c is NonNullable<No['content']> => !!c && c.__typename === 'Issue' && c.state === 'OPEN')
+      .filter(
+        (c): c is NonNullable<No['content']> =>
+          !!c && c.__typename === 'Issue' && c.state === 'OPEN',
+      )
       .map((c) => ({
         repo: c.repository.nameWithOwner,
         numero: c.number,
@@ -395,7 +500,11 @@ export class ClienteGithub {
   async garantirLabel(repo: string, nome: string, cor: string, descricao: string): Promise<void> {
     const [dono, nomeRepo] = separarRepo(repo);
     try {
-      await this.req('POST', `/repos/${dono}/${nomeRepo}/labels`, { name: nome, color: cor, description: descricao });
+      await this.req('POST', `/repos/${dono}/${nomeRepo}/labels`, {
+        name: nome,
+        color: cor,
+        description: descricao,
+      });
     } catch (erro) {
       // 422 = já existe.
       if (!(erro instanceof ErroGithub && erro.status === 422)) throw erro;
@@ -410,7 +519,10 @@ export class ClienteGithub {
   async removerLabel(repo: string, numero: number, label: string): Promise<void> {
     const [dono, nome] = separarRepo(repo);
     try {
-      await this.req('DELETE', `/repos/${dono}/${nome}/issues/${numero}/labels/${encodeURIComponent(label)}`);
+      await this.req(
+        'DELETE',
+        `/repos/${dono}/${nome}/issues/${numero}/labels/${encodeURIComponent(label)}`,
+      );
     } catch (erro) {
       if (!(erro instanceof ErroGithub && erro.status === 404)) throw erro;
     }
@@ -426,7 +538,14 @@ export class ClienteGithub {
   async cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub> {
     const [dono, nome] = separarRepo(repo);
     const p = await this.req<
-      Parameters<ClienteGithub['paraPr']>[0] & { title: string; body: string | null; draft?: boolean; user: { login: string } | null; head: { sha: string; ref: string }; base: { ref: string } }
+      Parameters<ClienteGithub['paraPr']>[0] & {
+        title: string;
+        body: string | null;
+        draft?: boolean;
+        user: { login: string } | null;
+        head: { sha: string; ref: string };
+        base: { ref: string };
+      }
     >('GET', `/repos/${dono}/${nome}/pulls/${numero}`);
     return {
       ...this.paraPr(p),
@@ -441,10 +560,14 @@ export class ClienteGithub {
 
   async commitsDoPr(repo: string, numero: number): Promise<CommitPr[]> {
     const [dono, nome] = separarRepo(repo);
-    const lista = await this.req<{ sha: string; html_url: string; author: { login: string } | null; commit: { message: string; author: { name?: string; date?: string } | null } }[]>(
-      'GET',
-      `/repos/${dono}/${nome}/pulls/${numero}/commits?per_page=100`,
-    );
+    const lista = await this.req<
+      {
+        sha: string;
+        html_url: string;
+        author: { login: string } | null;
+        commit: { message: string; author: { name?: string; date?: string } | null };
+      }[]
+    >('GET', `/repos/${dono}/${nome}/pulls/${numero}/commits?per_page=100`);
     return lista.map((c) => ({
       sha: c.sha,
       mensagem: c.commit.message,
@@ -456,22 +579,34 @@ export class ClienteGithub {
 
   async arquivosDoPr(repo: string, numero: number): Promise<ArquivoPr[]> {
     const [dono, nome] = separarRepo(repo);
-    const lista = await this.req<{ filename: string; status: string; additions: number; deletions: number }[]>(
-      'GET',
-      `/repos/${dono}/${nome}/pulls/${numero}/files?per_page=100`,
-    );
-    return lista.map((a) => ({ caminho: a.filename, situacao: a.status, adicoes: a.additions, remocoes: a.deletions }));
+    const lista = await this.req<
+      { filename: string; status: string; additions: number; deletions: number }[]
+    >('GET', `/repos/${dono}/${nome}/pulls/${numero}/files?per_page=100`);
+    return lista.map((a) => ({
+      caminho: a.filename,
+      situacao: a.status,
+      adicoes: a.additions,
+      remocoes: a.deletions,
+    }));
   }
 
   async revisoesDoPr(repo: string, numero: number): Promise<RevisaoGithub[]> {
     const [dono, nome] = separarRepo(repo);
-    const lista = await this.req<{ id: number; user: { login: string } | null; state: string; body: string | null; submitted_at?: string | null; html_url: string }[]>(
-      'GET',
-      `/repos/${dono}/${nome}/pulls/${numero}/reviews?per_page=100`,
-    );
+    const lista = await this.req<
+      {
+        id: number;
+        user: { login: string } | null;
+        state: string;
+        body: string | null;
+        submitted_at?: string | null;
+        html_url: string;
+        author_association?: string;
+      }[]
+    >('GET', `/repos/${dono}/${nome}/pulls/${numero}/reviews?per_page=100`);
     return lista.map((r) => ({
       id: r.id,
       autor: r.user?.login ?? '',
+      associacao: r.author_association ?? 'NONE',
       estado: ESTADO_REVISAO[r.state] ?? 'comentario',
       corpo: r.body ?? '',
       em: r.submitted_at ?? null,
@@ -484,18 +619,36 @@ export class ClienteGithub {
     const [dono, nome] = separarRepo(repo);
     const [linhas, conversa] = await Promise.all([
       this.req<
-        { id: number; user: { login: string } | null; body: string; created_at: string; html_url: string; path: string; line?: number | null; original_line?: number | null; in_reply_to_id?: number }[]
+        {
+          id: number;
+          user: { login: string } | null;
+          body: string;
+          created_at: string;
+          html_url: string;
+          path: string;
+          line?: number | null;
+          original_line?: number | null;
+          in_reply_to_id?: number;
+          author_association?: string;
+        }[]
       >('GET', `/repos/${dono}/${nome}/pulls/${numero}/comments?per_page=100`),
-      this.req<{ id: number; user: { login: string } | null; body: string | null; created_at: string; html_url: string }[]>(
-        'GET',
-        `/repos/${dono}/${nome}/issues/${numero}/comments?per_page=100`,
-      ),
+      this.req<
+        {
+          id: number;
+          user: { login: string } | null;
+          body: string | null;
+          created_at: string;
+          html_url: string;
+          author_association?: string;
+        }[]
+      >('GET', `/repos/${dono}/${nome}/issues/${numero}/comments?per_page=100`),
     ]);
     const todos: ComentarioGithub[] = [
       ...linhas.map((c) => ({
         id: c.id,
         tipo: 'linha' as const,
         autor: c.user?.login ?? '',
+        associacao: c.author_association ?? 'NONE',
         corpo: c.body,
         em: c.created_at,
         url: c.html_url,
@@ -507,6 +660,7 @@ export class ClienteGithub {
         id: c.id,
         tipo: 'conversa' as const,
         autor: c.user?.login ?? '',
+        associacao: c.author_association ?? 'NONE',
         corpo: c.body ?? '',
         em: c.created_at,
         url: c.html_url,
@@ -519,9 +673,18 @@ export class ClienteGithub {
   }
 
   /** Resposta no fio de um comentário de linha. */
-  async responderComentarioDeLinha(repo: string, numero: number, comentarioId: number, texto: string): Promise<void> {
+  async responderComentarioDeLinha(
+    repo: string,
+    numero: number,
+    comentarioId: number,
+    texto: string,
+  ): Promise<void> {
     const [dono, nome] = separarRepo(repo);
-    await this.req('POST', `/repos/${dono}/${nome}/pulls/${numero}/comments/${comentarioId}/replies`, { body: texto });
+    await this.req(
+      'POST',
+      `/repos/${dono}/${nome}/pulls/${numero}/comments/${comentarioId}/replies`,
+      { body: texto },
+    );
   }
 }
 

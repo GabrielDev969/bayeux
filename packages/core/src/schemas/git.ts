@@ -100,7 +100,13 @@ export const ArquivoPr = z.object({
 });
 export type ArquivoPr = z.infer<typeof ArquivoPr>;
 
-export const EstadoRevisao = z.enum(['aprovado', 'mudancas', 'comentario', 'dispensado', 'pendente']);
+export const EstadoRevisao = z.enum([
+  'aprovado',
+  'mudancas',
+  'comentario',
+  'dispensado',
+  'pendente',
+]);
 export type EstadoRevisao = z.infer<typeof EstadoRevisao>;
 
 export const RevisaoPr = z.object({
@@ -111,6 +117,10 @@ export const RevisaoPr = z.object({
   corpo: z.string(),
   em: z.iso.datetime().nullable(),
   url: z.string(),
+  /** Autor fora de OWNER, MEMBER e COLLABORATOR do repositório. */
+  externo: z.boolean().default(false),
+  /** Trechos suspeitos de prompt injection no texto (mesmo filtro das issues e dos docs). */
+  achados: z.array(AchadoInjecao).default([]),
 });
 export type RevisaoPr = z.infer<typeof RevisaoPr>;
 
@@ -128,6 +138,8 @@ export const ComentarioPr = z.object({
   respostaA: z.number().int().nullable(),
   /** Escrito pela conta conectada ao Bayeux. */
   meu: z.boolean(),
+  externo: z.boolean().default(false),
+  achados: z.array(AchadoInjecao).default([]),
 });
 export type ComentarioPr = z.infer<typeof ComentarioPr>;
 
@@ -171,8 +183,19 @@ export type ResponderComentarioPr = z.infer<typeof ResponderComentarioPr>;
 
 /** "Mandar para o agente": os comentários (e revisões) que ele deve resolver. */
 export const CorrigirPeloPr = z.object({
-  itens: z.array(z.object({ tipo: z.enum(['conversa', 'linha', 'revisao']), id: z.number().int() })).min(1, 'Escolha ao menos um comentário.'),
+  itens: z
+    .array(
+      z.object({
+        tipo: z.enum(['conversa', 'linha', 'revisao']),
+        id: z.number().int(),
+        /** O texto que o usuário leu na tela: se o GitHub devolver outro (editado depois), o pedido é recusado. */
+        corpo: z.string().max(65_536),
+      }),
+    )
+    .min(1, 'Escolha ao menos um comentário.'),
   instrucao: z.string().trim().max(5000).optional(),
+  /** Confirma o envio de comentários com trechos suspeitos ou de pessoas de fora do repositório. */
+  confirmarAchados: z.boolean().default(false),
   /** Ao enviar a correção ao PR, responder em cada comentário "Corrigido em <sha>". */
   responderAoEnviar: z.boolean().default(true),
 });
@@ -270,7 +293,9 @@ export const ConfigGithub = z.object({
 });
 export type ConfigGithub = z.infer<typeof ConfigGithub>;
 
-export const ConectarTokenGithub = z.object({ token: z.string().trim().min(10, 'Cole o token completo.').max(500) });
+export const ConectarTokenGithub = z.object({
+  token: z.string().trim().min(10, 'Cole o token completo.').max(500),
+});
 export type ConectarTokenGithub = z.infer<typeof ConectarTokenGithub>;
 
 // ── Notificações ────────────────────────────────────────────────────────────
@@ -279,7 +304,11 @@ export type ConectarTokenGithub = z.infer<typeof ConectarTokenGithub>;
 export const Prioridade = z.enum(['alta', 'normal', 'baixa']);
 export type Prioridade = z.infer<typeof Prioridade>;
 
-export const ROTULO_PRIORIDADE: Record<Prioridade, string> = { alta: 'Alta', normal: 'Normal', baixa: 'Baixa' };
+export const ROTULO_PRIORIDADE: Record<Prioridade, string> = {
+  alta: 'Alta',
+  normal: 'Normal',
+  baixa: 'Baixa',
+};
 
 /** O que gerou a notificação (tabela "Notificações" da especificação). */
 export const EventoNotificacao = z.enum([

@@ -243,6 +243,7 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
   const [escolhidos, setEscolhidos] = useState<Set<Chave>>(new Set());
   const [instrucao, setInstrucao] = useState('');
   const [aviso, setAviso] = useState<string | null>(null);
+  const [confirmado, setConfirmado] = useState(false);
 
   const carregar = useCallback(async () => {
     if (!cliente) return;
@@ -299,19 +300,34 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
       return novo;
     });
 
+  const itemDaChave = (k: Chave) => {
+    const [tipo, id] = k.split(':');
+    const lista =
+      tipo === 'revisao' ? pr?.revisoes : pr?.comentarios.filter((c) => c.tipo === tipo);
+    return lista?.find((x) => x.id === Number(id));
+  };
+
   const mandarParaOAgente = () =>
     void acao(async () => {
+      // Vai o texto que está na tela: se mudou no GitHub, o daemon recusa e a aba recarrega.
       const itens = [...escolhidos].map((k) => {
         const [tipo, id] = k.split(':') as [CorrigirPeloPr['itens'][number]['tipo'], string];
-        return { tipo, id: Number(id) };
+        return { tipo, id: Number(id), corpo: itemDaChave(k)?.corpo ?? '' };
       });
-      await cliente!.corrigirPeloPr(projetoId, tarefaId, {
-        itens,
-        ...(instrucao.trim() ? { instrucao: instrucao.trim() } : {}),
-        responderAoEnviar: true,
-      });
+      try {
+        await cliente!.corrigirPeloPr(projetoId, tarefaId, {
+          itens,
+          ...(instrucao.trim() ? { instrucao: instrucao.trim() } : {}),
+          responderAoEnviar: true,
+          confirmarAchados: confirmado,
+        });
+      } catch (e) {
+        if (e instanceof ErroDaemon && e.statusCode === 409) void carregar();
+        throw e;
+      }
       setEscolhidos(new Set());
       setInstrucao('');
+      setConfirmado(false);
       setAviso(
         'Enviado ao agente. Acompanhe no chat; ao aprovar a correção, ela vai para o mesmo PR e os comentários recebem "Corrigido em <commit>".',
       );
@@ -344,6 +360,10 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
   ].sort((a, b) => a.em.localeCompare(b.em));
   const respostas = (id: number) => pr.comentarios.filter((c) => c.respostaA === id);
   const podeCorrigir = pr.estado === 'aberto';
+  // Comentários escolhidos que pedem confirmação: autor de fora do repositório ou trechos suspeitos.
+  const suspeitos = [...escolhidos]
+    .map((k) => itemDaChave(k))
+    .filter((x): x is NonNullable<typeof x> => !!x && (x.externo || x.achados.length > 0));
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-4 pb-6" data-testid="aba-pr">
@@ -512,6 +532,22 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
                         <MessageSquare size={14} strokeWidth={1.5} className="text-texto-2" />
                       )}
                       <span className="font-medium text-texto">@{autor}</span>
+                      {(item.tipo === 'revisao' ? item.r.externo : item.c.externo) && (
+                        <span
+                          className="rounded border border-borda px-1 text-[11px] text-texto-2"
+                          title="O autor não é dono, membro nem colaborador do repositório"
+                        >
+                          pessoa de fora
+                        </span>
+                      )}
+                      {(item.tipo === 'revisao' ? item.r.achados : item.c.achados).length > 0 && (
+                        <span
+                          className="flex items-center gap-1 text-[11px] text-status-falhou"
+                          title="Trechos que parecem instruções para a IA"
+                        >
+                          <CircleAlert size={12} strokeWidth={1.5} /> trecho suspeito
+                        </span>
+                      )}
                       <span className="text-texto-2">
                         {item.tipo === 'revisao'
                           ? ROTULO_REVISAO[item.r.estado]
@@ -583,11 +619,26 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
               entrega para revisão; ao aprovar, vai um commit novo no mesmo PR e cada comentário
               recebe &quot;Corrigido em &lt;commit&gt;&quot;.
             </p>
+            {suspeitos.length > 0 && (
+              <label className="flex items-start gap-2 text-[12px] text-texto">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-primaria"
+                  checked={confirmado}
+                  onChange={(e) => setConfirmado(e.target.checked)}
+                />
+                <span>
+                  Li os comentários marcados como <strong>pessoa de fora</strong> ou{' '}
+                  <strong>trecho suspeito</strong> e quero mandar mesmo assim. O agente vai
+                  recebê-los como dado, mas texto de terceiros pode tentar desviar o que ele faz.
+                </span>
+              </label>
+            )}
             <Botao
               tamanho="pequeno"
               variante="primaria"
               className="self-start"
-              disabled={ocupado}
+              disabled={ocupado || (suspeitos.length > 0 && !confirmado)}
               onClick={mandarParaOAgente}
             >
               <Bot size={14} strokeWidth={1.5} /> Mandar para o agente
