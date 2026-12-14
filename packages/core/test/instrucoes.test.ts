@@ -20,7 +20,7 @@ describe('formato neutro de agente', () => {
   });
 
   it('recusa campo desconhecido e valores fora da lista', () => {
-    expect(AgenteNeutro.safeParse({ papel: 'x', modelo: 'opus' }).success).toBe(false);
+    expect(AgenteNeutro.safeParse({ papel: 'x', modelo: 'gpt-4' }).success).toBe(false);
     expect(AgenteNeutro.safeParse({ papel: 'x', nivel_modelo: 'enorme' }).success).toBe(false);
     expect(AgenteNeutro.safeParse({ papel: 'x', ferramentas: ['Bash'] }).success).toBe(false);
     expect(AgenteNeutro.safeParse({ papel: '  ' }).success).toBe(false);

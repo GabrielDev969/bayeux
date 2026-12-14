@@ -7,6 +7,8 @@ function contexto(): Simulado {
   return {
     atualizarStatus: vi.fn(async () => 'ok-status'),
     concluirEtapa: vi.fn(async () => 'ok-etapa'),
+    verQuadro: vi.fn(async () => 'ok-quadro'),
+    enviarMensagem: vi.fn(async () => 'resposta do analista'),
     pedirAjuda: vi.fn(async () => 'resposta do usuário'),
     registrarMemoria: vi.fn(async () => 'ok-memoria'),
     entregarParaRevisao: vi.fn(async () => 'ok-entrega'),
@@ -27,10 +29,12 @@ const achar = (ctx: ContextoFerramentas, nome: string) => {
 };
 
 describe('ferramentas MCP do Bayeux', () => {
-  it('expõe as ferramentas da v0.5 e as de docs da v0.8', () => {
+  it('expõe as ferramentas da v0.5, as de docs da v0.8 e as de equipe da v0.10', () => {
     expect(definirFerramentas(contexto()).map((f) => f.nome)).toEqual([
       'atualizar_status',
       'concluir_etapa',
+      'ver_quadro',
+      'enviar_mensagem',
       'pedir_ajuda',
       'entregar_para_revisao',
       'registrar_memoria',
@@ -61,6 +65,28 @@ describe('ferramentas MCP do Bayeux', () => {
     expect((await executarFerramenta(f, { arquivo: 'estudo.md' })).erro).toBe(false);
     expect((await executarFerramenta(f, { arquivo: '../../etc/passwd' })).erro).toBe(true);
     expect((await executarFerramenta(f, { arquivo: 'pedido.md' })).erro).toBe(true);
+    expect(ctx.concluirEtapa).toHaveBeenCalledWith('estudo.md', {});
+  });
+
+  it('concluir_etapa leva conteúdo, resultado e motivo (equipes)', async () => {
+    const ctx = contexto();
+    const f = achar(ctx, 'concluir_etapa');
+    const args = { arquivo: 'revisao.md', conteudo: '# Revisão', resultado: 'reprovado', motivo: 'Falta tratar o erro.' };
+    expect((await executarFerramenta(f, args)).erro).toBe(false);
+    expect(ctx.concluirEtapa).toHaveBeenCalledWith('revisao.md', { conteudo: '# Revisão', resultado: 'reprovado', motivo: 'Falta tratar o erro.' });
+    expect((await executarFerramenta(f, { arquivo: 'seguranca.md' })).erro).toBe(false);
+    expect((await executarFerramenta(f, { arquivo: 'testes.md', resultado: 'talvez' })).erro).toBe(true);
+  });
+
+  it('ver_quadro e enviar_mensagem chegam ao daemon', async () => {
+    const ctx = contexto();
+    expect(await executarFerramenta(achar(ctx, 'ver_quadro'), {})).toEqual({ texto: 'ok-quadro', erro: false });
+    expect(await executarFerramenta(achar(ctx, 'enviar_mensagem'), { agente: 'analista', texto: 'Por que o caminho B?' })).toEqual({
+      texto: 'resposta do analista',
+      erro: false,
+    });
+    expect(ctx.enviarMensagem).toHaveBeenCalledWith('analista', 'Por que o caminho B?');
+    expect((await executarFerramenta(achar(ctx, 'enviar_mensagem'), { agente: 'analista', texto: '' })).erro).toBe(true);
   });
 
   it('entregar_para_revisao valida a entrega e preenche os padrões', async () => {

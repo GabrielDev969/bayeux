@@ -54,7 +54,7 @@ export function textoDoAlerta(e: Extract<EventoNotificavel, { tipo: 'limites.ale
 }
 
 /** Notificações montadas pelo daemon que também aparecem no sistema (pergunta e limite têm texto próprio aqui). */
-const DO_DAEMON = new Set(['falhou', 'ci-falhou', 'pr-aberto', 'ci-passou', 'pr-mudancas', 'pr-aprovado', 'pr-comentario']);
+const DO_DAEMON = new Set(['falhou', 'ci-falhou', 'pr-aberto', 'ci-passou', 'pr-mudancas', 'pr-aprovado', 'pr-comentario', 'equipe-liberada', 'equipe-pausada']);
 
 const LIMITE_CORPO = 180;
 const curto = (t: string) => (t.length > LIMITE_CORPO ? `${t.slice(0, LIMITE_CORPO - 1)}…` : t);

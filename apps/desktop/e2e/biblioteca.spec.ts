@@ -28,7 +28,7 @@ test.describe('v0.7 — biblioteca global', () => {
   });
 
   test('revisor-js criado uma vez aparece no projeto JS e não no projeto Java', async () => {
-    const { app, janela } = await abrirApp(join(raiz, 'home'), { BAYEUX_PROVEDOR: 'fake' });
+    const { app, janela } = await abrirApp(join(raiz, 'home'), { BAYEUX_PROVEDOR: 'fake', BAYEUX_EQUIPE_PADRAO: 'agente-unico' });
     const lateral = janela.getByRole('complementary', { name: 'Barra lateral' });
 
     // Cria o agente na biblioteca.

@@ -38,6 +38,21 @@ import {
   Conta,
   ListaContas,
   Projeto as EsquemaProjeto,
+  IniciarResposta,
+  Orquestracao,
+  ResumoOrquestracao,
+  Quadro,
+  Sessao,
+  AgentesDoProjeto,
+  ConversaAssistente,
+  EquipeDoProjeto,
+  ResultadoValidacaoEquipe,
+  type Equipe,
+  type ModeloEquipe,
+  type NovaConversaAssistente,
+  VerificacaoDoProjeto,
+  type ConfigVerificacao,
+  type MudarEquipeTarefa,
   TerminalAberto,
   PreviaSemArquivos,
   EstadoResumos,
@@ -90,7 +105,7 @@ import {
   type ImportarIssues,
   type SalvarNotificacoes,
 } from '@bayeux/core';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 const rotaPacote = (id: string, versao: string) =>
   `/biblioteca/docs/${encodeURIComponent(id)}/${encodeURIComponent(versao)}`;
@@ -280,6 +295,243 @@ export class ClienteDaemon {
       ...(modo ? { modo } : {}),
       ...(contaId ? { contaId } : {}),
     });
+  }
+
+  /** Inicia a tarefa (v0.10): com equipe, entra na fila do orquestrador; com agente único, conversa na hora. */
+  iniciarTarefa(
+    projetoId: string,
+    tarefaId: string,
+    opcoes: { modo?: ModoPermissao; contaId?: string; equipe?: string } = {},
+  ): Promise<IniciarResposta> {
+    return this.req(
+      'POST',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/iniciar`),
+      IniciarResposta,
+      {
+        ...(opcoes.modo ? { modo: opcoes.modo } : {}),
+        ...(opcoes.contaId ? { contaId: opcoes.contaId } : {}),
+        ...(opcoes.equipe ? { equipe: opcoes.equipe } : {}),
+      },
+    );
+  }
+
+  /** `null` quando a tarefa não está com uma equipe. */
+  async obterOrquestracao(projetoId: string, tarefaId: string): Promise<Orquestracao | null> {
+    try {
+      return await this.req(
+        'GET',
+        this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/orquestracao`),
+        Orquestracao,
+      );
+    } catch (erro) {
+      if (erro instanceof ErroDaemon && erro.statusCode === 404) return null;
+      throw erro;
+    }
+  }
+
+  listarOrquestracoes(projetoId: string): Promise<ResumoOrquestracao[]> {
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/orquestracoes`,
+      z.array(ResumoOrquestracao),
+    );
+  }
+
+  continuarEquipe(projetoId: string, tarefaId: string): Promise<Orquestracao> {
+    return this.req(
+      'POST',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/orquestracao/continuar`),
+      Orquestracao,
+    );
+  }
+
+  assumirTarefa(projetoId: string, tarefaId: string): Promise<Orquestracao> {
+    return this.req(
+      'POST',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/orquestracao/assumir`),
+      Orquestracao,
+    );
+  }
+
+  /** Todas as conversas da tarefa (uma por etapa e rodada, com equipe). */
+  sessoesDaTarefa(projetoId: string, tarefaId: string): Promise<Sessao[]> {
+    return this.req(
+      'GET',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessoes`),
+      z.array(Sessao),
+    );
+  }
+
+  sessaoPorId(projetoId: string, tarefaId: string, sessaoId: string): Promise<SessaoDetalhe> {
+    return this.req(
+      'GET',
+      this.rotaTarefas(
+        projetoId,
+        `/${encodeURIComponent(tarefaId)}/sessoes/${encodeURIComponent(sessaoId)}`,
+      ),
+      SessaoDetalhe,
+    );
+  }
+
+  mudarEquipeTarefa(
+    projetoId: string,
+    tarefaId: string,
+    mudanca: MudarEquipeTarefa,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/equipe`),
+      TarefaDetalhe,
+      mudanca,
+    );
+  }
+
+  quadro(projetoId: string): Promise<Quadro> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/quadro`, Quadro);
+  }
+
+  equipeDoProjeto(projetoId: string): Promise<EquipeDoProjeto> {
+    return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/equipe`, EquipeDoProjeto);
+  }
+
+  mudarEquipePadrao(projetoId: string, padrao: string | null): Promise<EquipeDoProjeto> {
+    return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/equipe`, EquipeDoProjeto, {
+      padrao,
+    });
+  }
+
+  validarEquipe(projetoId: string, yaml: string): Promise<ResultadoValidacaoEquipe> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/equipes/validar`,
+      ResultadoValidacaoEquipe,
+      { yaml },
+    );
+  }
+
+  criarEquipe(
+    projetoId: string,
+    corpo: { id: string; modelo?: ModeloEquipe; copiarDe?: string },
+  ): Promise<EquipeDoProjeto> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/equipes`,
+      EquipeDoProjeto,
+      corpo,
+    );
+  }
+
+  salvarEquipe(
+    projetoId: string,
+    id: string,
+    corpo: { equipe: Equipe } | { yaml: string },
+  ): Promise<EquipeDoProjeto> {
+    return this.req(
+      'PUT',
+      `/projetos/${encodeURIComponent(projetoId)}/equipes/${encodeURIComponent(id)}`,
+      EquipeDoProjeto,
+      corpo,
+    );
+  }
+
+  apagarEquipe(projetoId: string, id: string): Promise<EquipeDoProjeto> {
+    return this.req(
+      'DELETE',
+      `/projetos/${encodeURIComponent(projetoId)}/equipes/${encodeURIComponent(id)}`,
+      EquipeDoProjeto,
+    );
+  }
+
+  agentesDaEquipe(projetoId: string): Promise<AgentesDoProjeto> {
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/agentes-equipe`,
+      AgentesDoProjeto,
+    );
+  }
+
+  salvarAgenteEquipe(projetoId: string, id: string, texto: string): Promise<AgentesDoProjeto> {
+    return this.req(
+      'PUT',
+      `/projetos/${encodeURIComponent(projetoId)}/agentes-equipe/${encodeURIComponent(id)}`,
+      AgentesDoProjeto,
+      { texto },
+    );
+  }
+
+  personalizarAgente(projetoId: string, id: string): Promise<AgentesDoProjeto> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/agentes-equipe/${encodeURIComponent(id)}/personalizar`,
+      AgentesDoProjeto,
+    );
+  }
+
+  /** Apaga o agente do projeto; num embutido personalizado, volta ao padrão. */
+  apagarAgenteEquipe(projetoId: string, id: string): Promise<AgentesDoProjeto> {
+    return this.req(
+      'DELETE',
+      `/projetos/${encodeURIComponent(projetoId)}/agentes-equipe/${encodeURIComponent(id)}`,
+      AgentesDoProjeto,
+    );
+  }
+
+  // ── Montar com IA (assistente) ────────────────────────────────────────────
+
+  novaConversaAssistente(corpo: NovaConversaAssistente): Promise<ConversaAssistente> {
+    return this.req('POST', '/assistente/conversas', ConversaAssistente, corpo);
+  }
+
+  conversaAssistente(id: string): Promise<ConversaAssistente> {
+    return this.req('GET', `/assistente/conversas/${encodeURIComponent(id)}`, ConversaAssistente);
+  }
+
+  falarComAssistente(id: string, texto: string, rascunho?: string): Promise<ConversaAssistente> {
+    return this.req(
+      'POST',
+      `/assistente/conversas/${encodeURIComponent(id)}/mensagens`,
+      ConversaAssistente,
+      {
+        texto,
+        ...(rascunho !== undefined ? { rascunho } : {}),
+      },
+    );
+  }
+
+  aplicarProposta(id: string, n: number): Promise<ConversaAssistente> {
+    return this.req(
+      'POST',
+      `/assistente/conversas/${encodeURIComponent(id)}/propostas/${n}/aplicar`,
+      ConversaAssistente,
+    );
+  }
+
+  desfazerProposta(id: string, n: number): Promise<ConversaAssistente> {
+    return this.req(
+      'POST',
+      `/assistente/conversas/${encodeURIComponent(id)}/propostas/${n}/desfazer`,
+      ConversaAssistente,
+    );
+  }
+
+  verificacaoDoProjeto(projetoId: string): Promise<VerificacaoDoProjeto> {
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/verificacao`,
+      VerificacaoDoProjeto,
+    );
+  }
+
+  confirmarVerificacao(
+    projetoId: string,
+    config: ConfigVerificacao,
+  ): Promise<VerificacaoDoProjeto> {
+    return this.req(
+      'PUT',
+      `/projetos/${encodeURIComponent(projetoId)}/verificacao`,
+      VerificacaoDoProjeto,
+      config,
+    );
   }
 
   mudarModo(projetoId: string, tarefaId: string, modo: ModoPermissao): Promise<SessaoDetalhe> {

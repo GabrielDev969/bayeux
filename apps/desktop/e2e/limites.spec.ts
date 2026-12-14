@@ -9,6 +9,7 @@ const EXEMPLO = join(__dirname, '..', '..', '..', 'packages', 'indexer', 'test',
 /** Agente simulado com 85% da janela de 5 horas e 10% da semanal usados (passa do alerta de 80%). */
 const AMBIENTE = {
   BAYEUX_PROVEDOR: 'fake',
+  BAYEUX_EQUIPE_PADRAO: 'agente-unico',
   BAYEUX_FAKE_ATRASO_MS: '80',
   BAYEUX_FAKE_LIMITES: '0.85,0.10',
   BAYEUX_REGISTRAR_NOTIFICACOES: '1',

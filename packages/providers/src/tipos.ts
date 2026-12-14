@@ -42,6 +42,16 @@ export interface OpcoesSessao {
   plugins?: string[];
   /** Configurações extras da sessão (o `settings.json` do projeto sem arquivos gerados: regras de negação e hook). */
   configuracoes?: Record<string, unknown>;
+  /**
+   * Ferramentas embutidas disponíveis (opção `tools` do Agent SDK), para permissão mínima por etapa (v0.10):
+   * estudo e revisão só com `Read, Grep, Glob`. Ausente = todas. As ferramentas MCP do Bayeux ficam sempre.
+   */
+  ferramentasPermitidas?: string[];
+  /** Limite de turnos do agente nesta sessão (`maxTurns`). */
+  maxTurnos?: number;
+  /** Etapa e agente da equipe (v0.10); só metadados (o agente simulado escolhe o roteiro por eles). */
+  etapa?: string;
+  agente?: string;
 }
 
 export interface Custo {

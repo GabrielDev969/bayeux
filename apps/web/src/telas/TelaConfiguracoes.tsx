@@ -114,6 +114,17 @@ export function TelaConfiguracoes() {
             ]}
           />
         </Linha>
+        <Linha
+          titulo="Agentes ao mesmo tempo"
+          descricao="Máximo de agentes trabalhando juntos na máquina; as outras tarefas esperam na fila do orquestrador."
+        >
+          <Segmentado<string>
+            rotulo="Agentes ao mesmo tempo"
+            valor={String(configuracoes.maxAgentesSimultaneos)}
+            aoMudar={(v) => void salvar({ maxAgentesSimultaneos: Number(v) })}
+            opcoes={['1', '2', '3', '4', '6'].map((n) => ({ valor: n, rotulo: n }))}
+          />
+        </Linha>
         <Linha titulo="Idioma" descricao="Outros idiomas ficam para depois.">
           <span className="text-texto-2">Português (Brasil)</span>
         </Linha>

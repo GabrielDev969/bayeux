@@ -58,17 +58,104 @@ export const ROTULO_COMPLEXIDADE: Record<Complexidade, string> = {
   complexa: 'complexa',
 };
 
-/** Etapas do fluxo de agentes e o entregável de cada uma (`.bayeux/tarefas/<pasta>/`). */
-export const ETAPAS = ['estudo', 'execucao', 'revisao', 'testes'] as const;
-export const NomeEtapa = z.enum(ETAPAS);
+/**
+ * Etapas embutidas do fluxo de agentes e o entregável de cada uma (`.bayeux/tarefas/<pasta>/`). Desde o
+ * ajuste da v0.10, uma equipe pode criar etapas próprias (`ux`, `docs`...), cada uma com um tipo.
+ */
+export const ETAPAS = ['estudo', 'execucao', 'revisao', 'seguranca', 'testes'] as const;
+export const EtapaEmbutida = z.enum(ETAPAS);
+export type EtapaEmbutida = z.infer<typeof EtapaEmbutida>;
+
+/** Id de etapa: uma embutida ou uma criada pela equipe (letras minúsculas, números e hífens). */
+export const NomeEtapa = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,39}$/, 'Use letras minúsculas, números e hífens (ex.: "ux", "docs").');
 export type NomeEtapa = z.infer<typeof NomeEtapa>;
 
-export const ARQUIVO_DA_ETAPA: Record<NomeEtapa, string> = {
+/** Etapas que toda tarefa tem desde a criação; `seguranca` e as próprias só nas equipes que as declaram. */
+export const ETAPAS_BASE = ['estudo', 'execucao', 'revisao', 'testes'] as const satisfies readonly EtapaEmbutida[];
+
+/**
+ * Tipo da etapa (ajuste da v0.10): define a coluna do Kanban, as ferramentas mínimas, se ela julga
+ * (aprova ou reprova) e o limite de voltas. Com o tipo, as etapas ficam livres e o Kanban fica fixo.
+ */
+export const TIPOS_ETAPA = ['leitura', 'escrita', 'julgamento', 'teste'] as const;
+export const TipoEtapa = z.enum(TIPOS_ETAPA);
+export type TipoEtapa = z.infer<typeof TipoEtapa>;
+
+export const ROTULO_TIPO_ETAPA: Record<TipoEtapa, string> = {
+  leitura: 'Leitura (estuda, não edita)',
+  escrita: 'Escrita (edita o código)',
+  julgamento: 'Julgamento (aprova ou reprova)',
+  teste: 'Teste (roda e relata)',
+};
+
+/** Status da tarefa enquanto uma etapa de cada tipo roda. */
+export const STATUS_DO_TIPO = {
+  leitura: 'estudando',
+  escrita: 'trabalhando',
+  julgamento: 'revisando',
+  teste: 'testando',
+} as const satisfies Record<TipoEtapa, string>;
+
+export const TIPO_DA_ETAPA: Record<EtapaEmbutida, TipoEtapa> = {
+  estudo: 'leitura',
+  execucao: 'escrita',
+  revisao: 'julgamento',
+  seguranca: 'julgamento',
+  testes: 'teste',
+};
+
+export const ARQUIVO_DA_ETAPA: Record<EtapaEmbutida, string> = {
   estudo: 'estudo.md',
   execucao: 'execucao.md',
   revisao: 'revisao.md',
+  seguranca: 'seguranca.md',
   testes: 'testes.md',
 };
+
+export const ROTULO_ETAPA: Record<EtapaEmbutida, string> = {
+  estudo: 'Estudo',
+  execucao: 'Execução',
+  revisao: 'Revisão',
+  seguranca: 'Segurança',
+  testes: 'Testes',
+};
+
+/** Status da tarefa enquanto cada etapa embutida roda. */
+export const STATUS_DA_ETAPA = {
+  estudo: 'estudando',
+  execucao: 'trabalhando',
+  revisao: 'revisando',
+  seguranca: 'revisando',
+  testes: 'testando',
+} as const satisfies Record<EtapaEmbutida, string>;
+
+export function ehEtapaEmbutida(etapa: string): etapa is EtapaEmbutida {
+  return (ETAPAS as readonly string[]).includes(etapa);
+}
+
+/** "Ux e acessibilidade" de `ux-e-acessibilidade`; o nome das embutidas. */
+export function rotuloPadraoDaEtapa(etapa: string): string {
+  if (ehEtapaEmbutida(etapa)) return ROTULO_ETAPA[etapa];
+  const t = etapa.replace(/-/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Entregável padrão: o das embutidas, `<id>.md` nas próprias. */
+export function arquivoPadraoDaEtapa(etapa: string): string {
+  return ehEtapaEmbutida(etapa) ? ARQUIVO_DA_ETAPA[etapa] : `${etapa}.md`;
+}
+
+/** Nomes que a pasta da tarefa já usa e uma etapa não pode tomar como entregável. */
+export const ARQUIVOS_RESERVADOS = ['pedido.md', 'verificacao.md', 'git.json'] as const;
+
+/** Resultado que revisão e testes informam em `concluir_etapa` (v0.10). */
+export const ResultadoEtapa = z.enum(['aprovado', 'reprovado']);
+export type ResultadoEtapa = z.infer<typeof ResultadoEtapa>;
+
+/** Entregável da verificação determinística (lint, typecheck, testes e segurança), gravado pelo daemon. */
+export const ARQUIVO_VERIFICACAO = 'verificacao.md';
 
 export const ARQUIVO_PEDIDO = 'pedido.md';
 
@@ -219,21 +306,32 @@ export const Tarefa = z.object({
   mcps: z.array(z.string()).nullable().default(null),
   /** Issue de origem (v0.9); `null` nas criadas no formulário. */
   origem: OrigemTarefa.nullable().default(null),
+  /** Equipe da tarefa (v0.10): id de uma equipe do projeto, `agente-unico` ou `null` (a do projeto, senão a padrão). */
+  equipe: z.string().nullable().default(null),
+  /** Urgente não é pausada perto do limite da conta (v0.10). */
+  urgente: z.boolean().default(false),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });
 export type Tarefa = z.infer<typeof Tarefa>;
 
-export const StatusEtapa = z.enum(['pendente', 'concluida']);
+/** `pulada`: a condição (`quando`) da etapa na equipe não bateu com a tarefa (ajuste da v0.10). */
+export const StatusEtapa = z.enum(['pendente', 'concluida', 'pulada']);
 export type StatusEtapa = z.infer<typeof StatusEtapa>;
 
 export const Etapa = z.object({
   etapa: NomeEtapa,
+  /** Nome para a tela ("UX e acessibilidade"); nas embutidas, o rótulo delas. */
+  nome: z.string().default(''),
+  tipo: TipoEtapa.default('escrita'),
   /** Entregável relativo à raiz do projeto. */
   arquivo: z.string(),
   status: StatusEtapa,
   /** Quantas vezes o agente entrou na etapa (1 = feita de primeira; v0.6). */
   tentativas: z.number().int().nonnegative().default(0),
+  /** Último julgamento de revisão ou testes (v0.10); `null` nas etapas sem julgamento. */
+  resultado: ResultadoEtapa.nullable().default(null),
+  motivo: z.string().nullable().default(null),
   atualizadaEm: z.iso.datetime(),
 });
 export type Etapa = z.infer<typeof Etapa>;

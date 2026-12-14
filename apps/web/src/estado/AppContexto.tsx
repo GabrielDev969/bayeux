@@ -74,8 +74,17 @@ interface ValorApp {
     alvo: { projetoId: string; tarefaId: string },
     tarefa?: Pick<Tarefa, 'codigo' | 'status'>,
   ) => Promise<void>;
-  /** Inicia o agente na tarefa (modo e conta escolhidos; sem eles, os padrões) e abre a aba dele. */
-  iniciarAgente: (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string) => Promise<void>;
+  /**
+   * Inicia a tarefa (modo, conta e equipe escolhidos; sem eles, os padrões) e abre a aba dela. Com equipe,
+   * a tarefa entra na fila do orquestrador e a aba mostra o agente da vez.
+   */
+  iniciarAgente: (
+    projetoId: string,
+    tarefaId: string,
+    modo?: ModoPermissao,
+    contaId?: string,
+    equipe?: string,
+  ) => Promise<void>;
   /** Contas conectadas e a padrão geral (`null` até carregar). */
   contas: ListaContas | null;
   /** Limites de uso de cada conta (último valor visto; `null` até carregar). */
@@ -367,9 +376,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const iniciarAgente = useCallback(
-    async (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string) => {
+    async (projetoId: string, tarefaId: string, modo?: ModoPermissao, contaId?: string, equipe?: string) => {
       if (!cliente) return;
-      await cliente.iniciarSessao(projetoId, tarefaId, modo, contaId);
+      await cliente.iniciarTarefa(projetoId, tarefaId, {
+        ...(modo ? { modo } : {}),
+        ...(contaId ? { contaId } : {}),
+        ...(equipe ? { equipe } : {}),
+      });
       await abrirAgente({ projetoId, tarefaId });
       recarregarSessoes().catch(() => undefined);
     },

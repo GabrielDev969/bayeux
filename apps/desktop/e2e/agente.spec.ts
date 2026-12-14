@@ -7,7 +7,7 @@ import { abrirApp, simularEscolhaDePasta } from './app';
 const EXEMPLO = join(__dirname, '..', '..', '..', 'packages', 'indexer', 'test', 'exemplos', 'next-loja');
 
 /** Agente simulado (sem tokens), devagar o bastante para a interface mostrar cada passo; notificações registradas. */
-const AMBIENTE = { BAYEUX_PROVEDOR: 'fake', BAYEUX_FAKE_ATRASO_MS: '80', BAYEUX_REGISTRAR_NOTIFICACOES: '1' };
+const AMBIENTE = { BAYEUX_PROVEDOR: 'fake', BAYEUX_EQUIPE_PADRAO: 'agente-unico', BAYEUX_FAKE_ATRASO_MS: '80', BAYEUX_REGISTRAR_NOTIFICACOES: '1' };
 
 async function notificacoes(app: ElectronApplication): Promise<{ titulo: string; corpo: string }[]> {
   return app.evaluate(() => (globalThis as { __bayeuxNotificacoes?: { titulo: string; corpo: string }[] }).__bayeuxNotificacoes ?? []);

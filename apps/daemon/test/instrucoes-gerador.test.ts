@@ -187,7 +187,7 @@ describe('fonte e gerados', () => {
   it('fonte apagada remove o gerado; fonte inválida mantém o gerado e acusa o erro', async () => {
     await gerador.gerar();
     await rm(join(raiz, '.bayeux/agentes/testador.md'));
-    await writeFile(join(raiz, '.bayeux/agentes/revisor.md'), '---\npapel: x\nmodelo: opus\n---\n');
+    await writeFile(join(raiz, '.bayeux/agentes/revisor.md'), '---\npapel: x\nmodelo: gpt-4\n---\n');
     const relatorio = await gerador.gerar();
     expect(relatorio.removidos).toEqual(['.claude/agents/testador.md']);
     expect(relatorio.erros).toEqual([{ caminho: '.bayeux/agentes/revisor.md', mensagem: expect.stringContaining('modelo') }]);

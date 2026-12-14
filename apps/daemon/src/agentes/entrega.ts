@@ -99,6 +99,32 @@ export async function diffDoArquivo(raiz: string, arquivo: ArquivoAlterado, base
   return cortar(arquivo.caminho, r.codigo === 0 ? r.saida : '');
 }
 
+/** Diff inteiro mandado ao revisor: mais que isto, ele recebe o começo e lê o resto pelos arquivos. */
+export const LIMITE_DIFF_REVISOR = 40_000;
+
+/**
+ * Diff da tarefa inteira para o revisor (v0.10), arquivo por arquivo e cortado em `limite`: com ele na
+ * primeira mensagem, o revisor não gasta voltas lendo cada arquivo. `null` sem git ou sem mudança.
+ */
+export async function diffDaTarefa(raiz: string, base?: string, limite = LIMITE_DIFF_REVISOR): Promise<string | null> {
+  const { arquivos, semGit } = await arquivosAlterados(raiz, base);
+  if (semGit || arquivos.length === 0) return null;
+  const partes: string[] = [];
+  let total = 0;
+  for (const a of arquivos) {
+    const d = a.situacao === 'removido' ? { diff: `Arquivo removido: ${a.caminho}`, cortado: false } : await diffDoArquivo(raiz, a, base);
+    if (!d.diff) continue;
+    if (total + d.diff.length > limite) {
+      const resto = arquivos.length - partes.length;
+      partes.push(`[diff cortado: faltam ${resto} arquivo(s); abra-os se precisar]`);
+      break;
+    }
+    partes.push(d.diff);
+    total += d.diff.length;
+  }
+  return partes.join('\n');
+}
+
 function extensao(nome: string): (typeof EXTENSOES_PROVA)[number] | null {
   const ext = nome.split('.').at(-1)?.toLowerCase() ?? '';
   return (EXTENSOES_PROVA as readonly string[]).includes(ext) ? (ext as (typeof EXTENSOES_PROVA)[number]) : null;

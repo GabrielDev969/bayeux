@@ -84,8 +84,10 @@ export function paraAgenteClaude(nome: string, textoNeutro: string, extras: Reco
     name: nomeClaudeDoAgente(nome),
     description: cabecalho.papel,
     tools: ferramentas.join(', '),
-    model: MODELO[cabecalho.nivel_modelo],
+    model: cabecalho.modelo ?? MODELO[cabecalho.nivel_modelo],
     effort: EFFORT[cabecalho.esforco],
+    ...(cabecalho.max_voltas ? { maxTurns: cabecalho.max_voltas } : {}),
+    ...(cabecalho.skills?.length ? { skills: cabecalho.skills } : {}),
     ...extras,
   };
   for (const [chave, valor] of Object.entries(dados)) if (valor === null) delete dados[chave];
@@ -143,6 +145,12 @@ export function deAgenteClaude(nome: string, texto: string): { neutro: string; e
     }
   }
   delete claude.tools;
+  // Ajuste da v0.10: limite de voltas e skills têm tradução no formato neutro.
+  const maxVoltas = typeof claude.maxTurns === 'number' && Number.isInteger(claude.maxTurns) && claude.maxTurns > 0 ? claude.maxTurns : undefined;
+  if (maxVoltas !== undefined) delete claude.maxTurns;
+  const skills =
+    Array.isArray(claude.skills) && claude.skills.every((x) => typeof x === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(x)) ? (claude.skills as string[]) : undefined;
+  if (skills) delete claude.skills;
   Object.assign(extras, claude);
 
   const neutro = montarFrontmatter(
@@ -151,6 +159,8 @@ export function deAgenteClaude(nome: string, texto: string): { neutro: string; e
       nivel_modelo: nivel,
       esforco,
       ferramentas,
+      ...(maxVoltas !== undefined ? { max_voltas: maxVoltas } : {}),
+      ...(skills?.length ? { skills } : {}),
     },
     corpo.startsWith('\n') ? corpo : `\n${corpo}`,
   );

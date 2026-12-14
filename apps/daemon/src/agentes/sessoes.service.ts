@@ -37,13 +37,14 @@ import {
   type SessaoDetalhe,
   type SessaoResumo,
   type Tarefa,
+  NomeEtapa,
 } from '@bayeux/core';
 import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
 import { somarUso, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao, type UsoAcumulado } from '@bayeux/providers';
-import { and, asc, eq, inArray, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
-import { mensagens, perguntas, sessoes, tarefas } from '../banco/schema';
+import { mensagens, orquestracoes, perguntas, sessoes, tarefas } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
 import { buscarProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
@@ -63,7 +64,7 @@ import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProv
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
 
-type LinhaSessao = typeof sessoes.$inferSelect;
+export type LinhaSessao = typeof sessoes.$inferSelect;
 type LinhaPergunta = typeof perguntas.$inferSelect;
 
 /** O que só existe enquanto o agente está rodando. */
@@ -88,6 +89,44 @@ interface Viva {
 interface Fixos {
   modelo: string | null;
   esforco: string | null;
+}
+
+/**
+ * Ganchos do orquestrador das equipes (v0.10), registrados por ele ao iniciar. As sessões de etapa
+ * (`sessoes.etapa` preenchida) pedem a ele o prompt e as ferramentas e avisam quando a vez termina.
+ */
+export interface GanchosEquipe {
+  /** Prompt de sistema e ferramentas da sessão de uma etapa (também ao retomar depois de reiniciar). */
+  configDaSessao(linha: LinhaSessao, tarefa: Tarefa): Promise<{ promptSistema: string; ferramentasPermitidas?: string[]; maxTurnos?: number; mcps?: string[] }>;
+  /** A vez do agente terminou (sem mensagens na fila): o orquestrador decide o próximo passo. */
+  aoFimDaVez(sessaoId: string, resultado: 'sucesso' | 'erro' | 'interrompida'): Promise<void>;
+  /** "Pedir ajustes" na entrega de uma tarefa com equipe: `true` se o orquestrador assumiu (nova rodada). */
+  aoPedirAjustes(linha: LinhaSessao, motivo: string): Promise<boolean>;
+  /** O usuário retomou a sessão de uma etapa (mensagem ou resposta): a orquestração volta a rodar. */
+  aoRetomar(linha: LinhaSessao): Promise<void>;
+  /** Uso novo registrado na tarefa (orçamento). */
+  aoUso(linha: LinhaSessao): Promise<void>;
+  /** A etapa da sessão julga (`se_reprovar`/`se_falhar`)? E é a última (pode entregar)? */
+  papelDaEtapa(linha: LinhaSessao): { julga: boolean; ultima: boolean };
+  verQuadro(projetoId: string): Promise<string>;
+  enviarMensagem(linha: LinhaSessao, agente: string, texto: string): Promise<string>;
+}
+
+/** Parâmetros de uma sessão de etapa (v0.10), montados pelo orquestrador. */
+export interface NovaSessaoEtapa {
+  /** Chamado com o id da sessão logo depois de gravá-la, antes da primeira vez (o orquestrador marca a da vez). */
+  aoCriar?: (sessaoId: string) => void;
+  tarefa: Tarefa;
+  etapa: NomeEtapa;
+  agente: string;
+  rodada: number;
+  degrau: number;
+  modelo: string;
+  esforco: string;
+  modo: ModoPermissao;
+  contaId: string;
+  mensagem: string;
+  avisos: string[];
 }
 
 const ESPERA_ENCERRAMENTO_MS = 6_000;
@@ -116,6 +155,10 @@ function paraSessao(l: LinhaSessao): Sessao {
     esforco: l.esforco,
     contextoTokens: l.contextoTokens,
     contextoJanela: l.contextoJanela,
+    etapa: l.etapa === null ? null : NomeEtapa.parse(l.etapa),
+    agente: l.agente,
+    rodada: l.rodada,
+    degrau: l.degrau,
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -170,6 +213,19 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   /** Conversas sendo compactadas ("Pausar"): não aceitam mensagem até terminar. */
   private readonly compactando = new Set<string>();
   private encerrando = false;
+  /** Tarefas com o agente único sendo iniciado (dois cliques ao mesmo tempo: o segundo leva 409). */
+  private readonly iniciando = new Set<string>();
+  private ganchos: GanchosEquipe | null = null;
+
+  /** O orquestrador se registra aqui (evita dependência circular entre os serviços). */
+  definirGanchos(g: GanchosEquipe): void {
+    this.ganchos = g;
+  }
+
+  /** Ganchos só valem para sessões de etapa; as de agente único seguem o fluxo da v0.5. */
+  private daEquipe(linha: LinhaSessao): GanchosEquipe | null {
+    return linha.etapa ? this.ganchos : null;
+  }
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
@@ -309,10 +365,113 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     });
   }
 
-  obter(projetoId: string, tarefaId: string): SessaoDetalhe {
+  /** A conversa da vez (a mais recente) ou, com `sessaoId`, a de uma etapa e rodada anteriores. */
+  obter(projetoId: string, tarefaId: string, sessaoId?: string): SessaoDetalhe {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
-    return this.detalhe(linha);
+    if (!sessaoId || sessaoId === linha.id) return this.detalhe(linha);
+    const outra = this.banco
+      .select()
+      .from(sessoes)
+      .where(and(eq(sessoes.id, sessaoId), eq(sessoes.tarefaId, tarefaId)))
+      .get();
+    if (!outra) throw new NotFoundException({ mensagem: 'Conversa não encontrada nesta tarefa.' });
+    return this.detalhe(outra);
+  }
+
+  /** Todas as conversas da tarefa, da primeira à da vez (equipes: uma por etapa e rodada). */
+  listarDaTarefa(projetoId: string, tarefaId: string): Sessao[] {
+    this.tarefas.obter(projetoId, tarefaId);
+    return this.banco
+      .select()
+      .from(sessoes)
+      .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId)))
+      .orderBy(asc(sessoes.criadaEm), asc(sql`rowid`))
+      .all()
+      .map(paraSessao);
+  }
+
+  /** A sessão está rodando (ou esperando resposta) neste processo. */
+  viva(sessaoId: string): boolean {
+    return this.vivas.has(sessaoId);
+  }
+
+  /** Sessão pelo id (orquestrador). */
+  sessao(sessaoId: string): Sessao {
+    return paraSessao(this.linha(sessaoId));
+  }
+
+  /** Mensagem de sistema na conversa (avisos do orquestrador). */
+  avisar(sessaoId: string, texto: string, nivel: 'info' | 'erro' = 'info'): void {
+    this.gravarMensagem(sessaoId, { papel: 'sistema', nivel, texto });
+  }
+
+  /** Manda uma mensagem do Bayeux ao agente da sessão (lembrete do orquestrador), como se fosse do usuário. */
+  async lembrar(sessaoId: string, texto: string): Promise<void> {
+    const linha = this.linha(sessaoId);
+    this.gravarMensagem(linha.id, { papel: 'usuario', texto });
+    const viva = this.vivas.get(linha.id);
+    if (viva) viva.fila.push(texto);
+    else await this.retomarEComecar(linha, texto);
+  }
+
+  /**
+   * Sessão nova de uma etapa da equipe (v0.10): modelo, esforço, prompt e ferramentas da etapa, com a
+   * mensagem do orquestrador como primeira mensagem. A vez começa na hora.
+   */
+  async iniciarEtapa(n: NovaSessaoEtapa): Promise<Sessao> {
+    const id = randomUUID();
+    const preparo = await this.git.preparar(n.tarefa);
+    const fixos: Fixos = { modelo: n.modelo, esforco: n.esforco };
+    const linhaPrevia = { id, etapa: n.etapa, agente: n.agente } as LinhaSessao;
+    const opts = await this.opcoes(id, preparo.raiz, n.tarefa, [], n.modo, n.contaId, fixos, {}, linhaPrevia);
+    const externa = await this.provedor.iniciarSessao(opts);
+    const agora = new Date().toISOString();
+    this.banco
+      .insert(sessoes)
+      .values({
+        id,
+        tarefaId: n.tarefa.id,
+        projetoId: n.tarefa.projetoId,
+        provedor: this.provedor.id,
+        sessaoExterna: externa.id,
+        estado: 'ociosa',
+        modo: n.modo,
+        contaId: n.contaId,
+        modelo: fixos.modelo,
+        esforco: fixos.esforco,
+        etapa: n.etapa,
+        agente: n.agente,
+        rodada: n.rodada,
+        degrau: n.degrau,
+        criadaEm: agora,
+        atualizadaEm: agora,
+      })
+      .run();
+    this.registradas.add(externa.id);
+    for (const aviso of [...preparo.avisos, ...n.avisos]) this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: aviso });
+    this.gravarMensagem(id, { papel: 'usuario', texto: n.mensagem });
+    n.aoCriar?.(id);
+    this.comecarVez(id, n.mensagem);
+    return paraSessao(this.linha(id));
+  }
+
+  /** Nova rodada numa conversa que já existe (retorno que retoma a execução). */
+  marcarRodada(sessaoId: string, rodada: number): void {
+    this.banco.update(sessoes).set({ rodada, atualizadaEm: new Date().toISOString() }).where(eq(sessoes.id, sessaoId)).run();
+    const linha = this.linha(sessaoId);
+    this.eventos.emitir({ tipo: 'sessao.atualizada', projetoId: linha.projetoId, sessao: paraSessao(linha) });
+  }
+
+  /** Interrompe a sessão da vez de uma tarefa, sem mensagem de sistema extra (orçamento, pausa). */
+  async pararSessao(sessaoId: string): Promise<void> {
+    const linha = this.linha(sessaoId);
+    const viva = this.vivas.get(linha.id);
+    if (!viva) return;
+    viva.fila.length = 0;
+    this.cancelarAjudas(viva, 'O Bayeux parou o agente.');
+    await this.provedor.interromper(linha.sessaoExterna);
+    await viva.rodando;
   }
 
   /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem. */
@@ -327,6 +486,25 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,
       });
     }
+    if (this.iniciando.has(tarefaId)) {
+      throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
+    }
+    this.iniciando.add(tarefaId);
+    try {
+      return await this.iniciarAgenteUnico(projeto, tarefa, modo, contaEscolhida);
+    } finally {
+      this.iniciando.delete(tarefaId);
+    }
+  }
+
+  private async iniciarAgenteUnico(
+    projeto: ReturnType<typeof buscarProjeto>,
+    tarefa: Tarefa,
+    modo: ModoPermissao,
+    contaEscolhida: string | undefined,
+  ): Promise<SessaoDetalhe> {
+    const projetoId = projeto.id;
+    const tarefaId = tarefa.id;
     const id = randomUUID();
     if (contaEscolhida && !this.contas.existe(contaEscolhida)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     // Fica gravada na conversa: o histórico do Claude Code mora no perfil da conta.
@@ -388,7 +566,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     this.gravarMensagem(linha.id, { papel: 'usuario', texto });
     const viva = this.vivas.get(linha.id);
     if (viva) viva.fila.push(texto);
-    else await this.retomarEComecar(linha, texto);
+    else {
+      await this.daEquipe(linha)?.aoRetomar(linha);
+      await this.retomarEComecar(linha, texto);
+    }
     return this.detalhe(this.linha(linha.id));
   }
 
@@ -475,7 +656,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       }
       const texto = respostaComoMensagem(pergunta.conteudo, resposta);
       if (viva) viva.fila.push(texto);
-      else await this.retomarEComecar(this.linha(linha.id), texto);
+      else {
+        await this.daEquipe(linha)?.aoRetomar(linha);
+        await this.retomarEComecar(this.linha(linha.id), texto);
+      }
     }
     return this.detalhe(this.linha(linha.id));
   }
@@ -516,6 +700,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
       this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
       return this.detalhe(this.linha(linha.id));
+    }
+    if (await this.daEquipe(linha)?.aoPedirAjustes(linha, motivo || 'Ajustes pedidos na revisão.')) {
+      return this.detalhe(this.linhaDaTarefa(linha.projetoId, linha.tarefaId) ?? this.linha(linha.id));
     }
     await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'trabalhando', 'usuario', motivo || 'Ajustes pedidos na revisão.');
     const texto = mensagemDeAjustes(motivo);
@@ -686,6 +873,7 @@ ${r.resumo}
           linha.contaId,
           { modelo: linha.modelo, esforco: linha.esforco },
           JSON.parse(linha.usoSdk) as UsoAcumulado,
+          linha,
         ),
       );
       this.registradas.add(linha.sessaoExterna);
@@ -711,10 +899,11 @@ ${r.resumo}
     this.vivas.set(sessaoId, viva);
     this.mudarEstado(sessaoId, 'rodando');
     this.emitirAtividade(sessaoId, viva.atividade);
+    let resultado: 'sucesso' | 'erro' | 'interrompida' = 'sucesso';
     viva.rodando = (async () => {
       let proxima: string | undefined = texto;
       while (proxima !== undefined) {
-        await this.rodarVez(sessaoId, proxima, viva);
+        resultado = await this.rodarVez(sessaoId, proxima, viva);
         // Mensagens que chegaram durante a vez seguem para o agente (a interrupção esvazia a fila antes).
         proxima = this.encerrando ? undefined : viva.fila.shift();
       }
@@ -724,6 +913,12 @@ ${r.resumo}
         if (this.vivas.get(sessaoId) === viva) {
           this.vivas.delete(sessaoId);
           this.emitirAtividade(sessaoId, atividadeParada(sessaoId));
+        }
+        // Equipes: com a vez encerrada, o orquestrador passa o bastão (ou devolve a tarefa).
+        const linha = this.banco.select().from(sessoes).where(eq(sessoes.id, sessaoId)).get();
+        const ganchos = linha && !this.encerrando ? this.daEquipe(linha) : null;
+        if (ganchos) {
+          ganchos.aoFimDaVez(sessaoId, resultado).catch((erro: unknown) => this.logger.error(`Orquestrador: ${(erro as Error).message}`));
         }
       });
   }
@@ -875,13 +1070,15 @@ ${r.resumo}
               tipoTarefa: tarefa.tipo,
               complexidade: tarefa.complexidade,
               esforco: atual.esforco,
+              agente: atual.agente,
             },
             evento.uso,
             viva?.pesos ?? new Map(),
-            etapaDoStatus(tarefa.status),
+            this.etapaDoUso(atual, tarefa.status),
           );
           viva?.registros.push(...ids);
           if (viva) viva.pesos = new Map();
+          await this.daEquipe(atual)?.aoUso(atual);
         }
         this.emitirSessao(linha.id);
         return;
@@ -890,7 +1087,7 @@ ${r.resumo}
         const viva = this.vivas.get(linha.id);
         if (!viva) return;
         const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
-        const etapa = etapaDoStatus(tarefa.status);
+        const etapa = this.etapaDoUso(linha, tarefa.status);
         viva.pesos.set(etapa, (viva.pesos.get(etapa) ?? 0) + evento.peso);
         return;
       }
@@ -909,6 +1106,12 @@ ${r.resumo}
         this.economia.registrarVistos(linha.projetoId, evento.servidores);
         return;
     }
+  }
+
+  /** Etapa do registro de uso: a da sessão de equipe ou, no agente único, a do status da tarefa. */
+  private etapaDoUso(linha: LinhaSessao, status: string): EtapaUso {
+    if (linha.etapa === 'seguranca') return 'revisao';
+    return (linha.etapa as EtapaUso | null) ?? etapaDoStatus(status);
   }
 
   /** Pergunta nova: fica pendente, a sessão e a tarefa passam a "Aguardando você" e o app notifica. */
@@ -978,21 +1181,26 @@ ${r.resumo}
     contaId: string,
     fixos: Fixos,
     usoAcumulado: UsoAcumulado,
+    linha?: Pick<LinhaSessao, 'id' | 'etapa' | 'agente'> & Partial<LinhaSessao>,
   ): Promise<OpcoesSessao> {
     const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
     const esforco = Esforco.safeParse(fixos.esforco);
+    const equipe = linha?.etapa && this.ganchos ? await this.ganchos.configDaSessao(linha as LinhaSessao, tarefa) : null;
     return {
+      ...(linha?.etapa ? { etapa: linha.etapa, ...(linha.agente ? { agente: linha.agente } : {}) } : {}),
+      ...(equipe?.ferramentasPermitidas ? { ferramentasPermitidas: equipe.ferramentasPermitidas } : {}),
+      ...(equipe?.maxTurnos ? { maxTurnos: equipe.maxTurnos } : {}),
       ...(fixos.modelo ? { modelo: fixos.modelo } : {}),
       ...(esforco.success ? { esforco: EFFORT[esforco.data] as OpcoesSessao['esforco'] } : {}),
       usoAcumulado,
-      mcpsDesligados: this.economia.desligados(tarefa.projetoId, tarefa.mcps),
+      mcpsDesligados: this.economia.desligados(tarefa.projetoId, equipe?.mcps ?? tarefa.mcps),
       ambiente: await this.contas.ambiente(contaId),
       ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
       cwd: raiz,
       ...(raiz !== projeto.caminho ? { diretoriosAdicionais: [projeto.caminho] } : {}),
       pastaTarefa: tarefa.pasta,
-      promptSistema: promptDoFluxo(tarefa, this.git.obter(tarefa.id), this.git.padroes(tarefa.projetoId)),
+      promptSistema: equipe?.promptSistema ?? promptDoFluxo(tarefa, this.git.obter(tarefa.id), this.git.padroes(tarefa.projetoId)),
       ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
       regrasPermissao: [...regras],
       modo,
@@ -1013,9 +1221,35 @@ ${r.resumo}
         const d = await this.tarefas.mudarStatus(projetoId, tarefaId, status, 'agente', motivo).catch(comoErroDaFerramenta);
         return `Status de ${codigo}: ${d.tarefa.status}.`;
       },
-      concluirEtapa: async (arquivo) => {
-        await this.tarefas.concluirEtapa(projetoId, tarefaId, arquivo).catch(comoErroDaFerramenta);
-        return `Etapa entregue: ${tarefa.pasta}/${arquivo}.`;
+      concluirEtapa: async (arquivo, extra) => {
+        const linha = this.linha(sessaoId);
+        const papel = this.daEquipe(linha)?.papelDaEtapa(linha) ?? null;
+        const etapaDaSessao = linha.etapa === null ? null : NomeEtapa.parse(linha.etapa);
+        await this.tarefas
+          .concluirEtapa(projetoId, tarefaId, arquivo, {
+            ...extra,
+            etapaDaSessao,
+            julga: papel?.julga ?? false,
+          })
+          .catch(comoErroDaFerramenta);
+        if (linha.etapa) {
+          const julgou = papel?.julga || extra.resultado;
+          this.banco
+            .update(sessoes)
+            .set({ resultado: julgou ? (extra.resultado ?? null) : null, motivo: extra.motivo?.trim() || null })
+            .where(eq(sessoes.id, sessaoId))
+            .run();
+        }
+        if (!papel) return `Etapa entregue: ${tarefa.pasta}/${arquivo}.`;
+        if (extra.resultado === 'reprovado') return `Etapa entregue: ${tarefa.pasta}/${arquivo}, reprovada. Termine sua vez com um resumo curto: o Bayeux devolve a tarefa com o seu motivo.`;
+        return papel.ultima
+          ? `Etapa entregue: ${tarefa.pasta}/${arquivo}. Agora chame \`entregar_para_revisao\`.`
+          : `Etapa entregue: ${tarefa.pasta}/${arquivo}. Termine sua vez com um resumo curto: o Bayeux acorda o agente da próxima etapa.`;
+      },
+      verQuadro: () => (this.ganchos ? this.ganchos.verQuadro(projetoId) : Promise.resolve('Quadro indisponível.')),
+      enviarMensagem: async (agente, texto) => {
+        if (!this.ganchos) throw new ErroFerramenta('Mensagens entre agentes indisponíveis.');
+        return this.ganchos.enviarMensagem(this.linha(sessaoId), agente, texto).catch(comoErroDaFerramenta);
       },
       pedirAjuda: (texto, opcoes, multipla) => {
         const viva = this.vivas.get(sessaoId);
@@ -1030,6 +1264,11 @@ ${r.resumo}
         });
       },
       entregarParaRevisao: async (entrega: EntradaEntrega) => {
+        const linhaAtual = this.linha(sessaoId);
+        const papel = this.daEquipe(linhaAtual)?.papelDaEtapa(linhaAtual);
+        if (papel && !papel.ultima) {
+          throw new ErroFerramenta('Só a última etapa da equipe entrega para revisão. Conclua a sua etapa com `concluir_etapa`.');
+        }
         await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
         const alterados = await arquivosAlterados(raiz, this.git.obter(tarefaId)?.base);
         const data = new Date().toISOString().slice(0, 10);
@@ -1070,10 +1309,17 @@ ${r.resumo}
 
   private linhaDaTarefa(projetoId: string, tarefaId: string): LinhaSessao | undefined {
     this.tarefas.obter(projetoId, tarefaId); // 404 se a tarefa não existir
+    // Com equipe, a da vez é a que o orquestrador marcou (um retorno pode retomar uma conversa mais antiga).
+    const vez = this.banco.select({ id: orquestracoes.sessaoId }).from(orquestracoes).where(eq(orquestracoes.tarefaId, tarefaId)).get()?.id;
+    if (vez) {
+      const l = this.banco.select().from(sessoes).where(eq(sessoes.id, vez)).get();
+      if (l) return l;
+    }
     return this.banco
       .select()
       .from(sessoes)
       .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId)))
+      .orderBy(desc(sessoes.criadaEm), desc(sql`rowid`))
       .get();
   }
 

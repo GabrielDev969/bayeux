@@ -1,4 +1,4 @@
-import { ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, ETAPAS, PASTA_BAYEUX } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, ETAPAS_BASE, PASTA_BAYEUX } from '@bayeux/core';
 import { slug } from '@bayeux/indexer';
 import { gravar, ler } from '../comum/arquivos';
 
@@ -19,7 +19,7 @@ export function pastaDaTarefa(codigo: string, titulo: string): string {
 export async function criarEntregaveis(raiz: string, pasta: string, prompt: string): Promise<string[]> {
   const criados = [`${pasta}/${ARQUIVO_PEDIDO}`];
   await gravar(raiz, criados[0]!, prompt);
-  for (const etapa of ETAPAS) {
+  for (const etapa of ETAPAS_BASE) {
     const caminho = `${pasta}/${ARQUIVO_DA_ETAPA[etapa]}`;
     if ((await ler(raiz, caminho)) !== null) continue;
     await gravar(raiz, caminho, '');

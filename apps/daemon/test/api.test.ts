@@ -181,7 +181,7 @@ describe('GET /projetos, GET e DELETE /projetos/:id', () => {
 describe('GET e PATCH /configuracoes', () => {
   it('devolve os padrões', async () => {
     const res = await http().get('/configuracoes').set(amb.auth);
-    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro', bibliotecaPorConta: true });
+    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro', bibliotecaPorConta: true, maxAgentesSimultaneos: 3 });
   });
 
   it('salva alterações parciais', async () => {

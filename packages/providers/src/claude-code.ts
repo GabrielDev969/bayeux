@@ -240,6 +240,8 @@ export class ClaudeCodeProvider implements AIProvider {
         settingSources: ['user', 'project', 'local'],
         ...(opts.modelo ? { model: opts.modelo } : {}),
         ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
+        ...(opts.ferramentasPermitidas ? { tools: opts.ferramentasPermitidas } : {}),
+        ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
         hooks: {
           PostCompact: [
             {
@@ -407,6 +409,8 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.plugins?.length ? { plugins: opts.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
         ...(opts.diretoriosAdicionais?.length ? { additionalDirectories: opts.diretoriosAdicionais } : {}),
         ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
+        ...(opts.ferramentasPermitidas ? { tools: opts.ferramentasPermitidas } : {}),
+        ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
         env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });

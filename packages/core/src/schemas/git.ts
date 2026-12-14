@@ -372,6 +372,9 @@ export const EventoNotificacao = z.enum([
   'pr-mudancas',
   'pr-aprovado',
   'pr-comentario',
+  /** v0.10: a tarefa bloqueada por área começou; a equipe pausou perto do limite. */
+  'equipe-liberada',
+  'equipe-pausada',
 ]);
 export type EventoNotificacao = z.infer<typeof EventoNotificacao>;
 
@@ -387,6 +390,8 @@ export const PRIORIDADE_DO_EVENTO: Record<EventoNotificacao, Prioridade> = {
   'pr-mudancas': 'alta',
   'pr-aprovado': 'normal',
   'pr-comentario': 'normal',
+  'equipe-liberada': 'normal',
+  'equipe-pausada': 'baixa',
 };
 
 export const Notificacao = z.object({

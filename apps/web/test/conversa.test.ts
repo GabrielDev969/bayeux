@@ -26,6 +26,10 @@ const sessao: Sessao = {
   esforco: 'baixo',
   contextoTokens: 0,
   contextoJanela: 0,
+  etapa: null,
+  agente: null,
+  rodada: 1,
+  degrau: 0,
   criadaEm: EM,
   atualizadaEm: EM,
 };

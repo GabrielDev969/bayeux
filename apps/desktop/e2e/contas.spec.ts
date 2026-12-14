@@ -88,6 +88,7 @@ test.describe('v0.5.1 — contas e refinamentos', () => {
   test('duas contas: login pelo terminal, conta do projeto e da tarefa, conversas lado a lado e no modo foco, resumos do grafo', async () => {
     const { app, janela } = await abrirApp(join(raiz, 'home'), {
       BAYEUX_PROVEDOR: 'fake',
+      BAYEUX_EQUIPE_PADRAO: 'agente-unico',
       BAYEUX_COFRE: 'memoria',
       BAYEUX_CLAUDE_BIN: join(falsos, 'claude'),
       BAYEUX_COMANDO_LOGIN: join(falsos, 'login'),

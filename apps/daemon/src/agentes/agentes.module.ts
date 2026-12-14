@@ -1,15 +1,23 @@
+import { AssistenteController } from '../assistente/assistente.controller';
+import { AssistenteService } from '../assistente/assistente.service';
 import { Module } from '@nestjs/common';
 import { DocsModule } from '../docs/docs.module';
 import { EventosModule } from '../eventos/eventos.module';
 import { GitModule } from '../git/git.module';
 import { InstrucoesModule } from '../instrucoes/instrucoes.module';
 import { TarefasModule } from '../tarefas/tarefas.module';
+import { ConfiguracoesModule } from '../configuracoes/configuracoes.module';
+import { ProjetosModule } from '../projetos/projetos.module';
+import { EquipesService } from './equipes.service';
+import { EquipesProjetoController, OrquestracaoTarefaController } from './orquestracao.controller';
+import { OrquestradorService } from './orquestrador.service';
 import { SessaoTarefaController, SessoesController } from './sessoes.controller';
 import { SessoesService } from './sessoes.service';
+import { VerificacaoService } from './verificacao.service';
 
 @Module({
-  imports: [EventosModule, TarefasModule, InstrucoesModule, DocsModule, GitModule],
-  controllers: [SessaoTarefaController, SessoesController],
-  providers: [SessoesService],
+  imports: [EventosModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule],
+  controllers: [SessaoTarefaController, SessoesController, OrquestracaoTarefaController, EquipesProjetoController, AssistenteController],
+  providers: [SessoesService, EquipesService, VerificacaoService, OrquestradorService, AssistenteService],
 })
 export class AgentesModule {}

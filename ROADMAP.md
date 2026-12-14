@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.10 — Equipes de agentes** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.10 — Equipes de agentes** · status: em validação (implementada; falta a verificação manual do usuário)
 
 ## Regras do roadmap
 
@@ -30,6 +30,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
 | [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
+| [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
 
@@ -702,33 +703,59 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 ### Tarefas
 
-- [ ] Definição de equipe em YAML validada por schema (`etapas`, `se_reprovar`, `se_falhar`, `max_paralelo`, `orcamento_por_tarefa_usd`, `max_retornos`)
-- [ ] Orquestrador com quadro compartilhado: cada etapa grava seu entregável, chama `concluir_etapa` e o próximo agente acorda com esse arquivo
-- [ ] Retornos: revisão reprovada ou teste com falha voltam para execução com o motivo anexado; depois de `max_retornos`, Aguardando você
-- [ ] Ferramentas MCP `ver_quadro` e `enviar_mensagem(agente, texto)`
-- [ ] Travas por área do grafo: tarefas que mexem no mesmo módulo não rodam ao mesmo tempo (status Bloqueado)
-- [ ] Limites de agentes simultâneos e de orçamento por tarefa (estouro → Falhou)
-- [ ] Escalada automática: duas falhas na mesma etapa sobem um degrau (esforço, depois modelo)
-- [ ] Verificação determinística antes da revisão por IA (lint, typecheck, testes por hook)
-- [ ] Revisor de segurança com `gitleaks` e `npm audit`
-- [ ] Permissões mínimas: estudo e revisão só com `Read, Grep, Glob`; execução em worktree isolado
-- [ ] Perto do limite: pausar tarefas não urgentes, reagendar após a renovação, passar etapas rotineiras para modelo menor
-- [ ] Interface: quadro mostrando etapa e agente de cada tarefa; uma aba por agente trabalhando
-- [ ] Testes com `FakeProvider`: fluxo completo, retorno por revisão reprovada, duas tarefas em paralelo com travas
+- [x] Definição de equipe em YAML validada por schema (`etapas`, `se_reprovar`, `se_falhar`, `max_paralelo`, `orcamento_por_tarefa_usd`, `max_retornos`)
+- [x] Orquestrador com quadro compartilhado: cada etapa grava seu entregável, chama `concluir_etapa` e o próximo agente acorda com esse arquivo
+- [x] Retornos: revisão reprovada ou teste com falha voltam para execução com o motivo anexado; depois de `max_retornos`, Aguardando você
+- [x] Ferramentas MCP `ver_quadro` e `enviar_mensagem(agente, texto)`
+- [x] Travas por área do grafo: tarefas que mexem no mesmo módulo não rodam ao mesmo tempo (status Bloqueado)
+- [x] Limites de agentes simultâneos e de orçamento por tarefa (estouro → Falhou)
+- [x] Escalada automática: duas falhas na mesma etapa sobem um degrau (esforço, depois modelo)
+- [x] Verificação determinística antes da revisão por IA (lint, typecheck, testes): rodada pelo daemon com os comandos confirmados no projeto, não por hook (decisão do usuário, D-015)
+- [x] Revisor de segurança com `gitleaks` e `npm audit`
+- [x] Permissões mínimas: estudo e revisão só com `Read, Grep, Glob`; execução em worktree isolado
+- [x] Perto do limite: pausar tarefas não urgentes, reagendar após a renovação, passar etapas rotineiras para modelo menor
+- [x] Interface: quadro mostrando etapa e agente de cada tarefa; uma aba por agente trabalhando
+- [x] Testes com `FakeProvider`: fluxo completo, retorno por revisão reprovada, duas tarefas em paralelo com travas
+- [x] Ajuste pedido no teste (2026-12-14): gastar menos sem perder qualidade (retorno continua a conversa do dev, diff pronto para o revisor, modelo do tamanho da etapa, limite de voltas, prompt que aproveita o cache, testador pulado quando os testes já passaram na verificação)
+- [x] Ajuste pedido no teste (2026-12-14): equipes e agentes configuráveis (D-016)
+  - [x] Etapas próprias com tipo (leitura, escrita, julgamento, teste): o tipo define a coluna do Kanban, as ferramentas, se julga e o limite de voltas
+  - [x] Agente completo: modelo exato, limite de voltas, skills, pacotes de docs, conjuntos MCP e o que recebe ao começar
+  - [x] Agentes embutidos à vista, com "Personalizar" e "Voltar ao padrão"; agente amplo `dev-completo`
+  - [x] Editor visual de equipe (arrastar, validação na hora, aba YAML, modelos Padrão, Enxuta, Com segurança e Vazia) no projeto e na Biblioteca
+  - [x] Etapas com condição (`quando`: complexidade, tipo da tarefa, caminhos); a que não roda fica "pulada", com o motivo
+  - [x] "Montar com IA": chat ao lado dos editores que pergunta, propõe e mostra as diferenças; grava só em "Aplicar", com "Desfazer"
 - [ ] `CHANGELOG.md` e tag `v0.10.0`
 
 ### Fora de escopo
 
 - Tarefas que atravessam vários repositórios (v1.2)
 - Agentes de outros provedores na equipe (v1.3)
+- Vários agentes ao mesmo tempo numa etapa (ex.: dois revisores em paralelo) e colunas do Kanban configuráveis (ideias para depois)
+- Ações do assistente fora dos editores (v0.11, Bay)
 
 ### Pronto quando
 
 > uma tarefa passa sozinha por estudo, execução, revisão e testes, volta para execução quando a revisão reprova, e duas tarefas rodam em paralelo sem conflito.
 
-- [ ] Tarefa passa sozinha por estudo, execução, revisão e testes (integração com `FakeProvider` + manual)
-- [ ] Revisão reprovada devolve a tarefa para execução (integração)
-- [ ] Duas tarefas rodam em paralelo sem conflito (integração com worktrees e travas)
+- [ ] Tarefa passa sozinha por estudo, execução, revisão e testes (integração com `FakeProvider` ✓ + manual, pendente: `docs/roteiros/v0.10.md`)
+- [x] Revisão reprovada devolve a tarefa para execução (integração)
+- [x] Duas tarefas rodam em paralelo sem conflito (integração com worktrees e travas)
+
+---
+
+## v0.11 — Bay, o assistente geral
+
+**Objetivo:** um assistente que comanda o Bayeux por conversa ("Olá, Bay, o que temos para hoje?").
+
+**Status:** a planejar (o plano é escrito e aprovado quando a v0.10 fechar).
+
+### Contexto
+
+O Bay olha todos os projetos abertos: tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites das contas. Ele responde e age: começa tarefas do projeto X, monta equipes e agentes, confirmando antes tudo o que gasta ou muda algo. Usa o motor do "Montar com IA" da v0.10 (`apps/daemon/src/assistente/`) com ferramentas para agir.
+
+### Fora de escopo
+
+- Voz e acesso pelo celular (dependem do acesso remoto da v2.0)
 
 ---
 
@@ -805,9 +832,10 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.5) — Dependência entre tarefas e conversa entre agentes visível.** Com vários agentes, um por tarefa, marcar que uma tarefa depende de outra (fica Bloqueado até a outra chegar em Pronto) e mostrar a comunicação entre eles: quem falou com quem, o que foi pedido, o que se resolveu e o que cada um foi fazer depois. Complementa `enviar_mensagem`, `ver_quadro` e as travas da v0.10, que hoje não preveem dependência explícita nem um registro legível dessas conversas.
 - **2026-12-13 (v0.5) — Agente especialista para perguntar e delegar.** Um agente preparado com o conhecimento de um sistema ou empresa (regras, convenções, como as coisas funcionam), com quem dá para conversar fora de uma tarefa (tirar dúvidas) e a quem dá para entregar as tarefas daquele sistema. Parte vem da biblioteca de agentes (v0.7), das docs versionadas (v0.8) e das equipes (v0.10); falta a conversa livre com o agente, sem tarefa, e escolher o agente ao iniciar uma tarefa.
 - **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** _(Entrou na v0.5.1; o painel redimensionável entrou na v0.5.)_ O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
-- **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.
+- **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova. **2026-12-14:** virou a [v0.11 — Bay](#v011--bay-o-assistente-geral); a voz e o acesso remoto continuam para depois da v2.0.
 - **2026-12-13 (v0.6) — Histórico da tarefa compacto.** Quando o agente pergunta várias vezes, o histórico enche de idas e voltas "Estudando ↔ Aguardando você" e pode ficar enorme. Agrupar as repetições seguidas ("Estudando ↔ Aguardando você · 4×, 15:07–15:24"), mostrar só as últimas mudanças com "ver tudo" e manter o motivo de cada mudança.
 - **2026-12-14 (v0.9) — Ver o que o agente está fazendo agora.** _(Entrou na v0.9, a pedido do usuário; a saída ao vivo de um comando ainda rodando ficou de fora: o Agent SDK só entrega o resultado no fim.)_ No teste da v0.9 ("suba as coisas e veja as telas"), o chat mostrou só "Bash docker info…" e nada mais: não dava para saber se o comando ainda rodava, há quanto tempo, nem o que estava em segundo plano. Mostrar na conversa a ferramenta em andamento com um cronômetro (e o tempo total da sessão), a saída do comando ao vivo, a lista de processos em segundo plano que o agente iniciou (comando, há quanto tempo, saída) com um botão para parar cada um, e deixar o botão de interromper o agente mais visível.
 - **2026-12-14 (v0.9) — Instalar skills, agentes e outros itens de repositórios do GitHub.** Hoje a biblioteca (v0.7) só tem itens criados no app, e os pacotes de docs (v0.8) vêm de link ou PDF. Colar a URL de um repositório (ou de uma pasta dele) com skills e agentes no formato do Claude Code (`SKILL.md`, `.claude/agents/*.md`), ver a prévia dos itens com o filtro de injeção, escolher quais instalar e guardar a origem (repositório, commit) para avisar quando houver versão nova. É o começo dos "registries privados" da especificação; o registry público da comunidade continua na v2.x. Conteúdo baixado é dado: nada roda na instalação.
 - **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
 - **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
+- **2026-12-14 (v0.10) — Vários agentes numa etapa e criar equipe a partir de um link ou PDF.** Rodar dois revisores em paralelo numa etapa (custa mais) e montar a equipe com IA a partir de um material externo, como a v0.9 faz com agentes e skills.

@@ -228,7 +228,38 @@ export class NotificacoesService implements OnModuleInit, OnModuleDestroy {
     return l ? { codigo: codigoDaTarefa(l.numero), titulo: l.titulo } : null;
   }
 
+  /** Último estado visto de cada orquestração (para notificar só as transições). */
+  private readonly estadosEquipe = new Map<string, string>();
+
   private aoEvento(e: Evento): void {
+    if (e.tipo === 'orquestracao.atualizada') {
+      const o = e.orquestracao;
+      const antes = this.estadosEquipe.get(o.tarefaId);
+      this.estadosEquipe.set(o.tarefaId, o.estado);
+      if (antes === o.estado) return;
+      const t = this.tarefa(o.tarefaId);
+      if (antes === 'bloqueada' && o.estado === 'rodando') {
+        this.notificar({
+          evento: 'equipe-liberada',
+          prioridade: PRIORIDADE_DO_EVENTO['equipe-liberada'],
+          titulo: `${t?.codigo ?? 'Tarefa'} · Liberada`,
+          corpo: `A área ficou livre e a equipe começou: ${curto(t?.titulo ?? '')}`,
+          projetoId: o.projetoId,
+          tarefaId: o.tarefaId,
+        });
+      } else if (o.estado === 'pausada-limite' && o.retomarEm) {
+        const d = new Date(o.retomarEm);
+        this.notificar({
+          evento: 'equipe-pausada',
+          prioridade: PRIORIDADE_DO_EVENTO['equipe-pausada'],
+          titulo: `${t?.codigo ?? 'Tarefa'} · Pausada até ${d.getHours()}h${String(d.getMinutes()).padStart(2, '0')}`,
+          corpo: `Limite da conta perto do fim; a equipe volta sozinha depois da renovação.`,
+          projetoId: o.projetoId,
+          tarefaId: o.tarefaId,
+        });
+      }
+      return;
+    }
     if (e.tipo === 'sessao.pergunta') {
       const tipo = e.pergunta.conteudo.tipo;
       const oQue = tipo === 'permissao' ? 'pede permissão' : tipo === 'plano' ? 'quer aprovar um plano' : tipo === 'entrega' ? 'entregou para revisão' : 'fez uma pergunta';
@@ -256,7 +287,11 @@ export class NotificacoesService implements OnModuleInit, OnModuleDestroy {
         evento: ci !== undefined ? 'ci-falhou' : 'falhou',
         prioridade: 'alta',
         titulo: `${t?.codigo ?? 'Tarefa'} · ${ci !== undefined ? 'CI falhou' : 'Falhou'}`,
-        corpo: ci ? `${curto(t?.titulo ?? '')} — ${curto(ci, 100)}` : curto(t?.titulo ?? 'O agente parou com erro.'),
+        corpo: ci
+          ? `${curto(t?.titulo ?? '')} — ${curto(ci, 100)}`
+          : e.motivo
+            ? `${curto(t?.titulo ?? '')} — ${curto(e.motivo, 100)}`
+            : curto(t?.titulo ?? 'O agente parou com erro.'),
         projetoId: e.projetoId,
         tarefaId: e.tarefaId,
         ...(ci !== undefined && pr ? { url: pr } : {}),

@@ -17,12 +17,37 @@ export type Esforco = z.infer<typeof Esforco>;
 export const Ferramenta = z.enum(['leitura', 'escrita', 'terminal', 'web']);
 export type Ferramenta = z.infer<typeof Ferramenta>;
 
+/** O que o agente recebe na primeira mensagem de uma etapa da equipe (ajuste da v0.10). */
+export const RecebeAgente = z.strictObject({
+  /** Diff da tarefa pronto; padrão: só quem julga. */
+  diff: z.boolean().optional(),
+  /** Relatório da verificação determinística; padrão: só quem julga. */
+  verificacao: z.boolean().optional(),
+  /** Entregáveis a ler: os das etapas anteriores (padrão), todos, ou uma lista de etapas. */
+  entregaveis: z.union([z.enum(['anteriores', 'todos']), z.array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)).max(20)]).optional(),
+});
+export type RecebeAgente = z.infer<typeof RecebeAgente>;
+
 /** Cabeçalho de um agente no formato neutro. O nome vem do nome do arquivo. */
 export const AgenteNeutro = z.strictObject({
   papel: z.string().trim().min(1, 'Descreva o papel do agente em uma frase.'),
   nivel_modelo: NivelModelo.default('medio'),
   esforco: Esforco.default('medio'),
   ferramentas: z.array(Ferramenta).min(1).default(['leitura']),
+  // Ajuste da v0.10 (equipes configuráveis): todos opcionais.
+  /** Nas equipes, modelo e esforço seguem a complexidade da tarefa (como o dev embutido). */
+  seguir_complexidade: z.boolean().optional(),
+  /** Modelo exato; vale mais que `nivel_modelo`. */
+  modelo: z.enum(['haiku', 'sonnet', 'opus', 'fable']).optional(),
+  /** Limite de voltas numa etapa; vale mais que o padrão do tipo da etapa. */
+  max_voltas: z.number().int().min(1).max(500).optional(),
+  /** Skills do projeto (`.bayeux/skills/<id>/`) que o agente deve usar. */
+  skills: z.array(NomeItem).max(30).optional(),
+  /** Pacotes de documentação do projeto (`stripe` ou `stripe@14`) que o agente consulta com `buscar_docs`. */
+  docs: z.array(z.string().regex(/^[a-z0-9][a-z0-9.-]*(@[^\s]+)?$/)).max(30).optional(),
+  /** Conjuntos de servidores MCP (os salvos na v0.9) ligados nas sessões do agente. */
+  mcp: z.array(z.string().regex(/^[a-z0-9-]{1,40}$/)).max(10).optional(),
+  recebe: RecebeAgente.optional(),
 });
 export type AgenteNeutro = z.infer<typeof AgenteNeutro>;
 

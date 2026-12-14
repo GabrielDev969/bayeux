@@ -359,3 +359,62 @@ A especificação pede branch por tarefa, commits convencionais, PR com o resumo
 - Projects v2 de usuário podem não aceitar o token do GitHub App; a tela avisa e o token fine-grained (ou clássico com `read:project`) resolve.
 - O Bayeux depende de um App registrado pelo próprio usuário para o login pelo navegador; quem não quiser, usa o token.
 - **O PR no app** (ajuste da v0.9): a aba PR lê o PR no GitHub a cada abertura (commits, arquivos, descrição, revisões, comentários), e o polling do CI também lê revisões e comentários dos PRs abertos. Novidades de outras pessoas viram notificação e mensagem no chat; "mudanças pedidas" põe a tarefa em Aguardando você. Responder é pelo app (no fio do comentário de linha ou na conversa citando o autor). "Mandar para o agente" cita os comentários como dado; ao aprovar a correção, o commit vai ao mesmo PR e cada comentário recebe "Corrigido em <sha>".
+
+## D-015 — Equipes: etapa = conversa, bastão no fim da vez, travas por módulo do grafo e verificação pelo daemon
+
+- **Data:** 2026-12-14
+- **Versão:** v0.10
+- **Status:** aceita
+
+**Contexto**
+
+A especificação pede equipes em YAML, um quadro compartilhado, retornos com motivo, `ver_quadro` e `enviar_mensagem`, travas por área do grafo, limites de simultâneos e orçamento, escalada, verificação determinística antes da revisão, revisor de segurança e permissões mínimas por etapa. Ela não diz quando o próximo agente acorda, como dois agentes "conversam", o que é uma "área", quem roda a verificação nem o que fazer com projetos sem equipe.
+
+**Decisão** (as três últimas escolhas foram do usuário no plano da v0.10)
+
+- **Uma etapa é uma sessão.** Cada agente roda numa conversa própria, com o modelo, o esforço e as ferramentas da etapa. Numa tarefa, só um agente por vez; o paralelismo é entre tarefas. A aba continua uma por tarefa, acompanhando o agente da vez, com uma faixa para abrir as conversas anteriores (só leitura): não muda o modelo de abas da v0.5.
+- **O bastão passa no fim da vez.** O agente chama `concluir_etapa` (revisão e testes com `resultado` e `motivo`); o orquestrador decide quando aquela vez termina, nunca dentro da ferramenta. Assim, um agente nunca é acordado no meio de outra chamada, e o lembrete "você não concluiu a etapa" tem onde entrar.
+- **Agente só de leitura entrega por `conteudo`.** Estudo e revisão rodam com `Read, Grep, Glob` e mandam o entregável na ferramenta; o daemon grava o arquivo.
+- **`enviar_mensagem` é uma chamada única**, sem ferramentas, com o papel e o entregável do agente perguntado como dado. Nada de duas sessões esperando uma pela outra (sem impasse), e a mensagem fica no quadro.
+- **Área = módulo do grafo.** A área de cada lugar da tarefa é o nó `modulo` cuja pasta contém o arquivo; sem módulo, a pasta. Tarefa sem lugares não trava. A trava solta quando a tarefa sai de "rodando" (Para revisar, Falhou, interrompida, assumida).
+- **Projeto sem equipe usa a equipe embutida** (analista → dev → revisor → testador). O agente único continua como opção por tarefa ou como padrão do projeto.
+- **A verificação determinística é do daemon, só com comandos confirmados.** Depois da execução, o daemon roda no worktree, sem shell, os comandos que o usuário confirmou na tela do projeto; a detecção pelo `package.json` só sugere. Divergência do ROADMAP ("testes por hook"): a especificação não exige hook, e rodar pelo daemon não gasta tokens, funciona igual para qualquer provedor e não depende de o agente respeitar o hook.
+- **`gitleaks` e `audit` só se estiverem instalados.** Faltando, um aviso com a sugestão de instalação; nada trava. O `audit` só informa (vulnerabilidade antiga de dependência não é culpa da tarefa); segredo encontrado devolve para a execução.
+
+**Consequência**
+
+- Cada etapa paga o próprio contexto inicial (a conversa não é compartilhada); os entregáveis anteriores são o que liga uma etapa à outra.
+- A verificação roda no worktree sem `node_modules`: a lista sugerida começa pela instalação, e a primeira verificação de cada tarefa é lenta.
+- Uma tarefa sem lugares escolhidos pode rodar ao lado de outra que mexe no mesmo código; o worktree separado evita conflito de arquivo, não de lógica.
+- Os e2e das versões anteriores rodam com `BAYEUX_EQUIPE_PADRAO=agente-unico`, porque testam o fluxo de uma conversa só (que continua existindo).
+
+**Ajuste de economia (2026-12-14, pedido do usuário: gastar menos e entregar mais, com qualidade)**
+
+- O retorno continua a conversa do dev em vez de abrir outra: o custo de reler o projeto é o maior de uma rodada. As etapas que julgam começam de novo, com o diff na primeira mensagem, porque o olhar independente é o que garante a qualidade e o diff deixa o contexto pequeno. Por isso a "conversa da vez" passou a ser guardada na orquestração (`sessao_id`), e não deduzida pela mais recente.
+- Modelos por etapa (testador Haiku, estudo simples um abaixo, revisor Sonnet), limite de voltas nas etapas de leitura, prompt com a parte fixa primeiro (cache) e entregáveis curtos.
+- O testador por IA é pulado quando os testes confirmados passaram na verificação do daemon (decisão do usuário). A equipe continua com as quatro etapas em toda complexidade (decisão do usuário: nada de equipe enxuta nas tarefas simples).
+
+## D-016 — Equipes configuráveis: etapas por tipo, agente completo e "Montar com IA" que propõe e o usuário aplica
+
+- **Data:** 2026-12-14
+- **Versão:** v0.10 (ajuste pedido no teste)
+- **Status:** aceita
+
+**Contexto**
+
+O usuário pediu equipes e agentes que qualquer pessoa consiga montar: etapas novas além das cinco embutidas, agentes que fazem mais coisa, e um chat para quem não sabe editar YAML. As etapas estavam amarradas aos status da tarefa (as colunas do Kanban); deixá-las livres puxaria "status e fluxo configuráveis por projeto", que está em "Ideias para depois".
+
+**Decisão**
+
+- **Cada etapa tem um tipo**: leitura, escrita, julgamento ou teste. O tipo decide a coluna do Kanban (Estudando, Executando, Revisando, Testando), as ferramentas mínimas, se a etapa aprova ou reprova e o limite de voltas. O id, o nome, o entregável, o agente e a condição são livres. Assim as etapas ficam livres e o Kanban continua fixo. As embutidas mantêm o tipo e o entregável de sempre.
+- **Retornos só para uma etapa de escrita anterior**: `se_reprovar` só em julgamento, `se_falhar` só em teste. Etapa que recebe retorno não pode ter `quando`, para nunca devolver a tarefa a uma etapa que não roda.
+- **`quando` (complexidade, tipo da tarefa, caminhos)**: todas as condições precisam bater. Os caminhos são globs comparados com os arquivos dos lugares escolhidos na tarefa. A etapa que não roda fica com o status `pulada`, com o motivo.
+- **O agente ganha campos opcionais** no formato neutro: `modelo`, `max_voltas`, `skills`, `docs`, `mcp`, `recebe` e `seguir_complexidade`. Eles também vão para o `.claude/agents` (`model`, `maxTurns`, `skills`). Um arquivo do projeto com o mesmo id de um embutido o substitui ("Personalizar"); apagar o arquivo volta ao padrão.
+- **"Montar com IA" propõe, o usuário aplica.** Cada vez é uma chamada sem ferramentas (Sonnet) com o formato, o catálogo do projeto, o rascunho do editor e as últimas mensagens. As propostas vêm em blocos `<proposta>`, são validadas no daemon (com uma correção automática quando vêm com erro) e passam pelo filtro de injeção. No projeto, só são gravadas em "Aplicar" (a equipe leva junto os agentes novos da mesma resposta), e "Desfazer" volta ao arquivo anterior. Na Biblioteca, a proposta vai para o editor e o usuário publica a versão.
+- **O motor do chat fica em `apps/daemon/src/assistente/`**, separado das equipes, para o Bay (v0.11) reaproveitá-lo com ferramentas para agir.
+
+**Consequência**
+
+- Editar pelo formulário regrava o YAML sem os comentários; a tela avisa antes.
+- Uma etapa própria de escrita depois da revisão (ex.: documentação) não passa por uma nova revisão automática, a menos que a equipe ponha outra depois dela.
+- O chat custa uma chamada Sonnet por mensagem (duas quando corrige a proposta), registrada no uso como "Montar com IA".

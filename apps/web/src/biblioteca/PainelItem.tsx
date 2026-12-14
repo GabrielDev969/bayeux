@@ -21,6 +21,8 @@ import { Entrada, Rotulo } from '@/componentes/ui/campo';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { Segmentado } from '@/componentes/ui/segmentado';
 import { useApp } from '@/estado/AppContexto';
+import { ChatAssistente } from '@/equipes/ChatAssistente';
+import { EditorEquipe } from '@/equipes/EditorEquipe';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { ChipsLinguagem } from './ChipsLinguagem';
@@ -461,18 +463,48 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
           <div className="border-b border-borda px-4 py-1.5 font-mono text-xs text-texto-2">
             {ARQUIVO_PRINCIPAL[tipo]}
           </div>
-          <div className="min-h-0 flex-1">
-            <Editor
-              key={`${tipo}:${versaoEditor}`}
-              valor={conteudo}
-              linguagem={linguagemDoEditor(tipo)}
-              rotulo={`Conteúdo de ${ARQUIVO_PRINCIPAL[tipo]}`}
-              aoMudar={(v) => {
-                setConteudo(v);
-                setEditado(true);
-              }}
-              aoSalvar={() => void salvar()}
-            />
+          <div
+            className={cn(
+              'min-h-0 flex-1',
+              (tipo === 'equipe' || tipo === 'agente') &&
+                'grid grid-cols-1 gap-3 p-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]',
+            )}
+          >
+            {tipo === 'equipe' ? (
+              <EditorEquipe
+                texto={conteudo}
+                aoMudar={(v) => {
+                  setConteudo(v);
+                  setEditado(true);
+                }}
+              />
+            ) : (
+              <Editor
+                key={`${tipo}:${versaoEditor}`}
+                valor={conteudo}
+                linguagem={linguagemDoEditor(tipo)}
+                rotulo={`Conteúdo de ${ARQUIVO_PRINCIPAL[tipo]}`}
+                aoMudar={(v) => {
+                  setConteudo(v);
+                  setEditado(true);
+                }}
+                aoSalvar={() => void salvar()}
+              />
+            )}
+            {(tipo === 'equipe' || tipo === 'agente') && (
+              <ChatAssistente
+                key={`${tipo}:${meta.id}`}
+                escopo={tipo}
+                destino="biblioteca"
+                alvo={meta.id || undefined}
+                rascunho={() => conteudo}
+                aoUsarNoEditor={(p) => {
+                  setConteudo(p.texto);
+                  setEditado(true);
+                  setVersaoEditor((v) => v + 1);
+                }}
+              />
+            )}
           </div>
         </div>
       </div>

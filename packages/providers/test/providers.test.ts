@@ -339,6 +339,8 @@ describe('FakeProvider', () => {
   const ctx: ContextoFerramentas = {
     atualizarStatus: async (s) => (chamadas.push(`status:${s}`), 'ok'),
     concluirEtapa: async (a) => (chamadas.push(`etapa:${a}`), 'ok'),
+    verQuadro: async () => 'quadro',
+    enviarMensagem: async (a) => (chamadas.push(`mensagem:${a}`), 'ok'),
     pedirAjuda: (p) => (chamadas.push(`ajuda:${p}`), new Promise((ok) => (ajuda = ok))),
     registrarMemoria: async (a) => (chamadas.push(`memoria:${a}`), 'ok'),
     entregarParaRevisao: async (e) => (chamadas.push(`entrega:${e.resumo}`), 'ok'),
@@ -470,5 +472,22 @@ describe('FakeProvider', () => {
     const { id } = await p.iniciarSessao({ ...opcoes(), modo: 'plano' });
     for await (const e of p.enviar(id, 'x')) void e;
     expect(chamadas).toEqual(['status:estudando']);
+  });
+});
+
+describe('roteiro antigo numa equipe', () => {
+  it('corta nos concluir_etapa, aprova nas etapas que julgam e deixa a entrega para a última', async () => {
+    const { roteiroDaEtapa, ROTEIRO_PADRAO } = await import('../src/index.js');
+    const nomes = (passos: { tipo: string; nome?: string; args?: Record<string, unknown> }[]) =>
+      passos.filter((p) => p.tipo === 'bayeux').map((p) => `${p.nome}${p.args?.resultado ? `:${String(p.args.resultado)}` : ''}`);
+    expect(nomes(roteiroDaEtapa(ROTEIRO_PADRAO.inicial, 'estudo', false))).toEqual(['atualizar_status', 'concluir_etapa']);
+    expect(roteiroDaEtapa(ROTEIRO_PADRAO.inicial, 'execucao', false).some((p) => p.tipo === 'permissao')).toBe(true);
+    expect(nomes(roteiroDaEtapa(ROTEIRO_PADRAO.inicial, 'revisao', false))).toEqual(['atualizar_status', 'concluir_etapa:aprovado']);
+    expect(nomes(roteiroDaEtapa(ROTEIRO_PADRAO.inicial, 'testes', true))).toEqual([
+      'atualizar_status',
+      'concluir_etapa:aprovado',
+      'registrar_memoria',
+      'entregar_para_revisao',
+    ]);
   });
 });

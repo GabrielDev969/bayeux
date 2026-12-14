@@ -1,4 +1,4 @@
-import { ARQUIVO_DA_ETAPA, EntradaEntrega, ETAPAS, ExemploTestado, PASTA_PROVAS } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, ARQUIVOS_RESERVADOS, EntradaEntrega, ETAPAS, ExemploTestado, PASTA_PROVAS } from '@bayeux/core';
 import { z } from 'zod';
 import { definirFerramentasDocs, type ContextoDocs } from './docs.js';
 
@@ -18,7 +18,7 @@ export function nomeNoProvedor(nome: string): string {
 export const STATUS_DO_AGENTE = ['estudando', 'trabalhando', 'revisando', 'testando'] as const;
 export type StatusDoAgente = (typeof STATUS_DO_AGENTE)[number];
 
-/** Entregáveis aceitos por `concluir_etapa`: só o nome do arquivo, dentro da pasta da tarefa. */
+/** Entregáveis das etapas embutidas; etapas próprias da equipe têm o seu (o daemon confere). */
 export const ENTREGAVEIS = ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]) as [string, ...string[]];
 
 /**
@@ -27,7 +27,11 @@ export const ENTREGAVEIS = ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]) as [string, ..
  */
 export interface ContextoFerramentas extends ContextoDocs {
   atualizarStatus(status: StatusDoAgente, motivo: string | undefined): Promise<string>;
-  concluirEtapa(arquivo: string): Promise<string>;
+  concluirEtapa(arquivo: string, extra: { conteudo?: string; resultado?: 'aprovado' | 'reprovado'; motivo?: string }): Promise<string>;
+  /** Tarefas do projeto com etapa, agente, travas e as últimas mensagens entre agentes (v0.10). */
+  verQuadro(): Promise<string>;
+  /** Pergunta pontual a outro agente; volta com a resposta dele, registrada no quadro (v0.10). */
+  enviarMensagem(agente: string, texto: string): Promise<string>;
   /** Só resolve quando o usuário responde; devolve a resposta. */
   pedirAjuda(pergunta: string, opcoes: { rotulo: string; descricao: string }[], multipla: boolean): Promise<string>;
   registrarMemoria(assunto: string, texto: string): Promise<string>;
@@ -60,7 +64,29 @@ const statusEntrada = {
   motivo: z.string().max(500).optional().describe('Uma frase sobre o que você vai fazer agora (opcional).'),
 };
 const etapaEntrada = {
-  arquivo: z.enum(ENTREGAVEIS).describe('Entregável da etapa, só o nome do arquivo (ex.: estudo.md).'),
+  arquivo: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,59}\.md$/, 'Só o nome do arquivo .md do entregável (ex.: estudo.md).')
+    .refine((a) => !(ARQUIVOS_RESERVADOS as readonly string[]).includes(a), 'Este arquivo não é um entregável de etapa.')
+    .describe('Entregável da sua etapa, só o nome do arquivo (ex.: estudo.md, ou ux.md numa etapa própria da equipe).'),
+  conteudo: z
+    .string()
+    .max(100_000)
+    .optional()
+    .describe('O entregável inteiro, em markdown. Use quando você só lê (sem Write): o Bayeux grava o arquivo na pasta da tarefa.'),
+  resultado: z
+    .enum(['aprovado', 'reprovado'])
+    .optional()
+    .describe('Revisão e testes: aprovado, ou reprovado para devolver a tarefa a quem corrige.'),
+  motivo: z.string().max(4000).optional().describe('Ao reprovar: o que precisa mudar, com caminho:linha quando couber.'),
+};
+const mensagemEntrada = {
+  agente: z
+    .string()
+    .min(1)
+    .max(120)
+    .describe('O agente perguntado: o id na equipe desta tarefa (ex.: analista) ou "T-012/dev" para o de outra tarefa.'),
+  texto: z.string().min(1).max(4000).describe('A pergunta, curta e com o contexto necessário.'),
 };
 const ajudaEntrada = {
   pergunta: z.string().min(1).max(4000).describe('A pergunta para o usuário, com o contexto necessário para respondê-la.'),
@@ -104,10 +130,33 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
       nome: 'concluir_etapa',
       alteraProjeto: false,
       descricao:
-        'Entrega uma etapa da tarefa. Antes, escreva o entregável na pasta da tarefa ' +
-        '(estudo.md, execucao.md, revisao.md ou testes.md); ele não pode ficar vazio.',
+        'Entrega uma etapa da tarefa. Escreva antes o entregável na pasta da tarefa ' +
+        '(estudo.md, execucao.md, revisao.md, seguranca.md ou testes.md) ou mande o texto em `conteudo`; ele não pode ficar vazio. ' +
+        'Numa equipe, revisão e testes mandam `resultado` (e o `motivo` ao reprovar): o Bayeux acorda o próximo agente ou devolve a tarefa.',
       entrada: etapaEntrada,
-      executar: (a) => ctx.concluirEtapa(z.object(etapaEntrada).parse(a).arquivo),
+      executar: (a) => {
+        const { arquivo, ...extra } = z.object(etapaEntrada).parse(a);
+        return ctx.concluirEtapa(arquivo, extra);
+      },
+    },
+    {
+      nome: 'ver_quadro',
+      alteraProjeto: false,
+      descricao: 'Mostra o quadro do projeto: as tarefas, a etapa e o agente de cada uma, as travas por área e as últimas mensagens entre agentes.',
+      entrada: {},
+      executar: () => ctx.verQuadro(),
+    },
+    {
+      nome: 'enviar_mensagem',
+      alteraProjeto: false,
+      descricao:
+        'Pergunta pontual a outro agente (da equipe desta tarefa ou de outra tarefa do projeto), registrada no quadro. ' +
+        'Ele responde com base no próprio entregável; use para dúvidas sobre o trabalho dele, não para pedir que faça algo.',
+      entrada: mensagemEntrada,
+      executar: (a) => {
+        const { agente, texto } = z.object(mensagemEntrada).parse(a);
+        return ctx.enviarMensagem(agente, texto);
+      },
     },
     {
       nome: 'pedir_ajuda',

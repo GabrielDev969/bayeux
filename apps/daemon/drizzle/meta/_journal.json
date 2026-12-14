@@ -92,6 +92,20 @@
       "when": 1797259248848,
       "tag": "0012_padroes_git",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797267537996,
+      "tag": "0013_equipes",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797269682107,
+      "tag": "0014_assistente",
+      "breakpoints": true
     }
   ]
 }
