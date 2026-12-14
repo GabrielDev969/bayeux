@@ -37,15 +37,15 @@ export function McpsPadrao({ projetoId }: { projetoId: string }) {
 
   return (
     <section className="flex flex-col gap-2" aria-label="Servidores MCP padrão">
-      <h2 className="text-[13px] font-medium text-texto">Servidores MCP padrão</h2>
       {mcps.vistos.length === 0 ? (
         <p className="text-[13px] text-texto-2">
-          Nenhum servidor visto ainda. Eles aparecem aqui depois da primeira conversa com o agente.
+          <span className="font-medium text-texto">Servidores MCP padrão.</span> Nenhum servidor
+          visto ainda. Eles aparecem aqui depois da primeira conversa com o agente.
         </p>
       ) : (
         <>
           <ListaMcps
-            titulo="Ligados nas tarefas"
+            titulo="Servidores MCP padrão"
             visiveis={mcps.vistos}
             ligados={ligados}
             aoMudar={definir}

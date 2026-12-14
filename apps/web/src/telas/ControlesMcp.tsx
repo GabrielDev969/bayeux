@@ -1,7 +1,7 @@
 'use client';
 
 import type { ConjuntoMcp, ConjuntosMcp } from '@bayeux/core';
-import { Bookmark, Star, Trash2 } from 'lucide-react';
+import { Bookmark, CheckSquare, Square, Star, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -90,26 +90,26 @@ export function ControlesMcp({
     }).then(() => setNomeNovo(null));
   };
 
-  const link =
-    'text-[12px] text-texto-2 underline-offset-2 hover:text-texto hover:underline disabled:opacity-50';
+  const chip =
+    'inline-flex h-7 items-center gap-1 rounded-md border border-borda bg-superficie px-2 text-[12px] text-texto transition-colors hover:bg-superficie-2 disabled:opacity-50';
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          className={link}
+          className={chip}
           disabled={desativado}
           onClick={() => aoMudar([...visiveis])}
         >
-          Marcar todos
+          <CheckSquare size={12} strokeWidth={1.5} /> Todos
         </button>
-        <button type="button" className={link} disabled={desativado} onClick={() => aoMudar([])}>
-          Desmarcar todos
+        <button type="button" className={chip} disabled={desativado} onClick={() => aoMudar([])}>
+          <Square size={12} strokeWidth={1.5} /> Nenhum
         </button>
         {conjuntos.conjuntos.length > 0 && (
           <select
             aria-label="Usar um conjunto salvo"
-            className="h-7 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto"
+            className="h-7 max-w-40 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto"
             disabled={desativado}
             value=""
             onChange={(e) => {
@@ -117,7 +117,7 @@ export function ControlesMcp({
               if (c) aoMudar(c.mcps);
             }}
           >
-            <option value="">Usar conjunto…</option>
+            <option value="">Aplicar conjunto…</option>
             {conjuntos.conjuntos.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.nome} ({c.mcps.length})
@@ -128,15 +128,15 @@ export function ControlesMcp({
         {nomeNovo === null ? (
           <button
             type="button"
-            className={`${link} flex items-center gap-1`}
+            className={chip}
             disabled={desativado}
             onClick={() => setNomeNovo('')}
           >
-            <Bookmark size={12} strokeWidth={1.5} /> Salvar como conjunto
+            <Bookmark size={12} strokeWidth={1.5} /> Salvar conjunto
           </button>
         ) : (
           <form
-            className="flex items-center gap-1.5"
+            className="flex w-full items-center gap-1.5"
             onSubmit={(e) => {
               e.preventDefault();
               salvarAtual();
@@ -147,16 +147,17 @@ export function ControlesMcp({
               placeholder="ex.: Front com navegador"
               value={nomeNovo}
               onChange={(e) => setNomeNovo(e.target.value)}
-              className="h-7 w-48 text-[12px]"
+              className="h-7 min-w-0 flex-1 text-[12px]"
               autoFocus
             />
-            <Botao type="submit" tamanho="pequeno" disabled={!nomeNovo.trim()}>
+            <Botao type="submit" tamanho="pequeno" className="h-7" disabled={!nomeNovo.trim()}>
               Salvar
             </Botao>
             <Botao
               type="button"
               tamanho="pequeno"
               variante="fantasma"
+              className="h-7"
               onClick={() => setNomeNovo(null)}
             >
               Cancelar
@@ -165,7 +166,13 @@ export function ControlesMcp({
         )}
       </div>
       {gerenciar && conjuntos.conjuntos.length > 0 && (
-        <ul className="flex flex-col gap-0.5" aria-label="Conjuntos salvos">
+        <ul
+          className="flex flex-col gap-0.5 border-t border-borda pt-1.5"
+          aria-label="Conjuntos salvos"
+        >
+          <li className="text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+            Conjuntos salvos
+          </li>
           {conjuntos.conjuntos.map((c) => {
             const padrao = conjuntos.padrao === c.id;
             return (

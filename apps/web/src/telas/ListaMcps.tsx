@@ -34,29 +34,28 @@ export function ListaMcps({
   const grupos = agruparMcps(visiveis.filter((n) => !termo || n.toLowerCase().includes(termo)));
 
   return (
-    <fieldset className="flex min-w-0 flex-col gap-1.5">
-      <legend className="w-full">
-        <button
-          type="button"
-          aria-expanded={aberta}
-          onClick={() => setAberta(!aberta)}
-          className="flex w-full items-center gap-1.5 text-left text-[13px] font-medium text-texto"
+    <div className="flex min-w-0 flex-col rounded-lg border border-borda">
+      <button
+        type="button"
+        aria-expanded={aberta}
+        onClick={() => setAberta(!aberta)}
+        className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-texto hover:bg-superficie-2"
+      >
+        {aberta ? (
+          <ChevronDown size={14} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+        ) : (
+          <ChevronRight size={14} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+        )}
+        <span className="truncate">{titulo}</span>
+        <span
+          className="ml-auto shrink-0 rounded-full border border-borda bg-superficie-2 px-2 py-px text-[11px] font-normal text-texto-2"
+          title={`${quantos} de ${visiveis.length} servidores ligados`}
         >
-          {aberta ? (
-            <ChevronDown size={14} strokeWidth={1.5} />
-          ) : (
-            <ChevronRight size={14} strokeWidth={1.5} />
-          )}
-          {titulo}
-          <span className="ml-auto text-[12px] font-normal text-texto-2">
-            {quantos === visiveis.length
-              ? `todos os ${visiveis.length} ligados`
-              : `${quantos} de ${visiveis.length} ligados`}
-          </span>
-        </button>
-      </legend>
+          {quantos}/{visiveis.length} ligados
+        </span>
+      </button>
       {aberta && (
-        <>
+        <div className="flex flex-col gap-2 border-t border-borda p-2.5">
           <ControlesMcp
             visiveis={visiveis}
             ligados={ligados}
@@ -73,14 +72,14 @@ export function ListaMcps({
               />
               <Entrada
                 aria-label="Buscar servidor MCP"
-                placeholder="Buscar…"
+                placeholder="Buscar servidor…"
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
                 className="h-7 pl-7 text-[12px]"
               />
             </div>
           )}
-          <div className="flex max-h-72 flex-col gap-2 overflow-y-auto rounded-md border border-borda p-2">
+          <div className="flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
             {grupos.length === 0 && (
               <p className="text-[12px] text-texto-2">Nenhum servidor com esse nome.</p>
             )}
@@ -94,7 +93,7 @@ export function ListaMcps({
                 {g.itens.map((item) => (
                   <label
                     key={item.nome}
-                    className="flex min-w-0 items-center gap-1.5 text-[13px] text-texto"
+                    className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-[13px] text-texto hover:bg-superficie-2"
                     title={item.nome}
                   >
                     <input
@@ -116,8 +115,8 @@ export function ListaMcps({
               </div>
             ))}
           </div>
-        </>
+        </div>
       )}
-    </fieldset>
+    </div>
   );
 }
