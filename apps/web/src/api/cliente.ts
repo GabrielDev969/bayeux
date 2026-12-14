@@ -47,6 +47,7 @@ import {
   LimitesConta,
   RespostaUso,
   EstimativaTarefa,
+  ConjuntosMcp,
   McpsProjeto,
   type AgrupamentoUso,
   type MudarEconomiaTarefa,
@@ -357,6 +358,14 @@ export class ClienteDaemon {
 
   obterMcps(projetoId: string): Promise<McpsProjeto> {
     return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/mcps`, McpsProjeto);
+  }
+
+  conjuntosMcp(): Promise<ConjuntosMcp> {
+    return this.req('GET', '/mcps/conjuntos', ConjuntosMcp);
+  }
+
+  salvarConjuntosMcp(conjuntos: ConjuntosMcp): Promise<ConjuntosMcp> {
+    return this.req('PUT', '/mcps/conjuntos', ConjuntosMcp, conjuntos);
   }
 
   mudarMcpsPadrao(projetoId: string, padrao: string[] | null): Promise<McpsProjeto> {

@@ -11,7 +11,13 @@ import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialog
 import { useApp } from '@/estado/AppContexto';
 import { useAcoesProjeto } from '@/layout/useAcoesProjeto';
 
-export function DialogoCriarProjeto({ aberto, aoMudarAberto }: { aberto: boolean; aoMudarAberto: (v: boolean) => void }) {
+export function DialogoCriarProjeto({
+  aberto,
+  aoMudarAberto,
+}: {
+  aberto: boolean;
+  aoMudarAberto: (v: boolean) => void;
+}) {
   const { cliente } = useApp();
   const { abrirProjeto } = useAcoesProjeto();
   const [nome, setNome] = useState('');
@@ -58,16 +64,28 @@ export function DialogoCriarProjeto({ aberto, aoMudarAberto }: { aberto: boolean
 
   return (
     <Dialogo open={aberto} onOpenChange={mudarAberto}>
-      <ConteudoDialogo titulo="Criar projeto" descricao="Cria uma pasta nova já com .bayeux/bayeux.json.">
+      <ConteudoDialogo
+        titulo="Criar projeto"
+        descricao="Cria uma pasta nova já com .bayeux/bayeux.json."
+      >
         <form onSubmit={(e) => void enviar(e)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Rotulo htmlFor="nome-projeto">Nome</Rotulo>
-            <Entrada id="nome-projeto" autoFocus value={nome} onChange={(e) => setNome(e.target.value)} placeholder="meu-projeto" />
+            <Entrada
+              id="nome-projeto"
+              autoFocus
+              value={nome}
+              onChange={(e) => setNome(e.target.value)}
+              placeholder="meu-projeto"
+            />
           </div>
           <div className="flex flex-col gap-1.5">
             <Rotulo>Local</Rotulo>
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-texto-2" title={pai ?? undefined}>
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-xs text-texto-2"
+                title={pai ?? undefined}
+              >
                 {pai ?? 'Nenhuma pasta escolhida'}
               </span>
               <Botao tamanho="pequeno" onClick={() => void escolherPai()}>
@@ -76,7 +94,8 @@ export function DialogoCriarProjeto({ aberto, aoMudarAberto }: { aberto: boolean
             </div>
             {pai && nome.trim() && (
               <p className="truncate text-xs text-texto-2">
-                Será criada em <span className="font-mono">{`${pai}${separador}${nome.trim()}`}</span>
+                Será criada em{' '}
+                <span className="font-mono">{`${pai}${separador}${nome.trim()}`}</span>
               </p>
             )}
           </div>

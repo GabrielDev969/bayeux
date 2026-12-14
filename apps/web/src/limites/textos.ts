@@ -92,5 +92,5 @@ export function textoAvisoEstimativa(e: EstimativaTarefa): string {
 
 /** Servidores ligados numa tarefa: os dela, senão o padrão do projeto, senão todos os vistos. */
 export function mcpsLigados(economia: Pick<EconomiaTarefa, 'mcps'>, mcps: McpsProjeto): string[] {
-  return economia.mcps ?? mcps.padrao ?? mcps.vistos;
+  return economia.mcps ?? mcps.padrao ?? mcps.conjuntoPadrao?.mcps ?? mcps.vistos;
 }

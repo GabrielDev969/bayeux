@@ -31,7 +31,17 @@ export type Roteamento = z.infer<typeof Roteamento>;
 
 // ── Registro de uso ──────────────────────────────────────────────────────────
 
-export const ETAPAS_USO = ['estudo', 'execucao', 'revisao', 'testes', 'conversa', 'resumo-grafo', 'verificacao-limites', 'pacote-docs', 'ci'] as const;
+export const ETAPAS_USO = [
+  'estudo',
+  'execucao',
+  'revisao',
+  'testes',
+  'conversa',
+  'resumo-grafo',
+  'verificacao-limites',
+  'pacote-docs',
+  'ci',
+] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;
 
@@ -84,7 +94,11 @@ export const RespostaUso = z.object({
   dias: z.number().int(),
   agrupar: AgrupamentoUso,
   grupos: z.array(GrupoUso),
-  total: z.object({ custoUsd: z.number().nonnegative(), tokens: z.number().int().nonnegative(), estimado: z.boolean() }),
+  total: z.object({
+    custoUsd: z.number().nonnegative(),
+    tokens: z.number().int().nonnegative(),
+    estimado: z.boolean(),
+  }),
 });
 export type RespostaUso = z.infer<typeof RespostaUso>;
 
@@ -149,11 +163,45 @@ export type EstimativaTarefa = z.infer<typeof EstimativaTarefa>;
 
 // ── MCP por tarefa ───────────────────────────────────────────────────────────
 
+/**
+ * Conjunto salvo de servidores MCP (ajuste da v0.9): vale para todos os projetos. Um deles pode ser o
+ * padrão dos projetos que ainda não escolheram a sua lista.
+ */
+export const ConjuntoMcp = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  nome: z.string().trim().min(1, 'Dê um nome ao conjunto.').max(60),
+  /** Servidores ligados no conjunto. */
+  mcps: z.array(z.string().min(1).max(200)).max(200),
+});
+export type ConjuntoMcp = z.infer<typeof ConjuntoMcp>;
+
+export const ConjuntosMcp = z
+  .object({
+    conjuntos: z.array(ConjuntoMcp).max(30),
+    /** Conjunto usado nos projetos sem lista própria; `null` = todos ligados. */
+    padrao: z.string().nullable(),
+  })
+  .refine(
+    (c) => new Set(c.conjuntos.map((x) => x.id)).size === c.conjuntos.length,
+    'Conjuntos com o mesmo id.',
+  )
+  .refine(
+    (c) => new Set(c.conjuntos.map((x) => x.nome.toLowerCase())).size === c.conjuntos.length,
+    'Já existe um conjunto com esse nome.',
+  )
+  .refine(
+    (c) => c.padrao === null || c.conjuntos.some((x) => x.id === c.padrao),
+    'O conjunto padrão não existe.',
+  );
+export type ConjuntosMcp = z.infer<typeof ConjuntosMcp>;
+
 export const McpsProjeto = z.object({
   /** Servidores vistos nas conversas do projeto. */
   vistos: z.array(z.string()),
-  /** Ligados por padrão nas tarefas; `null` = todos. */
+  /** Ligados por padrão nas tarefas; `null` = segue o conjunto padrão (ou todos, sem conjunto padrão). */
   padrao: z.array(z.string()).nullable(),
+  /** Conjunto padrão em uso quando o projeto não tem lista própria. */
+  conjuntoPadrao: ConjuntoMcp.nullable().default(null),
 });
 export type McpsProjeto = z.infer<typeof McpsProjeto>;
 

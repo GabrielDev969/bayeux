@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { Rotulo } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { mcpsLigados } from '@/limites/textos';
+import { ControlesMcp } from '@/telas/ControlesMcp';
 
 const CLASSE_SELECT =
   'h-8 w-full rounded-lg border border-borda bg-superficie px-2 text-[13px] text-texto transicao transition-colors focus-visible:border-primaria';
@@ -63,7 +64,9 @@ export function SeletorEconomia({
             className={CLASSE_SELECT}
             disabled={desativado}
             value={valor.modelo ?? ''}
-            onChange={(e) => aoMudar({ ...valor, modelo: (e.target.value || null) as ModeloAgente | null })}
+            onChange={(e) =>
+              aoMudar({ ...valor, modelo: (e.target.value || null) as ModeloAgente | null })
+            }
           >
             <option value="">Automático ({ROTULO_MODELO[auto.modelo]})</option>
             {MODELOS_AGENTE.map((m) => (
@@ -80,7 +83,9 @@ export function SeletorEconomia({
             className={CLASSE_SELECT}
             disabled={desativado}
             value={valor.esforco ?? ''}
-            onChange={(e) => aoMudar({ ...valor, esforco: (e.target.value || null) as Esforco | null })}
+            onChange={(e) =>
+              aoMudar({ ...valor, esforco: (e.target.value || null) as Esforco | null })
+            }
           >
             <option value="">Automático ({ROTULO_ESFORCO[auto.esforco]})</option>
             {Esforco.options.map((e) => (
@@ -92,7 +97,10 @@ export function SeletorEconomia({
         </div>
       </div>
       <p className="text-[12px] text-texto-2">
-        O agente vai rodar com <span className="font-medium text-texto">{rotuloRoteamento(efetivo.modelo, efetivo.esforco)}</span>
+        O agente vai rodar com{' '}
+        <span className="font-medium text-texto">
+          {rotuloRoteamento(efetivo.modelo, efetivo.esforco)}
+        </span>
         {efetivo.automatico ? ', escolhido pela complexidade.' : '.'}
         {aviso ? ` ${aviso}` : ''}
       </p>
@@ -109,7 +117,9 @@ export function SeletorEconomia({
                   disabled={desativado}
                   checked={ligados.includes(nome)}
                   onChange={(e) => {
-                    const novos = e.target.checked ? [...ligados, nome] : ligados.filter((n) => n !== nome);
+                    const novos = e.target.checked
+                      ? [...ligados, nome]
+                      : ligados.filter((n) => n !== nome);
                     aoMudar({ ...valor, mcps: novos });
                   }}
                 />
@@ -117,10 +127,22 @@ export function SeletorEconomia({
               </label>
             ))}
           </div>
+          <ControlesMcp
+            visiveis={mcps.vistos}
+            ligados={ligados}
+            desativado={desativado}
+            aoMudar={(novos) => aoMudar({ ...valor, mcps: novos })}
+          />
           <p className="text-[12px] text-texto-2">
-            Desligar o que a tarefa não usa economiza contexto. {valor.mcps === null ? 'Seguindo o padrão do projeto.' : ''}
+            Desligar o que a tarefa não usa economiza contexto.{' '}
+            {valor.mcps === null ? 'Seguindo o padrão do projeto.' : ''}
             {valor.mcps !== null && (
-              <button type="button" className="ml-1 underline hover:text-texto" disabled={desativado} onClick={() => aoMudar({ ...valor, mcps: null })}>
+              <button
+                type="button"
+                className="ml-1 underline hover:text-texto"
+                disabled={desativado}
+                onClick={() => aoMudar({ ...valor, mcps: null })}
+              >
                 Voltar ao padrão do projeto
               </button>
             )}

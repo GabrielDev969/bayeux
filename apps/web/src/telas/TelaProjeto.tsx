@@ -27,7 +27,11 @@ export function TelaProjeto({ id }: { id: string }) {
     cliente
       .obterProjeto(id)
       .then((d) => ativo && (setDetalhe(d), setErro(null)))
-      .catch((e: unknown) => ativo && setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível carregar o projeto.'));
+      .catch(
+        (e: unknown) =>
+          ativo &&
+          setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível carregar o projeto.'),
+      );
     return () => {
       ativo = false;
     };
@@ -99,10 +103,16 @@ export function TelaProjeto({ id }: { id: string }) {
               aoEscolher={(contaId) =>
                 void cliente
                   ?.mudarContaProjeto(id, contaId)
-                  .catch((e: unknown) => setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.'))
+                  .catch((e: unknown) =>
+                    setErro(
+                      e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.',
+                    ),
+                  )
               }
             />
-            <span className="text-xs text-texto-2">Vale para as conversas novas; as que já existem continuam na conta em que começaram.</span>
+            <span className="text-xs text-texto-2">
+              Vale para as conversas novas; as que já existem continuam na conta em que começaram.
+            </span>
           </div>
         </section>
       )}
@@ -118,7 +128,10 @@ export function TelaProjeto({ id }: { id: string }) {
         ) : (
           <ul className="flex flex-wrap gap-1.5" aria-label="Stack detectada">
             {stack.map(([nome, versao]) => (
-              <li key={nome} className="rounded-md border border-borda bg-superficie-2 px-2 py-0.5 font-mono text-xs text-texto">
+              <li
+                key={nome}
+                className="rounded-md border border-borda bg-superficie-2 px-2 py-0.5 font-mono text-xs text-texto"
+              >
                 {nome}@{versao}
               </li>
             ))}
@@ -133,7 +146,10 @@ export function TelaProjeto({ id }: { id: string }) {
             {JSON.stringify(manifesto, null, 2)}
           </pre>
         ) : (
-          <Aviso>O arquivo .bayeux/bayeux.json está ausente ou inválido. Abra a pasta de novo para recriá-lo.</Aviso>
+          <Aviso>
+            O arquivo .bayeux/bayeux.json está ausente ou inválido. Abra a pasta de novo para
+            recriá-lo.
+          </Aviso>
         )}
       </section>
 

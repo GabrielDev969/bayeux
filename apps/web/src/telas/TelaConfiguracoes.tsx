@@ -9,7 +9,15 @@ import { SecaoNotificacoes } from '@/git/SecaoNotificacoes';
 import { useApp } from '@/estado/AppContexto';
 import { ehMac } from '@/lib/utils';
 
-function Linha({ titulo, descricao, children }: { titulo: string; descricao?: string; children: ReactNode }) {
+function Linha({
+  titulo,
+  descricao,
+  children,
+}: {
+  titulo: string;
+  descricao?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex items-center justify-between gap-6 py-4">
       <div>
@@ -24,7 +32,9 @@ function Linha({ titulo, descricao, children }: { titulo: string; descricao?: st
 export function TelaConfiguracoes() {
   const { configuracoes, atualizarConfiguracoes, versaoDaemon, mostrarAviso } = useApp();
   const salvar = (patch: Parameters<typeof atualizarConfiguracoes>[0]) =>
-    atualizarConfiguracoes(patch).catch((e: unknown) => mostrarAviso(e instanceof Error ? e.message : 'Não foi possível salvar.'));
+    atualizarConfiguracoes(patch).catch((e: unknown) =>
+      mostrarAviso(e instanceof Error ? e.message : 'Não foi possível salvar.'),
+    );
   const atalho = ehMac() ? '⌘B' : 'Ctrl+B';
 
   return (
@@ -46,7 +56,10 @@ export function TelaConfiguracoes() {
             ]}
           />
         </Linha>
-        <Linha titulo="Ícone do app" descricao="No Dock, enquanto o app está aberto. No Finder fica sempre o escuro.">
+        <Linha
+          titulo="Ícone do app"
+          descricao="No Dock, enquanto o app está aberto. No Finder fica sempre o escuro."
+        >
           <Segmentado<IconeApp>
             rotulo="Ícone do app"
             valor={configuracoes.iconeApp}
@@ -58,7 +71,10 @@ export function TelaConfiguracoes() {
             ]}
           />
         </Linha>
-        <Linha titulo="Posição das abas" descricao="Na vertical funciona melhor com muitas abas abertas.">
+        <Linha
+          titulo="Posição das abas"
+          descricao="Na vertical funciona melhor com muitas abas abertas."
+        >
           <Segmentado<PosicaoAbas>
             rotulo="Posição das abas"
             valor={configuracoes.posicaoAbas}
