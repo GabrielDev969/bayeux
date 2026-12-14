@@ -20,6 +20,7 @@ import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { EventosService } from '../eventos/eventos.service';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { enderecosGithub } from './github/cliente';
 import { GithubService } from './github.service';
 import { linhaGit, paraGitTarefa } from './linha';
 import {
@@ -136,7 +137,7 @@ export class GitService {
   }
 
   private async autenticacao(topo: string): Promise<NodeJS.ProcessEnv> {
-    return ambienteDeAutenticacao(await urlDoOrigin(topo), await this.github.token());
+    return ambienteDeAutenticacao(await urlDoOrigin(topo), await this.github.token(), new URL(enderecosGithub().web).host);
   }
 
   /**

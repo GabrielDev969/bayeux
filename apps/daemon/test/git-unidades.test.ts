@@ -3,7 +3,7 @@ import { estadoDosChecks } from '../src/git/ci.service';
 import { corpoDoPr, resumoDaEntrega } from '../src/git/git.service';
 import { citarIssue, issueExterna, sugerirLocais, tipoPelosRotulos } from '../src/git/issues.service';
 import { labelDoStatus } from '../src/git/provedores';
-import { ambienteDeAutenticacao, branchDaTarefa, repoDoGithub, semCredenciais, tituloDoCommit } from '../src/git/repositorio';
+import { ambienteDeAutenticacao, branchDaTarefa, branchValida, repoDoGithub, semCredenciais, tituloDoCommit } from '../src/git/repositorio';
 import { PRIORIDADE_NTFY, passaDoMinimo } from '../src/notificacoes/notificacoes.service';
 
 describe('repositório', () => {
@@ -41,6 +41,15 @@ describe('repositório', () => {
     });
     expect(ambienteDeAutenticacao('git@github.com:dono/loja.git', 'tok')).toEqual({});
     expect(ambienteDeAutenticacao('https://github.com/dono/loja.git', null)).toEqual({});
+    // Remoto de outro host (ou `.git/config` adulterado) não recebe o token do GitHub.
+    expect(ambienteDeAutenticacao('https://evil.example/dono/loja.git', 'tok')).toEqual({});
+    expect(ambienteDeAutenticacao('https://github.com.evil.example/x.git', 'tok')).toEqual({});
+    expect(ambienteDeAutenticacao('https://ghe.empresa.com/dono/loja.git', 'tok', 'ghe.empresa.com').GIT_CONFIG_KEY_0).toBe('http.https://ghe.empresa.com/.extraheader');
+  });
+
+  it('recusa nomes de branch que virariam opção ou revisão especial', () => {
+    for (const ok of ['main', 'origin/main', 'release/1.2', 'bayeux/T-001-cupom']) expect(branchValida(ok)).toBe(true);
+    for (const ruim of ['-c', '--upload-pack=x', 'a..b', 'a b', 'x/', 'x.lock', 'a//b', '', 'HEAD@{1}', 'a~1']) expect(branchValida(ruim)).toBe(false);
   });
 });
 
@@ -92,6 +101,10 @@ describe('issues', () => {
     expect(issueExterna('CONTRIBUTOR')).toBe(true);
     expect(issueExterna('FIRST_TIME_CONTRIBUTOR')).toBe(true);
     expect(issueExterna('NONE')).toBe(true);
+    // A associação vale para o repositório da issue: outro repositório é sempre de fora.
+    expect(issueExterna('OWNER', 'dono/loja', 'Dono/Loja')).toBe(false);
+    expect(issueExterna('OWNER', 'outro/repo', 'dono/loja')).toBe(true);
+    expect(issueExterna('MEMBER', 'dono/loja', null)).toBe(true);
   });
 
   it('tipo pelos rótulos e label do status', () => {

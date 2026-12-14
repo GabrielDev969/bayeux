@@ -31,7 +31,12 @@ const ASSOCIACOES_DE_DENTRO = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const LIMITE_CORPO = 8000;
 const MAX_LOCAIS = 3;
 
-export function issueExterna(associacao: string): boolean {
+/**
+ * Pessoa de fora: quem não é dono, membro nem colaborador. A associação vale para o repositório da issue,
+ * então uma issue de outro repositório (num GitHub Project) é sempre tratada como de fora.
+ */
+export function issueExterna(associacao: string, repoDaIssue?: string, repoDoProjeto?: string | null): boolean {
+  if (repoDaIssue !== undefined && (!repoDoProjeto || repoDaIssue.toLowerCase() !== repoDoProjeto.toLowerCase())) return true;
   return !ASSOCIACOES_DE_DENTRO.has(associacao.toUpperCase());
 }
 
@@ -226,6 +231,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     const { issues, aviso } = await this.buscar(projetoId, filtro);
     const importadas = this.importadas(projetoId);
     const nos = this.grafo.obterGrafo(projetoId).nos;
+    const repoDoProjeto = (await this.gitService.doProjeto(projetoId)).repo;
     const previas: PreviaIssue[] = [];
     for (const issue of issues.slice(0, 100)) {
       const tipo = tipoPelosRotulos(issue.rotulos);
@@ -237,7 +243,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         titulo: issue.titulo,
         url: issue.url,
         autor: issue.autor,
-        externa: issueExterna(issue.associacao),
+        externa: issueExterna(issue.associacao, issue.repo, repoDoProjeto),
         rotulos: issue.rotulos,
         trecho: issue.corpo.replace(/\s+/g, ' ').trim().slice(0, 280),
         tipoSugerido: tipo,
@@ -270,6 +276,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         mensagem: `Trechos suspeitos de prompt injection em ${comAchados.map((i) => `#${i.numero}`).join(', ')}. Leia na prévia e confirme para importar.`,
       });
     }
+    const repoDoProjeto = (await this.gitService.doProjeto(projetoId)).repo;
     const criadas: TarefaDetalhe[] = [];
     for (const issue of issues) {
       const item = corpo.issues.find((i) => i.repo.toLowerCase() === issue.repo.toLowerCase() && i.numero === issue.numero)!;
@@ -283,7 +290,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         numero: issue.numero,
         url: issue.url,
         autor: issue.autor,
-        externa: issueExterna(issue.associacao),
+        externa: issueExterna(issue.associacao, issue.repo, repoDoProjeto),
         aprovadaEm: null,
       };
       const criada = await this.tarefas.criar(projetoId, { ...form, prompt: gerado.prompt }, origem);

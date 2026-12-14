@@ -24,6 +24,22 @@ const GIT_SEGURO = [
   'tag.gpgSign=false',
   '-c',
   'credential.helper=',
+  // Rede: só https, ssh e caminho local; nada de `ext::` (roda comando), proxy por programa ou
+  // upload/receive-pack trocados pelo `.git/config`.
+  '-c',
+  'protocol.allow=never',
+  '-c',
+  'protocol.https.allow=always',
+  '-c',
+  'protocol.ssh.allow=always',
+  '-c',
+  'protocol.file.allow=always',
+  '-c',
+  'core.gitProxy=',
+  '-c',
+  'remote.origin.uploadpack=git-upload-pack',
+  '-c',
+  'remote.origin.receivepack=git-receive-pack',
 ];
 
 /**

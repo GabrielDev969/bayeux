@@ -53,20 +53,45 @@ export async function repoConfigurado(raiz: string): Promise<string | null> {
 }
 
 /** Branch padrão: a do `origin/HEAD`; sem ela, a branch atual. */
+/**
+ * Nome de branch que o daemon aceita passar ao git: sem opção disfarçada (`-x`), sem `..`, sem
+ * caracteres de controle ou especiais de revisão. Vale para a base lida do repositório.
+ */
+export function branchValida(nome: string): boolean {
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(nome) &&
+    !nome.includes('..') &&
+    !nome.includes('//') &&
+    !nome.endsWith('/') &&
+    !nome.endsWith('.lock') &&
+    !nome.endsWith('.')
+  );
+}
+
 export async function branchPadrao(raiz: string): Promise<string | null> {
   const remota = await git(raiz, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']);
-  if (remota.codigo === 0 && remota.saida.trim().startsWith('origin/')) return remota.saida.trim().slice('origin/'.length);
+  const daRemota = remota.saida.trim();
+  if (remota.codigo === 0 && daRemota.startsWith('origin/') && branchValida(daRemota.slice('origin/'.length))) return daRemota.slice('origin/'.length);
   const atual = await git(raiz, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-  return atual.codigo === 0 ? atual.saida.trim() || null : null;
+  const nome = atual.saida.trim();
+  return atual.codigo === 0 && branchValida(nome) ? nome : null;
 }
 
 /**
  * Autenticação do push e do fetch sem pôr o token na linha de comando (visível no `ps`): o cabeçalho
  * vai por `GIT_CONFIG_*`, só para o host do remoto https. Remoto ssh usa o ssh da máquina.
  */
-export function ambienteDeAutenticacao(url: string | null, token: string | null): NodeJS.ProcessEnv {
+export function ambienteDeAutenticacao(url: string | null, token: string | null, hostGithub = 'github.com'): NodeJS.ProcessEnv {
   if (!url || !token || !/^https:\/\//.test(url)) return {};
-  const origem = new URL(semCredenciais(url)).origin;
+  let origem: string;
+  try {
+    const u = new URL(semCredenciais(url));
+    // O token do GitHub só vai para o host do GitHub; outro remoto (ou um `.git/config` adulterado) não o recebe.
+    if (u.host.toLowerCase() !== hostGithub.toLowerCase()) return {};
+    origem = u.origin;
+  } catch {
+    return {};
+  }
   const basico = Buffer.from(`x-access-token:${token}`).toString('base64');
   return {
     GIT_CONFIG_COUNT: '1',
@@ -86,13 +111,15 @@ export async function branchExiste(raiz: string, branch: string): Promise<boolea
 
 /** Atualiza a base a partir do `origin` (falha de rede não impede: usa a base local). */
 export async function buscarBase(raiz: string, base: string, env: NodeJS.ProcessEnv): Promise<string> {
-  const r = await git(raiz, ['fetch', '--no-tags', 'origin', base], { env, timeoutMs: TEMPO_REDE_MS });
+  if (!branchValida(base)) throw new ErroGit(`Nome de branch base recusado: ${JSON.stringify(base)}.`);
+  const r = await git(raiz, ['fetch', '--no-tags', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], { env, timeoutMs: TEMPO_REDE_MS });
   if (r.codigo === 0 && (await git(raiz, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`])).codigo === 0) return `origin/${base}`;
   return base;
 }
 
 /** Cria o worktree da tarefa (com a branch nova a partir da base, ou a branch que já existe). */
 export async function criarWorktree(raiz: string, pasta: string, branch: string, inicio: string): Promise<void> {
+  if (!branchValida(branch) || !branchValida(inicio)) throw new ErroGit('Nome de branch recusado.');
   const args = (await branchExiste(raiz, branch)) ? ['worktree', 'add', pasta, branch] : ['worktree', 'add', '--no-track', '-b', branch, pasta, inicio];
   await exigir(raiz, args, 'Não foi possível criar o worktree da tarefa.', { timeoutMs: TEMPO_REDE_MS });
 }
@@ -151,5 +178,6 @@ export async function temCommitsNovos(pasta: string, branch: string, base: strin
 }
 
 export async function enviar(pasta: string, branch: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!branchValida(branch)) throw new ErroGit('Nome de branch recusado.');
   await exigir(pasta, ['push', '--no-verify', '--set-upstream', 'origin', `${branch}:${branch}`], 'O push foi recusado.', { env, timeoutMs: TEMPO_REDE_MS });
 }
