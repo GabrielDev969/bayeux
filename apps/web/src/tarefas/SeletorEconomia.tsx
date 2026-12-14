@@ -16,7 +16,7 @@ import { useEffect, useState } from 'react';
 import { Rotulo } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { mcpsLigados } from '@/limites/textos';
-import { ControlesMcp } from '@/telas/ControlesMcp';
+import { ListaMcps } from '@/telas/ListaMcps';
 
 const CLASSE_SELECT =
   'h-8 w-full rounded-lg border border-borda bg-superficie px-2 text-[13px] text-texto transicao transition-colors focus-visible:border-primaria';
@@ -106,28 +106,9 @@ export function SeletorEconomia({
       </p>
 
       {mcps && mcps.vistos.length > 0 && (
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1 text-[13px] font-medium text-texto">Servidores MCP</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {mcps.vistos.map((nome) => (
-              <label key={nome} className="flex items-center gap-1.5 text-[13px] text-texto">
-                <input
-                  type="checkbox"
-                  className="accent-primaria"
-                  disabled={desativado}
-                  checked={ligados.includes(nome)}
-                  onChange={(e) => {
-                    const novos = e.target.checked
-                      ? [...ligados, nome]
-                      : ligados.filter((n) => n !== nome);
-                    aoMudar({ ...valor, mcps: novos });
-                  }}
-                />
-                <span className="font-mono text-[12px]">{nome}</span>
-              </label>
-            ))}
-          </div>
-          <ControlesMcp
+        <div className="flex flex-col gap-1.5">
+          <ListaMcps
+            titulo="Servidores MCP"
             visiveis={mcps.vistos}
             ligados={ligados}
             desativado={desativado}
@@ -147,7 +128,7 @@ export function SeletorEconomia({
               </button>
             )}
           </p>
-        </fieldset>
+        </div>
       )}
     </div>
   );

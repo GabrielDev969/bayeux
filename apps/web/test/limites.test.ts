@@ -1,6 +1,6 @@
 import type { EstimativaTarefa, JanelaPainel, LimitesConta } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
-import { idDoConjunto } from '../src/telas/conjuntos';
+import { agruparMcps, idDoConjunto } from '../src/telas/conjuntos';
 import {
   formatarUsd,
   fracaoContexto,
@@ -122,5 +122,38 @@ describe('servidores MCP da tarefa', () => {
     expect(idDoConjunto('Front com navegador', [])).toBe('front-com-navegador');
     expect(idDoConjunto('Só backend', ['so-backend'])).toBe('so-backend-2');
     expect(idDoConjunto('!!!', [])).toBe('conjunto');
+  });
+});
+
+describe('lista de servidores MCP', () => {
+  it('agrupa conectores do claude.ai, plugins e os demais, sem o prefixo repetido', () => {
+    expect(
+      agruparMcps([
+        'claude.ai Slack',
+        'plugin:playwright:playwright',
+        'github',
+        'plugin:chrome-devtools-mcp:chrome-devtools',
+        'claude.ai Asana',
+      ]),
+    ).toEqual([
+      { grupo: 'Outros', itens: [{ nome: 'github', rotulo: 'github' }] },
+      {
+        grupo: 'Plugins',
+        itens: [
+          {
+            nome: 'plugin:chrome-devtools-mcp:chrome-devtools',
+            rotulo: 'chrome-devtools-mcp · chrome-devtools',
+          },
+          { nome: 'plugin:playwright:playwright', rotulo: 'playwright' },
+        ],
+      },
+      {
+        grupo: 'Conectores do claude.ai',
+        itens: [
+          { nome: 'claude.ai Asana', rotulo: 'Asana' },
+          { nome: 'claude.ai Slack', rotulo: 'Slack' },
+        ],
+      },
+    ]);
   });
 });

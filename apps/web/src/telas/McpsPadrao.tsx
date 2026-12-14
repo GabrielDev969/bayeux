@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { useApp } from '@/estado/AppContexto';
-import { ControlesMcp } from './ControlesMcp';
+import { ListaMcps } from './ListaMcps';
 
 /**
  * Servidores MCP ligados por padrão nas tarefas do projeto (v0.6). A lista vem das conversas: o
@@ -34,8 +34,6 @@ export function McpsPadrao({ projetoId }: { projetoId: string }) {
         setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível salvar.'),
       );
   };
-  const mudar = (nome: string, ligado: boolean) =>
-    definir(ligado ? [...ligados, nome] : ligados.filter((n) => n !== nome));
 
   return (
     <section className="flex flex-col gap-2" aria-label="Servidores MCP padrão">
@@ -46,20 +44,14 @@ export function McpsPadrao({ projetoId }: { projetoId: string }) {
         </p>
       ) : (
         <>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {mcps.vistos.map((nome) => (
-              <label key={nome} className="flex items-center gap-1.5 text-[13px] text-texto">
-                <input
-                  type="checkbox"
-                  className="accent-primaria"
-                  checked={ligados.includes(nome)}
-                  onChange={(e) => mudar(nome, e.target.checked)}
-                />
-                <span className="font-mono text-[12px]">{nome}</span>
-              </label>
-            ))}
-          </div>
-          <ControlesMcp visiveis={mcps.vistos} ligados={ligados} aoMudar={definir} gerenciar />
+          <ListaMcps
+            titulo="Ligados nas tarefas"
+            visiveis={mcps.vistos}
+            ligados={ligados}
+            aoMudar={definir}
+            gerenciar
+            abertaNoInicio
+          />
           <p className="text-[12px] text-texto-2">
             Ligados nas tarefas novas. Cada tarefa pode mudar os seus. Servidores desligados não
             ocupam contexto. O do Bayeux fica sempre ligado.{' '}
