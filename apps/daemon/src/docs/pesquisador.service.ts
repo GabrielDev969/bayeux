@@ -187,6 +187,7 @@ export class PesquisadorService implements OnModuleInit, BeforeApplicationShutdo
       let ultimoAviso = 0;
       const r = await coletarLink(fonte.url, {
         limitePaginas: c.corpo.limitePaginas,
+        permitirRedeLocal: this.opcoes.permitirRedeLocal ?? false,
         sinal: c.abortar.signal,
         aoAvancar: (lidas, url) => {
           c.estado.paginas = lidas;

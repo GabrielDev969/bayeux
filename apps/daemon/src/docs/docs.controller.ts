@@ -8,6 +8,7 @@ import {
   ConsultaLib,
   CriarPacoteDocs,
   ImportarDocs,
+  DecidirVerificacaoPendente,
   MarcarVerificado,
   NomeItem,
   RefPacote,
@@ -188,6 +189,18 @@ export class DocsController {
     @Body(new ZodPipe(MarcarVerificado)) corpo: z.infer<typeof MarcarVerificado>,
   ): Promise<PacoteDocs> {
     return this.docs.marcarVerificado(id, versao, corpo.verificado);
+  }
+
+  @Post(':id/:versao/verificacao-pendente')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Confirma (vira verificado) ou descarta a prova relatada pelo agente com exemplo_testado' })
+  @ApiBody({ schema: esquemaOpenApi(DecidirVerificacaoPendente) })
+  verificacaoPendente(
+    @Param('id', pipeId) id: string,
+    @Param('versao', pipeVersao) versao: string,
+    @Body(new ZodPipe(DecidirVerificacaoPendente)) corpo: z.infer<typeof DecidirVerificacaoPendente>,
+  ): Promise<PacoteDocs> {
+    return this.docs.decidirVerificacaoPendente(id, versao, corpo.confirmar);
   }
 }
 

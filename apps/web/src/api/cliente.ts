@@ -461,6 +461,10 @@ export class ClienteDaemon {
     return this.req('POST', `${rotaPacote(id, versao)}/verificado`, PacoteDocs, { verificado });
   }
 
+  decidirVerificacaoPendente(id: string, versao: string, confirmar: boolean): Promise<PacoteDocs> {
+    return this.req('POST', `${rotaPacote(id, versao)}/verificacao-pendente`, PacoteDocs, { confirmar });
+  }
+
   comandoMcpDocs(): Promise<ComandoMcpDocs> {
     return this.req('GET', '/biblioteca/docs/mcp-comando', ComandoMcpDocs);
   }

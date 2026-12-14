@@ -150,8 +150,8 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
       alteraProjeto: false,
       descricao:
         'Informa que um exemplo de um pacote de documentação (arquivo em exemplos/) rodou com sucesso neste projeto. ' +
-        'Mande o comando que rodou e a saída: o pacote passa a "verificado", com essa prova à vista do usuário. ' +
-        'Só use depois de rodar de verdade; o usuário pode desfazer.',
+        'Mande o comando que rodou e a saída: a prova fica à vista do usuário, que confirma antes de o pacote virar "verificado". ' +
+        'Só use depois de rodar de verdade.',
       entrada: ExemploTestado.shape,
       executar: (a) => ctx.exemploTestado(ExemploTestado.parse(a)),
     },

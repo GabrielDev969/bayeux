@@ -24,7 +24,12 @@ export async function iniciarDaemon(env: NodeJS.ProcessEnv = process.env): Promi
 
   const token = gerarToken();
   const origensExtras = (env.BAYEUX_ORIGENS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
-  const app = await criarApp({ dirBase, token, origens: [...ORIGENS_PADRAO, ...origensExtras] });
+  const app = await criarApp({
+    dirBase,
+    token,
+    origens: [...ORIGENS_PADRAO, ...origensExtras],
+    permitirRedeLocal: env.BAYEUX_DOCS_REDE_LOCAL === '1',
+  });
   await app.listen(0, '127.0.0.1');
 
   const endereco = (app.getHttpServer() as { address(): AddressInfo }).address();

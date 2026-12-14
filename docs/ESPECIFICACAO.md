@@ -551,7 +551,7 @@ O link é a melhor opção quando a documentação é pública, porque o pacote 
 1. O usuário informa nome, versão e fonte (link, PDF, repositório ou pasta).
 2. O agente pesquisador (modelo médio) lê a fonte e gera `resumo.md`, `mudancas.md`, `armadilhas.md`, os tópicos e os exemplos.
 3. Abre uma **prévia** do pacote: o usuário lê, edita, remove ou pede ajustes ("detalha mais a parte de webhooks").
-4. Salva localmente com `verificado: false`. Vira `verificado: true` quando o usuário marca como revisado ou quando um exemplo é testado com sucesso no projeto.
+4. Salva localmente com `verificado: false`. Vira `verificado: true` quando o usuário marca como revisado ou confirma a prova de um exemplo testado com sucesso no projeto.
 5. Botão **Compartilhar com a comunidade**, opcional.
 
 **Comunidade (servidor de documentação)**
@@ -1383,6 +1383,7 @@ A v0.8 cria os pacotes de documentação versionada, no mesmo padrão (token, zo
 | `GET /biblioteca/docs` | Pacotes instalados (com `checksumOk` e achados) e a pasta |
 | `GET`, `DELETE /biblioteca/docs/:id/:versao` | Detalhe com o conteúdo; remove |
 | `POST /biblioteca/docs/:id/:versao/verificado` | `{ verificado }`: marca como revisado ou desfaz |
+| `POST /biblioteca/docs/:id/:versao/verificacao-pendente` | `{ confirmar }`: confirma a prova relatada pelo agente (vira verificado) ou a descarta (desde a v0.9) |
 | `GET /biblioteca/docs/resolver?nome=&versao=&projetoId=&pasta=` | `resolver_lib` |
 | `GET /biblioteca/docs/buscar?nome=&tema=&limite=&versao=&projetoId=&pasta=` | `buscar_docs` (FTS5/BM25, até 10 trechos) |
 | `GET /biblioteca/docs/resumo?nome=&versao=&projetoId=&pasta=` | `ler_resumo` (`resumo.md` + `mudancas.md`) |
@@ -1397,7 +1398,7 @@ A v0.8 cria os pacotes de documentação versionada, no mesmo padrão (token, zo
 | `POST /projetos/:id/docs`, `DELETE /projetos/:id/docs/:ref` | Adiciona (`{ ref }`) ou tira do projeto |
 | `DELETE /projetos/:id/docs/pedidos/:lib` | Descarta um pedido |
 
-**Ferramentas MCP**: o servidor `bayeux` das tarefas ganha `resolver_lib`, `buscar_docs`, `ler_resumo` (só leitura) e `exemplo_testado(lib, exemplo, comando, saida)`, que marca o pacote como verificado com a prova e a tarefa. O servidor stdio `bayeux-docs` (`packages/mcp-server/dist/bayeux-docs.js`, rodado pelo binário do app com `ELECTRON_RUN_AS_NODE=1`) expõe as três de leitura e só repassa para esta API com o token do `daemon.json`; com o app fechado, responde pedindo para abrir o Bayeux. O Bayeux não escreve no `.mcp.json` nem no `~/.claude`.
+**Ferramentas MCP**: o servidor `bayeux` das tarefas ganha `resolver_lib`, `buscar_docs`, `ler_resumo` (só leitura) e `exemplo_testado(lib, exemplo, comando, saida)`, que grava a prova e a tarefa em `verificacao_pendente`; o pacote só vira verificado quando o usuário confirma (`POST /biblioteca/docs/:id/:versao/verificacao-pendente` com `{ confirmar }`, desde a v0.9). O servidor stdio `bayeux-docs` (`packages/mcp-server/dist/bayeux-docs.js`, rodado pelo binário do app com `ELECTRON_RUN_AS_NODE=1`) expõe as três de leitura e só repassa para esta API com o token do `daemon.json`; com o app fechado, responde pedindo para abrir o Bayeux. O Bayeux não escreve no `.mcp.json` nem no `~/.claude`.
 
 **Eventos**: `docs.atualizada`, `docs.criacao` (`criacao`, a cada etapa) e `projeto.docs` (`projetoId`; também quando um `package.json` do projeto muda).
 

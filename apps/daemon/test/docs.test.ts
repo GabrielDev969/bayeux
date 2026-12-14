@@ -183,7 +183,7 @@ describe('docs no projeto', () => {
     await http.post(`/projetos/${p.id}/docs`).set(amb.auth).send({ ref: 'nao-existe@1' }).expect(404);
   });
 
-  it('exemplo testado pelo agente marca o pacote como verificado, com a prova; o usuário pode desfazer', async () => {
+  it('exemplo testado pelo agente fica pendente até o usuário confirmar; descartar apaga a prova', async () => {
     const { amb, http, docs } = await abrir();
     await instalar(docs, 'stripe-node', '17', '>=17.0.0 <18.0.0');
     const p = await projeto(amb, http, 'loja', '17.4.0');
@@ -192,9 +192,22 @@ describe('docs no projeto', () => {
       response: { mensagem: expect.stringMatching(/não tem o exemplo "nao-tem.ts". Exemplos: webhook.ts/) },
     });
     const texto = await servico.exemploTestado(p.id, 'T-001', { lib: 'stripe', exemplo: 'exemplos/webhook.ts', comando: 'npx tsx webhook.ts', saida: 'evento ok' });
-    expect(texto).toMatch(/verificado pelo exemplo webhook\.ts \(tarefa T-001\)/);
+    expect(texto).toMatch(/Prova do exemplo webhook\.ts registrada .*confirma/);
     let pacote = (await http.get('/biblioteca/docs/stripe-node/17').set(amb.auth).expect(200)).body;
-    expect(pacote).toMatchObject({ verificado: true, checksumOk: true, verificacao: { por: 'exemplo', tarefa: 'T-001', exemplo: 'webhook.ts', comando: 'npx tsx webhook.ts' } });
+    // O agente não marca como verificado sozinho.
+    expect(pacote).toMatchObject({ verificado: false, checksumOk: true, verificacao_pendente: { por: 'exemplo', tarefa: 'T-001', exemplo: 'webhook.ts', comando: 'npx tsx webhook.ts' } });
+
+    // Descartar apaga a prova e mantém não verificado.
+    pacote = (await http.post('/biblioteca/docs/stripe-node/17/verificacao-pendente').set(amb.auth).send({ confirmar: false }).expect(200)).body;
+    expect(pacote.verificado).toBe(false);
+    expect(pacote.verificacao_pendente).toBeUndefined();
+    await http.post('/biblioteca/docs/stripe-node/17/verificacao-pendente').set(amb.auth).send({ confirmar: true }).expect(400);
+
+    // Confirmar transforma a prova na verificação do pacote.
+    await servico.exemploTestado(p.id, 'T-002', { lib: 'stripe', exemplo: 'webhook.ts', comando: 'npx tsx webhook.ts', saida: 'evento ok' });
+    pacote = (await http.post('/biblioteca/docs/stripe-node/17/verificacao-pendente').set(amb.auth).send({ confirmar: true }).expect(200)).body;
+    expect(pacote).toMatchObject({ verificado: true, checksumOk: true, verificacao: { por: 'exemplo', tarefa: 'T-002', exemplo: 'webhook.ts' } });
+    expect(pacote.verificacao_pendente).toBeUndefined();
 
     pacote = (await http.post('/biblioteca/docs/stripe-node/17/verificado').set(amb.auth).send({ verificado: false }).expect(200)).body;
     expect(pacote.verificado).toBe(false);

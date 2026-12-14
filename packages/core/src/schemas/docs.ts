@@ -69,6 +69,11 @@ export const ManifestoDocs = z.object({
   descricao: z.string().trim().max(1024).default(''),
   verificado: z.boolean().default(false),
   verificacao: VerificacaoDocs.optional(),
+  /**
+   * Prova relatada pelo agente (`exemplo_testado`) esperando o usuário confirmar. O agente nunca marca
+   * o pacote como verificado sozinho: o relato pode vir de um agente enganado por prompt injection.
+   */
+  verificacao_pendente: VerificacaoDocs.optional(),
   /** SHA-256 do conteúdo (todos os arquivos menos o manifesto). */
   sha256: z
     .string()
@@ -151,6 +156,10 @@ export type ConsultaBuscaDocs = z.infer<typeof ConsultaBuscaDocs>;
 
 export const MarcarVerificado = z.object({ verificado: z.boolean() });
 export type MarcarVerificado = z.infer<typeof MarcarVerificado>;
+
+/** Resposta do usuário à prova pendente do agente: confirmar marca como verificado; descartar apaga a prova. */
+export const DecidirVerificacaoPendente = z.object({ confirmar: z.boolean() });
+export type DecidirVerificacaoPendente = z.infer<typeof DecidirVerificacaoPendente>;
 
 /** Relato do agente: um exemplo do pacote rodou com sucesso no projeto (ferramenta `exemplo_testado`). */
 export const ExemploTestado = z.object({
