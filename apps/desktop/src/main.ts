@@ -1,5 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, type IpcMainInvokeEvent } from 'electron';
-import { join } from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  nativeTheme,
+  type IpcMainInvokeEvent,
+  shell,
+} from 'electron';
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, normalize, sep } from 'node:path';
 import { juntarPath, pathDoShell } from './ambiente';
 import { pastaWeb } from './caminhos';
 import { Daemon } from './daemon';
@@ -57,7 +67,9 @@ function registrarIpc(): void {
       title: typeof titulo === 'string' ? titulo.slice(0, 100) : 'Escolher pasta',
       properties: ['openDirectory', 'createDirectory'],
     };
-    const resultado = dono ? await dialog.showOpenDialog(dono, opcoes) : await dialog.showOpenDialog(opcoes);
+    const resultado = dono
+      ? await dialog.showOpenDialog(dono, opcoes)
+      : await dialog.showOpenDialog(opcoes);
     return resultado.canceled ? null : (resultado.filePaths[0] ?? null);
   });
 
@@ -70,13 +82,33 @@ function registrarIpc(): void {
       properties: ['openFile'],
       filters: [{ name: 'PDF', extensions: ['pdf'] }],
     };
-    const resultado = dono ? await dialog.showOpenDialog(dono, opcoes) : await dialog.showOpenDialog(opcoes);
+    const resultado = dono
+      ? await dialog.showOpenDialog(dono, opcoes)
+      : await dialog.showOpenDialog(opcoes);
     return resultado.canceled ? null : (resultado.filePaths[0] ?? null);
   });
 
   ipcMain.handle('bayeux:nova-janela', (evento, projetoId: unknown) => {
     if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
     criarJanela(typeof projetoId === 'string' && UUID.test(projetoId) ? projetoId : null);
+  });
+
+  // Prints da entrega (ajuste da v0.9): arrastar para a descrição do PR no navegador ou mostrar no Finder.
+  ipcMain.on('bayeux:arrastar-print', (evento, caminho: unknown) => {
+    if (!daOrigemPermitida(evento.senderFrame?.url)) return;
+    const arquivo = printPermitido(caminho);
+    if (!arquivo) return;
+    const icone = nativeImage.createFromPath(arquivo);
+    evento.sender.startDrag({
+      file: arquivo,
+      icon: icone.isEmpty() ? nativeImage.createEmpty() : icone.resize({ width: 96 }),
+    });
+  });
+
+  ipcMain.handle('bayeux:mostrar-print', (evento, caminho: unknown) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    const arquivo = printPermitido(caminho);
+    if (arquivo) shell.showItemInFolder(arquivo);
   });
 
   ipcMain.handle('bayeux:icone', (evento, variante: unknown) => {
@@ -86,12 +118,50 @@ function registrarIpc(): void {
 }
 
 /** Clique numa notificação: traz a janela do projeto (ou abre uma) e pede para ela mostrar a tarefa. */
+/**
+ * Só imagens da pasta de provas de uma tarefa (`.../.bayeux/tarefas/<tarefa>/provas/x.png`), sem link
+ * simbólico no caminho: a tela não consegue arrastar nem revelar outro arquivo do computador.
+ */
+export function printPermitido(caminho: unknown): string | null {
+  if (typeof caminho !== 'string' || !isAbsolute(caminho) || caminho.length > 1000) return null;
+  const normal = normalize(caminho);
+  if (normal !== caminho) return null;
+  const partes = normal.split(sep);
+  const i = partes.lastIndexOf('provas');
+  if (
+    i < 3 ||
+    i !== partes.length - 2 ||
+    partes[i - 3] !== '.bayeux' ||
+    partes[i - 2] !== 'tarefas'
+  )
+    return null;
+  if (!/\.(png|jpe?g|gif|webp)$/i.test(normal)) return null;
+  try {
+    if (realpathSync(normal) !== normal || !statSync(normal).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return normal;
+}
+
+/** Só `https://github.com/...` sai do app (v0.9); qualquer outro link é ignorado. */
+export function linkExternoPermitido(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.hostname === 'github.com' && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
 function abrirTarefa(alvo: AlvoNotificacao): void {
   if (!UUID.test(alvo.projetoId) || !UUID.test(alvo.tarefaId)) return;
   const janela = janelaPara(alvo.projetoId, janelas);
   if (!janela) {
     // Janela nova: espera a interface carregar para ela receber o pedido.
-    criarJanela(alvo.projetoId).webContents.once('did-finish-load', () => setTimeout(() => abrirTarefa(alvo), 300));
+    criarJanela(alvo.projetoId).webContents.once('did-finish-load', () =>
+      setTimeout(() => abrirTarefa(alvo), 300),
+    );
     return;
   }
   if (janela.isMinimized()) janela.restore();
@@ -141,7 +211,11 @@ function criarJanela(projetoId: string | null = null): BrowserWindow {
   janela.webContents.on('will-navigate', (evento, url) => {
     if (!daOrigemPermitida(url)) evento.preventDefault();
   });
-  janela.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Links do GitHub (PR, issue, checks, login pelo navegador) abrem no navegador do sistema; o resto é negado.
+  janela.webContents.setWindowOpenHandler(({ url }) => {
+    if (linkExternoPermitido(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
 
   janelas.add(janela);
   janela.once('ready-to-show', () => janela.show());
@@ -172,7 +246,10 @@ if (!app.requestSingleInstanceLock()) {
     try {
       await daemon.iniciar({ ...(path ? { PATH: path } : {}) });
     } catch (erro) {
-      dialog.showErrorBox('Bayeux', `Não foi possível iniciar o daemon: ${(erro as Error).message}`);
+      dialog.showErrorBox(
+        'Bayeux',
+        `Não foi possível iniciar o daemon: ${(erro as Error).message}`,
+      );
       app.quit();
       return;
     }

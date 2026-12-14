@@ -14,6 +14,10 @@ export interface PonteBayeux {
   aoAbrirTarefa?(ouvinte: (alvo: { projetoId: string; tarefaId: string }) => void): () => void;
   /** Clique num alerta de limite: abrir o painel de limites. */
   aoAbrirLimites?(ouvinte: () => void): () => void;
+  /** Começa a arrastar um print da tarefa como arquivo (para soltar na descrição do PR no navegador). */
+  arrastarPrint?(caminho: string): void;
+  /** Mostra o print da tarefa no Finder (ou no gerenciador de arquivos). */
+  mostrarPrint?(caminho: string): Promise<void>;
 }
 
 declare global {

@@ -123,6 +123,23 @@ export const EntradaEntrega = z.object({
     .default([]),
   /** Prints em `<pasta da tarefa>/provas/`, pelo nome do arquivo. */
   provas: z.array(z.object({ arquivo: z.string().trim().min(1).max(200), legenda: z.string().max(300).default('') })).max(10).default([]),
+  /** Textos de git no padrão do projeto (ajuste da v0.9): usados no commit e no PR ao aprovar. */
+  git: z
+    .object({
+      /** Escopo do commit (`{escopo}`), ex.: o módulo. */
+      escopo: z
+        .string()
+        .trim()
+        .max(40)
+        .regex(/^[a-z0-9][a-z0-9._-]*$/i, 'Escopo só com letras, números, ponto, hífen e sublinhado.')
+        .optional(),
+      /** Resumo curto do commit (`{resumo}`), uma linha. */
+      resumo: z.string().trim().min(1).max(100).regex(/^[^\n]*$/, 'O resumo é uma linha só.').optional(),
+      tituloPr: z.string().trim().min(1).max(120).regex(/^[^\n]*$/, 'O título é uma linha só.').optional(),
+      /** Descrição do PR em markdown, quando a skill de padrões define o formato. */
+      descricaoPr: z.string().trim().min(1).max(20_000).optional(),
+    })
+    .optional(),
 });
 export type EntradaEntrega = z.infer<typeof EntradaEntrega>;
 
@@ -226,8 +243,19 @@ export type Pergunta = z.infer<typeof Pergunta>;
 export const ConteudoMensagem = z.discriminatedUnion('papel', [
   z.object({ papel: z.literal('usuario'), texto: z.string() }),
   z.object({ papel: z.literal('agente'), texto: z.string() }),
-  /** Uso de ferramenta, recolhido em uma linha no chat. */
-  z.object({ papel: z.literal('ferramenta'), nome: z.string(), resumo: z.string() }),
+  /**
+   * Uso de ferramenta, recolhido em uma linha no chat. Desde o ajuste da v0.9, a mesma mensagem é
+   * regravada quando a ferramenta termina: `fim`, `erro` e o fim da `saida` (texto puro, nunca HTML).
+   */
+  z.object({
+    papel: z.literal('ferramenta'),
+    nome: z.string(),
+    resumo: z.string(),
+    ferramentaId: z.string().optional(),
+    fim: z.iso.datetime().optional(),
+    erro: z.boolean().optional(),
+    saida: z.string().optional(),
+  }),
   /** Cartão de pergunta ou permissão; o conteúdo está na pergunta. */
   z.object({ papel: z.literal('pergunta'), perguntaId: z.uuid() }),
   z.object({ papel: z.literal('sistema'), texto: z.string(), nivel: z.enum(['info', 'erro']) }),
@@ -244,6 +272,31 @@ export const Mensagem = z.object({
 });
 export type Mensagem = z.infer<typeof Mensagem>;
 
+// ── Atividade ao vivo ─────────────────────────────────────────────────────────
+
+/** Comando ou subagente que o agente deixou rodando em segundo plano (Agent SDK, `background_tasks_changed`). */
+export const TarefaDeFundo = z.object({
+  id: z.string(),
+  /** `local_bash`, `local_agent`, `monitor`... como o provedor informa. */
+  tipo: z.string(),
+  descricao: z.string(),
+  desde: z.iso.datetime(),
+});
+export type TarefaDeFundo = z.infer<typeof TarefaDeFundo>;
+
+/** O que o agente está fazendo agora; só na memória do daemon (some quando a vez termina). */
+export const AtividadeSessao = z.object({
+  sessaoId: z.uuid(),
+  /** Começo da vez atual do agente; `null` com o agente parado. */
+  vezDesde: z.iso.datetime().nullable(),
+  /** Ferramenta rodando agora (a mais recente sem resultado). */
+  ferramenta: z.object({ id: z.string(), nome: z.string(), resumo: z.string(), desde: z.iso.datetime() }).nullable(),
+  fundo: z.array(TarefaDeFundo),
+});
+export type AtividadeSessao = z.infer<typeof AtividadeSessao>;
+
+export const atividadeParada = (sessaoId: string): AtividadeSessao => ({ sessaoId, vezDesde: null, ferramenta: null, fundo: [] });
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 /** `GET /projetos/:id/tarefas/:tarefaId/sessao`. */
@@ -252,6 +305,7 @@ export const SessaoDetalhe = z.object({
   mensagens: z.array(Mensagem),
   /** Todas as perguntas da sessão (os cartões do chat mostram as respondidas também). */
   perguntas: z.array(Pergunta),
+  atividade: AtividadeSessao.optional(),
 });
 export type SessaoDetalhe = z.infer<typeof SessaoDetalhe>;
 

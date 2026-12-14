@@ -10,7 +10,9 @@ import { NOME_ITEM, NomeItem } from './instrucoes.js';
 
 /** Versão do pacote como o autor a escreve (`17`, `17.2`, `2024-06`). */
 export const VERSAO_PACOTE = /^[0-9a-z][0-9a-z.-]{0,31}$/i;
-export const VersaoPacote = z.string().regex(VERSAO_PACOTE, 'Use uma versão como 17, 17.2 ou 2024-06.');
+export const VersaoPacote = z
+  .string()
+  .regex(VERSAO_PACOTE, 'Use uma versão como 17, 17.2 ou 2024-06.');
 
 /** Nome de uma dependência como aparece no `package.json`, `pom.xml` ou `requirements.txt` (`stripe`, `@nestjs/core`). */
 export const NomeDependencia = z
@@ -69,6 +71,11 @@ export const ManifestoDocs = z.object({
   descricao: z.string().trim().max(1024).default(''),
   verificado: z.boolean().default(false),
   verificacao: VerificacaoDocs.optional(),
+  /**
+   * Prova relatada pelo agente (`exemplo_testado`) esperando o usuário confirmar. O agente nunca marca
+   * o pacote como verificado sozinho: o relato pode vir de um agente enganado por prompt injection.
+   */
+  verificacao_pendente: VerificacaoDocs.optional(),
   /** SHA-256 do conteúdo (todos os arquivos menos o manifesto). */
   sha256: z
     .string()
@@ -128,10 +135,17 @@ export const TrechoDocs = z.object({
 });
 export type TrechoDocs = z.infer<typeof TrechoDocs>;
 
-export const ResultadoBuscaDocs = z.object({ resolucao: ResolucaoLib, trechos: z.array(TrechoDocs) });
+export const ResultadoBuscaDocs = z.object({
+  resolucao: ResolucaoLib,
+  trechos: z.array(TrechoDocs),
+});
 export type ResultadoBuscaDocs = z.infer<typeof ResultadoBuscaDocs>;
 
-export const ResumoDocs = z.object({ resolucao: ResolucaoLib, resumo: z.string(), mudancas: z.string() });
+export const ResumoDocs = z.object({
+  resolucao: ResolucaoLib,
+  resumo: z.string(),
+  mudancas: z.string(),
+});
 export type ResumoDocs = z.infer<typeof ResumoDocs>;
 
 /** Consulta das ferramentas de docs; `projetoId` ou `pasta` (cwd do Claude Code) dão a versão do projeto. */
@@ -152,6 +166,10 @@ export type ConsultaBuscaDocs = z.infer<typeof ConsultaBuscaDocs>;
 export const MarcarVerificado = z.object({ verificado: z.boolean() });
 export type MarcarVerificado = z.infer<typeof MarcarVerificado>;
 
+/** Resposta do usuário à prova pendente do agente: confirmar marca como verificado; descartar apaga a prova. */
+export const DecidirVerificacaoPendente = z.object({ confirmar: z.boolean() });
+export type DecidirVerificacaoPendente = z.infer<typeof DecidirVerificacaoPendente>;
+
 /** Relato do agente: um exemplo do pacote rodou com sucesso no projeto (ferramenta `exemplo_testado`). */
 export const ExemploTestado = z.object({
   lib: z.string().trim().min(1).max(120),
@@ -170,6 +188,40 @@ export const FonteCriacao = z.discriminatedUnion('tipo', [
 ]);
 export type FonteCriacao = z.infer<typeof FonteCriacao>;
 
+/**
+ * Criar um item da biblioteca com IA a partir de um link, PDF ou texto colado (ajuste da v0.9): o daemon
+ * coleta a fonte (como no pesquisador), o modelo escreve o item e o usuário revisa antes de criar.
+ */
+export const GerarItemBiblioteca = z.object({
+  contaId: z.uuid().optional(),
+  tipo: z.enum(['skill', 'agente', 'padrao']),
+  fonte: z.discriminatedUnion('tipo', [
+    ...FonteCriacao.options,
+    z.object({ tipo: z.literal('texto'), texto: z.string().trim().min(1).max(200_000) }),
+  ]),
+  /** O que o usuário quer do item (ex.: "uma skill com o padrão de commits e PRs do time"). */
+  pedido: z.string().trim().min(1, 'Diga o que você quer do item.').max(4000),
+  limitePaginas: z.number().int().min(1).max(30).default(10),
+});
+export type GerarItemBiblioteca = z.infer<typeof GerarItemBiblioteca>;
+
+export const ItemGerado = z.object({
+  tipo: z.enum(['skill', 'agente', 'padrao']),
+  /** Id sugerido (letras minúsculas, números e hífens). */
+  id: z.string(),
+  descricao: z.string(),
+  /** Conteúdo do arquivo principal (SKILL.md, agente.md ou padrao.md). */
+  conteudo: z.string(),
+  /** De onde veio: o link, o nome do PDF ou "texto colado". */
+  origem: z.string(),
+  paginas: z.number().int().nonnegative(),
+  /** Trechos suspeitos de instrução na fonte e no item escrito. */
+  achadosFonte: z.array(AchadoInjecao),
+  achados: z.array(AchadoInjecao),
+  custoUsd: z.number().nonnegative(),
+});
+export type ItemGerado = z.infer<typeof ItemGerado>;
+
 export const CriarPacoteDocs = z.object({
   id: NomeItem,
   versao: VersaoPacote,
@@ -186,7 +238,15 @@ export const CriarPacoteDocs = z.object({
 });
 export type CriarPacoteDocs = z.infer<typeof CriarPacoteDocs>;
 
-export const EtapaCriacao = z.enum(['coletando', 'gerando', 'previa', 'ajustando', 'salvo', 'erro', 'cancelado']);
+export const EtapaCriacao = z.enum([
+  'coletando',
+  'gerando',
+  'previa',
+  'ajustando',
+  'salvo',
+  'erro',
+  'cancelado',
+]);
 export type EtapaCriacao = z.infer<typeof EtapaCriacao>;
 
 export const CriacaoDocs = z.object({

@@ -1,7 +1,7 @@
 'use client';
 
 import { ESTADOS_VIVOS, MODO_PADRAO, type EstadoSessao, type Evento, type Mensagem, type ModoPermissao, type RespostaPergunta, type Tarefa } from '@bayeux/core';
-import { Bot, ChevronDown, ChevronUp, Info, Pause, Play, Send, Square, TriangleAlert, UserRound, Wrench } from 'lucide-react';
+import { Bot, Check, ChevronDown, ChevronUp, Info, Loader2, Pause, Play, Send, TriangleAlert, UserRound, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { ErroDaemon } from '@/api/cliente';
@@ -11,6 +11,8 @@ import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
+import { AtividadeAgente } from './AtividadeAgente';
+import { formatarDuracao } from './duracao';
 import { SeletorModo } from './SeletorModo';
 import { useConfirmarInicio } from '@/limites/useConfirmarInicio';
 import { AnelConversa, ModeloDaConversa } from './UsoConversa';
@@ -62,6 +64,61 @@ function MensagemUsuario({ texto }: { texto: string }) {
   );
 }
 
+type ConteudoFerramenta = Extract<Mensagem['conteudo'], { papel: 'ferramenta' }>;
+
+/**
+ * Uma ferramenta usada pelo agente: rodando (girando), concluída (✓ e quanto tempo levou) ou com erro (✗).
+ * Com saída, clicar abre o fim do que ela devolveu.
+ */
+function LinhaFerramenta({ m, c, vivo }: { m: Mensagem; c: ConteudoFerramenta; vivo: boolean }) {
+  const [aberta, setAberta] = useState(false);
+  const rodando = !!c.ferramentaId && !c.fim && vivo;
+  const duracao = c.fim ? formatarDuracao(Date.parse(c.fim) - Date.parse(m.em)) : null;
+  const icone = rodando ? (
+    <Loader2 size={12} strokeWidth={1.5} className="shrink-0 animate-spin text-primaria" aria-label="Rodando" />
+  ) : c.erro ? (
+    <X size={12} strokeWidth={1.5} className="shrink-0 text-status-falhou" aria-label="Terminou com erro" />
+  ) : c.fim ? (
+    <Check size={12} strokeWidth={1.5} className="shrink-0 text-status-pronto" aria-label="Concluída" />
+  ) : (
+    <Wrench size={12} strokeWidth={1.5} className="shrink-0" />
+  );
+  const linha = (
+    <>
+      {icone}
+      <span className="shrink-0 font-medium">{c.nome}</span>
+      <span className="min-w-0 truncate font-mono text-[11px]">{c.resumo}</span>
+      {duracao && <span className="ml-auto shrink-0 pl-1 tabular-nums text-[11px]">{duracao}</span>}
+    </>
+  );
+  if (!c.saida) {
+    return (
+      <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-texto-2" title={`${c.nome}: ${c.resumo}`}>
+        {linha}
+      </p>
+    );
+  }
+  return (
+    <div className="text-[12px] text-texto-2">
+      <button
+        type="button"
+        onClick={() => setAberta((v) => !v)}
+        aria-expanded={aberta}
+        title={`${c.nome}: ${c.resumo}`}
+        className="flex w-full min-w-0 items-center gap-1.5 rounded text-left hover:text-texto"
+      >
+        {linha}
+        {aberta ? <ChevronUp size={12} strokeWidth={1.5} className="shrink-0" /> : <ChevronDown size={12} strokeWidth={1.5} className="shrink-0" />}
+      </button>
+      {aberta && (
+        <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md border border-borda bg-superficie p-2 font-mono text-[11px] text-texto">
+          {c.saida}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conversa; responder: (id: string, r: RespostaPergunta) => Promise<void> }) {
   const c = m.conteudo;
   switch (c.papel) {
@@ -70,13 +127,7 @@ function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conve
     case 'agente':
       return <TextoMarkdown texto={c.texto} />;
     case 'ferramenta':
-      return (
-        <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-texto-2" title={`${c.nome}: ${c.resumo}`}>
-          <Wrench size={12} strokeWidth={1.5} className="shrink-0" />
-          <span className="shrink-0 font-medium">{c.nome}</span>
-          <span className="truncate font-mono text-[11px]">{c.resumo}</span>
-        </p>
-      );
+      return <LinhaFerramenta m={m} c={c} vivo={ESTADOS_VIVOS.includes(conversa.detalhe.sessao.estado)} />;
     case 'pergunta': {
       const p = conversa.detalhe.perguntas.find((x) => x.id === c.perguntaId);
       return p ? <CartaoPergunta pergunta={p} projetoId={conversa.detalhe.sessao.projetoId} responder={(r) => responder(p.id, r)} /> : null;
@@ -89,7 +140,7 @@ function ItemMensagem({ m, conversa, responder }: { m: Mensagem; conversa: Conve
           ) : (
             <Info size={14} strokeWidth={1.5} className="mt-px shrink-0" />
           )}
-          <span className="break-words">{c.texto}</span>
+          <span className="break-words whitespace-pre-line">{c.texto}</span>
         </p>
       );
   }
@@ -202,6 +253,9 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const interromper = () =>
     cliente && void acao(async () => aplicarDetalhe(await cliente.interromperSessao(projetoId, tarefaId)), 'Não foi possível interromper.');
 
+  const pararFundo = (fundoId: string) =>
+    cliente && void acao(async () => aplicarDetalhe(await cliente.pararFundo(projetoId, tarefaId, fundoId)), 'Não foi possível parar o processo.');
+
   const mudarModo = (modo: ModoPermissao) =>
     cliente && void acao(async () => aplicarDetalhe(await cliente.mudarModo(projetoId, tarefaId, modo)), 'Não foi possível trocar o modo.');
 
@@ -293,6 +347,8 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
             )}
           </div>
 
+          <AtividadeAgente atividade={conversa.detalhe.atividade} vivo={vivo} ocupado={ocupado} aoParar={interromper} aoPararFundo={pararFundo} />
+
           <form
             className="border-t border-borda p-2"
             onSubmit={(e) => {
@@ -328,11 +384,6 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
                   title="Pausar: para o agente, resume a conversa e salva o resumo na pasta da tarefa (gasta um pouco para resumir)"
                 >
                   <Pause strokeWidth={1.5} />
-                </Botao>
-              )}
-              {vivo && (
-                <Botao tamanho="icone" variante="fantasma" disabled={ocupado} onClick={interromper} aria-label="Interromper o agente" title="Interromper">
-                  <Square strokeWidth={1.5} />
                 </Botao>
               )}
               <Botao type="submit" tamanho="pequeno" variante="primaria" disabled={ocupado || !texto.trim()} aria-label="Enviar mensagem">

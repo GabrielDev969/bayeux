@@ -30,6 +30,11 @@ export interface OpcoesDaemon {
   provedor?: AIProvider;
   /** Cofre das chaves de API (testes injetam um em memória); sem ele, vale `BAYEUX_COFRE` ou o do sistema. */
   cofre?: Cofre;
+  /**
+   * Deixa a coleta de docs ler endereços internos (127.0.0.1, rede privada). Só testes com um site
+   * local (`BAYEUX_DOCS_REDE_LOCAL=1` no e2e); fora disso a coleta recusa esses endereços (SSRF).
+   */
+  permitirRedeLocal?: boolean;
 }
 
 export const ORIGENS_PADRAO = ['app://bayeux', 'http://localhost:3210', 'http://127.0.0.1:3210'];

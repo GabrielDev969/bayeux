@@ -11,6 +11,7 @@ import { SeletorConta } from '@/contas/SeletorConta';
 import { useApp } from '@/estado/AppContexto';
 import { formatarData } from '@/lib/utils';
 import { McpsPadrao } from './McpsPadrao';
+import { GitDoProjeto } from '@/git/GitDoProjeto';
 
 export function TelaProjeto({ id }: { id: string }) {
   const { cliente, projetos, despacharAbas, ir, contas } = useApp();
@@ -26,7 +27,11 @@ export function TelaProjeto({ id }: { id: string }) {
     cliente
       .obterProjeto(id)
       .then((d) => ativo && (setDetalhe(d), setErro(null)))
-      .catch((e: unknown) => ativo && setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível carregar o projeto.'));
+      .catch(
+        (e: unknown) =>
+          ativo &&
+          setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível carregar o projeto.'),
+      );
     return () => {
       ativo = false;
     };
@@ -59,14 +64,14 @@ export function TelaProjeto({ id }: { id: string }) {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-8 px-8 py-10">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-xl font-semibold text-texto">{projeto.nome}</h1>
-          <p className="mt-1 truncate font-mono text-xs text-texto-2" title={projeto.caminho}>
+      <header className="flex flex-col gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold break-words text-texto">{projeto.nome}</h1>
+          <p className="mt-1 font-mono text-xs break-all text-texto-2" title={projeto.caminho}>
             {projeto.caminho}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Botao variante="primaria" tamanho="pequeno" onClick={() => ir({ tipo: 'grafo' })}>
             <Waypoints strokeWidth={1.5} />
             Ver grafo
@@ -98,15 +103,23 @@ export function TelaProjeto({ id }: { id: string }) {
               aoEscolher={(contaId) =>
                 void cliente
                   ?.mudarContaProjeto(id, contaId)
-                  .catch((e: unknown) => setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.'))
+                  .catch((e: unknown) =>
+                    setErro(
+                      e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.',
+                    ),
+                  )
               }
             />
-            <span className="text-xs text-texto-2">Vale para as conversas novas; as que já existem continuam na conta em que começaram.</span>
+            <span className="text-xs text-texto-2">
+              Vale para as conversas novas; as que já existem continuam na conta em que começaram.
+            </span>
           </div>
         </section>
       )}
 
       <McpsPadrao projetoId={id} />
+
+      <GitDoProjeto projetoId={id} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-[13px] font-medium text-texto">Stack detectada</h2>
@@ -115,7 +128,10 @@ export function TelaProjeto({ id }: { id: string }) {
         ) : (
           <ul className="flex flex-wrap gap-1.5" aria-label="Stack detectada">
             {stack.map(([nome, versao]) => (
-              <li key={nome} className="rounded-md border border-borda bg-superficie-2 px-2 py-0.5 font-mono text-xs text-texto">
+              <li
+                key={nome}
+                className="rounded-md border border-borda bg-superficie-2 px-2 py-0.5 font-mono text-xs text-texto"
+              >
                 {nome}@{versao}
               </li>
             ))}
@@ -130,7 +146,10 @@ export function TelaProjeto({ id }: { id: string }) {
             {JSON.stringify(manifesto, null, 2)}
           </pre>
         ) : (
-          <Aviso>O arquivo .bayeux/bayeux.json está ausente ou inválido. Abra a pasta de novo para recriá-lo.</Aviso>
+          <Aviso>
+            O arquivo .bayeux/bayeux.json está ausente ou inválido. Abra a pasta de novo para
+            recriá-lo.
+          </Aviso>
         )}
       </section>
 

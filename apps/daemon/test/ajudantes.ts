@@ -27,6 +27,8 @@ export interface OpcoesAmbiente {
   /** Reabre um ambiente anterior (mesmas pastas e banco), como depois de reiniciar o daemon. */
   anterior?: Pick<Ambiente, 'dirBase' | 'dirProjetos'>;
   cofre?: CofreEmMemoria;
+  /** Coleta de docs liberada para sites em 127.0.0.1 (padrão: ligada nos testes). */
+  permitirRedeLocal?: boolean;
 }
 
 /** App do daemon com `BAYEUX_HOME` e pastas temporárias (nunca toca o `~/.bayeux` real). */
@@ -46,6 +48,7 @@ export async function criarAmbiente(opcoes: OpcoesAmbiente = {}): Promise<Ambien
     token,
     origens: ['app://bayeux'],
     logger: false,
+    permitirRedeLocal: opcoes.permitirRedeLocal ?? true,
     ...(opcoes.provedor ? { provedor: opcoes.provedor } : {}),
   });
   if (opcoes.escutar) await app.listen(0, '127.0.0.1');

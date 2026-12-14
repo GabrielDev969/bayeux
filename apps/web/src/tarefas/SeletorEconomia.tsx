@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { Rotulo } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { mcpsLigados } from '@/limites/textos';
+import { ListaMcps } from '@/telas/ListaMcps';
 
 const CLASSE_SELECT =
   'h-8 w-full rounded-lg border border-borda bg-superficie px-2 text-[13px] text-texto transicao transition-colors focus-visible:border-primaria';
@@ -63,7 +64,9 @@ export function SeletorEconomia({
             className={CLASSE_SELECT}
             disabled={desativado}
             value={valor.modelo ?? ''}
-            onChange={(e) => aoMudar({ ...valor, modelo: (e.target.value || null) as ModeloAgente | null })}
+            onChange={(e) =>
+              aoMudar({ ...valor, modelo: (e.target.value || null) as ModeloAgente | null })
+            }
           >
             <option value="">Automático ({ROTULO_MODELO[auto.modelo]})</option>
             {MODELOS_AGENTE.map((m) => (
@@ -80,7 +83,9 @@ export function SeletorEconomia({
             className={CLASSE_SELECT}
             disabled={desativado}
             value={valor.esforco ?? ''}
-            onChange={(e) => aoMudar({ ...valor, esforco: (e.target.value || null) as Esforco | null })}
+            onChange={(e) =>
+              aoMudar({ ...valor, esforco: (e.target.value || null) as Esforco | null })
+            }
           >
             <option value="">Automático ({ROTULO_ESFORCO[auto.esforco]})</option>
             {Esforco.options.map((e) => (
@@ -92,40 +97,38 @@ export function SeletorEconomia({
         </div>
       </div>
       <p className="text-[12px] text-texto-2">
-        O agente vai rodar com <span className="font-medium text-texto">{rotuloRoteamento(efetivo.modelo, efetivo.esforco)}</span>
+        O agente vai rodar com{' '}
+        <span className="font-medium text-texto">
+          {rotuloRoteamento(efetivo.modelo, efetivo.esforco)}
+        </span>
         {efetivo.automatico ? ', escolhido pela complexidade.' : '.'}
         {aviso ? ` ${aviso}` : ''}
       </p>
 
       {mcps && mcps.vistos.length > 0 && (
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1 text-[13px] font-medium text-texto">Servidores MCP</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {mcps.vistos.map((nome) => (
-              <label key={nome} className="flex items-center gap-1.5 text-[13px] text-texto">
-                <input
-                  type="checkbox"
-                  className="accent-primaria"
-                  disabled={desativado}
-                  checked={ligados.includes(nome)}
-                  onChange={(e) => {
-                    const novos = e.target.checked ? [...ligados, nome] : ligados.filter((n) => n !== nome);
-                    aoMudar({ ...valor, mcps: novos });
-                  }}
-                />
-                <span className="font-mono text-[12px]">{nome}</span>
-              </label>
-            ))}
-          </div>
+        <div className="flex flex-col gap-1.5">
+          <ListaMcps
+            titulo="Servidores MCP"
+            visiveis={mcps.vistos}
+            ligados={ligados}
+            desativado={desativado}
+            aoMudar={(novos) => aoMudar({ ...valor, mcps: novos })}
+          />
           <p className="text-[12px] text-texto-2">
-            Desligar o que a tarefa não usa economiza contexto. {valor.mcps === null ? 'Seguindo o padrão do projeto.' : ''}
+            Desligar o que a tarefa não usa economiza contexto.{' '}
+            {valor.mcps === null ? 'Seguindo o padrão do projeto.' : ''}
             {valor.mcps !== null && (
-              <button type="button" className="ml-1 underline hover:text-texto" disabled={desativado} onClick={() => aoMudar({ ...valor, mcps: null })}>
+              <button
+                type="button"
+                className="ml-1 underline hover:text-texto"
+                disabled={desativado}
+                onClick={() => aoMudar({ ...valor, mcps: null })}
+              >
                 Voltar ao padrão do projeto
               </button>
             )}
           </p>
-        </fieldset>
+        </div>
       )}
     </div>
   );

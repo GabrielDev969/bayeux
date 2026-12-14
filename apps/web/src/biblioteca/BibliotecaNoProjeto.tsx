@@ -1,6 +1,12 @@
 'use client';
 
-import { ROTULO_TIPO_ITEM, type BibliotecaDoProjeto, type DiffBiblioteca, type Evento, type TipoItem } from '@bayeux/core';
+import {
+  ROTULO_TIPO_ITEM,
+  type BibliotecaDoProjeto,
+  type DiffBiblioteca,
+  type Evento,
+  type TipoItem,
+} from '@bayeux/core';
 import { ArrowUpCircle, Library } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -43,7 +49,11 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
   useEffect(
     () =>
       ouvirEventos((evento: Evento) => {
-        if (evento.tipo === 'biblioteca.atualizada' || (evento.tipo === 'projeto.biblioteca' && evento.projetoId === projetoId)) void carregar();
+        if (
+          evento.tipo === 'biblioteca.atualizada' ||
+          (evento.tipo === 'projeto.biblioteca' && evento.projetoId === projetoId)
+        )
+          void carregar();
       }),
     [ouvirEventos, projetoId, carregar],
   );
@@ -77,7 +87,8 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
   const resumo = [
     sugestoes > 0 && `${sugestoes} ${sugestoes === 1 ? 'sugestão' : 'sugestões'}`,
     atualizacoes > 0 && `${atualizacoes} ${atualizacoes === 1 ? 'versão nova' : 'versões novas'}`,
-    estado.instalados.length > 0 && `${estado.instalados.length} ${estado.instalados.length === 1 ? 'adicionado' : 'adicionados'}`,
+    estado.instalados.length > 0 &&
+      `${estado.instalados.length} ${estado.instalados.length === 1 ? 'adicionado' : 'adicionados'}`,
   ].filter(Boolean);
 
   return (
@@ -92,7 +103,14 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
           Da biblioteca: {resumo.length > 0 ? resumo.join(' · ') : 'nada para este projeto ainda'}
           <span className="text-texto-2"> · stack {rotuloLinguagens(estado.linguagens)}</span>
         </span>
-        {atualizacoes > 0 && <ArrowUpCircle size={16} strokeWidth={1.5} className="text-primaria" aria-label="Há versões novas" />}
+        {atualizacoes > 0 && (
+          <ArrowUpCircle
+            size={16}
+            strokeWidth={1.5}
+            className="text-primaria"
+            aria-label="Há versões novas"
+          />
+        )}
         <Botao tamanho="pequeno" onClick={() => setAberto(true)}>
           Ver biblioteca
         </Botao>
@@ -110,7 +128,10 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
               {feito ?? ''}
             </p>
             {!gerado && (
-              <p className="text-texto-2">As instruções ainda não foram geradas: o item vai para .bayeux/ e entra no .claude/ quando você gerar.</p>
+              <p className="text-texto-2">
+                As instruções ainda não foram geradas: o item vai para .bayeux/ e entra no .claude/
+                quando você gerar.
+              </p>
             )}
 
             <section aria-label="Sugestões da biblioteca">
@@ -118,7 +139,11 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
               {estado.sugestoes.length === 0 ? (
                 <p className="text-texto-2">
                   Nada novo para sugerir.{' '}
-                  <button type="button" className="text-primaria underline" onClick={() => ir({ tipo: 'biblioteca' })}>
+                  <button
+                    type="button"
+                    className="text-primaria underline"
+                    onClick={() => ir({ tipo: 'biblioteca' })}
+                  >
                     Abrir a biblioteca
                   </button>
                 </p>
@@ -128,7 +153,8 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
                     <li key={`${s.tipo}:${s.id}`} className="flex items-center gap-3 px-3 py-2">
                       <div className="min-w-0 flex-1">
                         <div className="text-texto">
-                          {s.id} <span className="font-mono text-[11px] text-texto-2">{s.versao}</span>
+                          {s.id}{' '}
+                          <span className="font-mono text-[11px] text-texto-2">{s.versao}</span>
                         </div>
                         <div className="truncate text-[12px] text-texto-2">
                           {ROTULO_TIPO_ITEM[s.tipo]} · {textoOrigem(s.origem)}
@@ -140,7 +166,13 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
                         tamanho="pequeno"
                         aria-label={`Adicionar ${s.id}`}
                         disabled={ocupado !== null}
-                        onClick={() => void acao(`add:${s.tipo}:${s.id}`, () => cliente.adicionarDaBiblioteca(projetoId, s.tipo, s.id), `${s.id} adicionado ao projeto.`)}
+                        onClick={() =>
+                          void acao(
+                            `add:${s.tipo}:${s.id}`,
+                            () => cliente.adicionarDaBiblioteca(projetoId, s.tipo, s.id),
+                            `${s.id} adicionado ao projeto.`,
+                          )
+                        }
                       >
                         Adicionar
                       </Botao>
@@ -158,8 +190,15 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
                     <li key={`${i.tipo}:${i.id}`} className="flex items-center gap-3 px-3 py-2">
                       <div className="min-w-0 flex-1">
                         <div className={cn('text-texto', i.ausente && 'text-texto-2')}>
-                          {i.id} <span className="font-mono text-[11px] text-texto-2">{i.versaoInstalada}</span>
-                          {i.atualizacao && <span className="ml-2 text-[12px] text-primaria">versão {i.versaoDisponivel} disponível</span>}
+                          {i.id}{' '}
+                          <span className="font-mono text-[11px] text-texto-2">
+                            {i.versaoInstalada}
+                          </span>
+                          {i.atualizacao && (
+                            <span className="ml-2 text-[12px] text-primaria">
+                              versão {i.versaoDisponivel} disponível
+                            </span>
+                          )}
                         </div>
                         <div className="truncate text-[12px] text-texto-2">
                           {ROTULO_TIPO_ITEM[i.tipo]} · {textoOrigem(i.origem)}
@@ -178,7 +217,13 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
                         tamanho="pequeno"
                         aria-label={`Tirar ${i.id} do projeto`}
                         disabled={ocupado !== null}
-                        onClick={() => void acao(`rm:${i.tipo}:${i.id}`, () => cliente.removerDaBiblioteca(projetoId, i.tipo, i.id), `${i.id} saiu do projeto.`)}
+                        onClick={() =>
+                          void acao(
+                            `rm:${i.tipo}:${i.id}`,
+                            () => cliente.removerDaBiblioteca(projetoId, i.tipo, i.id),
+                            `${i.id} saiu do projeto.`,
+                          )
+                        }
                       >
                         Tirar
                       </Botao>
@@ -191,7 +236,9 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
             {estado.proprios.length > 0 && (
               <section aria-label="Itens próprios do projeto">
                 <h3 className="mb-1 font-medium text-texto">O projeto já tem o seu</h3>
-                <p className="mb-1 text-texto-2">Estes nomes existem na biblioteca, mas o item do projeto vale e não é trocado.</p>
+                <p className="mb-1 text-texto-2">
+                  Estes nomes existem na biblioteca, mas o item do projeto vale e não é trocado.
+                </p>
                 <ul className="font-mono text-xs text-texto-2">
                   {estado.proprios.map((p) => (
                     <li key={`${p.tipo}:${p.id}`}>{p.caminho}</li>
@@ -211,19 +258,33 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
         >
           {diff && (
             <div className="flex flex-col gap-3 text-[13px]">
-              {diff.editadoNoProjeto && <Aviso>A cópia deste projeto foi editada. Aplicar troca a edição pela versão da biblioteca.</Aviso>}
-              <div className="max-h-[55vh] overflow-auto rounded-lg border border-borda bg-superficie font-mono text-xs" aria-label="Diff">
-                {diff.arquivos.length === 0 && <p className="p-3 text-texto-2">O conteúdo é o mesmo; muda só a versão.</p>}
+              {diff.editadoNoProjeto && (
+                <Aviso>
+                  A cópia deste projeto foi editada. Aplicar troca a edição pela versão da
+                  biblioteca.
+                </Aviso>
+              )}
+              <div
+                className="max-h-[55vh] overflow-auto rounded-lg border border-borda bg-superficie font-mono text-xs"
+                aria-label="Diff"
+              >
+                {diff.arquivos.length === 0 && (
+                  <p className="p-3 text-texto-2">O conteúdo é o mesmo; muda só a versão.</p>
+                )}
                 {diff.arquivos.map((a) => (
                   <div key={a.caminho}>
-                    <div className="border-b border-borda bg-superficie-2 px-3 py-1 text-texto-2">{a.caminho}</div>
+                    <div className="border-b border-borda bg-superficie-2 px-3 py-1 text-texto-2">
+                      {a.caminho}
+                    </div>
                     {a.linhas.map((l, n) => (
                       <div
                         key={n}
                         className={cn(
                           'px-3 whitespace-pre-wrap',
-                          l.tipo === 'adicionada' && 'bg-[color-mix(in_srgb,var(--status-pronto)_15%,transparent)] text-texto',
-                          l.tipo === 'removida' && 'bg-[color-mix(in_srgb,var(--status-falhou)_15%,transparent)] text-texto',
+                          l.tipo === 'adicionada' &&
+                            'bg-[color-mix(in_srgb,var(--status-pronto)_15%,transparent)] text-texto',
+                          l.tipo === 'removida' &&
+                            'bg-[color-mix(in_srgb,var(--status-falhou)_15%,transparent)] text-texto',
                           l.tipo === 'igual' && 'text-texto-2',
                         )}
                       >
@@ -245,7 +306,11 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
                   onClick={() => {
                     const { tipo, id, para } = diff;
                     setDiff(null);
-                    void acao(`up:${tipo}:${id}`, () => cliente.atualizarDaBiblioteca(projetoId, tipo, id), `${id} atualizado para ${para}.`);
+                    void acao(
+                      `up:${tipo}:${id}`,
+                      () => cliente.atualizarDaBiblioteca(projetoId, tipo, id),
+                      `${id} atualizado para ${para}.`,
+                    );
                   }}
                 >
                   Aplicar {diff.para}

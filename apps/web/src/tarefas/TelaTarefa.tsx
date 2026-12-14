@@ -25,6 +25,9 @@ import { SeletorEconomia } from './SeletorEconomia';
 import { SeletorConta } from '@/contas/SeletorConta';
 import { contaDoProjeto } from '@/estado/contas';
 import { useCopiar } from './useCopiar';
+import { OrigemTarefa, PainelGitTarefa } from '@/git/PainelGitTarefa';
+import { AbaPr } from '@/git/AbaPr';
+import { useGitDaTarefa } from '@/git/useGitDaTarefa';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
@@ -32,11 +35,56 @@ const ROTULO_ORIGEM = {
   sistema: 'pelo Bayeux',
 } as const;
 
-const ROTULO_ETAPA = { estudo: 'Estudo', execucao: 'Execução', revisao: 'Revisão', testes: 'Testes' } as const;
+const ROTULO_ETAPA = {
+  estudo: 'Estudo',
+  execucao: 'Execução',
+  revisao: 'Revisão',
+  testes: 'Testes',
+} as const;
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
 /** Página de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
+/** Prompt | PR #N: a aba do PR aparece quando a tarefa já abriu um (ajuste da v0.9). */
+function AbasDaTarefa({
+  aba,
+  aoMudar,
+  numeroPr,
+}: {
+  aba: 'prompt' | 'pr';
+  aoMudar: (a: 'prompt' | 'pr') => void;
+  numeroPr: number;
+}) {
+  const classe = (ativa: boolean) =>
+    `rounded-md px-2.5 py-1 text-[13px] ${ativa ? 'bg-item-ativo font-medium text-texto' : 'text-texto-2 hover:bg-superficie-2 hover:text-texto'}`;
+  return (
+    <div
+      role="tablist"
+      aria-label="Conteúdo da tarefa"
+      className="flex items-center gap-1 px-4 pt-2"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={aba === 'prompt'}
+        className={classe(aba === 'prompt')}
+        onClick={() => aoMudar('prompt')}
+      >
+        Prompt
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={aba === 'pr'}
+        className={classe(aba === 'pr')}
+        onClick={() => aoMudar('pr')}
+      >
+        PR #{numeroPr}
+      </button>
+    </div>
+  );
+}
+
 export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
   const { cliente, ouvirEventos, despacharAbas, ir, contas, projetos, sessoes } = useApp();
   const [detalhe, setDetalhe] = useState<TarefaDetalhe | null>(null);
@@ -44,6 +92,8 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [aba, setAba] = useState<'prompt' | 'pr'>('prompt');
+  const [git] = useGitDaTarefa(projetoId, tarefaId);
   const { copiado, copiar } = useCopiar();
 
   const promptAtual = useRef<string | null>(null);
@@ -56,7 +106,12 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
         setVersao((v) => v + 1);
       }
       setDetalhe(d);
-      despacharAbas({ tipo: 'status', id: `agente:${d.tarefa.id}`, titulo: tituloDaTarefa(d.tarefa), status: d.tarefa.status });
+      despacharAbas({
+        tipo: 'status',
+        id: `agente:${d.tarefa.id}`,
+        titulo: tituloDaTarefa(d.tarefa),
+        status: d.tarefa.status,
+      });
     },
     [despacharAbas],
   );
@@ -82,7 +137,10 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
     [ouvirEventos, tarefaId, carregar],
   );
 
-  async function executar(acao: () => Promise<TarefaDetalhe>, erroPadrao: string): Promise<boolean> {
+  async function executar(
+    acao: () => Promise<TarefaDetalhe>,
+    erroPadrao: string,
+  ): Promise<boolean> {
     setOcupado(true);
     setErro(null);
     try {
@@ -97,16 +155,27 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   }
 
   const mudarStatus = (status: StatusTarefa) =>
-    cliente && void executar(() => cliente.mudarStatusTarefa(projetoId, tarefaId, status), 'Não foi possível mudar o status.');
+    cliente &&
+    void executar(
+      () => cliente.mudarStatusTarefa(projetoId, tarefaId, status),
+      'Não foi possível mudar o status.',
+    );
 
   async function salvarPrompt() {
     if (!cliente || rascunho === null) return;
-    const ok = await executar(() => cliente.editarPromptTarefa(projetoId, tarefaId, rascunho), 'Não foi possível salvar o prompt.');
+    const ok = await executar(
+      () => cliente.editarPromptTarefa(projetoId, tarefaId, rascunho),
+      'Não foi possível salvar o prompt.',
+    );
     if (ok) setRascunho(null);
   }
 
   if (!detalhe) {
-    return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}</div>;
+    return (
+      <div className="px-6 py-6">
+        {erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}
+      </div>
+    );
   }
 
   const { tarefa, etapas, historico } = detalhe;
@@ -116,26 +185,38 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-borda px-4 py-2">
-        <Botao tamanho="pequeno" variante="fantasma" onClick={() => ir({ tipo: 'tarefas' })} aria-label="Voltar para as tarefas">
+        <Botao
+          tamanho="pequeno"
+          variante="fantasma"
+          onClick={() => ir({ tipo: 'tarefas' })}
+          aria-label="Voltar para as tarefas"
+        >
           <ChevronLeft strokeWidth={1.5} />
           Tarefas
         </Botao>
         <span className="font-mono text-[12px] text-texto-2">{tarefa.codigo}</span>
         <h1 className="min-w-0 truncate text-sm font-semibold text-texto">{tarefa.titulo}</h1>
         <div className="flex-1" />
-        {contas && contas.contas.length > 1 && projetoDaTarefa && !sessoes.some((s) => s.sessao.tarefaId === tarefa.id) && (
-          <SeletorConta
-            valor={tarefa.contaId}
-            herdada={{ contaId: contaDoProjeto(projetoDaTarefa, contas), origem: 'A do projeto' }}
-            rotulo="Conta da tarefa"
-            aoEscolher={(contaId) =>
-              void cliente
-                ?.mudarContaTarefa(projetoId, tarefa.id, contaId)
-                .then(setDetalhe)
-                .catch((e: unknown) => setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.'))
-            }
-          />
-        )}
+        {contas &&
+          contas.contas.length > 1 &&
+          projetoDaTarefa &&
+          !sessoes.some((s) => s.sessao.tarefaId === tarefa.id) && (
+            <SeletorConta
+              valor={tarefa.contaId}
+              herdada={{ contaId: contaDoProjeto(projetoDaTarefa, contas), origem: 'A do projeto' }}
+              rotulo="Conta da tarefa"
+              aoEscolher={(contaId) =>
+                void cliente
+                  ?.mudarContaTarefa(projetoId, tarefa.id, contaId)
+                  .then(setDetalhe)
+                  .catch((e: unknown) =>
+                    setErro(
+                      e instanceof ErroDaemon ? e.message : 'Não foi possível trocar a conta.',
+                    ),
+                  )
+              }
+            />
+          )}
         <BotaoAgente projetoId={projetoId} tarefa={tarefa} aoErro={setErro} />
         <MenuStatus atual={tarefa.status} aoEscolher={mudarStatus}>
           <button
@@ -157,33 +238,51 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
       )}
 
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center gap-2 px-4 py-2">
-            <span className="text-[13px] font-medium text-texto">Prompt</span>
-            <span className="truncate font-mono text-[11px] text-texto-2">{tarefa.pasta}/pedido.md</span>
-            <div className="flex-1" />
-            <Botao tamanho="pequeno" onClick={() => void copiar(prompt)}>
-              {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
-              {copiado ? 'Copiado' : 'Copiar'}
-            </Botao>
-            <Botao tamanho="pequeno" variante="primaria" disabled={ocupado || rascunho === null} onClick={() => void salvarPrompt()}>
-              <Save strokeWidth={1.5} />
-              Salvar
-            </Botao>
-          </div>
-          <div className="mx-4 mb-4 min-h-0 flex-1 overflow-hidden rounded-lg border border-borda">
-            <Editor
-              key={`${tarefa.id}:${versao}`}
-              valor={prompt}
-              linguagem="markdown"
-              rotulo="Prompt da tarefa"
-              aoMudar={(v) => setRascunho(v === tarefa.prompt ? null : v)}
-              aoSalvar={() => void salvarPrompt()}
-            />
-          </div>
-        </section>
+        {aba === 'pr' && git?.pr ? (
+          <section aria-label={`PR #${git.pr.numero}`} className="flex min-w-0 flex-1 flex-col">
+            <AbasDaTarefa aba={aba} aoMudar={setAba} numeroPr={git.pr.numero} />
+            <AbaPr projetoId={projetoId} tarefaId={tarefa.id} />
+          </section>
+        ) : (
+          <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
+            {git?.pr && <AbasDaTarefa aba="prompt" aoMudar={setAba} numeroPr={git.pr.numero} />}
+            <div className="flex items-center gap-2 px-4 py-2">
+              <span className="text-[13px] font-medium text-texto">Prompt</span>
+              <span className="truncate font-mono text-[11px] text-texto-2">
+                {tarefa.pasta}/pedido.md
+              </span>
+              <div className="flex-1" />
+              <Botao tamanho="pequeno" onClick={() => void copiar(prompt)}>
+                {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
+                {copiado ? 'Copiado' : 'Copiar'}
+              </Botao>
+              <Botao
+                tamanho="pequeno"
+                variante="primaria"
+                disabled={ocupado || rascunho === null}
+                onClick={() => void salvarPrompt()}
+              >
+                <Save strokeWidth={1.5} />
+                Salvar
+              </Botao>
+            </div>
+            <div className="mx-4 mb-4 min-h-0 flex-1 overflow-hidden rounded-lg border border-borda">
+              <Editor
+                key={`${tarefa.id}:${versao}`}
+                valor={prompt}
+                linguagem="markdown"
+                rotulo="Prompt da tarefa"
+                aoMudar={(v) => setRascunho(v === tarefa.prompt ? null : v)}
+                aoSalvar={() => void salvarPrompt()}
+              />
+            </div>
+          </section>
+        )}
 
-        <aside aria-label="Detalhes da tarefa" className="w-72 shrink-0 overflow-auto border-l border-borda px-4 py-3 text-[13px]">
+        <aside
+          aria-label="Detalhes da tarefa"
+          className="w-72 shrink-0 overflow-auto border-l border-borda px-4 py-3 text-[13px]"
+        >
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
             <dt className="text-texto-2">Tipo</dt>
             <dd className="text-texto">{ROTULO_TIPO_TAREFA[tarefa.tipo]}</dd>
@@ -191,38 +290,71 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             <dd className="text-texto">
               {ROTULO_COMPLEXIDADE[tarefa.complexidade]}
               {tarefa.complexidade !== tarefa.complexidadeSugerida && (
-                <span className="text-texto-2"> (sugerida: {ROTULO_COMPLEXIDADE[tarefa.complexidadeSugerida]})</span>
+                <span className="text-texto-2">
+                  {' '}
+                  (sugerida: {ROTULO_COMPLEXIDADE[tarefa.complexidadeSugerida]})
+                </span>
               )}
             </dd>
             <dt className="text-texto-2">Criada</dt>
             <dd className="text-texto">{formatarData(tarefa.criadaEm)}</dd>
           </dl>
 
-          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Modelo e esforço</h2>
+          <OrigemTarefa
+            projetoId={projetoId}
+            tarefa={tarefa}
+            aoAtualizar={aplicar}
+            aoErro={setErro}
+          />
+          <PainelGitTarefa projetoId={projetoId} tarefaId={tarefa.id} aoErro={setErro} />
+
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+            Modelo e esforço
+          </h2>
           <SeletorEconomia
             projetoId={projetoId}
             complexidade={tarefa.complexidade}
             valor={{ modelo: tarefa.modelo, esforco: tarefa.esforco, mcps: tarefa.mcps }}
             desativado={ocupado}
-            aviso={sessoes.some((s) => s.sessao.tarefaId === tarefa.id) ? 'Mudanças valem para a próxima conversa; a atual continua como começou.' : undefined}
-            aoMudar={(v) => void executar(() => cliente!.mudarEconomia(projetoId, tarefa.id, v), 'Não foi possível salvar o modelo.')}
+            aviso={
+              sessoes.some((s) => s.sessao.tarefaId === tarefa.id)
+                ? 'Mudanças valem para a próxima conversa; a atual continua como começou.'
+                : undefined
+            }
+            aoMudar={(v) =>
+              void executar(
+                () => cliente!.mudarEconomia(projetoId, tarefa.id, v),
+                'Não foi possível salvar o modelo.',
+              )
+            }
           />
 
-          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Onde</h2>
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+            Onde
+          </h2>
           {tarefa.locais.length === 0 ? (
             <p className="text-texto-2">Nenhum lugar escolhido.</p>
           ) : (
             <ul className="flex flex-col gap-1">
               {tarefa.locais.map((l) => (
-                <li key={`${l.noId}#${l.componente ?? ''}`} className="truncate text-texto" title={l.noId}>
+                <li
+                  key={`${l.noId}#${l.componente ?? ''}`}
+                  className="truncate text-texto"
+                  title={l.noId}
+                >
                   {l.componente ? `${l.nome} › ${l.componente}` : l.nome}
-                  <span className="text-texto-2"> · {l.componente ? 'Componente' : ROTULO_DO_TIPO[l.tipo]}</span>
+                  <span className="text-texto-2">
+                    {' '}
+                    · {l.componente ? 'Componente' : ROTULO_DO_TIPO[l.tipo]}
+                  </span>
                 </li>
               ))}
             </ul>
           )}
 
-          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Entregáveis</h2>
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+            Entregáveis
+          </h2>
           <ul className="flex flex-col gap-1">
             {etapas.map((e) => (
               <li key={e.etapa} className="flex items-center gap-2">
@@ -230,12 +362,16 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
                 <span className="truncate font-mono text-[11px] text-texto-2" title={e.arquivo}>
                   {e.arquivo.split('/').at(-1)}
                 </span>
-                <span className="ml-auto text-[11px] text-texto-2">{e.status === 'pendente' ? 'pendente' : 'concluída'}</span>
+                <span className="ml-auto text-[11px] text-texto-2">
+                  {e.status === 'pendente' ? 'pendente' : 'concluída'}
+                </span>
               </li>
             ))}
           </ul>
 
-          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">Histórico</h2>
+          <h2 className="mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase">
+            Histórico
+          </h2>
           <ol className="flex flex-col gap-1.5">
             {[...historico].reverse().map((h) => (
               <li key={`${h.em}:${h.para}`} className="flex flex-col">

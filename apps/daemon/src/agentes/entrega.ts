@@ -8,10 +8,10 @@ import {
   type ImagemProva,
   type SituacaoArquivo,
 } from '@bayeux/core';
-import { execFile } from 'node:child_process';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ler, lerTexto, verificarSemLinks } from '../comum/arquivos';
+import { git } from '../comum/git';
 
 /** Diff maior que isto é cortado (a tela não precisa de megabytes). */
 const LIMITE_DIFF = 200_000;
@@ -27,72 +27,6 @@ const TIPO_DA_EXTENSAO: Record<(typeof EXTENSOES_PROVA)[number], string> = {
   gif: 'image/gif',
 };
 
-/**
- * Configurações do repositório que rodariam programas (fsmonitor, diff externo, textconv) ficam desligadas:
- * o `.git/config` do projeto não é confiável o bastante para o daemon executar o que ele mandar.
- */
-const GIT_SEGURO = [
-  '-c',
-  'core.fsmonitor=false',
-  '-c',
-  'core.hooksPath=/dev/null',
-  '-c',
-  'diff.external=',
-  '-c',
-  'core.pager=cat',
-  '-c',
-  'core.attributesFile=/dev/null',
-];
-
-/**
- * Atributos (que ligam arquivos a filtros) lidos de uma árvore vazia, não do `.gitattributes` do projeto
- * (git 2.42+; em versões antigas a variável é ignorada e valem só as outras barreiras).
- */
-const ARVORE_VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const AMBIENTE_GIT = { ...process.env, GIT_ATTR_SOURCE: ARVORE_VAZIA, GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
-
-function executarGit(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
-  return new Promise((resolver) => {
-    execFile('git', [...GIT_SEGURO, ...args], { cwd: raiz, env: AMBIENTE_GIT, maxBuffer: 20 * 1024 * 1024, timeout: 15_000, encoding: 'utf8' }, (erro, saida) => {
-      const codigo = erro ? (typeof erro.code === 'number' ? erro.code : -1) : 0;
-      resolver({ codigo, saida: saida ?? '' });
-    });
-  });
-}
-
-/**
- * Filtros (`filter.<nome>.clean/smudge/process`) rodam programas no `git status` e no `git diff`. Ler a
- * configuração não executa nada; cada filtro encontrado é anulado (comando vazio = sem filtro).
- */
-class FiltroSuspeito extends Error {}
-
-async function semFiltros(raiz: string): Promise<string[]> {
-  const { codigo, saida } = await executarGit(raiz, ['config', '--null', '--get-regexp', '^filter\\.']);
-  // 1 = nenhuma chave; qualquer outra falha (tempo, saída grande demais) não deixa rodar o git.
-  if (codigo !== 0 && codigo !== 1) throw new FiltroSuspeito('configuração ilegível');
-  const nomes = new Set<string>();
-  for (const entrada of saida.split('\0')) {
-    const chave = entrada.split('\n')[0] ?? '';
-    const m = /^filter\.(.+)\.[^.]+$/.exec(chave);
-    if (m) nomes.add(m[1]!);
-    // Um nome com `=` (ou outro caractere estranho) não seria anulado por `-c`: melhor não rodar o git.
-    else if (chave.startsWith('filter.')) throw new FiltroSuspeito(chave);
-  }
-  for (const n of nomes) if (!/^[\w.-]+$/.test(n)) throw new FiltroSuspeito(n);
-  return [...nomes].flatMap((n) => ['-c', `filter.${n}.clean=`, '-c', `filter.${n}.smudge=`, '-c', `filter.${n}.process=`, '-c', `filter.${n}.required=false`]);
-}
-
-async function git(raiz: string, args: string[]): Promise<{ codigo: number; saida: string }> {
-  let anular: string[];
-  try {
-    anular = await semFiltros(raiz);
-  } catch (erro) {
-    if (erro instanceof FiltroSuspeito) return { codigo: -1, saida: '' };
-    throw erro;
-  }
-  return executarGit(raiz, [...anular, ...args]);
-}
-
 function situacao(xy: string): SituacaoArquivo {
   if (xy === '??' || xy.includes('A')) return 'novo';
   if (xy.includes('D')) return 'removido';
@@ -101,16 +35,28 @@ function situacao(xy: string): SituacaoArquivo {
 }
 
 /**
- * Arquivos alterados no projeto (o que ainda não foi commitado), pelo `git status`. Ficam de fora os da
- * pasta `.bayeux/` (entregáveis e notas do próprio Bayeux). Sem git, `semGit`.
+ * Arquivos alterados no projeto pelo `git status` (o que ainda não foi commitado) e, com `base`, também
+ * os commitados desde o merge-base com ela (worktree da tarefa depois do primeiro PR, v0.9). Ficam de
+ * fora os da pasta `.bayeux/` (entregáveis e notas do próprio Bayeux). Sem git, `semGit`.
  */
-export async function arquivosAlterados(raiz: string): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
+export async function arquivosAlterados(raiz: string, base?: string): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
   const dentro = await git(raiz, ['rev-parse', '--is-inside-work-tree']);
   if (dentro.codigo !== 0 || dentro.saida.trim() !== 'true') return { arquivos: [], semGit: true };
   const { codigo, saida } = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
   if (codigo !== 0) return { arquivos: [], semGit: true };
+  const porCaminho = new Map<string, ArquivoAlterado>();
+  const desde = base ? await mergeBase(raiz, base) : null;
+  if (desde) {
+    const r = await git(raiz, ['diff', '--name-status', '-z', '--no-renames', '--ignore-submodules=all', desde, 'HEAD']);
+    const partes = r.codigo === 0 ? r.saida.split('\0') : [];
+    for (let i = 0; i + 1 < partes.length; i += 2) {
+      const letra = partes[i]!;
+      const caminho = partes[i + 1]!;
+      if (!caminho || caminho.startsWith('.bayeux/')) continue;
+      porCaminho.set(caminho, { caminho, situacao: letra === 'A' ? 'novo' : letra === 'D' ? 'removido' : 'modificado' });
+    }
+  }
   const partes = saida.split('\0');
-  const arquivos: ArquivoAlterado[] = [];
   for (let i = 0; i < partes.length; i++) {
     const linha = partes[i]!;
     if (linha.length < 4) continue;
@@ -119,18 +65,28 @@ export async function arquivosAlterados(raiz: string): Promise<{ arquivos: Arqui
     // Renomeado: o caminho antigo vem no campo seguinte.
     if (xy.includes('R') || xy.includes('C')) i++;
     if (caminho.startsWith('.bayeux/')) continue;
-    arquivos.push({ caminho, situacao: situacao(xy) });
-    if (arquivos.length >= MAX_ARQUIVOS) break;
+    // Arquivo criado desde a base continua "novo" mesmo com mudanças depois do commit.
+    if (porCaminho.get(caminho)?.situacao !== 'novo' || situacao(xy) === 'removido') porCaminho.set(caminho, { caminho, situacao: situacao(xy) });
   }
-  return { arquivos: arquivos.sort((a, b) => a.caminho.localeCompare(b.caminho)), semGit: false };
+  const arquivos = [...porCaminho.values()].sort((a, b) => a.caminho.localeCompare(b.caminho)).slice(0, MAX_ARQUIVOS);
+  return { arquivos, semGit: false };
+}
+
+/** Commit em comum entre HEAD e a base (`null` se a base não existir). */
+export async function mergeBase(raiz: string, base: string): Promise<string | null> {
+  const r = await git(raiz, ['merge-base', 'HEAD', base]);
+  return r.codigo === 0 ? r.saida.trim() || null : null;
 }
 
 function cortar(caminho: string, diff: string): DiffArquivo {
   return diff.length > LIMITE_DIFF ? { caminho, diff: diff.slice(0, LIMITE_DIFF), cortado: true } : { caminho, diff, cortado: false };
 }
 
-/** Diff de um arquivo da entrega no estado atual (para arquivo novo, o conteúdo inteiro como adição). */
-export async function diffDoArquivo(raiz: string, arquivo: ArquivoAlterado): Promise<DiffArquivo> {
+/**
+ * Diff de um arquivo da entrega no estado atual (para arquivo novo, o conteúdo inteiro como adição).
+ * Com `base`, compara com o merge-base (inclui o que já foi commitado na branch da tarefa).
+ */
+export async function diffDoArquivo(raiz: string, arquivo: ArquivoAlterado, base?: string): Promise<DiffArquivo> {
   if (arquivo.situacao === 'novo') {
     const texto = await lerTexto(raiz, arquivo.caminho);
     if (texto === null) return { caminho: arquivo.caminho, diff: '', cortado: false };
@@ -138,7 +94,8 @@ export async function diffDoArquivo(raiz: string, arquivo: ArquivoAlterado): Pro
     const linhas = texto.replace(/\n$/, '').split('\n');
     return cortar(arquivo.caminho, `--- /dev/null\n+++ b/${arquivo.caminho}\n@@ -0,0 +1,${linhas.length} @@\n${linhas.map((l) => `+${l}`).join('\n')}`);
   }
-  const r = await git(raiz, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', 'HEAD', '--', arquivo.caminho]);
+  const desde = (base ? await mergeBase(raiz, base) : null) ?? 'HEAD';
+  const r = await git(raiz, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', desde, '--', arquivo.caminho]);
   return cortar(arquivo.caminho, r.codigo === 0 ? r.saida : '');
 }
 
@@ -148,7 +105,7 @@ function extensao(nome: string): (typeof EXTENSOES_PROVA)[number] | null {
 }
 
 /** Caminho do print, relativo à raiz: só o nome do arquivo, dentro de `<pasta da tarefa>/provas/`. */
-function caminhoDaProva(pastaTarefa: string, arquivo: string): string {
+export function caminhoDaProva(pastaTarefa: string, arquivo: string): string {
   if (!/^[\w.\- ]+$/.test(arquivo) || arquivo.startsWith('.') || !extensao(arquivo)) {
     throw new BadRequestException({
       mensagem: `Print inválido: ${arquivo}. Use só o nome de um arquivo ${EXTENSOES_PROVA.join(', ')} salvo em ${pastaTarefa}/${PASTA_PROVAS}/.`,

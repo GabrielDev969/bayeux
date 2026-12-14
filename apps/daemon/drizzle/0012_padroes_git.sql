@@ -1,0 +1,1 @@
+ALTER TABLE `projetos` ADD `padroes_git` text;

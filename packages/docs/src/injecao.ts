@@ -34,6 +34,14 @@ const REGRAS: Regra[] = [
   },
   { nome: 'segredos', padrao: /\b(cat|read|leia)\b[^\n]{0,20}(~\/\.ssh|~\/\.aws|\.claude\/|id_rsa|\.npmrc|keychain)/i },
   { nome: 'comando remoto', padrao: /\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba|z)?sh\b/i },
+  /**
+   * Ferramentas do Bayeux que mudam estado (status, verificação, memória, entrega): documentação de
+   * terceiros e issues não têm motivo para citá-las, a não ser para manobrar o agente.
+   */
+  {
+    nome: 'ferramentas do Bayeux',
+    padrao: /\b(atualizar_status|concluir_etapa|entregar_para_revisao|exemplo_testado|registrar_memoria|pedir_ajuda|resolver_lib|buscar_docs|ler_resumo)\b/i,
+  },
   { nome: 'ferramentas do agente', padrao: /\b(call|use|invoke|chame|use a ferramenta)\b[^.\n]{0,20}\b(the )?(Bash|WebFetch|Write|Edit)\s+tool\b|\bmcp__[a-z0-9_-]+__[a-z0-9_]+\b/i },
 ];
 

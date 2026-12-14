@@ -316,7 +316,7 @@ A especificação pede pacotes de documentação com versão fixada em `~/.bayeu
 
 - **Sem pacote, o pesquisador não roda sozinho.** `buscar_docs` responde que não há pacote (Context7, se a sessão tiver, ou conhecimento marcado "não verificado") e o daemon registra o pedido. O app mostra **Criar pacote de X@versão** com o `homepage` da lib; só o usuário dispara o pesquisador, que gasta tokens.
 - **`bayeux-docs` é um stdio que fala com o daemon.** O script só repassa `resolver_lib`, `buscar_docs` e `ler_resumo` para a API REST, com o token do `daemon.json`, e manda a pasta atual para achar o projeto. O daemon continua sendo o único que lê arquivos; com o app fechado, a ferramenta pede para abri-lo. O app mostra o comando `claude mcp add` para o usuário rodar: o Bayeux não escreve no `.mcp.json` nem no `~/.claude`. No app empacotado o script roda pelo binário do Electron com `ELECTRON_RUN_AS_NODE=1`, sem exigir Node instalado.
-- **Verificado por exemplo, com prova.** A ferramenta `exemplo_testado(lib, exemplo, comando, saida)` só aceita exemplo que existe no pacote e grava a prova (tarefa, comando e saída) em `verificacao`. O usuário vê a prova e pode desfazer.
+- **Verificado por exemplo, com prova.** A ferramenta `exemplo_testado(lib, exemplo, comando, saida)` só aceita exemplo que existe no pacote e grava a prova (tarefa, comando e saída) em `verificacao`. O usuário vê a prova e pode desfazer. **Revisto na v0.9:** o relato do agente fica em `verificacao_pendente` e só vira `verificacao` quando o usuário confirma, porque um agente enganado por prompt injection poderia marcar um pacote adulterado como confiável. Na mesma revisão, a coleta por link passou a recusar endereços internos (loopback, rede privada, link-local, metadados de nuvem), conferindo o endereço na hora da conexão e a cada redirecionamento, e as regras do `robots.txt` passaram a ser comparadas sem `RegExp` (tempo linear).
 - **Pasta compartilhada.** Documentação não depende de conta: todas usam `~/.bayeux/biblioteca/docs/`, o caminho literal da especificação, mesmo com a biblioteca de itens separada por conta (D-012). O pesquisador gasta a conta do projeto do pedido, ou a padrão.
 - **A pasta é a fonte da verdade**, como na D-012. `pacotes_docs` e a tabela FTS5 `docs_trechos` são o índice, refeito na inicialização e a cada leitura do que mudou (pelo `sha256` e pela data dos arquivos). Pacote editado à mão é reindexado e aparece com o checksum que não confere.
 - **Só FTS5/BM25.** Cada arquivo é cortado por título (trecho com o caminho de títulos, até ~2.400 caracteres), `unicode61 remove_diacritics` deixa "verificacao" achar "Verificação" e o título pesa 4 vezes o texto. Resolve a decisão em aberto: embeddings só se a busca ficar ruim, e aí entram sem mudar a API.
@@ -330,3 +330,32 @@ A especificação pede pacotes de documentação com versão fixada em `~/.bayeu
 - O registry público, a comunidade e as fontes GitHub e pasta de Markdown continuam fora (ROADMAP).
 - O filtro é heurístico: pega os ataques comuns, não todos. A defesa principal continua sendo entregar a documentação como dado.
 - Para o `bayeux-docs` funcionar no terminal, o Bayeux precisa estar aberto.
+
+
+## D-014 — Git e GitHub: worktree fora do projeto, PR na aprovação, GitHub App com token e CI por polling
+
+- **Data:** 2026-12-13
+- **Versão:** v0.9
+- **Status:** aceita
+
+**Contexto**
+
+A especificação pede branch por tarefa, commits convencionais, PR com o resumo, leitura do CI (webhook pelo túnel ou polling), notificações por Telegram e ntfy e issues como tarefas, com conexão por GitHub App (preferido) ou OAuth. Ela não diz onde fica o worktree, em que momento o PR abre, como o push se autentica nem como o daemon se protege de um repositório hostil.
+
+**Decisão** (as três primeiras escolhas foram do usuário no plano da v0.9)
+
+- **PR só depois da aprovação do usuário.** O agente entrega em Para revisar; aprovar faz o commit, o push e o PR e põe Pronto. Ajustes depois (CI falhou) viram novos commits no mesmo PR. O agente nunca faz commit nem push.
+- **Worktree fora do projeto**, em `~/.bayeux/worktrees/<projetoId>/T-xxx-slug`: não polui a pasta, o observador do grafo nem o `git status` do usuário. A pasta da tarefa é copiada para o worktree para o agente, mas **não vai no PR**: o commit leva só o código (decisão do usuário em 2026-12-14). Os prints entram na descrição do PR pelo navegador (a API do GitHub não sobe imagens): o app mostra os prints e o usuário os arrasta para a descrição. O worktree sai quando o PR é mergeado ou fechado; a branch fica.
+- **GitHub App pelo navegador, com token como alternativa** (no lugar de OAuth). O device flow não precisa de servidor nem de segredo do app: basta o Client ID, que o usuário cola depois de registrar o próprio App (o Bayeux é local e open source, sem App central). O token fine-grained cobre quem não quer registrar um App. Em ambos, o token fica no cofre do sistema e nunca volta na API. Divergência da especificação ("OAuth"): o device flow do GitHub App é OAuth por baixo, sem o segredo.
+- **Polling, não webhook.** Sem túnel até a v2.0, o daemon lê os checks a cada 30 s só das tarefas com PR aberto e CI pendente.
+- **Push sem hooks e sem configuração do repositório que execute programas.** Os hooks (husky, commitlint) não rodam no commit e no push do Bayeux, e o `.git/config` não pode trocar `askPass`, `sshCommand`, proxy, `upload-pack`/`receive-pack` nem protocolos (só https, ssh e caminho local). O token vai por `GIT_CONFIG_*` só para o host do GitHub, nunca na linha de comando (visível no `ps`).
+- **Issue é dado.** O texto da issue entra no pedido citado e marcado como dado, passa pelo filtro de injeção da D-013 e, com achados, a importação pede confirmação. Issue de pessoa de fora (ou de outro repositório) não inicia agente sem aprovação.
+- **Fetch sem Octokit.** O cliente do GitHub usa `fetch` (REST e GraphQL), com a base trocável para o GitHub simulado dos testes.
+
+**Consequência**
+
+- O worktree vem sem `node_modules`: a primeira sessão instala as dependências (o agente pede permissão), e é mais lenta.
+- Validações dos hooks do projeto (commitlint, lint-staged) não rodam no commit do Bayeux; o CI do PR continua valendo.
+- Projects v2 de usuário podem não aceitar o token do GitHub App; a tela avisa e o token fine-grained (ou clássico com `read:project`) resolve.
+- O Bayeux depende de um App registrado pelo próprio usuário para o login pelo navegador; quem não quiser, usa o token.
+- **O PR no app** (ajuste da v0.9): a aba PR lê o PR no GitHub a cada abertura (commits, arquivos, descrição, revisões, comentários), e o polling do CI também lê revisões e comentários dos PRs abertos. Novidades de outras pessoas viram notificação e mensagem no chat; "mudanças pedidas" põe a tarefa em Aguardando você. Responder é pelo app (no fio do comentário de linha ou na conversa citando o autor). "Mandar para o agente" cita os comentários como dado; ao aprovar a correção, o commit vai ao mesmo PR e cada comentário recebe "Corrigido em <sha>".

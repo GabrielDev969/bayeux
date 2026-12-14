@@ -1,6 +1,7 @@
 import { Sessao as SchemaSessao, type Mensagem, type Pergunta, type Sessao } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
 import { aplicarEvento, eventoDaTarefa, formatarCusto, juntarDetalhe, type Conversa } from '@/chat/conversa';
+import { formatarDuracao } from '@/chat/duracao';
 import { ESTADO_INICIAL, novaAba, reduzirAbas } from '@/estado/abas';
 
 const P = '00000000-0000-4000-8000-000000000001';
@@ -111,6 +112,35 @@ describe('conversa do chat', () => {
     expect(formatarCusto(0)).toBe('US$ 0,00');
     expect(formatarCusto(0.0004)).toBe('< US$ 0,01');
     expect(formatarCusto(1.234)).toBe('US$ 1,23');
+  });
+});
+
+describe('atividade do agente', () => {
+  const ferramenta = msg(2, { papel: 'ferramenta', nome: 'Bash', resumo: 'pnpm test', ferramentaId: 't1' });
+  const terminada = msg(2, { papel: 'ferramenta', nome: 'Bash', resumo: 'pnpm test', ferramentaId: 't1', fim: EM, erro: false, saida: 'ok' });
+
+  it('a mesma mensagem regravada (ferramenta terminou) troca a anterior, e o retrato atrasado não desfaz', () => {
+    let c = aplicarEvento(inicial, T, { tipo: 'sessao.mensagem', projetoId: P, tarefaId: T, mensagem: ferramenta });
+    c = aplicarEvento(c, T, { tipo: 'sessao.mensagem', projetoId: P, tarefaId: T, mensagem: terminada });
+    expect(c.detalhe.mensagens).toHaveLength(2);
+    expect(c.detalhe.mensagens[1]?.conteudo).toMatchObject({ fim: EM, saida: 'ok' });
+    const atrasado = juntarDetalhe(c, { sessao, mensagens: [inicial.detalhe.mensagens[0]!, ferramenta], perguntas: [] });
+    expect(atrasado.detalhe.mensagens[1]?.conteudo).toMatchObject({ fim: EM });
+  });
+
+  it('sessao.atividade entra na conversa da tarefa', () => {
+    const atividade = { sessaoId: S, vezDesde: EM, ferramenta: null, fundo: [{ id: 'b1', tipo: 'local_bash', descricao: 'pnpm dev', desde: EM }] };
+    const e = { tipo: 'sessao.atividade' as const, projetoId: P, tarefaId: T, atividade };
+    expect(eventoDaTarefa(e, T)).toBe(true);
+    expect(aplicarEvento(inicial, T, e).detalhe.atividade).toEqual(atividade);
+    expect(aplicarEvento(inicial, T, { ...e, atividade: { ...atividade, sessaoId: OUTRA } }).detalhe.atividade).toBeUndefined();
+  });
+
+  it('duração legível', () => {
+    expect(formatarDuracao(300)).toBe('agora');
+    expect(formatarDuracao(45_000)).toBe('45 s');
+    expect(formatarDuracao(192_000)).toBe('3 min 12 s');
+    expect(formatarDuracao(3_900_000)).toBe('1 h 05 min');
   });
 });
 

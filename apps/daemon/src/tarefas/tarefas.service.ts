@@ -10,6 +10,7 @@ import {
   LocalTarefa,
   MudancaStatus,
   NomeEtapa,
+  OrigemTarefa,
   type OrigemStatus,
   PASTA_BAYEUX,
   StatusEtapa,
@@ -35,6 +36,7 @@ import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
+import { raizDaTarefa } from '../git/linha';
 import { GrafoService } from '../grafo/grafo.service';
 import { ManifestoService } from '../projetos/manifesto.service';
 import { sugerirComplexidade, type SugestaoComplexidade } from './complexidade';
@@ -79,6 +81,7 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
     esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
     mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
+    origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -123,7 +126,8 @@ export class TarefasService {
     };
   }
 
-  criar(projetoId: string, corpo: CriarTarefa): Promise<TarefaDetalhe> {
+  /** Cria a tarefa (formulário ou, com `origem`, issue importada do GitHub). */
+  criar(projetoId: string, corpo: CriarTarefa, origem: OrigemTarefa | null = null): Promise<TarefaDetalhe> {
     const projeto = this.projeto(projetoId);
     if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     return this.fila.rodar(projetoId, async () => {
@@ -163,6 +167,7 @@ export class TarefasService {
             modelo: corpo.modelo ?? null,
             esforco: corpo.esforco ?? null,
             mcps: corpo.mcps ? JSON.stringify(corpo.mcps) : null,
+            origem: origem ? JSON.stringify(origem) : null,
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -298,7 +303,7 @@ export class TarefasService {
     return this.fila.rodar(projetoId, async () => {
       const linha = this.linha(projetoId, tarefaId);
       const caminho = `${linha.pasta}/${arquivo}`;
-      const conteudo = await lerTexto(projeto.caminho, caminho);
+      const conteudo = await lerTexto(raizDaTarefa(this.banco, tarefaId, projeto.caminho), caminho);
       if (conteudo === null || conteudo.trim() === '') {
         throw new BadRequestException({ mensagem: `Escreva o entregável em ${caminho} antes de concluir a etapa.` });
       }
@@ -315,6 +320,23 @@ export class TarefasService {
     });
   }
 
+  /** O usuário aprova a tarefa de uma issue de pessoa de fora: o agente pode iniciar. */
+  aprovarOrigem(projetoId: string, tarefaId: string): TarefaDetalhe {
+    const linha = this.linha(projetoId, tarefaId);
+    const origem = linha.origem === null ? null : OrigemTarefa.parse(JSON.parse(linha.origem));
+    if (!origem) throw new BadRequestException({ mensagem: 'Esta tarefa não veio de uma issue.' });
+    if (origem.aprovadaEm) return this.obter(projetoId, tarefaId);
+    const em = new Date().toISOString();
+    this.banco
+      .update(tarefas)
+      .set({ origem: JSON.stringify({ ...origem, aprovadaEm: em }), atualizadaEm: em })
+      .where(eq(tarefas.id, tarefaId))
+      .run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
+  }
+
   /** Regrava o `pedido.md` e guarda a versão nova no histórico de prompts. */
   editarPrompt(projetoId: string, tarefaId: string, texto: string): Promise<TarefaDetalhe> {
     const projeto = this.projeto(projetoId);
@@ -324,6 +346,9 @@ export class TarefasService {
       const prompt = `${texto.replace(/\n+$/, '')}\n`;
       if (prompt === linha.prompt) return this.obter(projetoId, tarefaId);
       await gravarPedido(projeto.caminho, linha.pasta, prompt);
+      // Com worktree, o agente lê o pedido de lá.
+      const raiz = raizDaTarefa(this.banco, tarefaId, projeto.caminho);
+      if (raiz !== projeto.caminho) await gravarPedido(raiz, linha.pasta, prompt);
       await registrarPrompt(projeto.caminho, codigoDaTarefa(linha.numero), prompt);
       this.banco
         .update(tarefas)

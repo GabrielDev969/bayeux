@@ -10,6 +10,10 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import {
+  atividadeParada,
+  type AtividadeSessao,
+  type CorrigirPeloPr,
+  type Evento,
   ConteudoMensagem,
   ConteudoPergunta,
   EstadoPergunta,
@@ -49,6 +53,10 @@ import { EconomiaService } from '../uso/economia.service';
 import { DocsProjetoService } from '../docs/docs-projeto.service';
 import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
+import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
+import { raizDaTarefa } from '../git/linha';
+import { tituloDoCommit } from '../git/repositorio';
+import { PrService } from '../git/pr.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
@@ -70,6 +78,10 @@ interface Viva {
   pesos: Map<EtapaUso, number>;
   /** Registros de uso da vez, para marcar o resultado quando ela terminar. */
   registros: string[];
+  /** O que o agente faz agora (ajuste da v0.9): ferramenta em andamento, tempo da vez e segundo plano. */
+  atividade: AtividadeSessao;
+  /** Mensagem de cada ferramenta da vez, pelo id do provedor (para regravar com o resultado). */
+  ferramentas: Map<string, Mensagem>;
 }
 
 /** Modelo e esforço fixados na conversa (trocar no meio invalida o cache de prompt). */
@@ -169,10 +181,76 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly uso: UsoService,
     private readonly economia: EconomiaService,
     private readonly docs: DocsProjetoService,
+    private readonly git: GitService,
+    private readonly prs: PrService,
   ) {}
+
+  /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
+  private raiz(projetoId: string, tarefaId: string): string {
+    return raizDaTarefa(this.banco, tarefaId, buscarProjeto(this.banco, projetoId).caminho);
+  }
+
+  /** Último estado do CI visto por tarefa, para contar no chat só as mudanças (não as repetições). */
+  private readonly ciVisto = new Map<string, { estado: string | null; resumo: string | null }>();
+
+  /** O resultado do CI do PR aparece na conversa da tarefa (ajuste da v0.9). */
+  private aoGitDaTarefa(e: Extract<Evento, { tipo: 'tarefa.git' }>): void {
+    const ci = e.git?.ci ?? null;
+    const antes = this.ciVisto.get(e.tarefaId);
+    this.ciVisto.set(e.tarefaId, { estado: ci?.estado ?? null, resumo: ci?.resumo ?? null });
+    // Sem estado anterior nesta execução do daemon: só registra (evita repetir depois de reiniciar).
+    if (!antes || !ci || !e.git?.pr) return;
+    const linha = this.linhaDaTarefa(e.projetoId, e.tarefaId);
+    if (!linha) return;
+    const pr = `PR #${e.git.pr.numero}`;
+    if (antes.estado === 'pendente' && ci.estado === 'passou') {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `CI do ${pr} passou: ${ci.checks.map((c) => c.nome).join(', ') || 'sem checks'}.` });
+    } else if (antes.estado === 'pendente' && ci.estado === 'falhou') {
+      const falhos = ci.checks.filter((c) => c.estado === 'falhou').map((c) => c.nome);
+      this.gravarMensagem(linha.id, {
+        papel: 'sistema',
+        nivel: 'erro',
+        texto: `CI do ${pr} falhou: ${falhos.join(', ') || 'veja os checks'}. A tarefa foi para Falhou; peça a correção aqui e aprove de novo para enviar ao mesmo PR.`,
+      });
+    } else if (antes.estado === 'pendente' && ci.estado === 'sem-ci') {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `O ${pr} não tem CI (nenhum check apareceu).` });
+    }
+    if (ci.resumo && ci.resumo !== antes.resumo) {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `Resumo da falha do CI (também em ci.md):\n\n${ci.resumo}` });
+    }
+  }
+
+  /** Revisões e comentários novos no PR aparecem na conversa (o texto é de terceiros: só um trecho, como dado). */
+  private aoPrDaTarefa(e: Extract<Evento, { tipo: 'tarefa.pr' }>): void {
+    const linha = this.linhaDaTarefa(e.projetoId, e.tarefaId);
+    if (!linha) return;
+    const linhas = e.novidades.map((n) => {
+      const acao =
+        n.tipo === 'revisao'
+          ? n.estado === 'aprovado'
+            ? 'aprovou'
+            : n.estado === 'mudancas'
+              ? 'pediu mudanças'
+              : 'revisou'
+          : n.caminho
+            ? `comentou em ${n.caminho}`
+            : 'comentou';
+      return `- @${n.autor} ${acao}${n.trecho ? `: “${n.trecho}”` : ''}`;
+    });
+    const mudancas = e.novidades.some((n) => n.tipo === 'revisao' && n.estado === 'mudancas');
+    this.gravarMensagem(linha.id, {
+      papel: 'sistema',
+      nivel: mudancas ? 'erro' : 'info',
+      texto: `Novidades no PR #${e.numero}:\n${linhas.join('\n')}\nVeja e responda na aba PR da tarefa; “Mandar para o agente” pede a correção aqui.`,
+    });
+  }
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
   onModuleInit(): void {
+    this.eventos.ouvir((e) => {
+      if (e.tipo === 'tarefa.git') this.aoGitDaTarefa(e);
+      if (e.tipo === 'tarefa.pr') this.aoPrDaTarefa(e);
+    });
     const agora = new Date().toISOString();
     const afetadas = this.banco
       .select()
@@ -244,6 +322,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
     }
+    if (tarefa.origem?.externa && !tarefa.origem.aprovadaEm) {
+      throw new ConflictException({
+        mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,
+      });
+    }
     const id = randomUUID();
     if (contaEscolhida && !this.contas.existe(contaEscolhida)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     // Fica gravada na conversa: o histórico do Claude Code mora no perfil da conta.
@@ -251,7 +334,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     // Modelo e esforço pela complexidade (ou a escolha da tarefa), fixados na conversa.
     const rota = rotear(tarefa.complexidade, tarefa);
     const fixos: Fixos = { modelo: rota.modelo, esforco: rota.esforco };
-    const opts = await this.opcoes(id, projeto.caminho, tarefa, [], modo, contaId, fixos, {});
+    // v0.9: a tarefa trabalha no worktree dela (branch bayeux/T-xxx), quando o projeto é git.
+    const preparo = await this.git.preparar(tarefa);
+    const opts = await this.opcoes(id, preparo.raiz, tarefa, [], modo, contaId, fixos, {});
     const externa = await this.provedor.iniciarSessao(opts);
     const agora = new Date().toISOString();
     try {
@@ -281,6 +366,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       throw erro;
     }
     this.registradas.add(externa.id);
+    const git = this.git.obter(tarefaId);
+    if (git?.worktree) {
+      this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: `Trabalhando na branch ${git.branch}, num worktree separado (${git.worktree}).` });
+    }
+    for (const aviso of preparo.avisos) this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: aviso });
     const texto = mensagemInicial(tarefa);
     this.gravarMensagem(id, { papel: 'usuario', texto });
     this.comecarVez(id, texto);
@@ -300,6 +390,21 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (viva) viva.fila.push(texto);
     else await this.retomarEComecar(linha, texto);
     return this.detalhe(this.linha(linha.id));
+  }
+
+  /** "Mandar para o agente" na aba do PR: os comentários vão citados, e a tarefa volta a Trabalhando. */
+  async corrigirPeloPr(projetoId: string, tarefaId: string, pedido: CorrigirPeloPr): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente. Inicie o agente primeiro.' });
+    if (!this.git.obter(tarefaId)?.worktree) {
+      throw new ConflictException({ mensagem: 'O worktree da tarefa foi removido (PR mergeado ou fechado): crie uma tarefa nova para corrigir.' });
+    }
+    const texto = await this.prs.pedidoDeCorrecao(projetoId, tarefaId, pedido);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    if (tarefa.status !== 'trabalhando') {
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'trabalhando', 'usuario', 'Correção pedida pelos comentários do PR.').catch(() => undefined);
+    }
+    return this.enviar(projetoId, tarefaId, texto);
   }
 
   async responder(projetoId: string, tarefaId: string, perguntaId: string, resposta: RespostaPergunta): Promise<SessaoDetalhe> {
@@ -382,6 +487,32 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
     this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
     if (aprovada) {
+      // v0.9: com worktree, aprovar faz o commit, o push e abre o PR antes de pôr Pronto.
+      if (this.git.obter(linha.tarefaId)?.worktree) {
+        const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+        try {
+          const git = await this.git.publicar(tarefa);
+          await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', `Entrega aprovada. PR #${git.pr?.numero ?? ''} aberto.`);
+          const previa = { commit: tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo) };
+          this.gravarMensagem(linha.id, {
+            papel: 'sistema',
+            nivel: 'info',
+            texto: [
+              `Entrega aprovada. Commit "${previa.commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
+              `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
+              'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
+            ].join('\n'),
+          });
+        } catch (erro) {
+          const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+          this.gravarMensagem(linha.id, {
+            papel: 'sistema',
+            nivel: 'erro',
+            texto: `${mensagem} A tarefa continua em Para revisar: corrija e use "Tentar de novo" no detalhe da tarefa.`,
+          });
+        }
+        return this.detalhe(this.linha(linha.id));
+      }
       await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
       this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
       return this.detalhe(this.linha(linha.id));
@@ -400,7 +531,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const { entrega, raiz } = this.entrega(projetoId, tarefaId, perguntaId);
     const alvo = entrega.arquivos.find((a) => a.caminho === arquivo);
     if (!alvo) throw new NotFoundException({ mensagem: 'Arquivo fora da entrega.' });
-    return diffDoArquivo(raiz, alvo);
+    return diffDoArquivo(raiz, alvo, this.git.obter(tarefaId)?.base);
   }
 
   /** Print listado na entrega, em base64. */
@@ -421,7 +552,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const conteudo = p ? paraPergunta(p).conteudo : null;
     if (!conteudo || conteudo.tipo !== 'entrega') throw new NotFoundException({ mensagem: 'Entrega não encontrada.' });
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
-    return { entrega: conteudo, raiz: buscarProjeto(this.banco, projetoId).caminho, pasta: tarefa.pasta };
+    return { entrega: conteudo, raiz: this.raiz(projetoId, tarefaId), pasta: tarefa.pasta };
   }
 
   /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação dele. */
@@ -435,6 +566,22 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       });
     }
     this.guardarModo(linha.id, modo);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /** Para um comando (ou subagente) que o agente deixou em segundo plano. */
+  async pararFundo(projetoId: string, tarefaId: string, fundoId: string): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const viva = this.vivas.get(linha.id);
+    if (!viva?.atividade.fundo.some((t) => t.id === fundoId)) {
+      throw new NotFoundException({ mensagem: 'Esse processo em segundo plano já terminou.' });
+    }
+    try {
+      await this.provedor.pararFundo(linha.sessaoExterna, fundoId);
+    } catch (erro) {
+      throw new ConflictException({ mensagem: (erro as Error).message });
+    }
     return this.detalhe(this.linha(linha.id));
   }
 
@@ -463,14 +610,13 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     try {
       await this.interromper(projetoId, tarefaId);
       await this.registrar(this.linha(linha.id));
-      const projeto = buscarProjeto(this.banco, projetoId);
       const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
       const r = await this.provedor.compactar(linha.sessaoExterna).catch((erro: unknown) => {
         throw new ConflictException({ mensagem: (erro as Error).message });
       });
       const caminho = `${tarefa.pasta}/${ARQUIVO_RESUMO_SESSAO}`;
       const data = new Date().toISOString().slice(0, 10);
-      await gravar(projeto.caminho, caminho, `# Resumo da conversa — ${tarefa.codigo}
+      await gravar(this.raiz(projetoId, tarefaId), caminho, `# Resumo da conversa — ${tarefa.codigo}
 
 _Compactado ao pausar em ${data}._
 
@@ -525,12 +671,15 @@ ${r.resumo}
     if (!this.registradas.has(linha.sessaoExterna)) {
       const projeto = buscarProjeto(this.banco, linha.projetoId);
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
+      // Conversa de tarefa com branch: retoma no worktree (recriado se foi removido depois do merge).
+      // Conversas de antes da v0.9 continuam na pasta do projeto (o Claude Code guarda a sessão por pasta).
+      const raiz = this.git.obter(linha.tarefaId) ? (await this.git.preparar(tarefa)).raiz : projeto.caminho;
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
       await this.provedor.retomarSessao(
         linha.sessaoExterna,
         await this.opcoes(
           linha.id,
-          projeto.caminho,
+          raiz,
           tarefa,
           regras,
           ModoPermissao.parse(linha.modo),
@@ -550,9 +699,18 @@ ${r.resumo}
 
   /** Roda uma vez do agente em segundo plano; ao terminar, envia as mensagens que chegaram no meio. */
   private comecarVez(sessaoId: string, texto: string): void {
-    const viva: Viva = { fila: [], ajudas: new Map(), rodando: Promise.resolve(), pesos: new Map(), registros: [] };
+    const viva: Viva = {
+      fila: [],
+      ajudas: new Map(),
+      rodando: Promise.resolve(),
+      pesos: new Map(),
+      registros: [],
+      atividade: { ...atividadeParada(sessaoId), vezDesde: new Date().toISOString() },
+      ferramentas: new Map(),
+    };
     this.vivas.set(sessaoId, viva);
     this.mudarEstado(sessaoId, 'rodando');
+    this.emitirAtividade(sessaoId, viva.atividade);
     viva.rodando = (async () => {
       let proxima: string | undefined = texto;
       while (proxima !== undefined) {
@@ -563,7 +721,10 @@ ${r.resumo}
     })()
       .catch((erro: unknown) => this.logger.error(`Sessão ${sessaoId} falhou: ${(erro as Error).message}`))
       .finally(() => {
-        if (this.vivas.get(sessaoId) === viva) this.vivas.delete(sessaoId);
+        if (this.vivas.get(sessaoId) === viva) {
+          this.vivas.delete(sessaoId);
+          this.emitirAtividade(sessaoId, atividadeParada(sessaoId));
+        }
       });
   }
 
@@ -572,6 +733,8 @@ ${r.resumo}
     this.mudarEstado(sessaoId, 'rodando');
     viva.pesos = new Map();
     viva.registros = [];
+    viva.ferramentas = new Map();
+    this.mudarAtividade(viva, { vezDesde: new Date().toISOString(), ferramenta: null, fundo: [] });
     let fim: Extract<EventoAgente, { tipo: 'fim' }> | null = null;
     try {
       for await (const evento of this.provedor.enviar(linha.sessaoExterna, texto)) {
@@ -583,6 +746,7 @@ ${r.resumo}
     }
     fim ??= { tipo: 'fim', resultado: 'erro', mensagem: 'O agente parou sem avisar.' };
     this.uso.marcarResultado(viva.registros, fim.resultado);
+    this.mudarAtividade(viva, { ferramenta: null, fundo: [] });
     this.cancelarAjudas(viva, 'O agente parou antes da resposta.');
     this.expirarPendentes(sessaoId);
 
@@ -619,9 +783,52 @@ ${r.resumo}
       case 'texto':
         this.gravarMensagem(linha.id, { papel: 'agente', texto: evento.texto });
         return;
-      case 'ferramenta':
-        this.gravarMensagem(linha.id, { papel: 'ferramenta', nome: evento.nome, resumo: evento.resumo });
+      case 'ferramenta': {
+        const mensagem = this.gravarMensagem(linha.id, {
+          papel: 'ferramenta',
+          nome: evento.nome,
+          resumo: evento.resumo,
+          ...(evento.id ? { ferramentaId: evento.id } : {}),
+        });
+        const viva = this.vivas.get(linha.id);
+        if (viva && evento.id) {
+          viva.ferramentas.set(evento.id, mensagem);
+          this.mudarAtividade(viva, { ferramenta: { id: evento.id, nome: evento.nome, resumo: evento.resumo, desde: mensagem.em } });
+        }
         return;
+      }
+      case 'ferramenta-fim': {
+        const viva = this.vivas.get(linha.id);
+        const mensagem = viva?.ferramentas.get(evento.id);
+        if (!viva || !mensagem || mensagem.conteudo.papel !== 'ferramenta') return;
+        viva.ferramentas.delete(evento.id);
+        this.regravarMensagem(mensagem, {
+          ...mensagem.conteudo,
+          fim: new Date().toISOString(),
+          erro: evento.erro,
+          ...(evento.saida ? { saida: evento.saida } : {}),
+        });
+        if (viva.atividade.ferramenta?.id === evento.id) {
+          // Volta para a anterior ainda rodando (ferramentas em paralelo), se houver.
+          const anterior = [...viva.ferramentas.values()].at(-1);
+          const c = anterior?.conteudo;
+          this.mudarAtividade(viva, {
+            ferramenta:
+              anterior && c?.papel === 'ferramenta' && c.ferramentaId
+                ? { id: c.ferramentaId, nome: c.nome, resumo: c.resumo, desde: anterior.em }
+                : null,
+          });
+        }
+        return;
+      }
+      case 'fundo': {
+        const viva = this.vivas.get(linha.id);
+        if (!viva) return;
+        const agora = new Date().toISOString();
+        const antes = new Map(viva.atividade.fundo.map((t) => [t.id, t.desde]));
+        this.mudarAtividade(viva, { fundo: evento.tarefas.map((t) => ({ ...t, desde: antes.get(t.id) ?? agora })) });
+        return;
+      }
       case 'pergunta':
         await this.criarPergunta(linha, evento.id, evento.conteudo);
         return;
@@ -773,6 +980,7 @@ ${r.resumo}
     usoAcumulado: UsoAcumulado,
   ): Promise<OpcoesSessao> {
     const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
+    const projeto = buscarProjeto(this.banco, tarefa.projetoId);
     const esforco = Esforco.safeParse(fixos.esforco);
     return {
       ...(fixos.modelo ? { modelo: fixos.modelo } : {}),
@@ -782,8 +990,9 @@ ${r.resumo}
       ambiente: await this.contas.ambiente(contaId),
       ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
       cwd: raiz,
+      ...(raiz !== projeto.caminho ? { diretoriosAdicionais: [projeto.caminho] } : {}),
       pastaTarefa: tarefa.pasta,
-      promptSistema: promptDoFluxo(tarefa),
+      promptSistema: promptDoFluxo(tarefa, this.git.obter(tarefa.id), this.git.padroes(tarefa.projetoId)),
       ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
       regrasPermissao: [...regras],
       modo,
@@ -822,9 +1031,11 @@ ${r.resumo}
       },
       entregarParaRevisao: async (entrega: EntradaEntrega) => {
         await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
-        const alterados = await arquivosAlterados(raiz);
+        const alterados = await arquivosAlterados(raiz, this.git.obter(tarefaId)?.base);
         const data = new Date().toISOString().slice(0, 10);
         await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data)).catch(comoErroDaFerramenta);
+        // Textos de git no padrão do projeto: o commit e o PR da aprovação usam (fora do commit).
+        await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_GIT_ENTREGA}`, `${JSON.stringify(entrega.git ?? {}, null, 2)}\n`).catch(comoErroDaFerramenta);
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
@@ -869,6 +1080,7 @@ ${r.resumo}
   private detalhe(linha: LinhaSessao): SessaoDetalhe {
     return {
       sessao: paraSessao(linha),
+      atividade: this.vivas.get(linha.id)?.atividade ?? atividadeParada(linha.id),
       mensagens: this.banco
         .select()
         .from(mensagens)
@@ -907,6 +1119,23 @@ ${r.resumo}
       .run();
     this.eventos.emitir({ tipo: 'sessao.mensagem', projetoId: sessao.projetoId, tarefaId: sessao.tarefaId, mensagem });
     return mensagem;
+  }
+
+  /** Regrava uma mensagem (a ferramenta terminou) e avisa a tela com o mesmo id. */
+  private regravarMensagem(mensagem: Mensagem, conteudo: ConteudoMensagem): void {
+    const sessao = this.linha(mensagem.sessaoId);
+    this.banco.update(mensagens).set({ conteudo: JSON.stringify(conteudo) }).where(eq(mensagens.id, mensagem.id)).run();
+    this.eventos.emitir({ tipo: 'sessao.mensagem', projetoId: sessao.projetoId, tarefaId: sessao.tarefaId, mensagem: { ...mensagem, conteudo } });
+  }
+
+  private mudarAtividade(viva: Viva, mudanca: Partial<Omit<AtividadeSessao, 'sessaoId'>>): void {
+    viva.atividade = { ...viva.atividade, ...mudanca };
+    this.emitirAtividade(viva.atividade.sessaoId, viva.atividade);
+  }
+
+  private emitirAtividade(sessaoId: string, atividade: AtividadeSessao): void {
+    const linha = this.linha(sessaoId);
+    this.eventos.emitir({ tipo: 'sessao.atividade', projetoId: linha.projetoId, tarefaId: linha.tarefaId, atividade });
   }
 
   private marcarPergunta(pergunta: Pergunta, estado: EstadoPergunta, resposta: RespostaPergunta | null): void {

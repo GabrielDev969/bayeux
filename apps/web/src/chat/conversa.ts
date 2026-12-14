@@ -7,8 +7,15 @@ export interface Conversa {
   parcial: string;
 }
 
+/** Mensagem nova entra na ordem; a mesma regravada (ferramenta que terminou) troca a anterior. */
 function juntarMensagem(lista: Mensagem[], m: Mensagem): Mensagem[] {
-  if (lista.some((x) => x.id === m.id)) return lista;
+  const i = lista.findIndex((x) => x.id === m.id);
+  if (i >= 0) {
+    const velha = lista[i]!;
+    // A versão com o resultado da ferramenta vale mais que a sem (o retrato pode chegar atrasado).
+    if (velha.conteudo.papel === 'ferramenta' && velha.conteudo.fim && !(m.conteudo.papel === 'ferramenta' && m.conteudo.fim)) return lista;
+    return lista.map((x, j) => (j === i ? m : x));
+  }
   return [...lista, m].sort((a, b) => a.ordem - b.ordem);
 }
 
@@ -33,7 +40,9 @@ export function juntarDetalhe(c: Conversa | null, novo: SessaoDetalhe): Conversa
     if (!velha || AVANCO_PERGUNTA[p.estado] >= AVANCO_PERGUNTA[velha.estado]) perguntas = juntarPergunta(perguntas, p);
   }
   const sessao = atual.sessao.atualizadaEm > novo.sessao.atualizadaEm ? atual.sessao : novo.sessao;
-  return { detalhe: { ...novo, sessao, mensagens, perguntas }, parcial: c.parcial };
+  // A atividade dos eventos ao vivo é mais nova que a do retrato.
+  const atividade = atual.atividade ?? novo.atividade;
+  return { detalhe: { ...novo, sessao, mensagens, perguntas, ...(atividade ? { atividade } : {}) }, parcial: c.parcial };
 }
 
 /** Aplica um evento ao vivo à conversa da tarefa; eventos de outras tarefas não mudam nada. */
@@ -57,6 +66,9 @@ export function aplicarEvento(c: Conversa, tarefaId: string, e: Evento): Convers
     case 'sessao.delta':
       if (e.sessaoId !== sessaoId) return c;
       return { ...c, parcial: c.parcial + e.texto };
+    case 'sessao.atividade':
+      if (e.atividade.sessaoId !== sessaoId) return c;
+      return { ...c, detalhe: { ...detalhe, atividade: e.atividade } };
     case 'sessao.pergunta':
     case 'sessao.pergunta.atualizada':
       if (e.pergunta.sessaoId !== sessaoId) return c;
@@ -76,6 +88,7 @@ export function eventoDaTarefa(e: Evento, tarefaId: string): boolean {
       return e.sessao.tarefaId === tarefaId;
     case 'sessao.mensagem':
     case 'sessao.delta':
+    case 'sessao.atividade':
       return e.tarefaId === tarefaId;
     case 'sessao.pergunta':
     case 'sessao.pergunta.atualizada':

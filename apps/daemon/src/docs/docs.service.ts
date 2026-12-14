@@ -264,10 +264,43 @@ export class DocsService implements OnModuleInit {
   marcarVerificado(id: string, versao: string, verificado: boolean, verificacao?: Omit<VerificacaoDocs, 'em'>): Promise<PacoteDocs> {
     return this.emFila(async () => {
       const lido = await this.lerOuFalhar(id, versao);
-      const { verificacao: _antiga, ...resto } = lido.manifesto;
+      const { verificacao: _antiga, verificacao_pendente: pendente, ...semVerificacao } = lido.manifesto;
+      // Marcar como revisado resolve a prova pendente; desfazer a mantém para decidir depois.
+      const resto = verificado || !pendente ? semVerificacao : { ...semVerificacao, verificacao_pendente: pendente };
       const manifesto: ManifestoDocs = verificado
         ? { ...resto, verificado: true, verificacao: { por: 'usuario', ...verificacao, em: new Date().toISOString() } }
         : { ...resto, verificado: false };
+      await gravarManifesto(pastaDoPacote(this.raiz, id, versao), manifesto);
+      const novo = await this.lerOuFalhar(id, versao);
+      this.indexar(novo);
+      this.eventos.emitir({ tipo: 'docs.atualizada' });
+      return this.paraPacote(novo);
+    });
+  }
+
+  /** Guarda a prova relatada pelo agente sem mudar `verificado` (o usuário confirma ou descarta). */
+  registrarVerificacaoPendente(id: string, versao: string, verificacao: Omit<VerificacaoDocs, 'em' | 'por'>): Promise<PacoteDocs> {
+    return this.emFila(async () => {
+      const lido = await this.lerOuFalhar(id, versao);
+      const manifesto: ManifestoDocs = {
+        ...lido.manifesto,
+        verificacao_pendente: { ...verificacao, por: 'exemplo', em: new Date().toISOString() },
+      };
+      await gravarManifesto(pastaDoPacote(this.raiz, id, versao), manifesto);
+      const novo = await this.lerOuFalhar(id, versao);
+      this.indexar(novo);
+      this.eventos.emitir({ tipo: 'docs.atualizada' });
+      return this.paraPacote(novo);
+    });
+  }
+
+  /** O usuário confirma a prova pendente (vira a verificação do pacote) ou a descarta. */
+  decidirVerificacaoPendente(id: string, versao: string, confirmar: boolean): Promise<PacoteDocs> {
+    return this.emFila(async () => {
+      const lido = await this.lerOuFalhar(id, versao);
+      const { verificacao_pendente: pendente, ...resto } = lido.manifesto;
+      if (!pendente) throw new BadRequestException({ mensagem: 'Este pacote não tem prova pendente.' });
+      const manifesto: ManifestoDocs = confirmar ? { ...resto, verificado: true, verificacao: pendente } : resto;
       await gravarManifesto(pastaDoPacote(this.raiz, id, versao), manifesto);
       const novo = await this.lerOuFalhar(id, versao);
       this.indexar(novo);

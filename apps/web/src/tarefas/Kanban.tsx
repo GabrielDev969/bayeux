@@ -21,7 +21,7 @@ import {
   type StatusTarefa,
   type Tarefa,
 } from '@bayeux/core';
-import { GripVertical, ListTodo, MessageSquare, MoreHorizontal, Play, Plus } from 'lucide-react';
+import { Download, GripVertical, ListTodo, MessageSquare, MoreHorizontal, Play, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -30,6 +30,7 @@ import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { contaDaTarefa, noEspaco } from '@/estado/contas';
 import { cn } from '@/lib/utils';
+import { ImportarIssues } from '@/git/ImportarIssues';
 import { FUNDO_STATUS } from './EtiquetaStatus';
 import { MenuStatus, type AcaoMenu } from './MenuStatus';
 import { agruparPorStatus, moverTarefa, juntarTarefa } from './quadro';
@@ -115,6 +116,7 @@ export function Kanban({ projetoId }: { projetoId: string }) {
   const [tarefas, setTarefas] = useState<Tarefa[] | null>(null);
   const [arrastando, setArrastando] = useState<Tarefa | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [importando, setImportando] = useState(false);
   const sensores = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor));
 
   const carregar = useCallback(async () => {
@@ -202,6 +204,11 @@ export function Kanban({ projetoId }: { projetoId: string }) {
       <div className="flex items-center gap-2 border-b border-borda px-4 py-2">
         <h1 className="truncate text-sm font-semibold text-texto">Tarefas{projeto ? ` · ${projeto.nome}` : ''}</h1>
         <div className="flex-1" />
+        <Botao tamanho="pequeno" variante="secundaria" onClick={() => setImportando(true)}>
+          <Download strokeWidth={1.5} />
+          Importar do GitHub
+        </Botao>
+        <ImportarIssues projetoId={projetoId} aberto={importando} mudarAberto={setImportando} aoImportar={() => void carregar()} />
         <Botao tamanho="pequeno" variante="primaria" onClick={novaTarefa}>
           <Plus strokeWidth={1.5} />
           Nova tarefa

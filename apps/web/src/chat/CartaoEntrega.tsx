@@ -7,6 +7,8 @@ import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
+import { useGitDaTarefa } from '@/git/useGitDaTarefa';
+import { AoAprovar } from '@/git/PreviaPublicacao';
 import { cn } from '@/lib/utils';
 import type { Responder } from './CartaoPergunta';
 
@@ -138,6 +140,8 @@ function Secao({ titulo, children }: { titulo: string; children: React.ReactNode
 /** Entrega do agente para revisão: o que foi feito, provas e a decisão do usuário (aprovar ou pedir ajustes). */
 export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: Pergunta; projetoId: string; aberta: boolean; responder: Responder }) {
   const [ajustes, setAjustes] = useState('');
+  const [git] = useGitDaTarefa(projetoId, pergunta.tarefaId);
+  const comPr = !!git?.worktree && !!git.repo;
   const [pedindo, setPedindo] = useState(false);
   const c = pergunta.conteudo;
   if (c.tipo !== 'entrega') return null;
@@ -195,6 +199,7 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
           <Prints pergunta={pergunta} projetoId={projetoId} />
         </Secao>
       )}
+      {aberta && <AoAprovar projetoId={projetoId} tarefaId={pergunta.tarefaId} comWorktree={comPr} chave={pergunta.id} />}
       {aberta &&
         (pedindo ? (
           <form
@@ -227,14 +232,18 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
             <div className="flex gap-2">
               <Botao type="button" tamanho="pequeno" variante="primaria" onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}>
                 <Check size={14} strokeWidth={1.5} />
-                Aprovar
+                {comPr ? (git?.pr ? 'Aprovar e enviar ao PR' : 'Aprovar e abrir PR') : 'Aprovar'}
               </Botao>
               <Botao type="button" tamanho="pequeno" variante="secundaria" onClick={() => setPedindo(true)}>
                 <FileDiff size={14} strokeWidth={1.5} />
                 Pedir ajustes
               </Botao>
             </div>
-            <p className="text-[11px] text-texto-2">Aprovar põe a tarefa em Pronto. Pedir ajustes devolve ao agente, na mesma conversa.</p>
+            <p className="text-[11px] text-texto-2">
+              {comPr
+                ? `Aprovar faz o commit na branch ${git!.branch}, o push e ${git!.pr ? `atualiza o PR #${git!.pr.numero}` : 'abre o PR'}; a tarefa vai para Pronto. Pedir ajustes devolve ao agente, na mesma conversa.`
+                : 'Aprovar põe a tarefa em Pronto. Pedir ajustes devolve ao agente, na mesma conversa.'}
+            </p>
           </>
         ))}
       {pergunta.estado === 'expirada' && <p className="text-[12px] text-texto-2">Substituída por uma entrega mais nova.</p>}

@@ -19,6 +19,9 @@ contextBridge.exposeInMainWorld('bayeux', {
     ipcRenderer.on('bayeux:abrir-tarefa', tratar);
     return () => ipcRenderer.removeListener('bayeux:abrir-tarefa', tratar);
   },
+  /** Arrasta um print da tarefa como arquivo (soltar na descrição do PR no navegador). */
+  arrastarPrint: (caminho: string): void => ipcRenderer.send('bayeux:arrastar-print', caminho),
+  mostrarPrint: (caminho: string): Promise<void> => ipcRenderer.invoke('bayeux:mostrar-print', caminho),
   /** Clique num alerta de limite: abrir o painel de limites. */
   aoAbrirLimites: (ouvinte: () => void): (() => void) => {
     const tratar = () => ouvinte();

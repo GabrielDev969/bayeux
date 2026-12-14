@@ -1,4 +1,11 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   Complexidade,
   ROTULO_TIPO_TAREFA,
@@ -24,7 +31,14 @@ import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { PROVEDOR } from '../agentes/provedor';
 import { BANCO, type Banco } from '../banco/banco';
-import { alertasLimites, amostrasLimites, projetos, registrosUso, sessoes, tarefas } from '../banco/schema';
+import {
+  alertasLimites,
+  amostrasLimites,
+  projetos,
+  registrosUso,
+  sessoes,
+  tarefas,
+} from '../banco/schema';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
@@ -50,7 +64,9 @@ const AMOSTRA_REPETIDA_MS = 60_000;
 export function dividir(total: number, pesos: [string, number][], inteiro: boolean): number[] {
   const soma = pesos.reduce((a, [, p]) => a + p, 0);
   if (soma <= 0) return pesos.map((_, i) => (i === 0 ? total : 0));
-  const partes = pesos.map(([, p]) => (inteiro ? Math.floor((total * p) / soma) : (total * p) / soma));
+  const partes = pesos.map(([, p]) =>
+    inteiro ? Math.floor((total * p) / soma) : (total * p) / soma,
+  );
   const resto = total - partes.reduce((a, b) => a + b, 0);
   const maior = pesos.reduce((m, [, p], i) => (p > pesos[m]![1] ? i : m), 0);
   partes[maior] = partes[maior]! + resto;
@@ -79,7 +95,12 @@ export class UsoService {
    * Uso de uma vez do agente: cada modelo é dividido entre as etapas pelos pesos das respostas
    * (sem pesos, tudo vai para `etapaPadrao`). Devolve os ids gravados (para marcar o resultado depois).
    */
-  registrarVez(dono: DonoUso, usos: UsoModelo[], pesos: Map<EtapaUso, number>, etapaPadrao: EtapaUso): string[] {
+  registrarVez(
+    dono: DonoUso,
+    usos: UsoModelo[],
+    pesos: Map<EtapaUso, number>,
+    etapaPadrao: EtapaUso,
+  ): string[] {
     const etapas: [string, number][] = [...pesos.entries()].filter(([, p]) => p > 0);
     if (etapas.length === 0) etapas.push([etapaPadrao, 1]);
     const ids: string[] = [];
@@ -115,7 +136,12 @@ export class UsoService {
   }
 
   /** Uso fora de uma conversa (resumos do grafo, "Atualizar agora"). */
-  registrarAvulso(dono: DonoUso, etapa: EtapaUso, usos: UsoModelo[], resultado: string | null = 'sucesso'): void {
+  registrarAvulso(
+    dono: DonoUso,
+    etapa: EtapaUso,
+    usos: UsoModelo[],
+    resultado: string | null = 'sucesso',
+  ): void {
     const ids = this.registrarVez(dono, usos, new Map(), etapa);
     this.marcarResultado(ids, resultado);
   }
@@ -153,12 +179,21 @@ export class UsoService {
       if (!repetida) {
         this.banco
           .insert(amostrasLimites)
-          .values({ contaId, janela: j.janela, utilizacao: j.utilizacao, renovaEm: j.renovaEm, status: j.status, origem, vistoEm: agora.toISOString() })
+          .values({
+            contaId,
+            janela: j.janela,
+            utilizacao: j.utilizacao,
+            renovaEm: j.renovaEm,
+            status: j.status,
+            origem,
+            vistoEm: agora.toISOString(),
+          })
           .run();
       }
       // No mesmo ciclo, compara com a amostra anterior; ciclo novo começa do zero.
       const mesmoCiclo = anterior && anterior.renovaEm === j.renovaEm ? anterior.utilizacao : null;
-      for (const limiar of limiaresCruzados(mesmoCiclo, j.utilizacao)) this.alertar(contaId, j, limiar);
+      for (const limiar of limiaresCruzados(mesmoCiclo, j.utilizacao))
+        this.alertar(contaId, j, limiar);
     }
     this.eventos.emitir({ tipo: 'limites.atualizados', limites: this.limitesDaConta(contaId) });
   }
@@ -166,7 +201,13 @@ export class UsoService {
   private alertar(contaId: string, j: JanelaLimite, limiar: number): void {
     const r = this.banco
       .insert(alertasLimites)
-      .values({ contaId, janela: j.janela, renovaEm: j.renovaEm ?? '', limiar, criadoEm: new Date().toISOString() })
+      .values({
+        contaId,
+        janela: j.janela,
+        renovaEm: j.renovaEm ?? '',
+        limiar,
+        criadoEm: new Date().toISOString(),
+      })
       .onConflictDoNothing()
       .run();
     if (r.changes === 0) return;
@@ -214,7 +255,12 @@ export class UsoService {
       .map((a) => {
         // Janela já renovada: o uso voltou a zero até a próxima amostra.
         const renovou = a.renovaEm !== null && Date.parse(a.renovaEm) <= agora;
-        const base = { janela: a.janela, utilizacao: renovou ? 0 : a.utilizacao, renovaEm: renovou ? null : a.renovaEm, status: a.status };
+        const base = {
+          janela: a.janela,
+          utilizacao: renovou ? 0 : a.utilizacao,
+          renovaEm: renovou ? null : a.renovaEm,
+          status: a.status,
+        };
         return {
           ...base,
           origem: a.origem as OrigemLimite,
@@ -252,16 +298,23 @@ export class UsoService {
 
   /** "Atualizar agora": chamada mínima na conta, só para ler os limites. */
   async atualizarAgora(contaId: string): Promise<LimitesConta> {
-    if (!this.contas.existe(contaId)) throw new NotFoundException({ mensagem: 'Conta não encontrada.' });
+    if (!this.contas.existe(contaId))
+      throw new NotFoundException({ mensagem: 'Conta não encontrada.' });
     let r;
     try {
-      r = await this.provedor.verificarLimites({ cwd: this.opcoes.dirBase, ambiente: await this.contas.ambiente(contaId) });
+      r = await this.provedor.verificarLimites({
+        cwd: this.opcoes.dirBase,
+        ambiente: await this.contas.ambiente(contaId),
+      });
     } catch (erro) {
-      throw new ConflictException({ mensagem: `Não deu para ler os limites: ${(erro as Error).message}` });
+      throw new ConflictException({
+        mensagem: `Não deu para ler os limites: ${(erro as Error).message}`,
+      });
     }
     this.registrarAvulso({ contaId }, 'verificacao-limites', r.uso);
     if (r.janelas.length) this.registrarLimites(contaId, r.janelas, 'verificacao');
-    else this.eventos.emitir({ tipo: 'limites.atualizados', limites: this.limitesDaConta(contaId) });
+    else
+      this.eventos.emitir({ tipo: 'limites.atualizados', limites: this.limitesDaConta(contaId) });
     if (!r.janelas.length && !r.semLimites) {
       this.logger.warn(`A conta ${contaId} não informou limites na verificação.`);
     }
@@ -281,7 +334,12 @@ export class UsoService {
         estimado: sql<number>`max(${registrosUso.estimado})`,
       })
       .from(registrosUso)
-      .where(and(gte(registrosUso.criadoEm, desde), c.contaId ? eq(registrosUso.contaId, c.contaId) : undefined))
+      .where(
+        and(
+          gte(registrosUso.criadoEm, desde),
+          c.contaId ? eq(registrosUso.contaId, c.contaId) : undefined,
+        ),
+      )
       .groupBy(chave)
       .all();
     const nomes = c.agrupar === 'projeto' ? this.nomesDeProjetos() : new Map<string, string>();
@@ -296,7 +354,9 @@ export class UsoService {
           estimado: l.estimado === 1,
         };
       })
-      .sort((a, b) => (c.agrupar === 'dia' ? a.chave.localeCompare(b.chave) : b.custoUsd - a.custoUsd));
+      .sort((a, b) =>
+        c.agrupar === 'dia' ? a.chave.localeCompare(b.chave) : b.custoUsd - a.custoUsd,
+      );
     return {
       dias: c.dias,
       agrupar: c.agrupar,
@@ -310,7 +370,13 @@ export class UsoService {
   }
 
   private nomesDeProjetos(): Map<string, string> {
-    return new Map(this.banco.select({ id: projetos.id, nome: projetos.nome }).from(projetos).all().map((p) => [p.id, p.nome]));
+    return new Map(
+      this.banco
+        .select({ id: projetos.id, nome: projetos.nome })
+        .from(projetos)
+        .all()
+        .map((p) => [p.id, p.nome]),
+    );
   }
 
   // ── Estimativa ──────────────────────────────────────────────────────────────
@@ -354,14 +420,23 @@ export class UsoService {
     const amostras = this.banco
       .select()
       .from(amostrasLimites)
-      .where(and(eq(amostrasLimites.contaId, contaId), eq(amostrasLimites.janela, janela), gte(amostrasLimites.vistoEm, desde)))
+      .where(
+        and(
+          eq(amostrasLimites.contaId, contaId),
+          eq(amostrasLimites.janela, janela),
+          gte(amostrasLimites.vistoEm, desde),
+        ),
+      )
       .orderBy(amostrasLimites.id)
       .all();
     const porCiclo = new Map<string, { utilizacao: number; custo: number }[]>();
     for (const a of amostras) {
       const ciclo = a.renovaEm ?? '';
       const lista = porCiclo.get(ciclo) ?? [];
-      lista.push({ utilizacao: a.utilizacao, custo: this.custoDesde(contaId, 0, Date.parse(a.vistoEm)) });
+      lista.push({
+        utilizacao: a.utilizacao,
+        custo: this.custoDesde(contaId, 0, Date.parse(a.vistoEm)),
+      });
       porCiclo.set(ciclo, lista);
     }
     let du = 0;
@@ -391,15 +466,28 @@ export class UsoService {
 
   /** Para validar o `contaId` vindo da interface. */
   exigirConta(contaId: string | undefined): void {
-    if (contaId && !this.contas.existe(contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
+    if (contaId && !this.contas.existe(contaId))
+      throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
   }
 
   /** Conta da conversa (se houver) ou a que a tarefa usaria. */
   contaDaTarefa(projetoId: string, tarefaId: string): string {
-    const s = this.banco.select({ contaId: sessoes.contaId }).from(sessoes).where(eq(sessoes.tarefaId, tarefaId)).get();
+    const s = this.banco
+      .select({ contaId: sessoes.contaId })
+      .from(sessoes)
+      .where(eq(sessoes.tarefaId, tarefaId))
+      .get();
     if (s) return s.contaId;
-    const t = this.banco.select({ contaId: tarefas.contaId }).from(tarefas).where(eq(tarefas.id, tarefaId)).get();
-    const p = this.banco.select({ contaId: projetos.contaId }).from(projetos).where(eq(projetos.id, projetoId)).get();
+    const t = this.banco
+      .select({ contaId: tarefas.contaId })
+      .from(tarefas)
+      .where(eq(tarefas.id, tarefaId))
+      .get();
+    const p = this.banco
+      .select({ contaId: projetos.contaId })
+      .from(projetos)
+      .where(eq(projetos.id, projetoId))
+      .get();
     return this.contas.resolver(null, t?.contaId ?? null, p?.contaId ?? null);
   }
 }
@@ -435,10 +523,12 @@ const ROTULO_ETAPA: Record<string, string> = {
   'resumo-grafo': 'Resumos do grafo',
   'verificacao-limites': 'Verificação de limites',
   'pacote-docs': 'Pacotes de documentação',
+  ci: 'Resumo de falhas do CI',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {
-  if (chave === 'sem') return a === 'projeto' ? 'Sem projeto' : a === 'tipo' ? 'Fora de tarefas' : '—';
+  if (chave === 'sem')
+    return a === 'projeto' ? 'Sem projeto' : a === 'tipo' ? 'Fora de tarefas' : '—';
   if (a === 'projeto') return nomes.get(chave) ?? 'Projeto removido';
   if (a === 'etapa') return ROTULO_ETAPA[chave] ?? chave;
   if (a === 'tipo') return ROTULO_TIPO_TAREFA[chave as keyof typeof ROTULO_TIPO_TAREFA] ?? chave;

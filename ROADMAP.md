@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.9 — Git e GitHub** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.9 — Git e GitHub** · status: em validação (plano aprovado em 2026-12-13; falta a verificação manual do usuário)
 
 ## Regras do roadmap
 
@@ -28,7 +28,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.6](#v06--limites-e-custos) | Limites e custos | concluída |
 | [v0.7](#v07--biblioteca-global) | Biblioteca global | concluída |
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
-| [v0.9](#v09--git-e-github) | Git e GitHub | — |
+| [v0.9](#v09--git-e-github) | Git e GitHub | em validação |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | — |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
@@ -638,32 +638,35 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 **Git e GitHub**
 
-- [ ] Camada `GitProvider` com implementação GitHub
-- [ ] Conexão por GitHub App (preferido) ou OAuth; credencial no cofre do sistema operacional
-- [ ] Branch `bayeux/T-xxx-slug` e git worktree por tarefa
-- [ ] Commits convencionais, push e PR com resumo de `execucao.md` e `revisao.md`
+- [x] Camada `GitProvider` com implementação GitHub
+- [x] Conexão por GitHub App (preferido) ou OAuth; credencial no cofre do sistema operacional (GitHub App pelo navegador, com token fine-grained como alternativa: D-014)
+- [x] Branch `bayeux/T-xxx-slug` e git worktree por tarefa
+- [x] Commits convencionais, push e PR com resumo de `execucao.md` e `revisao.md`
 
 **CI**
 
-- [ ] Camada `CIProvider` com GitHub Actions; leitura dos checks do PR por polling
-- [ ] CI falhou: tarefa vai para Falhou e notificação é enviada
-- [ ] Opcional: agente barato lê o log, resume a causa e propõe correção
+- [x] Camada `CIProvider` com GitHub Actions; leitura dos checks do PR por polling
+- [x] CI falhou: tarefa vai para Falhou e notificação é enviada
+- [x] Opcional: agente barato lê o log, resume a causa e propõe correção
 
 **Notificações**
 
-- [ ] Canais Telegram e ntfy, além das notificações do sistema
-- [ ] Prioridades da tabela da especificação
+- [x] Canais Telegram e ntfy, além das notificações do sistema
+- [x] Prioridades da tabela da especificação
 
 **Issues como tarefas**
 
-- [ ] Camada `TaskSourceProvider` com GitHub Issues e GitHub Projects
-- [ ] Importação filtrada por label, milestone ou responsável, com prévia; sugestão de local no grafo e complexidade
-- [ ] Mão dupla: label `bayeux:<status>` ou comentário na issue; PR com `Closes #123`
-- [ ] Texto da issue passa pelo filtro contra prompt injection; issues de pessoas de fora não disparam agentes sem aprovação
+- [x] Camada `TaskSourceProvider` com GitHub Issues e GitHub Projects
+- [x] Importação filtrada por label, milestone ou responsável, com prévia; sugestão de local no grafo e complexidade
+- [x] Mão dupla: label `bayeux:<status>` ou comentário na issue; PR com `Closes #123`
+- [x] Texto da issue passa pelo filtro contra prompt injection; issues de pessoas de fora não disparam agentes sem aprovação
 
 **Testes e entrega**
 
-- [ ] Integração com repositório git local de teste (branch, worktree, commit) e GitHub simulado (PR, checks, issues)
+- [x] Integração com repositório git local de teste (branch, worktree, commit) e GitHub simulado (PR, checks, issues)
+- [x] Ajuste pedido no teste (2026-12-14): ver o que o agente está fazendo (ferramenta rodando com tempo, segundo plano com "Parar", resultado de cada ferramenta), prévia do commit e do PR na revisão, CI na conversa e rolagem no modo foco
+- [x] Ajuste pedido no teste (2026-12-14): o PR no app (aba do PR com commits, arquivos, descrição, revisões e comentários; responder; mandar para o agente com "Corrigido em"; prints para arrastar à descrição) e commit só com o código
+- [x] Ajustes pedidos no teste (2026-12-14): padrões de branch, commit e PR por projeto e ligar o repositório pela tela; conjuntos de servidores MCP; criar skill, agente ou padrão com IA a partir de link, PDF ou texto
 - [ ] Verificação manual num repositório real do usuário
 - [ ] `CHANGELOG.md` e tag `v0.9.0`
 
@@ -804,3 +807,7 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.5) — Modo foco para conversas de agentes.** _(Entrou na v0.5.1; o painel redimensionável entrou na v0.5.)_ O painel do chat é estreito para acompanhar o agente. Além das abas lado a lado da v0.5.1, um modo que esconde barra lateral e detalhes e mostra só as conversas (uma, ou várias em colunas), com volta rápida à visão completa; e o painel do chat redimensionável.
 - **2026-12-13 (v0.5) — Assistente geral do Bayeux.** Um orquestrador de tudo que o usuário tem, numa bolinha no canto, que escuta por voz e responde perguntas como "o que tenho para entregar hoje?" ou "como foi a noite?", olhando projetos, tarefas e agentes que ficaram trabalhando. Depende do orquestrador da v0.10 e do acesso remoto da v2.0; voz é nova.
 - **2026-12-13 (v0.6) — Histórico da tarefa compacto.** Quando o agente pergunta várias vezes, o histórico enche de idas e voltas "Estudando ↔ Aguardando você" e pode ficar enorme. Agrupar as repetições seguidas ("Estudando ↔ Aguardando você · 4×, 15:07–15:24"), mostrar só as últimas mudanças com "ver tudo" e manter o motivo de cada mudança.
+- **2026-12-14 (v0.9) — Ver o que o agente está fazendo agora.** _(Entrou na v0.9, a pedido do usuário; a saída ao vivo de um comando ainda rodando ficou de fora: o Agent SDK só entrega o resultado no fim.)_ No teste da v0.9 ("suba as coisas e veja as telas"), o chat mostrou só "Bash docker info…" e nada mais: não dava para saber se o comando ainda rodava, há quanto tempo, nem o que estava em segundo plano. Mostrar na conversa a ferramenta em andamento com um cronômetro (e o tempo total da sessão), a saída do comando ao vivo, a lista de processos em segundo plano que o agente iniciou (comando, há quanto tempo, saída) com um botão para parar cada um, e deixar o botão de interromper o agente mais visível.
+- **2026-12-14 (v0.9) — Instalar skills, agentes e outros itens de repositórios do GitHub.** Hoje a biblioteca (v0.7) só tem itens criados no app, e os pacotes de docs (v0.8) vêm de link ou PDF. Colar a URL de um repositório (ou de uma pasta dele) com skills e agentes no formato do Claude Code (`SKILL.md`, `.claude/agents/*.md`), ver a prévia dos itens com o filtro de injeção, escolher quais instalar e guardar a origem (repositório, commit) para avisar quando houver versão nova. É o começo dos "registries privados" da especificação; o registry público da comunidade continua na v2.x. Conteúdo baixado é dado: nada roda na instalação.
+- **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
+- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.

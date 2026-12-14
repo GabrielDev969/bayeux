@@ -405,6 +405,7 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.esforco ? { effort: opts.esforco } : {}),
         ...(opts.agentes && Object.keys(opts.agentes).length ? { agents: opts.agentes } : {}),
         ...(opts.plugins?.length ? { plugins: opts.plugins.map((path) => ({ type: 'local' as const, path })) } : {}),
+        ...(opts.diretoriosAdicionais?.length ? { additionalDirectories: opts.diretoriosAdicionais } : {}),
         ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
         env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
@@ -478,6 +479,16 @@ export class ClaudeCodeProvider implements AIProvider {
       if (r === 'tempo') execucao.abortar.abort();
     } catch {
       execucao.abortar.abort();
+    }
+  }
+
+  async pararFundo(sessaoId: string, tarefaId: string): Promise<void> {
+    const execucao = this.sessoes.get(sessaoId)?.execucao;
+    if (!execucao) return;
+    try {
+      await execucao.consulta.stopTask(tarefaId);
+    } catch (erro) {
+      throw new ErroProvedor(`O Claude Code não parou a tarefa: ${(erro as Error).message}`);
     }
   }
 

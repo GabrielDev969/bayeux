@@ -1,4 +1,8 @@
 import { NodeHtmlMarkdown } from 'node-html-markdown';
+import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 
 /**
  * Coleta da documentação a partir de um link (especificação, "Criar um pacote a partir de link ou
@@ -26,6 +30,8 @@ export interface OpcoesColeta {
   pausaMs?: number;
   sinal?: AbortSignal;
   aoAvancar?: (lidas: number, url: string) => void;
+  /** Libera endereços internos (127.0.0.1, rede privada). Só para testes com um site local. */
+  permitirRedeLocal?: boolean;
 }
 
 const LIMITE_RESPOSTA = 3 * 1024 * 1024;
@@ -50,36 +56,133 @@ const esperar = (ms: number, sinal?: AbortSignal) =>
     });
   });
 
-async function baixar(url: string, sinal?: AbortSignal): Promise<Resposta | null> {
-  const sinais = [AbortSignal.timeout(TEMPO_LIMITE_MS), ...(sinal ? [sinal] : [])];
-  let r: Response;
-  try {
-    r = await fetch(url, {
-      redirect: 'follow',
-      signal: AbortSignal.any(sinais),
-      headers: { 'User-Agent': AGENTE, Accept: 'text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.1' },
+// ── Rede: só endereços públicos ─────────────────────────────────────────────
+
+/**
+ * Faixas que a coleta nunca acessa: loopback, redes privadas, link-local (metadados de nuvem em
+ * 169.254.169.254), CGNAT, multicast e reservadas. Um link de documentação nunca aponta para elas;
+ * sem esse bloqueio, um link (ou um redirecionamento) levaria o daemon a ler serviços da máquina ou da rede.
+ */
+const BLOQUEADOS = (() => {
+  const b = new BlockList();
+  for (const [rede, prefixo] of [
+    ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+    ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
+    ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+  ] as const) b.addSubnet(rede, prefixo, 'ipv4');
+  for (const [rede, prefixo] of [
+    ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ] as const) b.addSubnet(rede, prefixo, 'ipv6');
+  return b;
+})();
+
+/** O endereço IP é interno (privado, loopback, link-local, reservado)? */
+export function enderecoInterno(ip: string): boolean {
+  const limpo = ip.replace(/^\[|\]$/g, '');
+  const mapeado = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(limpo);
+  if (mapeado) return enderecoInterno(mapeado[1]!);
+  const familia = isIP(limpo);
+  if (familia === 4) return BLOQUEADOS.check(limpo, 'ipv4');
+  if (familia === 6) return BLOQUEADOS.check(limpo, 'ipv6');
+  return true;
+}
+
+class EnderecoBloqueado extends Error {}
+
+/**
+ * `lookup` que recusa endereços internos na hora da conexão: vale para o host do link e de cada
+ * redirecionamento, e o endereço checado é o mesmo usado na conexão (sem janela para DNS rebinding).
+ */
+function lookupSeguro(permitirRedeLocal: boolean): LookupFunction {
+  return (host, opcoes, callback) => {
+    dnsLookup(host, { ...opcoes, all: true }, (erro, enderecos) => {
+      if (erro) return callback(erro, '', 0);
+      const lista = enderecos as LookupAddress[];
+      const interno = lista.find((e) => enderecoInterno(e.address));
+      if (interno && !permitirRedeLocal) return callback(new EnderecoBloqueado(`Endereço interno bloqueado: ${host}`), '', 0);
+      if (opcoes.all) return (callback as unknown as (e: null, l: LookupAddress[]) => void)(null, lista);
+      const primeiro = lista[0];
+      if (!primeiro) return callback(new Error(`Sem endereço para ${host}`), '', 0);
+      callback(null, primeiro.address, primeiro.family);
     });
-  } catch (erro) {
-    if (sinal?.aborted) throw new Error('Coleta cancelada.', { cause: erro });
-    return null;
-  }
-  const tipo = r.headers.get('content-type') ?? '';
-  if (!r.body) return { status: r.status, tipo, texto: '', url: r.url || url };
-  // Lê até o limite, sem carregar respostas enormes.
-  const leitor = r.body.getReader();
-  const partes: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await leitor.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > LIMITE_RESPOSTA) {
-      await leitor.cancel();
-      break;
+  };
+}
+
+const MAX_REDIRECIONAMENTOS = 5;
+
+/**
+ * Baixa uma URL http(s) só de endereços públicos (salvo `permitirRedeLocal`, usado nos testes),
+ * seguindo até 5 redirecionamentos, cada um conferido de novo. Devolve `null` em falha de rede.
+ */
+async function baixar(url: string, sinal: AbortSignal | undefined, permitirRedeLocal: boolean): Promise<Resposta | null> {
+  let atual = url;
+  for (let i = 0; i <= MAX_REDIRECIONAMENTOS; i++) {
+    let alvo: URL;
+    try {
+      alvo = new URL(atual);
+    } catch {
+      return null;
     }
-    partes.push(value);
+    if (alvo.protocol !== 'http:' && alvo.protocol !== 'https:') return null;
+    const host = alvo.hostname.replace(/^\[|\]$/g, '');
+    if (isIP(host) && enderecoInterno(host) && !permitirRedeLocal) return null;
+    let r: Resposta | { redirecionar: string } | null;
+    try {
+      r = await pedir(alvo, sinal, permitirRedeLocal);
+    } catch (erro) {
+      if (sinal?.aborted) throw new Error('Coleta cancelada.', { cause: erro });
+      return null;
+    }
+    if (!r || !('redirecionar' in r)) return r;
+    atual = new URL(r.redirecionar, alvo).toString();
   }
-  return { status: r.status, tipo, texto: Buffer.concat(partes).toString('utf8'), url: r.url || url };
+  return null;
+}
+
+function pedir(alvo: URL, sinal: AbortSignal | undefined, permitirRedeLocal: boolean): Promise<Resposta | { redirecionar: string } | null> {
+  const sinais = [AbortSignal.timeout(TEMPO_LIMITE_MS), ...(sinal ? [sinal] : [])];
+  const fazer = alvo.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise((resolver, rejeitar) => {
+    const req = fazer(
+      alvo,
+      {
+        method: 'GET',
+        signal: AbortSignal.any(sinais),
+        lookup: lookupSeguro(permitirRedeLocal),
+        headers: {
+          'User-Agent': AGENTE,
+          Accept: 'text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.1',
+          'Accept-Encoding': 'identity',
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const local = res.headers.location;
+        if (status >= 300 && status < 400 && local) {
+          res.resume();
+          return resolver({ redirecionar: local });
+        }
+        const tipo = String(res.headers['content-type'] ?? '');
+        const partes: Buffer[] = [];
+        let total = 0;
+        res.on('data', (parte: Buffer) => {
+          total += parte.byteLength;
+          // Lê até o limite, sem carregar respostas enormes.
+          if (total > LIMITE_RESPOSTA) {
+            res.destroy();
+            return;
+          }
+          partes.push(parte);
+        });
+        const terminar = () => resolver({ status, tipo, texto: Buffer.concat(partes).toString('utf8'), url: alvo.toString() });
+        res.on('end', terminar);
+        res.on('close', terminar);
+        res.on('error', () => terminar());
+      },
+    );
+    req.on('error', (erro) => (erro instanceof EnderecoBloqueado || !sinal?.aborted ? resolver(null) : rejeitar(erro)));
+    req.end();
+  });
 }
 
 const ehHtml = (r: Resposta) => /html/i.test(r.tipo) || /^\s*<(!doctype|html|head|body)/i.test(r.texto);
@@ -109,12 +212,33 @@ export function proibidosNoRobots(texto: string): string[] {
   return proibidos;
 }
 
+/**
+ * A regra do robots.txt casa com o começo do caminho? `*` vale qualquer trecho e `$` no fim prende
+ * ao final. Comparação em tempo linear (sem montar `RegExp` com o texto do site, que permitiria
+ * travar o daemon com uma regra cheia de `*`).
+ */
+export function regraCasa(regra: string, caminho: string): boolean {
+  const ancorada = regra.endsWith('$');
+  const partes = (ancorada ? regra.slice(0, -1) : regra).split('*');
+  const primeira = partes[0]!;
+  if (!caminho.startsWith(primeira)) return false;
+  let pos = primeira.length;
+  if (partes.length === 1) return !ancorada || pos === caminho.length;
+  for (let i = 1; i < partes.length - 1; i++) {
+    const parte = partes[i]!;
+    if (!parte) continue;
+    const achou = caminho.indexOf(parte, pos);
+    if (achou < 0) return false;
+    pos = achou + parte.length;
+  }
+  const ultima = partes[partes.length - 1]!;
+  if (!ancorada) return caminho.indexOf(ultima, pos) >= 0;
+  return caminho.length - ultima.length >= pos && caminho.endsWith(ultima);
+}
+
 function permitido(proibidos: string[], url: URL): boolean {
   const caminho = url.pathname + url.search;
-  return !proibidos.some((p) => {
-    const regex = new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\\\$$/, '$')}`);
-    return regex.test(caminho);
-  });
+  return !proibidos.some((p) => regraCasa(p, caminho));
 }
 
 // ── HTML → Markdown ─────────────────────────────────────────────────────────
@@ -210,8 +334,10 @@ export async function coletarLink(link: string, opcoes: OpcoesColeta): Promise<R
   const limitePorPagina = opcoes.limitePorPagina ?? 60_000;
   const pausa = opcoes.pausaMs ?? 150;
   const { sinal } = opcoes;
+  const local = opcoes.permitirRedeLocal ?? false;
+  const baixe = (url: string) => baixar(url, sinal, local);
 
-  const robots = await baixar(`${inicio.origin}/robots.txt`, sinal);
+  const robots = await baixe(`${inicio.origin}/robots.txt`);
   const proibidos = robots && robots.status === 200 && !ehHtml(robots) ? proibidosNoRobots(robots.texto) : [];
 
   const paginas: Pagina[] = [];
@@ -231,7 +357,7 @@ export async function coletarLink(link: string, opcoes: OpcoesColeta): Promise<R
   for (const candidato of candidatosLlms(inicio)) {
     const u = new URL(candidato);
     if (!permitido(proibidos, u)) continue;
-    const r = await baixar(candidato, sinal);
+    const r = await baixe(candidato);
     if (!r || r.status !== 200 || ehHtml(r)) continue;
     const links = linksDoLlmsTxt(r.texto, r.url).filter((l) => new URL(l.url).host === inicio.host);
     if (links.length === 0) continue;
@@ -243,7 +369,7 @@ export async function coletarLink(link: string, opcoes: OpcoesColeta): Promise<R
       const alvo = new URL(l.url);
       if (!permitido(proibidos, alvo) || ASSETS.test(alvo.pathname.replace(/\.md$/i, ''))) continue;
       await esperar(pausa, sinal);
-      const p = await baixar(l.url, sinal);
+      const p = await baixe(l.url);
       if (!p || p.status !== 200) continue;
       if (ehHtml(p)) {
         const h = htmlParaMarkdown(p.texto);
@@ -265,7 +391,7 @@ export async function coletarLink(link: string, opcoes: OpcoesColeta): Promise<R
     const u = new URL(atual);
     if (!permitido(proibidos, u)) continue;
     if (paginas.length > 0) await esperar(pausa, sinal);
-    const r = await baixar(atual, sinal);
+    const r = await baixe(atual);
     if (!r || r.status !== 200) continue;
     if (!ehHtml(r)) {
       seguir = guardar(r.url, tituloDoMarkdown(r.texto, atual), r.texto);

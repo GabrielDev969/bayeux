@@ -1,5 +1,6 @@
 import type { EstimativaTarefa, JanelaPainel, LimitesConta } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
+import { agruparMcps, idDoConjunto } from '../src/telas/conjuntos';
 import {
   formatarUsd,
   fracaoContexto,
@@ -37,12 +38,18 @@ const conta = (janelas: JanelaPainel[], temLimites = true): LimitesConta => ({
 
 describe('textos dos limites', () => {
   it('linha da janela com porcentagem e renovação', () => {
-    expect(linhaJanela(janela('five_hour', 0.42, 134), AGORA)).toBe('5 horas: 42% · renova em 2h14');
-    expect(linhaJanela(janela('seven_day', 0.1, 3 * 24 * 60), AGORA)).toBe('Semanal: 10% · renova em 3 dias');
+    expect(linhaJanela(janela('five_hour', 0.42, 134), AGORA)).toBe(
+      '5 horas: 42% · renova em 2h14',
+    );
+    expect(linhaJanela(janela('seven_day', 0.1, 3 * 24 * 60), AGORA)).toBe(
+      'Semanal: 10% · renova em 3 dias',
+    );
   });
 
   it('o anel mostra a janela mais perto de acabar, com a cor da faixa', () => {
-    const r = resumoDaConta(conta([janela('five_hour', 0.42, 120), janela('seven_day', 0.91, 3000)]));
+    const r = resumoDaConta(
+      conta([janela('five_hour', 0.42, 120), janela('seven_day', 0.91, 3000)]),
+    );
     expect(r.janela?.janela).toBe('seven_day');
     expect(r.porcentagem).toBe(91);
     expect(r.cor).toBe('critico');
@@ -52,8 +59,12 @@ describe('textos dos limites', () => {
 
   it('rótulo acessível do anel', () => {
     expect(rotuloDoAnel('Pessoal', undefined)).toBe('Pessoal: limites ainda não lidos');
-    expect(rotuloDoAnel('API', conta([], false))).toMatch(/chave de API, custo estimado de US\$ 0,42/);
-    expect(rotuloDoAnel('Pessoal', conta([janela('five_hour', 0.42, 134)]), AGORA)).toBe('Pessoal: 5 horas: 42% · renova em 2h14');
+    expect(rotuloDoAnel('API', conta([], false))).toMatch(
+      /chave de API, custo estimado de US\$ 0,42/,
+    );
+    expect(rotuloDoAnel('Pessoal', conta([janela('five_hour', 0.42, 134)]), AGORA)).toBe(
+      'Pessoal: 5 horas: 42% · renova em 2h14',
+    );
   });
 
   it('dinheiro e idade do dado', () => {
@@ -71,7 +82,14 @@ describe('textos dos limites', () => {
 });
 
 describe('aviso de tarefa grande', () => {
-  const base: EstimativaTarefa = { custoUsd: 1.5, baseadoEm: 4, janela: 'five_hour', utilizacao: 0.78, fracao: 0.15, basta: false };
+  const base: EstimativaTarefa = {
+    custoUsd: 1.5,
+    baseadoEm: 4,
+    janela: 'five_hour',
+    utilizacao: 0.78,
+    fracao: 0.15,
+    basta: false,
+  };
 
   it('diz o uso da janela, quanto a tarefa costuma usar e de onde vem a média', () => {
     expect(textoAvisoEstimativa(base)).toBe(
@@ -80,15 +98,62 @@ describe('aviso de tarefa grande', () => {
   });
 
   it('sem histórico nem conversão em %, mostra o custo', () => {
-    expect(textoAvisoEstimativa({ ...base, baseadoEm: 0, fracao: null })).toMatch(/custa ~US\$ 1,50 \(estimativa inicial, sem histórico ainda\)/);
+    expect(textoAvisoEstimativa({ ...base, baseadoEm: 0, fracao: null })).toMatch(
+      /custa ~US\$ 1,50 \(estimativa inicial, sem histórico ainda\)/,
+    );
   });
 });
 
 describe('servidores MCP da tarefa', () => {
-  it('os da tarefa, senão o padrão do projeto, senão todos os vistos', () => {
-    const mcps = { vistos: ['github', 'playwright'], padrao: ['github'] };
+  it('os da tarefa, senão o padrão do projeto, senão o conjunto padrão, senão todos os vistos', () => {
+    const mcps = { vistos: ['github', 'playwright'], padrao: ['github'], conjuntoPadrao: null };
     expect(mcpsLigados({ mcps: ['playwright'] }, mcps)).toEqual(['playwright']);
     expect(mcpsLigados({ mcps: null }, mcps)).toEqual(['github']);
-    expect(mcpsLigados({ mcps: null }, { ...mcps, padrao: null })).toEqual(['github', 'playwright']);
+    expect(mcpsLigados({ mcps: null }, { ...mcps, padrao: null })).toEqual([
+      'github',
+      'playwright',
+    ]);
+    const conjuntoPadrao = { id: 'front', nome: 'Front', mcps: ['playwright'] };
+    expect(mcpsLigados({ mcps: null }, { ...mcps, padrao: null, conjuntoPadrao })).toEqual([
+      'playwright',
+    ]);
+  });
+  it('id do conjunto a partir do nome, sem repetir', () => {
+    expect(idDoConjunto('Front com navegador', [])).toBe('front-com-navegador');
+    expect(idDoConjunto('Só backend', ['so-backend'])).toBe('so-backend-2');
+    expect(idDoConjunto('!!!', [])).toBe('conjunto');
+  });
+});
+
+describe('lista de servidores MCP', () => {
+  it('agrupa conectores do claude.ai, plugins e os demais, sem o prefixo repetido', () => {
+    expect(
+      agruparMcps([
+        'claude.ai Slack',
+        'plugin:playwright:playwright',
+        'github',
+        'plugin:chrome-devtools-mcp:chrome-devtools',
+        'claude.ai Asana',
+      ]),
+    ).toEqual([
+      { grupo: 'Outros', itens: [{ nome: 'github', rotulo: 'github' }] },
+      {
+        grupo: 'Plugins',
+        itens: [
+          {
+            nome: 'plugin:chrome-devtools-mcp:chrome-devtools',
+            rotulo: 'chrome-devtools-mcp · chrome-devtools',
+          },
+          { nome: 'plugin:playwright:playwright', rotulo: 'playwright' },
+        ],
+      },
+      {
+        grupo: 'Conectores do claude.ai',
+        itens: [
+          { nome: 'claude.ai Asana', rotulo: 'Asana' },
+          { nome: 'claude.ai Slack', rotulo: 'Slack' },
+        ],
+      },
+    ]);
   });
 });

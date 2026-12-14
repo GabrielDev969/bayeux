@@ -50,6 +50,16 @@ export function DetalhePacote({ refPacote, aoRemover, versaoLista }: { refPacote
     }
   }
 
+  async function decidirPendente(confirmar: boolean) {
+    if (!cliente) return;
+    try {
+      await cliente.decidirVerificacaoPendente(id, versao, confirmar);
+      await carregar();
+    } catch (e) {
+      setErro(mensagem(e, 'Não foi possível registrar a decisão.'));
+    }
+  }
+
   async function confirmarRemocao() {
     if (!cliente) return;
     try {
@@ -64,6 +74,7 @@ export function DetalhePacote({ refPacote, aoRemover, versaoLista }: { refPacote
   if (!pacote) return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}</div>;
   const arquivo = pacote.conteudo.find((a) => a.caminho === atual) ?? null;
   const v = pacote.verificacao;
+  const pendente = pacote.verificacao_pendente;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -100,6 +111,31 @@ export function DetalhePacote({ refPacote, aoRemover, versaoLista }: { refPacote
             <CircleAlert size={16} strokeWidth={1.5} className="mt-px shrink-0 text-status-aguardando" />
             O conteúdo foi editado fora do app depois de salvo: o checksum do manifesto não confere mais.
           </div>
+        )}
+        {pendente && (
+          <section aria-label="Prova pendente" className="rounded-lg border border-borda bg-superficie-2 px-3 py-2">
+            <p className="text-texto">
+              O agente diz que o exemplo {pendente.exemplo ?? ''} passou{pendente.tarefa ? ` em ${pendente.tarefa}` : ''}
+              <span className="text-texto-2"> · {formatarData(pendente.em)}</span>
+            </p>
+            {pendente.comando && (
+              <details className="mt-1">
+                <summary className="cursor-pointer text-texto-2">Prova relatada</summary>
+                <pre className="mt-1 max-h-40 overflow-auto rounded-md bg-superficie p-2 font-mono text-[12px] whitespace-pre-wrap text-texto">
+                  $ {pendente.comando}
+                  {pendente.saida ? `\n${pendente.saida}` : ''}
+                </pre>
+              </details>
+            )}
+            <div className="mt-2 flex gap-2">
+              <Botao tamanho="pequeno" onClick={() => void decidirPendente(true)}>
+                <BadgeCheck strokeWidth={1.5} /> Confirmar
+              </Botao>
+              <Botao variante="fantasma" tamanho="pequeno" onClick={() => void decidirPendente(false)}>
+                Descartar
+              </Botao>
+            </div>
+          </section>
         )}
         {v && (
           <section aria-label="Verificação" className="rounded-lg border border-borda px-3 py-2">

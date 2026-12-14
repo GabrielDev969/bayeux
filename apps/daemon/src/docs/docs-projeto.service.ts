@@ -137,7 +137,10 @@ export class DocsProjetoService {
     return { resolucao, resumo, mudancas };
   }
 
-  /** O agente rodou um exemplo do pacote com sucesso: o pacote vira verificado, com a prova guardada. */
+  /**
+   * O agente rodou um exemplo do pacote com sucesso: a prova fica pendente até o usuário confirmar na
+   * biblioteca. O agente não marca o pacote como verificado sozinho (o relato pode ser falso).
+   */
   async exemploTestado(projetoId: string, codigoTarefa: string, entrada: ExemploTestado): Promise<string> {
     await this.docs.sincronizar();
     const { pacote, resolucao } = this.resolverNoContexto(await this.contexto({ projetoId }), entrada.lib, undefined, false);
@@ -150,14 +153,13 @@ export class DocsProjetoService {
         mensagem: `O pacote ${pacote.ref} não tem o exemplo "${nome}". Exemplos: ${exemplos.join(', ') || 'nenhum'}.`,
       });
     }
-    await this.docs.marcarVerificado(pacote.id, pacote.versao, true, {
-      por: 'exemplo',
+    await this.docs.registrarVerificacaoPendente(pacote.id, pacote.versao, {
       tarefa: codigoTarefa,
       exemplo: nome,
       comando: entrada.comando,
       saida: entrada.saida.slice(-4000),
     });
-    return `Pacote ${pacote.ref} marcado como verificado pelo exemplo ${nome} (tarefa ${codigoTarefa}). O usuário vê a prova e pode desfazer.`;
+    return `Prova do exemplo ${nome} registrada no pacote ${pacote.ref} (tarefa ${codigoTarefa}). O usuário confirma na biblioteca antes de o pacote virar verificado.`;
   }
 
   // ── no projeto ────────────────────────────────────────────────────────────

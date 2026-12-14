@@ -182,6 +182,19 @@ export function codigoDaTarefa(numero: number): string {
   return `T-${String(numero).padStart(3, '0')}`;
 }
 
+/** De onde a tarefa veio, quando não foi criada no formulário (v0.9: issue do GitHub). */
+export const OrigemTarefa = z.object({
+  tipo: z.literal('github-issue'),
+  repo: z.string(),
+  numero: z.number().int().positive(),
+  url: z.string(),
+  autor: z.string(),
+  /** Autor de fora do repositório: o agente só inicia depois de `aprovadaEm`. */
+  externa: z.boolean(),
+  aprovadaEm: z.iso.datetime().nullable(),
+});
+export type OrigemTarefa = z.infer<typeof OrigemTarefa>;
+
 export const Tarefa = z.object({
   id: z.uuid(),
   projetoId: z.uuid(),
@@ -204,6 +217,8 @@ export const Tarefa = z.object({
   esforco: Esforco.nullable().default(null),
   /** Servidores MCP ligados na tarefa; `null` usa o padrão do projeto (v0.6). */
   mcps: z.array(z.string()).nullable().default(null),
+  /** Issue de origem (v0.9); `null` nas criadas no formulário. */
+  origem: OrigemTarefa.nullable().default(null),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });

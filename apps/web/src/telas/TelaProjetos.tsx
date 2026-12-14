@@ -16,7 +16,9 @@ export function TelaProjetos({ aoCriarProjeto }: { aoCriarProjeto: () => void })
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-64 flex-1">
           <h1 className="text-xl font-semibold text-texto">Projetos</h1>
-          <p className="mt-1 text-texto-2">Pastas abertas no Bayeux, da mais recente para a mais antiga.</p>
+          <p className="mt-1 text-texto-2">
+            Pastas abertas no Bayeux, da mais recente para a mais antiga.
+          </p>
         </div>
         <div className="flex gap-2">
           <Botao onClick={aoCriarProjeto} disabled={!pronto}>
@@ -31,13 +33,18 @@ export function TelaProjetos({ aoCriarProjeto }: { aoCriarProjeto: () => void })
       {projetos.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-borda px-6 py-14 text-center">
           <FolderClosed size={18} strokeWidth={1.5} className="text-texto-2" />
-          <p className="text-texto-2">Nenhum projeto ainda. Abra uma pasta existente para começar.</p>
+          <p className="text-texto-2">
+            Nenhum projeto ainda. Abra uma pasta existente para começar.
+          </p>
           <Botao variante="primaria" onClick={() => void abrirPasta()} disabled={!pronto}>
             <FolderOpen strokeWidth={1.5} /> Abrir pasta
           </Botao>
         </div>
       ) : (
-        <ul aria-label="Lista de projetos" className="divide-y divide-borda overflow-hidden rounded-lg border border-borda">
+        <ul
+          aria-label="Lista de projetos"
+          className="divide-y divide-borda overflow-hidden rounded-lg border border-borda"
+        >
           {projetos.map((p) => (
             <li key={p.id}>
               <button
@@ -50,7 +57,9 @@ export function TelaProjetos({ aoCriarProjeto }: { aoCriarProjeto: () => void })
                   <span className="block truncate font-medium text-texto">{p.nome}</span>
                   <span className="block truncate font-mono text-xs text-texto-2">{p.caminho}</span>
                 </span>
-                <span className="shrink-0 text-xs text-texto-2">{formatarData(p.ultimaAbertura)}</span>
+                <span className="shrink-0 text-xs text-texto-2">
+                  {formatarData(p.ultimaAbertura)}
+                </span>
               </button>
             </li>
           ))}

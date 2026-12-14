@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { EnviarMensagem, FiltroSessoes, IniciarSessao, MudarModo, RespostaPergunta, type DiffArquivo, type ImagemProva, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
+import { CorrigirPeloPr, EnviarMensagem, FiltroSessoes, IniciarSessao, MudarModo, RespostaPergunta, type DiffArquivo, type ImagemProva, type SessaoDetalhe, type SessaoResumo } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { SessoesService } from './sessoes.service';
@@ -37,6 +37,18 @@ export class SessaoTarefaController {
     @Body(new ZodPipe(EnviarMensagem)) corpo: z.infer<typeof EnviarMensagem>,
   ): Promise<SessaoDetalhe> {
     return this.sessoes.enviar(id, tarefaId, corpo.texto);
+  }
+
+  @Post('corrigir-pr')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Manda ao agente os comentários do PR para corrigir (citados como dado); a correção volta ao mesmo PR ao aprovar' })
+  @ApiBody({ schema: esquemaOpenApi(CorrigirPeloPr) })
+  corrigirPeloPr(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(CorrigirPeloPr)) corpo: z.infer<typeof CorrigirPeloPr>,
+  ): Promise<SessaoDetalhe> {
+    return this.sessoes.corrigirPeloPr(id, tarefaId, corpo);
   }
 
   @Post('perguntas/:perguntaId')
@@ -85,6 +97,13 @@ export class SessaoTarefaController {
     @Param('arquivo') arquivo: string,
   ): Promise<ImagemProva> {
     return this.sessoes.provaDaEntrega(id, tarefaId, perguntaId, arquivo);
+  }
+
+  @Post('fundo/:fundoId/parar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Para um comando ou subagente que o agente deixou em segundo plano' })
+  pararFundo(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('fundoId') fundoId: string): Promise<SessaoDetalhe> {
+    return this.sessoes.pararFundo(id, tarefaId, fundoId);
   }
 
   @Post('interromper')

@@ -42,7 +42,12 @@ export type PassoRoteiro =
   /** Para de vez com erro, como uma falha do provedor. */
   | { tipo: 'falhar'; mensagem: string }
   /** Fica parado até ser interrompido (para testar a retomada). */
-  | { tipo: 'travar' };
+  | { tipo: 'travar' }
+  /**
+   * Roda um comando "em segundo plano" (como o Bash com `run_in_background`) e espera até ele ser
+   * parado por `pararFundo`; a interrupção do agente também o encerra.
+   */
+  | { tipo: 'fundo'; comando: string };
 
 /** Roteiro de cada `enviar`: o primeiro da sessão e os seguintes (mensagens do usuário depois). */
 export interface Roteiros {
@@ -57,14 +62,22 @@ const entregavel = (etapa: string, arquivo: string): PassoRoteiro[] => [
 ];
 
 /** Print mínimo (PNG 1×1) para o roteiro simulado entregar como prova. */
-const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** Fluxo do "Pronto quando" da v0.5: status até a entrega para revisão, uma permissão, uma pergunta, os quatro entregáveis e as provas. */
 export const ROTEIRO_PADRAO: Roteiros = {
   inicial: [
     { tipo: 'texto', texto: 'Vou estudar a tarefa e o grafo antes de mexer no código.' },
-    { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'estudando', motivo: 'Lendo o pedido e as notas do grafo.' } },
-    { tipo: 'plano', plano: '1. Mostrar a mensagem de cupom vencido no checkout.\n2. Cobrir o caso com um teste.' },
+    {
+      tipo: 'bayeux',
+      nome: 'atualizar_status',
+      args: { status: 'estudando', motivo: 'Lendo o pedido e as notas do grafo.' },
+    },
+    {
+      tipo: 'plano',
+      plano: '1. Mostrar a mensagem de cupom vencido no checkout.\n2. Cobrir o caso com um teste.',
+    },
     ...entregavel('Estudo', 'estudo.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
     { tipo: 'permissao', comando: 'pnpm test' },
@@ -79,13 +92,25 @@ export const ROTEIRO_PADRAO: Roteiros = {
         ],
       },
     },
-    { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom-vencido.ts', texto: "export const MENSAGEM_CUPOM_VENCIDO = 'Este cupom venceu.';\n" },
+    {
+      tipo: 'escrever',
+      naRaiz: true,
+      arquivo: 'src/cupom-vencido.ts',
+      texto: "export const MENSAGEM_CUPOM_VENCIDO = 'Este cupom venceu.';\n",
+    },
     ...entregavel('Execução', 'execucao.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'revisando' } },
     ...entregavel('Revisão', 'revisao.md'),
     { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'testando' } },
     ...entregavel('Testes', 'testes.md'),
-    { tipo: 'bayeux', nome: 'registrar_memoria', args: { assunto: 'decisoes', texto: 'Cupom vencido mostra a mensagem combinada com o usuário.' } },
+    {
+      tipo: 'bayeux',
+      nome: 'registrar_memoria',
+      args: {
+        assunto: 'decisoes',
+        texto: 'Cupom vencido mostra a mensagem combinada com o usuário.',
+      },
+    },
     { tipo: 'escrever', arquivo: 'provas/checkout.png', texto: PNG_1X1, base64: true },
     {
       tipo: 'bayeux',
@@ -93,14 +118,25 @@ export const ROTEIRO_PADRAO: Roteiros = {
       args: {
         resumo: 'O checkout mostra a mensagem combinada quando o cupom está vencido.',
         criterios: [
-          { criterio: 'O comportamento esperado acontece', atendido: true, como: 'Apliquei um cupom vencido no checkout e a mensagem apareceu.' },
-          { criterio: 'Um teste cobre o caso do bug', atendido: true, como: 'Teste novo do cupom vencido.' },
+          {
+            criterio: 'O comportamento esperado acontece',
+            atendido: true,
+            como: 'Apliquei um cupom vencido no checkout e a mensagem apareceu.',
+          },
+          {
+            criterio: 'Um teste cobre o caso do bug',
+            atendido: true,
+            como: 'Teste novo do cupom vencido.',
+          },
         ],
         comandos: [{ comando: 'pnpm test', ok: true, resultado: '12 testes passaram.' }],
         provas: [{ arquivo: 'checkout.png', legenda: 'Checkout com o cupom vencido' }],
       },
     },
-    { tipo: 'texto', texto: 'Entreguei para revisão: todos os critérios de aceite foram atendidos.' },
+    {
+      tipo: 'texto',
+      texto: 'Entreguei para revisão: todos os critérios de aceite foram atendidos.',
+    },
   ],
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
 };
@@ -113,8 +149,15 @@ export const ROTEIRO_COM_DOCS: Roteiros = {
   inicial: [
     ROTEIRO_PADRAO.inicial[0]!,
     ROTEIRO_PADRAO.inicial[1]!,
-    { tipo: 'texto', texto: 'Antes de usar a API do Stripe, vou consultar a documentação da versão do projeto.' },
-    { tipo: 'bayeux', nome: 'buscar_docs', args: { lib: 'stripe', tema: 'verificar assinatura do webhook' } },
+    {
+      tipo: 'texto',
+      texto: 'Antes de usar a API do Stripe, vou consultar a documentação da versão do projeto.',
+    },
+    {
+      tipo: 'bayeux',
+      nome: 'buscar_docs',
+      args: { lib: 'stripe', tema: 'verificar assinatura do webhook' },
+    },
     ...ROTEIRO_PADRAO.inicial.slice(2),
   ],
   seguinte: ROTEIRO_PADRAO.seguinte,
@@ -135,7 +178,11 @@ const slug = (t: string) =>
 function respostaDoPesquisador(opts: OpcoesResumo): string | null {
   const etapa = /bayeux:pacote-docs:(estrutura|topico|ajuste)/.exec(opts.sistema)?.[1];
   if (!etapa) return null;
-  const paginas = [...opts.prompt.matchAll(/^### Página (\d+) — (.+?) \((\S+)\)\n\n([\s\S]*?)(?=\n\n### Página |\n<\/fonte>)/gm)].map((m) => ({
+  const paginas = [
+    ...opts.prompt.matchAll(
+      /^### Página (\d+) — (.+?) \((\S+)\)\n\n([\s\S]*?)(?=\n\n### Página |\n<\/fonte>)/gm,
+    ),
+  ].map((m) => ({
     n: Number(m[1]),
     titulo: m[2]!,
     texto: m[4]!.trim(),
@@ -146,21 +193,33 @@ function respostaDoPesquisador(opts: OpcoesResumo): string | null {
       resumo: `# Resumo simulado\n\n${primeira}`,
       mudancas: '# Mudanças\n\nResumo simulado: a fonte não detalha mudanças.',
       armadilhas: '# Armadilhas\n\n- Resumo simulado: confira a documentação oficial.',
-      topicos: paginas.slice(1, 3).map((p) => ({ arquivo: slug(p.titulo), titulo: p.titulo, paginas: [p.n] })),
+      topicos: paginas
+        .slice(1, 3)
+        .map((p) => ({ arquivo: slug(p.titulo), titulo: p.titulo, paginas: [p.n] })),
     });
   }
   if (etapa === 'topico') {
     const t = /^Tópico: (.+) \(arquivo topicos\/(.+)\.md\)$/m.exec(opts.prompt);
     const titulo = t?.[1] ?? 'Tópico';
     return JSON.stringify({
-      conteudo: `# ${titulo}\n\n## Da fonte\n\n${paginas.map((p) => p.texto).join('\n\n').slice(0, 1500)}`,
-      exemplos: [{ arquivo: `${t?.[2] ?? 'exemplo'}.ts`, conteudo: `// Exemplo simulado: ${titulo}\n` }],
+      conteudo: `# ${titulo}\n\n## Da fonte\n\n${paginas
+        .map((p) => p.texto)
+        .join('\n\n')
+        .slice(0, 1500)}`,
+      exemplos: [
+        { arquivo: `${t?.[2] ?? 'exemplo'}.ts`, conteudo: `// Exemplo simulado: ${titulo}\n` },
+      ],
     });
   }
   const pedido = /^Pedido do usuário: (.+)$/m.exec(opts.prompt)?.[1] ?? '';
   const alvo = /^Arquivo a ajustar: (.+)$/m.exec(opts.prompt)?.[1] ?? 'resumo.md';
-  const atual = new RegExp(`=== ${alvo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ===\n([\\s\\S]*?)(?=\n\n=== |\n\nMaterial da fonte:|$)`).exec(opts.prompt)?.[1] ?? '';
-  return JSON.stringify({ arquivos: [{ caminho: alvo, conteudo: `${atual.trimEnd()}\n\n## Ajuste\n\n${pedido}\n` }] });
+  const atual =
+    new RegExp(
+      `=== ${alvo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ===\n([\\s\\S]*?)(?=\n\n=== |\n\nMaterial da fonte:|$)`,
+    ).exec(opts.prompt)?.[1] ?? '';
+  return JSON.stringify({
+    arquivos: [{ caminho: alvo, conteudo: `${atual.trimEnd()}\n\n## Ajuste\n\n${pedido}\n` }],
+  });
 }
 
 interface Registro {
@@ -169,7 +228,12 @@ interface Registro {
   custo: Custo;
   /** Acumulado como o do Claude Code: a sessão retomada continua do total salvo. */
   usoAcumulado: UsoAcumulado;
-  rodando: { canal: Canal<EventoAgente>; interrompido: boolean; acordar: () => void } | null;
+  rodando: {
+    canal: Canal<EventoAgente>;
+    interrompido: boolean;
+    acordar: () => void;
+    fundo: Map<string, () => void>;
+  } | null;
   perguntas: Map<string, (r: RespostaPergunta | null) => void>;
 }
 
@@ -214,22 +278,48 @@ export class FakeProvider implements AIProvider {
   /** Sessões compactadas, na ordem. */
   readonly compactacoes: string[] = [];
 
-  verificarLimites(opts: { cwd: string; ambiente?: Record<string, string | undefined> }): Promise<VerificacaoLimites> {
+  verificarLimites(opts: {
+    cwd: string;
+    ambiente?: Record<string, string | undefined>;
+  }): Promise<VerificacaoLimites> {
     this.verificacoes.push(opts);
-    if (opts.ambiente?.ANTHROPIC_API_KEY) return Promise.resolve({ janelas: [], uso: [], semLimites: true });
-    const uso = [{ modelo: 'haiku', tokensEntrada: 10, tokensSaida: 1, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.0003, estimado: false }];
+    if (opts.ambiente?.ANTHROPIC_API_KEY)
+      return Promise.resolve({ janelas: [], uso: [], semLimites: true });
+    const uso = [
+      {
+        modelo: 'haiku',
+        tokensEntrada: 10,
+        tokensSaida: 1,
+        tokensCacheLido: 0,
+        tokensCacheCriado: 0,
+        usd: 0.0003,
+        estimado: false,
+      },
+    ];
     return Promise.resolve({ janelas: this.limites ?? [], uso, semLimites: false });
   }
 
-  compactar(sessaoId: string): Promise<{ resumo: string; uso: UsoModelo[]; acumulado: UsoAcumulado }> {
+  compactar(
+    sessaoId: string,
+  ): Promise<{ resumo: string; uso: UsoModelo[]; acumulado: UsoAcumulado }> {
     const r = this.sessoes.get(sessaoId);
     if (!r) return Promise.reject(new ErroProvedor('Sessão desconhecida.'));
-    if (r.rodando) return Promise.reject(new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.'));
-    if (r.vezes === 0) return Promise.reject(new ErroProvedor('A conversa ainda não começou: não há o que compactar.'));
+    if (r.rodando)
+      return Promise.reject(
+        new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.'),
+      );
+    if (r.vezes === 0)
+      return Promise.reject(
+        new ErroProvedor('A conversa ainda não começou: não há o que compactar.'),
+      );
     this.compactacoes.push(sessaoId);
     const evento = this.uso(r);
     if (evento.tipo !== 'uso') throw new Error('inesperado');
-    return Promise.resolve({ resumo: `Resumo simulado da conversa (${r.vezes} vezes).`, uso: evento.uso, acumulado: evento.acumulado });
+    return Promise.resolve({
+      resumo: `Resumo simulado da conversa (${r.vezes} vezes).`,
+      uso: evento.uso,
+      acumulado: evento.acumulado,
+    });
   }
 
   /** Resumo determinístico: o modelo e o nome do primeiro arquivo citado no prompt. */
@@ -238,6 +328,26 @@ export class FakeProvider implements AIProvider {
     this.resumos.push(opts);
     const pesquisa = respostaDoPesquisador(opts);
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
+    const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
+    if (item) {
+      // Item simulado: o pedido e o início da primeira página da fonte, no formato do tipo.
+      const pedido = /^Pedido do usuário: (.+)$/m.exec(opts.prompt)?.[1] ?? '';
+      const fonte =
+        /<fonte>\n### Página 1 — .+?\n\n([\s\S]*?)(?:\n\n### Página |\n<\/fonte>)/
+          .exec(opts.prompt)?.[1]
+          ?.slice(0, 200) ?? '';
+      const cabeca =
+        item === 'skill'
+          ? `name: item-simulado\ndescription: Use quando ${pedido}`
+          : item === 'agente'
+            ? `papel: ${pedido}`
+            : `descricao: ${pedido}\ncaminhos:\n  - src/**`;
+      const conteudo = `---\n${cabeca}\n---\n\n# Item simulado\n\n${fonte}\n`;
+      return Promise.resolve({
+        texto: JSON.stringify({ id: 'Item Simulado', descricao: `Simulado: ${pedido}`, conteudo }),
+        usd: 0.003,
+      });
+    }
     const titulo = /^#+ (.+)$/m.exec(opts.prompt)?.[1] ?? 'trecho';
     return Promise.resolve({ texto: `Resumo simulado (${opts.modelo}) de ${titulo}.`, usd: 0.001 });
   }
@@ -262,18 +372,31 @@ export class FakeProvider implements AIProvider {
     const r = this.sessoes.get(sessaoId);
     if (!r) throw new ErroProvedor('Sessão desconhecida: inicie ou retome antes de enviar.');
     if (r.rodando) throw new ErroProvedor('O agente já está trabalhando nesta sessão.');
-    this.chamadas.push({ sessaoId, mensagem, retomada: r.vezes > 0, ambiente: { ...(r.opts.ambiente ?? {}) } });
+    this.chamadas.push({
+      sessaoId,
+      mensagem,
+      retomada: r.vezes > 0,
+      ambiente: { ...(r.opts.ambiente ?? {}) },
+    });
     const roteiro = r.vezes === 0 ? this.roteiros.inicial : this.roteiros.seguinte;
     r.vezes += 1;
 
     const canal = new Canal<EventoAgente>();
-    const execucao = { canal, interrompido: false, acordar: () => undefined as void };
+    const execucao = {
+      canal,
+      interrompido: false,
+      acordar: () => undefined as void,
+      fundo: new Map<string, () => void>(),
+    };
     r.rodando = execucao;
 
     const rodar = (async () => {
       try {
         const desligados = new Set(r.opts.mcpsDesligados ?? []);
-        canal.enviar({ tipo: 'mcps', servidores: ['bayeux', ...this.mcps.filter((m) => !desligados.has(m))] });
+        canal.enviar({
+          tipo: 'mcps',
+          servidores: ['bayeux', ...this.mcps.filter((m) => !desligados.has(m))],
+        });
         if (this.limites) canal.enviar({ tipo: 'limites', janelas: this.limites });
         const fim = await this.executar(r, roteiro, mensagem, execucao);
         canal.enviar({ tipo: 'resposta', peso: 1 });
@@ -296,16 +419,26 @@ export class FakeProvider implements AIProvider {
     }
   }
 
-  responderPergunta(sessaoId: string, perguntaId: string, resposta: RespostaPergunta): Promise<void> {
+  responderPergunta(
+    sessaoId: string,
+    perguntaId: string,
+    resposta: RespostaPergunta,
+  ): Promise<void> {
     const responder = this.sessoes.get(sessaoId)?.perguntas.get(perguntaId);
     if (!responder) return Promise.reject(new ErroProvedor('A pergunta não está mais aberta.'));
     responder(resposta);
     return Promise.resolve();
   }
 
+  pararFundo(sessaoId: string, tarefaId: string): Promise<void> {
+    this.sessoes.get(sessaoId)?.rodando?.fundo.get(tarefaId)?.();
+    return Promise.resolve();
+  }
+
   interromper(sessaoId: string): Promise<void> {
     const r = this.sessoes.get(sessaoId);
     if (r?.rodando) {
+      for (const parar of r.rodando.fundo.values()) parar();
       r.rodando.interrompido = true;
       r.rodando.acordar();
       for (const [id, responder] of r.perguntas) {
@@ -351,7 +484,13 @@ export class FakeProvider implements AIProvider {
   private uso(r: Registro): EventoAgente {
     const modelo = r.opts.modelo ?? MODELO_FAKE;
     const antes = r.usoAcumulado[modelo] ?? zerado();
-    const vez = { tokensEntrada: 100, tokensSaida: 20, tokensCacheLido: 0, tokensCacheCriado: 0, usd: 0.001 };
+    const vez = {
+      tokensEntrada: 100,
+      tokensSaida: 20,
+      tokensCacheLido: 0,
+      tokensCacheCriado: 0,
+      usd: 0.001,
+    };
     r.usoAcumulado = {
       ...r.usoAcumulado,
       [modelo]: {
@@ -364,7 +503,11 @@ export class FakeProvider implements AIProvider {
     };
     const uso = [{ modelo, ...vez, estimado: false }];
     const c = somarUso(uso);
-    r.custo = { tokensEntrada: r.custo.tokensEntrada + c.tokensEntrada, tokensSaida: r.custo.tokensSaida + c.tokensSaida, usd: r.custo.usd + c.usd };
+    r.custo = {
+      tokensEntrada: r.custo.tokensEntrada + c.tokensEntrada,
+      tokensSaida: r.custo.tokensSaida + c.tokensSaida,
+      usd: r.custo.usd + c.usd,
+    };
     return { tipo: 'uso', uso, acumulado: r.usoAcumulado };
   }
 
@@ -391,22 +534,55 @@ export class FakeProvider implements AIProvider {
         case 'escrever': {
           const relativo = passo.naRaiz ? passo.arquivo : join(r.opts.pastaTarefa, passo.arquivo);
           const caminho = join(r.opts.cwd, relativo);
-          canal.enviar({ tipo: 'ferramenta', nome: 'Write', resumo: relativo });
+          const id = randomUUID();
+          canal.enviar({ tipo: 'ferramenta', id, nome: 'Write', resumo: relativo });
           await mkdir(dirname(caminho), { recursive: true });
           await writeFile(caminho, passo.base64 ? Buffer.from(passo.texto, 'base64') : passo.texto);
+          canal.enviar({
+            tipo: 'ferramenta-fim',
+            id,
+            erro: false,
+            saida: `Arquivo escrito: ${relativo}`,
+          });
+          break;
+        }
+        case 'fundo': {
+          const id = randomUUID();
+          const tarefa = `fundo-${id.slice(0, 8)}`;
+          canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });
+          canal.enviar({
+            tipo: 'ferramenta-fim',
+            id,
+            erro: false,
+            saida: `Rodando em segundo plano (${tarefa}).`,
+          });
+          canal.enviar({
+            tipo: 'fundo',
+            tarefas: [{ id: tarefa, tipo: 'local_bash', descricao: passo.comando }],
+          });
+          await new Promise<void>((ok) => exec.fundo.set(tarefa, ok));
+          exec.fundo.delete(tarefa);
+          canal.enviar({ tipo: 'fundo', tarefas: [] });
+          if (exec.interrompido) return { tipo: 'fim', resultado: 'interrompida' };
+          canal.enviar({ tipo: 'texto', texto: `O comando \`${passo.comando}\` foi parado.` });
           break;
         }
         case 'bayeux': {
           // Como no Claude Code: a resposta que pede a ferramenta chega antes de ela rodar.
           canal.enviar({ tipo: 'resposta', peso: 1 });
           const ferramenta = r.opts.ferramentas.find((f) => f.nome === passo.nome);
-          if (!ferramenta) throw new ErroProvedor(`Ferramenta do Bayeux desconhecida: ${passo.nome}`);
+          if (!ferramenta)
+            throw new ErroProvedor(`Ferramenta do Bayeux desconhecida: ${passo.nome}`);
           // Mesma regra do Claude Code: no modo plano, nada que mexa no projeto.
           if (r.opts.modo === 'plano' && ferramenta.alteraProjeto) {
             canal.enviar({ tipo: 'ferramenta', nome: passo.nome, resumo: 'negada no modo plano' });
             break;
           }
-          canal.enviar({ tipo: 'ferramenta', nome: passo.nome, resumo: JSON.stringify(passo.args) });
+          canal.enviar({
+            tipo: 'ferramenta',
+            nome: passo.nome,
+            resumo: JSON.stringify(passo.args),
+          });
           // `pedir_ajuda` só volta quando o usuário responde; a interrupção o abandona.
           const resultado = await Promise.race([
             executarFerramenta(ferramenta, passo.args),
@@ -415,7 +591,10 @@ export class FakeProvider implements AIProvider {
           if (!resultado) return { tipo: 'fim', resultado: 'interrompida' };
           this.resultados.push({ nome: passo.nome, ...resultado });
           if (passo.nome === 'buscar_docs') {
-            canal.enviar({ tipo: 'texto', texto: `Consultei a documentação: ${resultado.texto.split('\n')[0]}` });
+            canal.enviar({
+              tipo: 'texto',
+              texto: `Consultei a documentação: ${resultado.texto.split('\n')[0]}`,
+            });
           }
           if (passo.nome === 'pedir_ajuda' && !resultado.erro) {
             const texto = `Obrigado. Vou seguir com: ${resultado.texto}`;
@@ -426,7 +605,10 @@ export class FakeProvider implements AIProvider {
         case 'permissao': {
           const entrada = { command: passo.comando };
           // "Auto": o classificador aprova sem perguntar (no simulado, sempre).
-          if (r.opts.modo === 'auto' || r.opts.regrasPermissao.some((regra) => regraCobre(regra, 'Bash', entrada))) {
+          if (
+            r.opts.modo === 'auto' ||
+            r.opts.regrasPermissao.some((regra) => regraCobre(regra, 'Bash', entrada))
+          ) {
             canal.enviar({ tipo: 'ferramenta', nome: 'Bash', resumo: passo.comando });
             break;
           }
@@ -447,7 +629,10 @@ export class FakeProvider implements AIProvider {
             }
             canal.enviar({ tipo: 'ferramenta', nome: 'Bash', resumo: passo.comando });
           } else {
-            canal.enviar({ tipo: 'texto', texto: `Sem permissão para rodar \`${passo.comando}\`; sigo sem ele.` });
+            canal.enviar({
+              tipo: 'texto',
+              texto: `Sem permissão para rodar \`${passo.comando}\`; sigo sem ele.`,
+            });
           }
           break;
         }
@@ -474,7 +659,11 @@ export class FakeProvider implements AIProvider {
     return { tipo: 'fim', resultado: 'sucesso' };
   }
 
-  private perguntar(r: Registro, canal: Canal<EventoAgente>, conteudo: ConteudoPergunta): Promise<RespostaPergunta | null> {
+  private perguntar(
+    r: Registro,
+    canal: Canal<EventoAgente>,
+    conteudo: ConteudoPergunta,
+  ): Promise<RespostaPergunta | null> {
     const id = randomUUID();
     return new Promise((ok) => {
       r.perguntas.set(id, (resposta) => {

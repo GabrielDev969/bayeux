@@ -18,7 +18,10 @@ type EventoNotificavel =
           | { tipo: 'entrega'; resumo: string };
       };
     }
-  | { tipo: 'tarefa.status'; projetoId: string; tarefaId: string; para: string; origem?: string }
+  | {
+      tipo: 'notificacao';
+      notificacao: { evento: string; titulo: string; corpo: string; projetoId?: string; tarefaId?: string };
+    }
   | { tipo: 'limites.alerta'; contaId: string; nome: string; janela: string; limiar: number; utilizacao: number; renovaEm: string | null };
 
 export interface AlvoNotificacao {
@@ -49,6 +52,9 @@ export function textoDoAlerta(e: Extract<EventoNotificavel, { tipo: 'limites.ale
   const dia = d.toDateString() === agora.toDateString() ? '' : ` de ${d.toLocaleDateString('pt-BR', { weekday: 'long' })}`;
   return { titulo, corpo: `Renova às ${hora}${dia}.` };
 }
+
+/** Notificações montadas pelo daemon que também aparecem no sistema (pergunta e limite têm texto próprio aqui). */
+const DO_DAEMON = new Set(['falhou', 'ci-falhou', 'pr-aberto', 'ci-passou', 'pr-mudancas', 'pr-aprovado', 'pr-comentario']);
 
 const LIMITE_CORPO = 180;
 const curto = (t: string) => (t.length > LIMITE_CORPO ? `${t.slice(0, LIMITE_CORPO - 1)}…` : t);
@@ -103,7 +109,7 @@ export class Notificacoes {
     ws.addEventListener('open', () => (this.espera = 500));
     ws.addEventListener('message', (m) => {
       try {
-        void this.tratar(JSON.parse(String(m.data)) as EventoNotificavel);
+        this.tratar(JSON.parse(String(m.data)) as EventoNotificavel);
       } catch {
         // evento inválido: ignora
       }
@@ -115,32 +121,15 @@ export class Notificacoes {
     });
   }
 
-  private async tratar(e: EventoNotificavel): Promise<void> {
+  private tratar(e: EventoNotificavel): void {
     if (e.tipo === 'limites.alerta') {
       this.mostrar({ destino: 'limites', ...textoDoAlerta(e) });
     } else if (e.tipo === 'sessao.pergunta') {
       this.mostrar({ projetoId: e.projetoId, tarefaId: e.pergunta.tarefaId, ...textoDaPergunta(e) });
-    } else if (e.tipo === 'tarefa.status' && e.para === 'falhou') {
-      const tarefa = await this.buscarTarefa(e.projetoId, e.tarefaId);
-      this.mostrar({
-        projetoId: e.projetoId,
-        tarefaId: e.tarefaId,
-        titulo: `${tarefa?.codigo ?? 'Tarefa'} · Falhou`,
-        corpo: curto(tarefa?.titulo ?? 'O agente parou com erro.'),
-      });
-    }
-  }
-
-  private async buscarTarefa(projetoId: string, tarefaId: string): Promise<{ codigo: string; titulo: string } | null> {
-    const c = this.conexao();
-    if (!c) return null;
-    try {
-      const r = await fetch(`${c.url}/projetos/${projetoId}/tarefas/${tarefaId}`, { headers: { Authorization: `Bearer ${c.token}` } });
-      if (!r.ok) return null;
-      const { tarefa } = (await r.json()) as { tarefa: { codigo: string; titulo: string } };
-      return tarefa;
-    } catch {
-      return null;
+    } else if (e.tipo === 'notificacao' && DO_DAEMON.has(e.notificacao.evento)) {
+      // Falhou, CI falhou, PR aberto e CI passou: o daemon já montou o texto (o mesmo do Telegram e do ntfy).
+      const n = e.notificacao;
+      this.mostrar({ projetoId: n.projetoId, tarefaId: n.tarefaId, titulo: n.titulo, corpo: curto(n.corpo) });
     }
   }
 
