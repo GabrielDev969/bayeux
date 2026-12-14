@@ -10,6 +10,9 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import {
+  atividadeParada,
+  type AtividadeSessao,
+  type Evento,
   ConteudoMensagem,
   ConteudoPergunta,
   EstadoPergunta,
@@ -51,6 +54,7 @@ import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
 import { GitService } from '../git/git.service';
 import { raizDaTarefa } from '../git/linha';
+import { tituloDoCommit } from '../git/repositorio';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
@@ -72,6 +76,10 @@ interface Viva {
   pesos: Map<EtapaUso, number>;
   /** Registros de uso da vez, para marcar o resultado quando ela terminar. */
   registros: string[];
+  /** O que o agente faz agora (ajuste da v0.9): ferramenta em andamento, tempo da vez e segundo plano. */
+  atividade: AtividadeSessao;
+  /** Mensagem de cada ferramenta da vez, pelo id do provedor (para regravar com o resultado). */
+  ferramentas: Map<string, Mensagem>;
 }
 
 /** Modelo e esforço fixados na conversa (trocar no meio invalida o cache de prompt). */
@@ -179,8 +187,41 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     return raizDaTarefa(this.banco, tarefaId, buscarProjeto(this.banco, projetoId).caminho);
   }
 
+  /** Último estado do CI visto por tarefa, para contar no chat só as mudanças (não as repetições). */
+  private readonly ciVisto = new Map<string, { estado: string | null; resumo: string | null }>();
+
+  /** O resultado do CI do PR aparece na conversa da tarefa (ajuste da v0.9). */
+  private aoGitDaTarefa(e: Extract<Evento, { tipo: 'tarefa.git' }>): void {
+    const ci = e.git?.ci ?? null;
+    const antes = this.ciVisto.get(e.tarefaId);
+    this.ciVisto.set(e.tarefaId, { estado: ci?.estado ?? null, resumo: ci?.resumo ?? null });
+    // Sem estado anterior nesta execução do daemon: só registra (evita repetir depois de reiniciar).
+    if (!antes || !ci || !e.git?.pr) return;
+    const linha = this.linhaDaTarefa(e.projetoId, e.tarefaId);
+    if (!linha) return;
+    const pr = `PR #${e.git.pr.numero}`;
+    if (antes.estado === 'pendente' && ci.estado === 'passou') {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `CI do ${pr} passou: ${ci.checks.map((c) => c.nome).join(', ') || 'sem checks'}.` });
+    } else if (antes.estado === 'pendente' && ci.estado === 'falhou') {
+      const falhos = ci.checks.filter((c) => c.estado === 'falhou').map((c) => c.nome);
+      this.gravarMensagem(linha.id, {
+        papel: 'sistema',
+        nivel: 'erro',
+        texto: `CI do ${pr} falhou: ${falhos.join(', ') || 'veja os checks'}. A tarefa foi para Falhou; peça a correção aqui e aprove de novo para enviar ao mesmo PR.`,
+      });
+    } else if (antes.estado === 'pendente' && ci.estado === 'sem-ci') {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `O ${pr} não tem CI (nenhum check apareceu).` });
+    }
+    if (ci.resumo && ci.resumo !== antes.resumo) {
+      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `Resumo da falha do CI (também em ci.md):\n\n${ci.resumo}` });
+    }
+  }
+
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
   onModuleInit(): void {
+    this.eventos.ouvir((e) => {
+      if (e.tipo === 'tarefa.git') this.aoGitDaTarefa(e);
+    });
     const agora = new Date().toISOString();
     const afetadas = this.banco
       .select()
@@ -408,7 +449,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         try {
           const git = await this.git.publicar(tarefa);
           await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', `Entrega aprovada. PR #${git.pr?.numero ?? ''} aberto.`);
-          this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `Entrega aprovada. PR #${git.pr?.numero ?? ''} aberto: ${git.pr?.url ?? ''}. Tarefa em Pronto; o CI é acompanhado.` });
+          const previa = { commit: tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo) };
+          this.gravarMensagem(linha.id, {
+            papel: 'sistema',
+            nivel: 'info',
+            texto: [
+              `Entrega aprovada. Commit "${previa.commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
+              `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
+              'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
+            ].join('\n'),
+          });
         } catch (erro) {
           const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
           this.gravarMensagem(linha.id, {
@@ -472,6 +522,22 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       });
     }
     this.guardarModo(linha.id, modo);
+    return this.detalhe(this.linha(linha.id));
+  }
+
+  /** Para um comando (ou subagente) que o agente deixou em segundo plano. */
+  async pararFundo(projetoId: string, tarefaId: string, fundoId: string): Promise<SessaoDetalhe> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const viva = this.vivas.get(linha.id);
+    if (!viva?.atividade.fundo.some((t) => t.id === fundoId)) {
+      throw new NotFoundException({ mensagem: 'Esse processo em segundo plano já terminou.' });
+    }
+    try {
+      await this.provedor.pararFundo(linha.sessaoExterna, fundoId);
+    } catch (erro) {
+      throw new ConflictException({ mensagem: (erro as Error).message });
+    }
     return this.detalhe(this.linha(linha.id));
   }
 
@@ -589,9 +655,18 @@ ${r.resumo}
 
   /** Roda uma vez do agente em segundo plano; ao terminar, envia as mensagens que chegaram no meio. */
   private comecarVez(sessaoId: string, texto: string): void {
-    const viva: Viva = { fila: [], ajudas: new Map(), rodando: Promise.resolve(), pesos: new Map(), registros: [] };
+    const viva: Viva = {
+      fila: [],
+      ajudas: new Map(),
+      rodando: Promise.resolve(),
+      pesos: new Map(),
+      registros: [],
+      atividade: { ...atividadeParada(sessaoId), vezDesde: new Date().toISOString() },
+      ferramentas: new Map(),
+    };
     this.vivas.set(sessaoId, viva);
     this.mudarEstado(sessaoId, 'rodando');
+    this.emitirAtividade(sessaoId, viva.atividade);
     viva.rodando = (async () => {
       let proxima: string | undefined = texto;
       while (proxima !== undefined) {
@@ -602,7 +677,10 @@ ${r.resumo}
     })()
       .catch((erro: unknown) => this.logger.error(`Sessão ${sessaoId} falhou: ${(erro as Error).message}`))
       .finally(() => {
-        if (this.vivas.get(sessaoId) === viva) this.vivas.delete(sessaoId);
+        if (this.vivas.get(sessaoId) === viva) {
+          this.vivas.delete(sessaoId);
+          this.emitirAtividade(sessaoId, atividadeParada(sessaoId));
+        }
       });
   }
 
@@ -611,6 +689,8 @@ ${r.resumo}
     this.mudarEstado(sessaoId, 'rodando');
     viva.pesos = new Map();
     viva.registros = [];
+    viva.ferramentas = new Map();
+    this.mudarAtividade(viva, { vezDesde: new Date().toISOString(), ferramenta: null, fundo: [] });
     let fim: Extract<EventoAgente, { tipo: 'fim' }> | null = null;
     try {
       for await (const evento of this.provedor.enviar(linha.sessaoExterna, texto)) {
@@ -622,6 +702,7 @@ ${r.resumo}
     }
     fim ??= { tipo: 'fim', resultado: 'erro', mensagem: 'O agente parou sem avisar.' };
     this.uso.marcarResultado(viva.registros, fim.resultado);
+    this.mudarAtividade(viva, { ferramenta: null, fundo: [] });
     this.cancelarAjudas(viva, 'O agente parou antes da resposta.');
     this.expirarPendentes(sessaoId);
 
@@ -658,9 +739,52 @@ ${r.resumo}
       case 'texto':
         this.gravarMensagem(linha.id, { papel: 'agente', texto: evento.texto });
         return;
-      case 'ferramenta':
-        this.gravarMensagem(linha.id, { papel: 'ferramenta', nome: evento.nome, resumo: evento.resumo });
+      case 'ferramenta': {
+        const mensagem = this.gravarMensagem(linha.id, {
+          papel: 'ferramenta',
+          nome: evento.nome,
+          resumo: evento.resumo,
+          ...(evento.id ? { ferramentaId: evento.id } : {}),
+        });
+        const viva = this.vivas.get(linha.id);
+        if (viva && evento.id) {
+          viva.ferramentas.set(evento.id, mensagem);
+          this.mudarAtividade(viva, { ferramenta: { id: evento.id, nome: evento.nome, resumo: evento.resumo, desde: mensagem.em } });
+        }
         return;
+      }
+      case 'ferramenta-fim': {
+        const viva = this.vivas.get(linha.id);
+        const mensagem = viva?.ferramentas.get(evento.id);
+        if (!viva || !mensagem || mensagem.conteudo.papel !== 'ferramenta') return;
+        viva.ferramentas.delete(evento.id);
+        this.regravarMensagem(mensagem, {
+          ...mensagem.conteudo,
+          fim: new Date().toISOString(),
+          erro: evento.erro,
+          ...(evento.saida ? { saida: evento.saida } : {}),
+        });
+        if (viva.atividade.ferramenta?.id === evento.id) {
+          // Volta para a anterior ainda rodando (ferramentas em paralelo), se houver.
+          const anterior = [...viva.ferramentas.values()].at(-1);
+          const c = anterior?.conteudo;
+          this.mudarAtividade(viva, {
+            ferramenta:
+              anterior && c?.papel === 'ferramenta' && c.ferramentaId
+                ? { id: c.ferramentaId, nome: c.nome, resumo: c.resumo, desde: anterior.em }
+                : null,
+          });
+        }
+        return;
+      }
+      case 'fundo': {
+        const viva = this.vivas.get(linha.id);
+        if (!viva) return;
+        const agora = new Date().toISOString();
+        const antes = new Map(viva.atividade.fundo.map((t) => [t.id, t.desde]));
+        this.mudarAtividade(viva, { fundo: evento.tarefas.map((t) => ({ ...t, desde: antes.get(t.id) ?? agora })) });
+        return;
+      }
       case 'pergunta':
         await this.criarPergunta(linha, evento.id, evento.conteudo);
         return;
@@ -910,6 +1034,7 @@ ${r.resumo}
   private detalhe(linha: LinhaSessao): SessaoDetalhe {
     return {
       sessao: paraSessao(linha),
+      atividade: this.vivas.get(linha.id)?.atividade ?? atividadeParada(linha.id),
       mensagens: this.banco
         .select()
         .from(mensagens)
@@ -948,6 +1073,23 @@ ${r.resumo}
       .run();
     this.eventos.emitir({ tipo: 'sessao.mensagem', projetoId: sessao.projetoId, tarefaId: sessao.tarefaId, mensagem });
     return mensagem;
+  }
+
+  /** Regrava uma mensagem (a ferramenta terminou) e avisa a tela com o mesmo id. */
+  private regravarMensagem(mensagem: Mensagem, conteudo: ConteudoMensagem): void {
+    const sessao = this.linha(mensagem.sessaoId);
+    this.banco.update(mensagens).set({ conteudo: JSON.stringify(conteudo) }).where(eq(mensagens.id, mensagem.id)).run();
+    this.eventos.emitir({ tipo: 'sessao.mensagem', projetoId: sessao.projetoId, tarefaId: sessao.tarefaId, mensagem: { ...mensagem, conteudo } });
+  }
+
+  private mudarAtividade(viva: Viva, mudanca: Partial<Omit<AtividadeSessao, 'sessaoId'>>): void {
+    viva.atividade = { ...viva.atividade, ...mudanca };
+    this.emitirAtividade(viva.atividade.sessaoId, viva.atividade);
+  }
+
+  private emitirAtividade(sessaoId: string, atividade: AtividadeSessao): void {
+    const linha = this.linha(sessaoId);
+    this.eventos.emitir({ tipo: 'sessao.atividade', projetoId: linha.projetoId, tarefaId: linha.tarefaId, atividade });
   }
 
   private marcarPergunta(pergunta: Pergunta, estado: EstadoPergunta, resposta: RespostaPergunta | null): void {

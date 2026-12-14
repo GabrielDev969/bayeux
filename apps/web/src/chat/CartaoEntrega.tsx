@@ -8,6 +8,7 @@ import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { useGitDaTarefa } from '@/git/useGitDaTarefa';
+import { AoAprovar } from '@/git/PreviaPublicacao';
 import { cn } from '@/lib/utils';
 import type { Responder } from './CartaoPergunta';
 
@@ -198,6 +199,7 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
           <Prints pergunta={pergunta} projetoId={projetoId} />
         </Secao>
       )}
+      {aberta && <AoAprovar projetoId={projetoId} tarefaId={pergunta.tarefaId} comWorktree={comPr} chave={pergunta.id} />}
       {aberta &&
         (pedindo ? (
           <form

@@ -87,6 +87,13 @@ export class SessaoTarefaController {
     return this.sessoes.provaDaEntrega(id, tarefaId, perguntaId, arquivo);
   }
 
+  @Post('fundo/:fundoId/parar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Para um comando ou subagente que o agente deixou em segundo plano' })
+  pararFundo(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('fundoId') fundoId: string): Promise<SessaoDetalhe> {
+    return this.sessoes.pararFundo(id, tarefaId, fundoId);
+  }
+
   @Post('interromper')
   @HttpCode(200)
   @ApiOperation({ summary: 'Interrompe o agente; uma mensagem nova retoma' })

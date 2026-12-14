@@ -5,6 +5,7 @@ import {
   StatusNaIssue,
   type ConfigGitProjetoPatch,
   type GitTarefa,
+  type PreviaPublicacao,
   type Tarefa,
 } from '@bayeux/core';
 import { eq } from 'drizzle-orm';
@@ -220,19 +221,39 @@ export class GitService {
     });
   }
 
+  /** Commit e PR que a publicação vai usar, a partir dos entregáveis no worktree. */
+  private async textosDaPublicacao(tarefa: Tarefa, raiz: string, repo: string | null) {
+    const [entrega, execucao, revisao] = await Promise.all([
+      lerTexto(raiz, `${tarefa.pasta}/entrega.md`),
+      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.execucao}`),
+      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.revisao}`),
+    ]);
+    return {
+      tituloCommit: tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo),
+      corpoCommit: resumoDaEntrega(entrega),
+      tituloPr: `${tarefa.codigo}: ${tarefa.titulo}`,
+      corpoPr: corpoDoPr({ codigo: tarefa.codigo, entrega, execucao, revisao, fecha: repo && tarefa.origem?.repo === repo ? tarefa.origem.numero : null }),
+    };
+  }
+
+  /** Prévia do que "Aprovar" faz; `null` se a tarefa não trabalha num worktree. */
+  async previa(tarefa: Tarefa): Promise<PreviaPublicacao | null> {
+    const linha = linhaGit(this.banco, tarefa.id);
+    if (!linha?.worktree || !(await existe(linha.worktree))) return null;
+    const textos = await this.textosDaPublicacao(tarefa, linha.worktree, linha.repo);
+    const prAberto = linha.prNumero && linha.prUrl && linha.prEstado === 'aberto' ? { numero: linha.prNumero, url: linha.prUrl } : null;
+    return { branch: linha.branch, base: linha.base, repo: linha.repo, ...textos, prExistente: prAberto };
+  }
+
   private async publicarNoWorktree(tarefa: Tarefa, raiz: string): Promise<GitTarefa> {
     const linha = linhaGit(this.banco, tarefa.id)!;
     if (!linha.repo) throw new Error('O remoto origin não é do GitHub (ou não existe).');
     const provedor = await this.github.provedor();
     const topo = (await raizDoRepositorio(raiz)) ?? raiz;
 
-    const [entrega, execucao, revisao] = await Promise.all([
-      lerTexto(raiz, `${tarefa.pasta}/entrega.md`),
-      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.execucao}`),
-      lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.revisao}`),
-    ]);
+    const textos = await this.textosDaPublicacao(tarefa, raiz, linha.repo);
     try {
-      await commitarTudo(topo, tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo), resumoDaEntrega(entrega));
+      await commitarTudo(topo, textos.tituloCommit, textos.corpoCommit);
     } catch (erro) {
       throw new Error((erro as Error).message, { cause: erro });
     }
@@ -250,8 +271,8 @@ export class GitService {
     const novo = !pr || pr.estado !== 'aberto';
     if (novo) {
       pr = await provedor.criarPr(linha.repo, {
-        titulo: `${tarefa.codigo}: ${tarefa.titulo}`,
-        corpo: corpoDoPr({ codigo: tarefa.codigo, entrega, execucao, revisao, fecha: tarefa.origem?.repo === linha.repo ? tarefa.origem.numero : null }),
+        titulo: textos.tituloPr,
+        corpo: textos.corpoPr,
         head: linha.branch,
         base: linha.base,
       });

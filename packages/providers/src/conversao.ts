@@ -20,6 +20,28 @@ export function mensagemDeErro(codigo: string | undefined): string | undefined {
   return codigo ? (ERROS_ASSISTENTE[codigo] ?? `Erro do Claude Code (${codigo}).`) : undefined;
 }
 
+/** Quanto do fim da saída de uma ferramenta vai para o chat. */
+export const LIMITE_SAIDA = 4000;
+
+/** Texto do `tool_result` (string ou blocos), só a parte de texto, com o fim preservado. */
+export function textoDoResultado(conteudo: unknown): string {
+  let texto = '';
+  if (typeof conteudo === 'string') texto = conteudo;
+  else if (Array.isArray(conteudo)) {
+    texto = conteudo
+      .map((b: unknown) => {
+        const bloco = b as { type?: string; text?: unknown };
+        return bloco.type === 'text' && typeof bloco.text === 'string' ? bloco.text : bloco.type === 'image' ? '[imagem]' : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  // Sem sequências de escape do terminal: a tela mostra texto puro.
+  // eslint-disable-next-line no-control-regex
+  texto = texto.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trimEnd();
+  return texto.length > LIMITE_SAIDA ? `…${texto.slice(-LIMITE_SAIDA)}` : texto;
+}
+
 /** Estado de uma vez do agente, para a conversão saber o que já foi dito. */
 export interface EstadoConversao {
   /** Erro do Claude Code visto numa mensagem do assistente (ex.: sem login). */
@@ -60,6 +82,15 @@ function eventoDeUso(m: Extract<SDKMessage, { type: 'result' }>, estado: EstadoC
 export function converterMensagem(m: SDKMessage, estado: EstadoConversao): EventoAgente[] {
   switch (m.type) {
     case 'system': {
+      if (m.subtype === 'background_tasks_changed') {
+        const tarefas = (m as { tasks?: { task_id: string; task_type: string; description: string; ambient?: boolean }[] }).tasks ?? [];
+        return [
+          {
+            tipo: 'fundo',
+            tarefas: tarefas.filter((t) => !t.ambient).map((t) => ({ id: t.task_id, tipo: t.task_type, descricao: t.description })),
+          },
+        ];
+      }
       // O Claude Code confirma o modo ao começar (ex.: "auto" indisponível na conta vira "perguntar").
       if (m.subtype !== 'init') return [];
       const eventos: EventoAgente[] = [];
@@ -100,7 +131,20 @@ export function converterMensagem(m: SDKMessage, estado: EstadoConversao): Event
           eventos.push({ tipo: 'texto', texto: bloco.text });
         } else if (bloco.type === 'tool_use') {
           const entrada = (bloco.input ?? {}) as Record<string, unknown>;
-          eventos.push({ tipo: 'ferramenta', nome: nomeVisivel(bloco.name), resumo: resumirEntrada(bloco.name, entrada) });
+          eventos.push({ tipo: 'ferramenta', id: bloco.id, nome: nomeVisivel(bloco.name), resumo: resumirEntrada(bloco.name, entrada) });
+        }
+      }
+      return eventos;
+    }
+    case 'user': {
+      // Resultados das ferramentas da conversa principal: ligam ao uso pelo id.
+      if (m.parent_tool_use_id) return [];
+      const conteudo = (m.message as { content?: unknown }).content;
+      if (!Array.isArray(conteudo)) return [];
+      const eventos: EventoAgente[] = [];
+      for (const b of conteudo as { type?: string; tool_use_id?: string; is_error?: boolean; content?: unknown }[]) {
+        if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
+          eventos.push({ tipo: 'ferramenta-fim', id: b.tool_use_id, erro: b.is_error === true, saida: textoDoResultado(b.content) });
         }
       }
       return eventos;

@@ -125,9 +125,55 @@ describe('conversão das mensagens do Agent SDK', () => {
       ),
     ).toEqual([
       { tipo: 'texto', texto: 'Olá' },
-      { tipo: 'ferramenta', nome: 'atualizar_status', resumo: '{"status":"estudando"}' },
-      { tipo: 'ferramenta', nome: 'Bash', resumo: 'pnpm test' },
+      { tipo: 'ferramenta', id: 't1', nome: 'atualizar_status', resumo: '{"status":"estudando"}' },
+      { tipo: 'ferramenta', id: 't2', nome: 'Bash', resumo: 'pnpm test' },
     ]);
+  });
+
+  it('resultado da ferramenta (fim da saída, sem escapes) e tarefas em segundo plano', () => {
+    const e = novo();
+    const longa = `${'x'.repeat(5000)}\u001b[32mFIM\u001b[0m`;
+    expect(
+      converterMensagem(
+        msg({
+          type: 'user',
+          parent_tool_use_id: null,
+          message: {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: longa }] },
+              { type: 'tool_result', tool_use_id: 't3', is_error: true, content: 'comando não encontrado' },
+            ],
+          },
+        }),
+        e,
+      ),
+    ).toEqual([
+      { tipo: 'ferramenta-fim', id: 't2', erro: false, saida: expect.stringMatching(/^…x+FIM$/) },
+      { tipo: 'ferramenta-fim', id: 't3', erro: true, saida: 'comando não encontrado' },
+    ]);
+    const [fim] = converterMensagem(
+      msg({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: longa }] } }),
+      e,
+    );
+    expect(fim?.tipo === 'ferramenta-fim' && fim.saida.length).toBe(4001);
+    // Resultados de subagentes ficam de fora.
+    expect(
+      converterMensagem(msg({ type: 'user', parent_tool_use_id: 'x', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'y', content: 'ok' }] } }), e),
+    ).toEqual([]);
+    expect(
+      converterMensagem(
+        msg({
+          type: 'system',
+          subtype: 'background_tasks_changed',
+          tasks: [
+            { task_id: 'b1', task_type: 'local_bash', description: 'pnpm dev' },
+            { task_id: 'b2', task_type: 'monitor', description: 'observador', ambient: true },
+          ],
+        }),
+        e,
+      ),
+    ).toEqual([{ tipo: 'fundo', tarefas: [{ id: 'b1', tipo: 'local_bash', descricao: 'pnpm dev' }] }]);
   });
 
   it('ignora mensagens de subagentes', () => {

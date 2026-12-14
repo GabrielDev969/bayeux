@@ -10,6 +10,7 @@ import {
   type GitDaTarefa,
   type GitDoProjeto,
   type GitTarefa,
+  type PreviaPublicacao,
   type ListaPreviaIssues,
   type TarefaDetalhe,
 } from '@bayeux/core';
@@ -95,6 +96,13 @@ export class GitProjetoController {
   daTarefa(@Param('id') id: string, @Param('tarefaId') tarefaId: string): GitDaTarefa {
     this.tarefas.obter(id, tarefaId);
     return { git: this.git.obter(tarefaId) };
+  }
+
+  @Get('tarefas/:tarefaId/git/previa')
+  @ApiOperation({ summary: 'O que "Aprovar" faz: commit, branch, título e corpo do PR (previa: null sem worktree)' })
+  async previaPublicacao(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<{ previa: PreviaPublicacao | null }> {
+    const { tarefa } = this.tarefas.obter(id, tarefaId);
+    return { previa: await this.git.previa(tarefa) };
   }
 
   @Post('tarefas/:tarefaId/git/publicar')

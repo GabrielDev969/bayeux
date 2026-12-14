@@ -72,6 +72,8 @@ import {
   ConexaoGithub,
   ConfigNotificacoes,
   GitDaTarefa,
+  PreviaDaTarefa,
+  type PreviaPublicacao,
   GitDoProjeto,
   GitTarefa,
   ListaPreviaIssues,
@@ -261,6 +263,10 @@ export class ClienteDaemon {
   /** Interrompe se estiver rodando, compacta a conversa e grava o resumo na pasta da tarefa. */
   pausarSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
     return this.req('POST', this.rotaSessao(projetoId, tarefaId, '/pausar'), SessaoDetalhe);
+  }
+
+  pararFundo(projetoId: string, tarefaId: string, fundoId: string): Promise<SessaoDetalhe> {
+    return this.req('POST', this.rotaSessao(projetoId, tarefaId, `/fundo/${encodeURIComponent(fundoId)}/parar`), SessaoDetalhe);
   }
 
   interromperSessao(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
@@ -509,6 +515,10 @@ export class ClienteDaemon {
 
   async gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
     return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`, GitDaTarefa)).git;
+  }
+
+  async previaPublicacao(projetoId: string, tarefaId: string): Promise<PreviaPublicacao | null> {
+    return (await this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/previa`, PreviaDaTarefa)).previa;
   }
 
   publicarTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa> {

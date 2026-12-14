@@ -111,7 +111,7 @@ export function PainelDireito({ aoFechar, foco = false }: { aoFechar: () => void
     <aside
       aria-label="Painel do agente"
       style={foco ? undefined : { width: largura }}
-      className={cn('relative flex flex-col border-l border-borda bg-superficie-2', foco ? 'min-w-0 flex-1' : 'shrink-0')}
+      className={cn('relative flex min-h-0 flex-col border-l border-borda bg-superficie-2', foco ? 'min-w-0 flex-1' : 'shrink-0')}
     >
       {!foco && <Divisor {...tamanho} largura={tamanho.largura} />}
       <header className="flex h-11 shrink-0 items-center justify-between border-b border-borda px-3">

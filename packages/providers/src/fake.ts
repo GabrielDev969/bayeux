@@ -42,7 +42,12 @@ export type PassoRoteiro =
   /** Para de vez com erro, como uma falha do provedor. */
   | { tipo: 'falhar'; mensagem: string }
   /** Fica parado até ser interrompido (para testar a retomada). */
-  | { tipo: 'travar' };
+  | { tipo: 'travar' }
+  /**
+   * Roda um comando "em segundo plano" (como o Bash com `run_in_background`) e espera até ele ser
+   * parado por `pararFundo`; a interrupção do agente também o encerra.
+   */
+  | { tipo: 'fundo'; comando: string };
 
 /** Roteiro de cada `enviar`: o primeiro da sessão e os seguintes (mensagens do usuário depois). */
 export interface Roteiros {
@@ -169,7 +174,7 @@ interface Registro {
   custo: Custo;
   /** Acumulado como o do Claude Code: a sessão retomada continua do total salvo. */
   usoAcumulado: UsoAcumulado;
-  rodando: { canal: Canal<EventoAgente>; interrompido: boolean; acordar: () => void } | null;
+  rodando: { canal: Canal<EventoAgente>; interrompido: boolean; acordar: () => void; fundo: Map<string, () => void> } | null;
   perguntas: Map<string, (r: RespostaPergunta | null) => void>;
 }
 
@@ -267,7 +272,7 @@ export class FakeProvider implements AIProvider {
     r.vezes += 1;
 
     const canal = new Canal<EventoAgente>();
-    const execucao = { canal, interrompido: false, acordar: () => undefined as void };
+    const execucao = { canal, interrompido: false, acordar: () => undefined as void, fundo: new Map<string, () => void>() };
     r.rodando = execucao;
 
     const rodar = (async () => {
@@ -303,9 +308,15 @@ export class FakeProvider implements AIProvider {
     return Promise.resolve();
   }
 
+  pararFundo(sessaoId: string, tarefaId: string): Promise<void> {
+    this.sessoes.get(sessaoId)?.rodando?.fundo.get(tarefaId)?.();
+    return Promise.resolve();
+  }
+
   interromper(sessaoId: string): Promise<void> {
     const r = this.sessoes.get(sessaoId);
     if (r?.rodando) {
+      for (const parar of r.rodando.fundo.values()) parar();
       r.rodando.interrompido = true;
       r.rodando.acordar();
       for (const [id, responder] of r.perguntas) {
@@ -391,9 +402,24 @@ export class FakeProvider implements AIProvider {
         case 'escrever': {
           const relativo = passo.naRaiz ? passo.arquivo : join(r.opts.pastaTarefa, passo.arquivo);
           const caminho = join(r.opts.cwd, relativo);
-          canal.enviar({ tipo: 'ferramenta', nome: 'Write', resumo: relativo });
+          const id = randomUUID();
+          canal.enviar({ tipo: 'ferramenta', id, nome: 'Write', resumo: relativo });
           await mkdir(dirname(caminho), { recursive: true });
           await writeFile(caminho, passo.base64 ? Buffer.from(passo.texto, 'base64') : passo.texto);
+          canal.enviar({ tipo: 'ferramenta-fim', id, erro: false, saida: `Arquivo escrito: ${relativo}` });
+          break;
+        }
+        case 'fundo': {
+          const id = randomUUID();
+          const tarefa = `fundo-${id.slice(0, 8)}`;
+          canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });
+          canal.enviar({ tipo: 'ferramenta-fim', id, erro: false, saida: `Rodando em segundo plano (${tarefa}).` });
+          canal.enviar({ tipo: 'fundo', tarefas: [{ id: tarefa, tipo: 'local_bash', descricao: passo.comando }] });
+          await new Promise<void>((ok) => exec.fundo.set(tarefa, ok));
+          exec.fundo.delete(tarefa);
+          canal.enviar({ tipo: 'fundo', tarefas: [] });
+          if (exec.interrompido) return { tipo: 'fim', resultado: 'interrompida' };
+          canal.enviar({ tipo: 'texto', texto: `O comando \`${passo.comando}\` foi parado.` });
           break;
         }
         case 'bayeux': {

@@ -176,6 +176,18 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     expect(entrega.conteudo).toMatchObject({ tipo: 'entrega', semGit: false, arquivos: [{ caminho: 'src/cupom.ts', situacao: 'novo' }] });
     expect((await c.http.get(`${rota}`).set(c.amb.auth).expect(200)).body.tarefa.status).toBe('para-revisar');
 
+    // Prévia na revisão: o mesmo commit e PR que a aprovação vai criar.
+    const { previa } = (await c.http.get(`${rota}/git/previa`).set(c.amb.auth).expect(200)).body;
+    expect(previa).toMatchObject({
+      branch: 'bayeux/T-001-cupom-vencido-sem-mensagem',
+      base: 'main',
+      repo: REPO,
+      tituloCommit: 'fix(T-001): Cupom vencido sem mensagem',
+      tituloPr: 'T-001: Cupom vencido sem mensagem',
+      prExistente: null,
+    });
+    expect(previa.corpoPr).toContain('## Execução');
+
     // 2) Aprovar: commit convencional, push e PR com o resumo; a tarefa vai para Pronto.
     await c.http.post(`${rota}/sessao/perguntas/${entrega.id}`).set(c.amb.auth).send({ tipo: 'permissao', decisao: 'permitir', motivo: '' }).expect(200);
     const log = execFileSync('git', ['log', '--format=%s%n%b', '-1', 'bayeux/T-001-cupom-vencido-sem-mensagem'], { cwd: c.remoto, encoding: 'utf8' });
@@ -190,6 +202,13 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     expect(pr.body).toContain('## Execução');
     expect(pr.body).toContain('Criei src/cupom.ts com a mensagem.');
     expect(pr.body).toContain('## Revisão');
+    expect(pr.body).toBe(previa.corpoPr);
+    const textosDoChat = async () =>
+      ((await c.http.get(`${rota}/sessao`).set(c.amb.auth).expect(200)).body.mensagens as { conteudo: { papel: string; texto?: string } }[])
+        .filter((m) => m.conteudo.papel === 'sistema')
+        .map((m) => m.conteudo.texto ?? '');
+    expect((await textosDoChat()).at(-1)).toMatch(/Commit "fix\(T-001\): Cupom vencido sem mensagem" \([0-9a-f]{7}\) enviado para bayeux\/T-001-cupom-vencido-sem-mensagem\.\nPR #100: /);
+    expect((await c.http.get(`${rota}/git/previa`).set(c.amb.auth).expect(200)).body.previa.prExistente).toMatchObject({ numero: 100 });
     let detalhe = TarefaDetalhe.parse((await c.http.get(rota).set(c.amb.auth).expect(200)).body);
     expect(detalhe.tarefa.status).toBe('pronto');
     let gitDepois = await lerGit(c, rota);
@@ -223,6 +242,10 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     expect(c.eventos).toContainEqual(expect.objectContaining({ tipo: 'notificacao', notificacao: expect.objectContaining({ evento: 'ci-falhou', prioridade: 'alta' }) }));
     expect(gitDepois.ci?.resumo).toBeTruthy();
     expect(await readFile(join(git.worktree!, '.bayeux/tarefas/T-001-cupom-vencido-sem-mensagem/ci.md'), 'utf8')).toMatch(/# CI falhou — PR #100/);
+    // O resultado e o resumo do CI aparecem na conversa da tarefa.
+    const chat = await textosDoChat();
+    expect(chat).toContainEqual(expect.stringMatching(/^CI do PR #100 falhou: test\./));
+    expect(chat).toContainEqual(expect.stringMatching(/^Resumo da falha do CI/));
     // O CI que já falhou não é lido de novo.
     const pedidosAntes = github.pedidos.filter((p) => p.includes('check-runs')).length;
     await c.http.post(`${rota}/git/ci`).set(c.amb.auth).expect(200);

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ListaContas } from './contas.js';
 import { CriacaoDocs } from './docs.js';
 import { ConexaoGithub, GitTarefa, Notificacao } from './git.js';
-import { Mensagem, Pergunta, Sessao } from './agente.js';
+import { AtividadeSessao, Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
@@ -70,7 +70,10 @@ export const Evento = z.discriminatedUnion('tipo', [
   /** Sessão criada ou mudou de estado/custo. */
   z.object({ tipo: z.literal('sessao.atualizada'), projetoId: z.uuid(), sessao: Sessao }),
   /** Mensagem gravada no histórico da conversa. */
+  /** Mensagem nova, ou a mesma regravada (a ferramenta terminou): quem recebe troca pelo `id`. */
   z.object({ tipo: z.literal('sessao.mensagem'), projetoId: z.uuid(), tarefaId: z.uuid(), mensagem: Mensagem }),
+  /** O que o agente está fazendo agora (ferramenta, tempo da vez, segundo plano). */
+  z.object({ tipo: z.literal('sessao.atividade'), projetoId: z.uuid(), tarefaId: z.uuid(), atividade: AtividadeSessao }),
   /** Texto parcial do agente (streaming); não é gravado. A mensagem final chega em `sessao.mensagem`. */
   z.object({
     tipo: z.literal('sessao.delta'),

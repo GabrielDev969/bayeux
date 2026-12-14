@@ -487,3 +487,54 @@ describe('memória do projeto', () => {
     await expect(registrarMemoria(amb.dirProjetos, '!!!', 'x', 'T-003')).rejects.toThrow(/assunto/);
   });
 });
+
+describe('atividade do agente (ajuste da v0.9)', () => {
+  it('mostra a ferramenta rodando, o resultado dela e o segundo plano; "Parar" encerra só o processo', async () => {
+    const roteiros: Roteiros = {
+      inicial: [
+        { tipo: 'escrever', arquivo: 'notas.md', texto: '# notas\n' },
+        { tipo: 'fundo', comando: 'pnpm dev' },
+        { tipo: 'texto', texto: 'Seguindo.' },
+      ],
+      seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
+    };
+    const c = await cenario(roteiros);
+    await c.http.post(c.rota).set(c.amb.auth).expect(201);
+
+    // O processo em segundo plano aparece na atividade, com o tempo da vez.
+    const comFundo = await esperar(() =>
+      c.eventos.find((e) => e.tipo === 'sessao.atividade' && e.atividade.fundo.length === 1),
+    );
+    if (comFundo.tipo !== 'sessao.atividade') throw new Error('evento errado');
+    const fundo = comFundo.atividade.fundo[0]!;
+    expect(fundo.descricao).toBe('pnpm dev');
+    expect(comFundo.atividade.vezDesde).not.toBeNull();
+    expect((await sessao(c)).atividade?.fundo.map((t) => t.descricao)).toEqual(['pnpm dev']);
+
+    // A ferramenta que já terminou foi regravada com o resultado (mesmo id).
+    const escrita = (await sessao(c)).mensagens.find((m) => m.conteudo.papel === 'ferramenta' && m.conteudo.nome === 'Write');
+    expect(escrita?.conteudo).toMatchObject({ papel: 'ferramenta', erro: false, saida: expect.stringContaining('notas.md') });
+    expect(escrita?.conteudo.papel === 'ferramenta' && escrita.conteudo.fim).toBeTruthy();
+    expect(c.eventos.filter((e) => e.tipo === 'sessao.mensagem' && e.mensagem.id === escrita?.id)).toHaveLength(2);
+
+    // Parar o processo: some da lista e o agente segue a vez.
+    await c.http.post(`${c.rota}/fundo/inexistente/parar`).set(c.amb.auth).expect(404);
+    const depois = SessaoDetalhe.parse((await c.http.post(`${c.rota}/fundo/${fundo.id}/parar`).set(c.amb.auth).expect(200)).body);
+    expect(depois.sessao.id).toBeTruthy();
+    await esperar(() => c.eventos.some((e) => e.tipo === 'sessao.mensagem' && e.mensagem.conteudo.papel === 'agente' && e.mensagem.conteudo.texto === 'Seguindo.'));
+    await estadoSessao(c, 'ociosa');
+    const fim = await sessao(c);
+    expect(fim.atividade).toEqual({ sessaoId: fim.sessao.id, vezDesde: null, ferramenta: null, fundo: [] });
+    expect(fim.mensagens.some((m) => m.conteudo.papel === 'agente' && m.conteudo.texto.includes('foi parado'))).toBe(true);
+  });
+
+  it('interromper o agente também encerra o que estava em segundo plano', async () => {
+    const c = await cenario({ inicial: [{ tipo: 'fundo', comando: 'docker compose up' }], seguinte: [] });
+    await c.http.post(c.rota).set(c.amb.auth).expect(201);
+    await esperar(() => c.eventos.some((e) => e.tipo === 'sessao.atividade' && e.atividade.fundo.length === 1));
+    await c.http.post(`${c.rota}/interromper`).set(c.amb.auth).expect(200);
+    const fim = await sessao(c);
+    expect(fim.sessao.estado).toBe('interrompida');
+    expect(fim.atividade?.fundo).toEqual([]);
+  });
+});

@@ -482,6 +482,16 @@ export class ClaudeCodeProvider implements AIProvider {
     }
   }
 
+  async pararFundo(sessaoId: string, tarefaId: string): Promise<void> {
+    const execucao = this.sessoes.get(sessaoId)?.execucao;
+    if (!execucao) return;
+    try {
+      await execucao.consulta.stopTask(tarefaId);
+    } catch (erro) {
+      throw new ErroProvedor(`O Claude Code não parou a tarefa: ${(erro as Error).message}`);
+    }
+  }
+
   async mudarModo(sessaoId: string, modo: ModoPermissao): Promise<void> {
     const registro = this.registro(sessaoId);
     registro.opts.modo = modo;

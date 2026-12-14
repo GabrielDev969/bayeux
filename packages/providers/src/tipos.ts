@@ -61,7 +61,12 @@ export type EventoAgente =
   | { tipo: 'delta'; texto: string }
   /** Bloco de texto completo do agente. */
   | { tipo: 'texto'; texto: string }
-  | { tipo: 'ferramenta'; nome: string; resumo: string }
+  /** `id` liga o uso ao resultado (`ferramenta-fim`); provedores sem id mandam só nome e resumo. */
+  | { tipo: 'ferramenta'; nome: string; resumo: string; id?: string }
+  /** A ferramenta terminou: `saida` é o fim do que ela devolveu (texto puro, cortado). */
+  | { tipo: 'ferramenta-fim'; id: string; erro: boolean; saida: string }
+  /** Tarefas em segundo plano vivas agora (lista inteira: troca a anterior). */
+  | { tipo: 'fundo'; tarefas: { id: string; tipo: string; descricao: string }[] }
   /** O agente espera a resposta: o daemon chama `responderPergunta` com o mesmo `id`. */
   | { tipo: 'pergunta'; id: string; conteudo: ConteudoPergunta }
   /** A pergunta deixou de valer (o agente foi interrompido antes da resposta). */
@@ -94,6 +99,8 @@ export interface AIProvider {
   enviar(sessaoId: string, mensagem: string): AsyncIterable<EventoAgente>;
   responderPergunta(sessaoId: string, perguntaId: string, resposta: RespostaPergunta): Promise<void>;
   interromper(sessaoId: string): Promise<void>;
+  /** Para uma tarefa em segundo plano da vez atual (comando ou subagente); sem vez rodando, não faz nada. */
+  pararFundo(sessaoId: string, tarefaId: string): Promise<void>;
   /** Troca o modo de permissão; com o agente trabalhando, vale a partir da próxima ação. */
   mudarModo(sessaoId: string, modo: ModoPermissao): Promise<void>;
   custo(sessaoId: string): Promise<Custo>;

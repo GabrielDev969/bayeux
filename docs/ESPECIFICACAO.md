@@ -1443,6 +1443,15 @@ A v0.9 liga as tarefas ao git e ao GitHub, no mesmo padrão (token, zod e Swagge
 
 **Eventos**: `github.conexao` (`conexao`), `tarefa.git` (`projetoId`, `tarefaId`, `git`) e `notificacao` (`notificacao`: evento, prioridade, título, corpo, tarefa e link).
 
+**Ajuste da v0.9 — atividade do agente e prévia do PR**
+
+- `GET /projetos/:id/tarefas/:tid/git/previa` → `{ previa }`: branch, base, repo, título e corpo do commit, título e corpo do PR (markdown) e `prExistente`, montados pelo mesmo código da publicação. `previa: null` sem worktree.
+- `GET .../sessao` ganha `atividade`: `vezDesde` (começo da vez do agente), `ferramenta` em andamento (`id`, `nome`, `resumo`, `desde`) e `fundo` (comandos e subagentes em segundo plano: `id`, `tipo`, `descricao`, `desde`). Fica só na memória do daemon e zera quando a vez termina.
+- `POST .../sessao/fundo/:fundoId/parar`: para um processo em segundo plano (Agent SDK `stopTask`); 404 se ele já terminou. Interromper o agente encerra todos.
+- A mensagem `ferramenta` ganha `ferramentaId`, `fim`, `erro` e `saida` (os últimos 4.000 caracteres do resultado, texto puro). Ela é regravada quando a ferramenta termina e chega de novo em `sessao.mensagem` com o mesmo `id`.
+- Evento novo: `sessao.atividade` (`projetoId`, `tarefaId`, `atividade`).
+- A aprovação escreve no chat o commit, o sha, a branch e o link do PR. O resultado do CI (passou, falhou, sem CI) e o resumo da falha também entram na conversa da tarefa.
+
 **Variáveis para testes**: `BAYEUX_GITHUB_API` e `BAYEUX_GITHUB_WEB` (GitHub simulado), `BAYEUX_TELEGRAM_API`, `BAYEUX_CI_INTERVALO_MS` (`0` desliga o polling automático), `BAYEUX_CI_VOLTAS_SEM_CHECK` e `BAYEUX_GITHUB_INTERVALO_MS` (espera do device flow). `git config bayeux.github owner/repo` define o repositório do GitHub quando o `origin` não é do GitHub (espelhos e testes).
 
 ## Decisões em aberto

@@ -72,6 +72,25 @@ export type GitTarefa = z.infer<typeof GitTarefa>;
 export const GitDaTarefa = z.object({ git: GitTarefa.nullable() });
 export type GitDaTarefa = z.infer<typeof GitDaTarefa>;
 
+/**
+ * `GET /projetos/:id/tarefas/:tid/git/previa`: o que "Aprovar" vai fazer, montado com o mesmo código
+ * da publicação (commit, branch, título e corpo do PR em markdown).
+ */
+export const PreviaPublicacao = z.object({
+  branch: z.string(),
+  base: z.string(),
+  repo: z.string().nullable(),
+  tituloCommit: z.string(),
+  corpoCommit: z.string(),
+  tituloPr: z.string(),
+  corpoPr: z.string(),
+  /** PR aberto da branch: aprovar só faz um commit novo e o push nele. */
+  prExistente: z.object({ numero: z.number().int(), url: z.string() }).nullable(),
+});
+export type PreviaPublicacao = z.infer<typeof PreviaPublicacao>;
+export const PreviaDaTarefa = z.object({ previa: PreviaPublicacao.nullable() });
+export type PreviaDaTarefa = z.infer<typeof PreviaDaTarefa>;
+
 // ── Git do projeto ──────────────────────────────────────────────────────────
 
 /** Como o status do Bayeux aparece na issue de origem. */

@@ -8,6 +8,7 @@ import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { useGitDaTarefa } from './useGitDaTarefa';
+import { MarkdownDoPr, usePreviaPublicacao } from './PreviaPublicacao';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
@@ -79,6 +80,8 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
   const [git, setGit] = useGitDaTarefa(projetoId, tarefaId);
   const [ocupado, setOcupado] = useState<'publicar' | 'ci' | 'worktree' | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+  // Descrição do PR, montada dos entregáveis do worktree (como foi enviada).
+  const previa = usePreviaPublicacao(projetoId, tarefaId, !!git?.pr && !!git.worktree, git?.pr ? `${git.pr.numero}` : undefined);
   if (!git || !cliente) return null;
 
   async function executar(qual: 'publicar' | 'ci' | 'worktree', acao: () => Promise<GitTarefa | null>, padrao: string) {
@@ -133,6 +136,15 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
             <span className="text-texto-2">· {ROTULO_PR[git.pr.estado]}</span>
             <ExternalLink size={12} strokeWidth={1.5} className="text-texto-2" />
           </a>
+          {previa && (
+            <details className="text-[12px]">
+              <summary className="cursor-pointer text-texto-2 hover:text-texto">Descrição do PR</summary>
+              <p className="mt-1 font-mono text-[11px] text-texto-2">{previa.tituloCommit}</p>
+              <div className="mt-1">
+                <MarkdownDoPr texto={previa.corpoPr} />
+              </div>
+            </details>
+          )}
           {ci && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
