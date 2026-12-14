@@ -1,8 +1,8 @@
 'use client';
 
-import { ROTULO_DECISAO_PR, ROTULO_ESTADO_CI, type EstadoCheck, type GitTarefa, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
+import { ROTULO_DECISAO_PR, ROTULO_ESTADO_CI, type EstadoCheck, type GitDoProjeto, type GitTarefa, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
 import { Check, CircleAlert, CircleDashed, ExternalLink, GitBranch, GitPullRequest, Minus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
@@ -75,14 +75,49 @@ export function OrigemTarefa({ projetoId, tarefa, aoAtualizar, aoErro }: { proje
 }
 
 /** Branch, worktree, PR e CI da tarefa (v0.9). */
+/**
+ * A tarefa ainda não tem branch: diz por quê, para o usuário não procurar o PR que não existe
+ * (projeto sem git, opção desligada, ou conversa iniciada antes da v0.9, que fica na pasta do projeto).
+ */
+function GitSemBranch({ projetoId }: { projetoId: string }) {
+  const { cliente } = useApp();
+  const [projeto, setProjeto] = useState<GitDoProjeto | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    cliente
+      ?.gitDoProjeto(projetoId)
+      .then((g) => vivo && setProjeto(g))
+      .catch(() => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [cliente, projetoId]);
+  if (!projeto) return null;
+  const texto = !projeto.git
+    ? 'A pasta do projeto não é um repositório git: as tarefas rodam direto nela, sem branch nem PR.'
+    : !projeto.worktreeAtivo
+      ? 'Branch e worktree por tarefa está desligado na tela do projeto: as tarefas rodam na pasta do projeto, sem PR.'
+      : 'Sem branch nem PR. A branch é criada quando o agente começa, e o PR quando você aprova a entrega. Conversas que começaram antes da v0.9 continuam na pasta do projeto: para ter branch e PR, crie uma tarefa nova.';
+  return (
+    <>
+      <Titulo>Git</Titulo>
+      <p className="text-[12px] text-texto-2" data-testid="git-sem-branch">
+        {texto}
+        {projeto.repo && <span className="mt-1 block font-mono text-[11px]">{projeto.repo}</span>}
+      </p>
+    </>
+  );
+}
+
 export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: string; tarefaId: string; aoErro: (m: string) => void }) {
   const { cliente } = useApp();
-  const [git, setGit] = useGitDaTarefa(projetoId, tarefaId);
+  const [git, setGit, carregado] = useGitDaTarefa(projetoId, tarefaId);
   const [ocupado, setOcupado] = useState<'publicar' | 'ci' | 'worktree' | null>(null);
   const [confirmando, setConfirmando] = useState(false);
   // Descrição do PR, montada dos entregáveis do worktree (como foi enviada).
   const previa = usePreviaPublicacao(projetoId, tarefaId, !!git?.pr && !!git.worktree, git?.pr ? `${git.pr.numero}` : undefined);
-  if (!git || !cliente) return null;
+  if (!cliente) return null;
+  if (!git) return carregado ? <GitSemBranch projetoId={projetoId} /> : null;
 
   async function executar(qual: 'publicar' | 'ci' | 'worktree', acao: () => Promise<GitTarefa | null>, padrao: string) {
     setOcupado(qual);
