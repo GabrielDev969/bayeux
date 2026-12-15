@@ -1,7 +1,7 @@
 import { AndamentoProcesso, SessaoDetalhe, TarefaDetalhe, type Pergunta } from '@bayeux/core';
 import { FakeProvider, MSG_GITHUB_NEGADO, ROTEIRO_PADRAO, type PassoRoteiro, type Roteiros } from '@bayeux/providers';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -479,5 +479,51 @@ describe('revisão da v0.14: o histórico também conta', () => {
     expect(erro.getResponse().mensagem).toMatch(/mudou enquanto a entrega era preparada/);
     // A prévia gravada (a da pergunta) continua a de antes.
     expect(JSON.parse(aprovacaoNoBanco(c)!).previa).toMatch(/\S/);
+  });
+});
+
+describe('revisão 3: o commit leva o que foi conferido; o git do Bayeux não roda código do repositório', () => {
+  const worktreeDe = async (c: Cenario) => {
+    const pasta = (await tarefa(c)).pasta;
+    return join(c.amb.dirBase, 'worktrees', c.projetoId, pasta.split('/').pop()!);
+  };
+
+  it('arquivo novo entre a conferência e o commit: o commit é desfeito, nada sai e a aprovação volta', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_CONFERIR_DEPOIS });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    const conferir = await esperar(() => perguntaPendente(c, 'ajuda'));
+    const worktree = await worktreeDe(c);
+    const headAntes = gitEm(worktree)('rev-parse', 'HEAD').trim();
+    // Logo depois da conferência da trava (dentro da fila), algo escreve no worktree.
+    const git = c.amb.app.get(GitService);
+    const original = git.estadoDaEntrega.bind(git);
+    let uma = true;
+    git.estadoDaEntrega = async (t) => {
+      const r = await original(t);
+      if (uma) {
+        uma = false;
+        await writeFile(join(worktree, 'src', 'tarde.ts'), 'export const tarde = true;\n');
+      }
+      return r;
+    };
+    const r = await responder(c, conferir.id, { tipo: 'ajuda', texto: 'Feito' }, 409);
+    expect(r.body.mensagem).toBe('A entrega mudou depois da aprovação.');
+    expect(github.prs).toEqual([]);
+    expect(branchesNoRemoto(c)).toEqual(['main']);
+    expect(gitEm(worktree)('rev-parse', 'HEAD').trim()).toBe(headAntes);
+    expect(gitEm(worktree)('status', '--porcelain', '--', 'src')).toMatch(/cupom\.ts[\s\S]*tarde\.ts|tarde\.ts[\s\S]*cupom\.ts/);
+    expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'aprovacao:aguardando-usuario', 'conferir:pendente', 'publicar:pendente']);
+  });
+
+  it('ganchos do repositório (pre-commit, post-commit, pre-push) não rodam no commit e no push do Bayeux', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_RASCUNHO });
+    const marca = join(c.amb.dirProjetos, 'gancho-rodou');
+    for (const g of ['pre-commit', 'post-commit', 'pre-push'])
+      await writeFile(join(c.pasta, '.git', 'hooks', g), `#!/bin/sh\necho ${g} >> '${marca}'\n`, { mode: 0o755 });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    expect(github.prs).toHaveLength(1);
+    await expect(readFile(marca, 'utf8')).rejects.toThrow();
   });
 });

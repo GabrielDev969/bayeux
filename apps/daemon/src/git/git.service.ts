@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ARQUIVO_DA_ETAPA,
   EntradaEntrega,
@@ -69,8 +69,19 @@ import {
  * (lança para não publicar); `consumir`, na mesma vez, depois do sucesso.
  */
 export interface TravaDaPublicacao {
-  conferir(): Promise<void>;
+  /** Lança para não publicar; devolve a árvore conferida de cada repositório (repoId), para comparar com o commit. */
+  conferir(): Promise<Record<string, string> | void>;
   consumir(): void;
+}
+
+/**
+ * O commit da publicação não tem a árvore conferida pela trava (algo mudou entre a conferência e o `git add -A`): o
+ * commit foi desfeito e nada saiu.
+ */
+export class ConteudoMudouNoCommit extends ConflictException {
+  constructor() {
+    super({ mensagem: 'A entrega mudou depois da aprovação.' });
+  }
 }
 
 const sha256 = (texto: string): string => createHash('sha256').update(texto).digest('hex');
@@ -651,16 +662,17 @@ export class GitService {
   publicar(tarefa: Tarefa, opcoes: { rascunho?: boolean; trava?: TravaDaPublicacao } = {}): Promise<GitTarefa[]> {
     return this.fila.rodar(tarefa.id, async () => {
       // A trava (v0.14) confere a aprovação na mesma vez da fila do commit: nada muda entre conferir e publicar.
-      await opcoes.trava?.conferir();
+      const arvores = (await opcoes.trava?.conferir()) ?? null;
       let gits: GitTarefa[];
-      if (this.linhasDoWorkspace(tarefa).length) gits = await this.publicarWorkspace(tarefa, opcoes);
+      if (this.linhasDoWorkspace(tarefa).length) gits = await this.publicarWorkspace(tarefa, opcoes, arvores);
       else {
         const linha = linhaGit(this.banco, tarefa.id);
         if (!linha?.worktree)
           throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
         try {
-          gits = [await this.publicarNoWorktree(tarefa, linha.worktree, opcoes)];
+          gits = [await this.publicarNoWorktree(tarefa, linha.worktree, opcoes, arvores)];
         } catch (erro) {
+          if (erro instanceof ConteudoMudouNoCommit) throw erro;
           throw this.falhaAoPublicar(tarefa, '', erro);
         }
       }
@@ -726,15 +738,17 @@ export class GitService {
    * Estado do que a publicação levaria: a `assinatura` (acima), só as árvores (`arvores`, sem o texto do PR) e o
    * `HEAD` de cada worktree que existe (`cabecas`, por repoId), para amarrar também o histórico.
    */
-  async estadoDaEntrega(tarefa: Tarefa): Promise<{ assinatura: string; arvores: string; cabecas: Record<string, string> }> {
+  async estadoDaEntrega(tarefa: Tarefa): Promise<{ assinatura: string; arvores: string; cabecas: Record<string, string>; arvoresPorRepo: Record<string, string> }> {
     const partes: string[] = [];
     const arvores: string[] = [];
     const cabecas: Record<string, string> = {};
+    const arvoresPorRepo: Record<string, string> = {};
     for (const p of this.paresDaAssinatura(tarefa)) {
       let arvore: string;
       if (await existe(p.pasta)) {
         const topo = (await raizDoRepositorio(p.pasta)) ?? p.pasta;
         arvore = await arvoreDoConteudo(topo, p.fora, p.id);
+        arvoresPorRepo[p.id] = arvore;
         const head = await git(topo, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         if (head.codigo === 0) cabecas[p.id] = head.saida.trim();
       }
@@ -749,7 +763,7 @@ export class GitService {
       partes.push(`${p.id}:${arvore}:${sha256(`${textos.tituloPr}\0${textos.corpoPr}`)}`);
       arvores.push(`${p.id}:${arvore}`);
     }
-    return { assinatura: partes.join('|'), arvores: arvores.join('|'), cabecas };
+    return { assinatura: partes.join('|'), arvores: arvores.join('|'), cabecas, arvoresPorRepo };
   }
 
   /**
@@ -907,18 +921,37 @@ export class GitService {
     return [...new Set(['.bayeux', dadosDe(this.banco, ws).relativa])];
   }
 
-  private async publicarNoWorktree(tarefa: Tarefa, raiz: string, opcoes: { rascunho?: boolean }): Promise<GitTarefa> {
+  /**
+   * Depois do commit e antes do push: a árvore do `HEAD` é a que a trava conferiu? Se não, desfaz os commits desta
+   * publicação (`reset --soft`, o conteúdo fica no worktree) e lança `ConteudoMudouNoCommit`. Sem trava, nada.
+   */
+  private async conferirCommit(topo: string, repoId: string, arvores: Record<string, string> | null, feitos: string[]): Promise<void> {
+    if (!arvores || !(repoId in arvores)) return;
+    const r = await git(topo, ['rev-parse', 'HEAD^{tree}']);
+    if (r.codigo === 0 && r.saida.trim() === arvores[repoId]) return;
+    for (const pasta of feitos) {
+      const head = (await git(pasta, ['rev-parse', 'HEAD'])).saida.trim();
+      this.commitsDoBayeux.delete(head);
+      await git(pasta, ['reset', '--soft', '-q', 'HEAD^']);
+    }
+    throw new ConteudoMudouNoCommit();
+  }
+
+  private async publicarNoWorktree(tarefa: Tarefa, raiz: string, opcoes: { rascunho?: boolean }, arvores: Record<string, string> | null = null): Promise<GitTarefa> {
     const linha = linhaGit(this.banco, tarefa.id)!;
     if (!linha.repo) throw new Error('O remoto origin não é do GitHub (ou não existe).');
     const provedor = await this.github.provedor();
     const topo = (await raizDoRepositorio(raiz)) ?? raiz;
 
     const textos = await this.textosDaPublicacao(tarefa, raiz, linha.repo);
+    let commitou: boolean;
     try {
-      if (await commitarTudo(topo, dadosDe(this.banco, buscarProjeto(this.banco, tarefa.projetoId)).tarefas, textos.tituloCommit, textos.corpoCommit)) await this.lembrarCommit(topo);
+      commitou = await commitarTudo(topo, dadosDe(this.banco, buscarProjeto(this.banco, tarefa.projetoId)).tarefas, textos.tituloCommit, textos.corpoCommit);
+      if (commitou) await this.lembrarCommit(topo);
     } catch (erro) {
       throw new Error((erro as Error).message, { cause: erro });
     }
+    await this.conferirCommit(topo, '', arvores, commitou ? [topo] : []);
     // Nada novo e o PR já existe: só confere o estado.
     const enviarCommits = (await this.temCommitsParaEnviar(topo, linha)) || !linha.prNumero;
     return (await this.enviarAoPr(tarefa, linha, topo, textos, provedor, enviarCommits, opcoes)).git;
@@ -989,7 +1022,8 @@ export class GitService {
    * (`sem-mudancas`); os outros vão ao PR, como no projeto de um repositório. Confere que todos os que mudaram
    * têm GitHub antes do primeiro push. No fim, cada PR ganha a seção "Parte de:" com os dos outros repositórios.
    */
-  private async publicarWorkspace(tarefa: Tarefa, opcoes: { rascunho?: boolean } = {}): Promise<GitTarefa[]> {
+  private async publicarWorkspace(tarefa: Tarefa, opcoes: { rascunho?: boolean } = {}, arvores: Record<string, string> | null = null): Promise<GitTarefa[]> {
+    const feitos: string[] = [];
     const ws = buscarProjeto(this.banco, tarefa.projetoId);
     const fora = this.foraDoCommitDoWorkspace(ws);
     const linhas = this.linhasDoWorkspace(tarefa);
@@ -1018,7 +1052,11 @@ export class GitService {
           continue;
         }
         const topo = (await raizDoRepositorio(linha.worktree)) ?? linha.worktree;
-        if (await commitarTudo(topo, fora, textos.tituloCommit, textos.corpoCommit)) await this.lembrarCommit(topo);
+        if (await commitarTudo(topo, fora, textos.tituloCommit, textos.corpoCommit)) {
+          await this.lembrarCommit(topo);
+          feitos.push(topo);
+        }
+        await this.conferirCommit(topo, linha.repoId, arvores, feitos);
         planos.push({ linha, topo, novos: await this.temCommitsParaEnviar(topo, linha), textos });
       }
       const semGithub = planos.find((p) => (p.novos || p.linha.prNumero) && !p.linha.repo);
@@ -1062,6 +1100,7 @@ export class GitService {
         if (novo !== corpo) await provedor.atualizarPr(pr.linha.repo!, pr.numero, novo);
       }
     } catch (erro) {
+      if (erro instanceof ConteudoMudouNoCommit) throw erro;
       throw this.falhaAoPublicar(tarefa, atual, erro);
     }
     for (const l of linhas) this.avisar(tarefa.projetoId, tarefa.id, l.repoId);

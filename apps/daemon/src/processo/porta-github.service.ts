@@ -3,7 +3,7 @@ import { travaDoPasso, type AndamentoProcesso, type ConteudoPergunta, type GitTa
 import { eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { tarefas as tabelaTarefas } from '../banco/schema';
-import { GitService, type TravaDaPublicacao } from '../git/git.service';
+import { ConteudoMudouNoCommit, GitService, type TravaDaPublicacao } from '../git/git.service';
 import { IssuesService } from '../git/issues.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ProcessoService } from './processo.service';
@@ -70,7 +70,19 @@ export class PortaGithubService implements OnModuleInit {
    */
   async publicar(tarefa: Tarefa, passo: PassoProcesso | null, opcoes: { tentarDeNovo?: boolean } = {}): Promise<GitTarefa[]> {
     const { trava, semTrava } = this.travaDe(tarefa, passo, opcoes.tentarDeNovo ?? false);
-    const gits = await this.git.publicar(tarefa, { ...(passo?.rascunho ? { rascunho: true } : {}), ...(trava ? { trava } : {}) });
+    let gits: GitTarefa[];
+    try {
+      gits = await this.git.publicar(tarefa, { ...(passo?.rascunho ? { rascunho: true } : {}), ...(trava ? { trava } : {}) });
+    } catch (erro) {
+      // Mudou entre a conferência e o commit: o commit foi desfeito, nada saiu; a aprovação volta.
+      if (erro instanceof ConteudoMudouNoCommit) {
+        this.processo.gravarAprovacao(tarefa.id, null);
+        const a = this.processo.andamento(tarefa.id);
+        if (a) await this.reabrirAprovacao(tarefa, a, passo);
+        throw new EntregaMudou();
+      }
+      throw erro;
+    }
     if (semTrava) this.registrar(tarefa, `Publicado sem aprovação (${semTrava}).`);
     return gits;
   }
@@ -99,11 +111,14 @@ export class PortaGithubService implements OnModuleInit {
           if (!aprovacao) throw new ConflictException({ mensagem: SEM_APROVACAO });
           // O conteúdo (árvore e texto do PR) e o histórico (`HEAD` da prévia, ou um commit do Bayeux em cima) têm de bater.
           const historico = aprovacao.cabecas ? await this.git.historicoConfere(tarefa, aprovacao.cabecas) : false;
-          if (!historico || (await this.git.assinaturaDoWorktree(tarefa)) !== aprovacao.assinatura) {
+          const estado = historico ? await this.git.estadoDaEntrega(tarefa) : null;
+          if (!estado || estado.assinatura !== aprovacao.assinatura) {
             this.processo.gravarAprovacao(tarefa.id, null);
             await this.reabrirAprovacao(tarefa, this.processo.andamento(tarefa.id) ?? a, passo);
             throw new EntregaMudou();
           }
+          // O commit tem de levar exatamente estas árvores (o `GitService` confere antes do push).
+          return estado.arvoresPorRepo;
         },
         consumir: () => this.processo.gravarAprovacao(tarefa.id, null),
       },

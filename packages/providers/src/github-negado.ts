@@ -17,6 +17,8 @@ interface Palavra {
   citada: boolean;
   /** Primeira palavra de um trecho que recebe a saída de outro por `|` (a entrada do comando vem do pipe). */
   aposPipe?: boolean;
+  /** Marca onde o trecho foi cortado por `$(` ou crase: ali entra a saída de outro comando, que não dá para ler. */
+  substituicao?: boolean;
 }
 
 /**
@@ -61,9 +63,12 @@ function trechos(comando: string): Palavra[][] {
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
-    } else if (c === '$' && comando[i + 1] === '(') {
+    } else if ((c === '$' && comando[i + 1] === '(') || c === '`') {
+      // `git $(echo push)`: o lugar da substituição fica marcado no trecho cortado.
+      fecharPalavra();
+      atual.push({ texto: c === '`' ? '`' : '$(', citada: false, substituicao: true });
       fecharTrecho();
-      i++;
+      if (c === '$') i++;
     } else if (c === '|' && comando[i + 1] === '|') {
       fecharTrecho();
       i++;
@@ -114,8 +119,20 @@ const COM_POSICIONAL = new Set(['timeout']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'csh', 'tcsh']);
 /** Opções globais do git que levam valor na palavra seguinte. */
 const GIT_COM_VALOR = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path']);
-/** Chave de configuração do git que muda para onde (ou o quê) o push vai: alias, reescrita de URL, pushurl. */
-const CHAVE_PERIGOSA = /^(alias\.|url\.|include\.|includeif\.|credential\.|core\.hookspath$|core\.sshcommand$)|pushurl|insteadof/i;
+/**
+ * `git -c chave=valor` (e `--config-env`): só chaves da lista de seguras (cor, formato, autor). O resto pode rodar
+ * programa (`core.pager`, `core.fsmonitor`, `core.sshCommand`, `diff.*.textconv`...) ou mudar o push (alias, `url.*`).
+ */
+function chaveSegura(chave: string, valor: string | null): boolean {
+  const k = chave.toLowerCase();
+  if (/^color\./.test(k) || /^log\./.test(k)) return true;
+  if (['core.quotepath', 'user.name', 'user.email', 'safe.directory'].includes(k)) return true;
+  if (/^diff\./.test(k)) return k !== 'diff.external' && !/\.(textconv|command)$/.test(k);
+  if (/^pager\./.test(k)) return valor === 'false';
+  return false;
+}
+/** Chave simples de `git config <chave>` (ler um valor). */
+const CHAVE_DE_CONFIG = /^[A-Za-z0-9-]+(\.[^=\s]+)+$/;
 /**
  * Subcomandos do git que o agente pode usar (lista de permitidos: um alias, ou um subcomando que não está aqui,
  * é negado). `commit`, branch nova e `worktree add` só sem processo; `branch` e `tag` só para listar.
@@ -147,8 +164,12 @@ function gitNegado(resto: string[], ctx: Contexto): boolean {
   while (i < resto.length && resto[i]!.startsWith('-')) {
     const opcao = resto[i]!;
     const valor = GIT_COM_VALOR.has(opcao) ? (resto[i + 1] ?? '') : opcao.includes('=') ? opcao.slice(opcao.indexOf('=') + 1) : '';
-    // `git -c alias.p=push p`, `git -c url.x.pushInsteadOf=...`: muda o que o push faz.
-    if ((opcao === '-c' || opcao === '--config-env' || opcao.startsWith('--config-env=')) && CHAVE_PERIGOSA.test(valor.split('=')[0] ?? '')) return true;
+    // `git -c alias.p=push p`, `-c core.pager=...`: só chaves seguras (o valor de `--config-env` vem do ambiente).
+    if (opcao === '-c') {
+      const igual = valor.indexOf('=');
+      if (!chaveSegura(igual < 0 ? valor : valor.slice(0, igual), igual < 0 ? 'true' : valor.slice(igual + 1))) return true;
+    }
+    if ((opcao === '--config-env' || opcao.startsWith('--config-env=')) && !chaveSegura(valor.split('=')[0] ?? '', null)) return true;
     i += GIT_COM_VALOR.has(opcao) ? 2 : 1;
   }
   const sub = resto[i];
@@ -157,6 +178,11 @@ function gitNegado(resto: string[], ctx: Contexto): boolean {
   if (ctx.viaXargs && (sub === undefined || /[{}%]/.test(sub))) return true;
   if (sub === undefined) return false;
   if (!GIT_PERMITIDOS.has(sub)) return true;
+  // Opções que rodam programa: diff externo, textconv, pager para arquivos, upload-pack do fetch, navegador do help.
+  if (args.some((a) => /^--(ext-diff|textconv|upload-pack|open-files-in-pager)(=|$)/.test(a))) return true;
+  if (sub === 'fetch' && args.some((a) => a === '-u' || /^-[A-Za-z]*u/.test(a))) return true;
+  if (sub === 'grep' && args.some((a) => /^-[A-Za-z]*O/.test(a))) return true;
+  if (sub === 'help' && args.some((a) => a === '-w' || a === '--web' || /^-[A-Za-z]*w/.test(a))) return true;
   const posicionais = args.filter((a) => !a.startsWith('-'));
   if (sub === 'config') return configNegado(args);
   if (sub === 'remote') return !(args.length === 0 || (args.length === 1 && (args[0] === '-v' || args[0] === '--verbose')) || ['get-url', 'show'].includes(posicionais[0] ?? ''));
@@ -174,15 +200,18 @@ function gitNegado(resto: string[], ctx: Contexto): boolean {
   return false;
 }
 
-/** `git config`: só leitura (`--get*`, `--list`, `get`/`list`, ou uma chave só, sem valor); escrever é negado. */
+/**
+ * `git config`: só leitura (`--get*`, `--list`, `get <chave>`, `list` ou uma chave simples sozinha); `edit`, `set`,
+ * `unset`, `rename-section`, `remove-section`, `-e`, chave com valor e qualquer outra opção são escrita, negados.
+ */
 function configNegado(args: string[]): boolean {
   if (args.some((a) => a.startsWith('-') && !CONFIG_LEITURA.test(a))) return true;
   const posicionais = args.filter((a) => !a.startsWith('-'));
+  if (['edit', 'set', 'unset', 'rename-section', 'remove-section'].includes(posicionais[0] ?? '')) return true;
   if (posicionais[0] === 'list') return posicionais.length > 1;
-  if (posicionais[0] === 'get') return posicionais.length > 2;
-  const leitura = args.some((a) => /^--get/.test(a) || a === '--list' || a === '-l');
-  // Sem `--get`: uma chave só (ler); chave e valor seria escrever.
-  return leitura ? posicionais.length > 2 : posicionais.length > 1;
+  if (posicionais[0] === 'get') return posicionais.length !== 2 || !CHAVE_DE_CONFIG.test(posicionais[1]!);
+  if (args.some((a) => /^--get/.test(a) || a === '--list' || a === '-l')) return posicionais.length > 2;
+  return posicionais.length !== 1 || !CHAVE_DE_CONFIG.test(posicionais[0]!);
 }
 
 /**
@@ -235,18 +264,77 @@ function ghNegado(resto: string[], ctx: Contexto): boolean {
   return !acao || !GH_LEITURA.has(acao);
 }
 
+/** Opções do shell que levam valor na palavra seguinte. */
+const SHELL_COM_VALOR = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
+
+/**
+ * Shell sem `-c`: lê o comando da entrada (pipe, `<`, `<<<`, heredoc, `<(...)`, `/dev/stdin`, `/dev/fd/*`, `-s`)? Aí
+ * não dá para conferir, negado. Shell rodando um arquivo de script (`bash scripts/x.sh`) passa: a skill de entrega
+ * roda os scripts dela. O `git push` de dentro do script esbarra na barreira do push (`barreiraDoPush`); o `gh` que
+ * escreve de dentro de um script NÃO é coberto (lacuna conhecida).
+ */
+function shellPelaEntrada(trecho: Palavra[], args: Palavra[]): boolean {
+  let script: Palavra | null = null;
+  for (let k = 0; k < args.length; k++) {
+    const a = args[k]!;
+    if (a.substituicao) return true;
+    if (a.texto === '--') {
+      script = args[k + 1] ?? null;
+      break;
+    }
+    if (/^[-+]/.test(a.texto)) {
+      if (/^-[A-Za-z]*s[A-Za-z]*$/.test(a.texto)) return true;
+      if (SHELL_COM_VALOR.has(a.texto)) k++;
+      continue;
+    }
+    if (/^[<>]/.test(a.texto)) return true;
+    script = a;
+    break;
+  }
+  if (!script) return trecho[0]!.aposPipe === true;
+  return script.substituicao === true || /^(\/dev\/(stdin|fd\/)|\/proc\/self\/fd\/|-$)/.test(script.texto) || /\$\(|`/.test(script.texto);
+}
+
+/** `find ... -exec|-execdir|-ok|-okdir <comando> {} ;|+`: o comando é conferido (com `{}` vindo de fora, como no xargs). */
+function findNegado(args: Palavra[], ctx: Contexto): boolean {
+  for (let k = 0; k < args.length; k++) {
+    if (!['-exec', '-execdir', '-ok', '-okdir'].includes(args[k]!.texto)) continue;
+    const fim = args.findIndex((a, n) => n > k && (a.texto === ';' || a.texto === '+'));
+    const comando = args.slice(k + 1, fim < 0 ? undefined : fim);
+    if (trechoNegado(comando, { ...ctx, viaXargs: true, profundidade: ctx.profundidade + 1 })) return true;
+    if (fim < 0) break;
+    k = fim;
+  }
+  return false;
+}
+
+/** `watch [opções] <comando>`: o comando (que o watch passa ao `sh -c`, ou roda direto com `-x`) é conferido. */
+function watchNegado(args: string[], ctx: Contexto): boolean {
+  let k = 0;
+  while (k < args.length && args[k]!.startsWith('-')) k += ['-n', '--interval', '-q', '--equexit'].includes(args[k]!) ? 2 : 1;
+  return ctx.profundidade > 3 || comandoNegado(args.slice(k).join(' '), { ...ctx, profundidade: ctx.profundidade + 1 });
+}
+
 /** Um trecho do comando escreve no GitHub? Olha o programa e os embrulhos (`env`, `xargs`, `sudo -u x`, `sh -c '...'`). */
 function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   let i = 0;
   let viaXargs = ctx.viaXargs;
   const ehAtribuicao = (p: Palavra | undefined) => !!p && !p.citada && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p.texto);
-  while (ehAtribuicao(palavras[i])) i++;
+  const substituida = (p: Palavra | undefined) => !!p && (p.substituicao === true || /\$\(|`/.test(p.texto));
+  while (ehAtribuicao(palavras[i])) {
+    // `X=$(pwd) cmd`: a substituição é o valor da variável.
+    if (palavras[i]!.texto.endsWith('=') && palavras[i + 1]?.substituicao) i++;
+    i++;
+  }
   // Expansão de chaves (`g{i,}t`, `git pu{s,}h`) muda o comando depois da leitura: negada no programa e no git/gh.
   const chaves = (p: Palavra | undefined) => !!p && !p.citada && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(p.texto);
   while (i < palavras.length) {
-    if (chaves(palavras[i])) return true;
+    // Programa vindo de uma substituição (`$(echo git) push`, `` `echo gh` ``): não dá para saber o que roda.
+    if (chaves(palavras[i]) || substituida(palavras[i])) return true;
     const prog = basename(palavras[i]!.texto);
     if ((prog === 'git' || prog === 'gh') && palavras.slice(i + 1).some(chaves)) return true;
+    if (prog === 'find') return findNegado(palavras.slice(i + 1), { ...ctx, viaXargs });
+    if (prog === 'watch') return watchNegado(palavras.slice(i + 1).map((x) => x.texto), ctx);
     const comValor = EMBRULHOS[prog];
     if (comValor) {
       if (prog === 'xargs') viaXargs = true;
@@ -272,13 +360,7 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
       if (ctx.profundidade > 3) return true;
       if (prog === 'eval') return comandoNegado(resto.join(' '), { ...ctx, viaXargs, profundidade: ctx.profundidade + 1 });
       const k = resto.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a));
-      if (k < 0) {
-        // Shell sem `-c` lendo o comando da entrada (pipe, `<<<` ou heredoc): não dá para conferir, negado.
-        // Shell rodando um arquivo de script (`bash scripts/x.sh`) passa: a skill de entrega roda os scripts dela.
-        // O `git push` de dentro do script esbarra na barreira do push (`barreiraDoPush`); o `gh` que escreve de
-        // dentro de um script NÃO é coberto (lacuna conhecida).
-        return palavras[0]!.aposPipe === true || resto.some((a) => a.startsWith('<<'));
-      }
+      if (k < 0) return shellPelaEntrada(palavras, palavras.slice(i + 1));
       const texto = resto[k + 1];
       if (viaXargs && (texto === undefined || /[{}%]/.test(texto))) return true;
       return comandoNegado(texto ?? '', { ...ctx, viaXargs: false, profundidade: ctx.profundidade + 1 });
