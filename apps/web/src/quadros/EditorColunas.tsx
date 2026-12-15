@@ -1,8 +1,8 @@
 'use client';
 
-import { COR_DO_PAPEL, PAPEIS_COLUNA, ROTULO_PAPEL_COLUNA, STATUS_TAREFA, type Coluna, type PapelColuna, type QuadroBoard, type StatusTarefa } from '@bayeux/core';
+import { COR_DO_PAPEL, PAPEIS_COLUNA, ROTULO_PAPEL_COLUNA, ROTULO_STATUS_TAREFA, STATUS_TAREFA, type Coluna, type PapelColuna, type QuadroBoard, type StatusTarefa } from '@bayeux/core';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
@@ -47,8 +47,11 @@ function Linha({
 }) {
   const { cliente } = useApp();
   const [nome, setNome] = useState(coluna.nome);
-  const [tirando, setTirando] = useState(false);
-  const [destino, setDestino] = useState(outras[0]?.id ?? '');
+  const [tirando, setTirando] = useState<string | null>(null);
+
+  useEffect(() => setNome(coluna.nome), [coluna.nome]);
+  const [escolhido, setDestino] = useState('');
+  const destino = outras.some((o) => o.id === escolhido) ? escolhido : (outras[0]?.id ?? '');
 
   async function editar(mudanca: Parameters<NonNullable<typeof cliente>['editarColuna']>[2]) {
     if (!cliente) return;
@@ -66,11 +69,11 @@ function Linha({
     try {
       await cliente.tirarColuna(projetoId, coluna.id, moverPara ? { moverPara } : {});
       aoErro(null);
-      setTirando(false);
+      setTirando(null);
       aoMudar();
     } catch (e) {
       if (e instanceof ErroDaemon && e.statusCode === 409) {
-        setTirando(true);
+        setTirando(e.message);
         return;
       }
       aoErro(e instanceof ErroDaemon ? e.message : 'Não foi possível tirar a coluna.');
@@ -98,7 +101,7 @@ function Linha({
         <select aria-label={`Cor da coluna ${coluna.nome}`} className={seletor} value={coluna.cor} onChange={(e) => void editar({ cor: e.target.value as StatusTarefa })}>
           {STATUS_TAREFA.map((c) => (
             <option key={c} value={c}>
-              {c}
+              {ROTULO_STATUS_TAREFA[c]}
             </option>
           ))}
         </select>
@@ -114,9 +117,14 @@ function Linha({
           </Botao>
         </div>
       </div>
-      {tirando && (
+      {tirando !== null && (
         <div className="flex flex-wrap items-center gap-2 text-[13px] text-texto">
-          <span>Esta coluna tem tarefas. Para onde elas vão?</span>
+          <span>{tirando}</span>
+          {outras.length === 0 ? (
+            <span>Não há outra coluna para receber as tarefas: crie uma antes de tirar esta.</span>
+          ) : (
+            <>
+              <span>Para onde elas vão?</span>
           <select aria-label="Mover as tarefas para" className={seletor} value={destino} onChange={(e) => setDestino(e.target.value)}>
             {outras.map((o) => (
               <option key={o.id} value={o.id}>
@@ -127,7 +135,9 @@ function Linha({
           <Botao tamanho="pequeno" variante="perigo" disabled={!destino} onClick={() => void tirar(destino)}>
             Tirar a coluna
           </Botao>
-          <Botao tamanho="pequeno" variante="fantasma" onClick={() => setTirando(false)}>
+            </>
+          )}
+          <Botao tamanho="pequeno" variante="fantasma" onClick={() => setTirando(null)}>
             Cancelar
           </Botao>
         </div>

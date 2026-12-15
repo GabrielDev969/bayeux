@@ -160,10 +160,19 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
 function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }: { projetoId: string; quadro: QuadroBoard; propostaInicial: ConfigurarBoard | null; aoDispensarProposta: () => void }) {
   const { cliente } = useApp();
   const [configurando, setConfigurando] = useState(false);
+  const [propostaBuscada, setProposta] = useState<ConfigurarBoard | null>(null);
   const decidindo = propostaInicial !== null && !configurando;
   const [avisos, setAvisos] = useState<string[]>([]);
   const [confirmando, setConfirmando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+
+  async function configurarAgora() {
+    if (cliente && !quadro.configurado && !propostaInicial) {
+      const p = await cliente.propostaBoard(projetoId, quadro.id).catch(() => null);
+      if (p) setProposta(p);
+    }
+    setConfigurando(true);
+  }
 
   async function ler() {
     if (!cliente) return;
@@ -227,7 +236,7 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
         <Configurar
           projetoId={projetoId}
           quadro={quadro}
-          proposta={propostaInicial}
+          proposta={propostaInicial ?? propostaBuscada}
           aoFechar={() => {
             setConfigurando(false);
             aoDispensarProposta();
@@ -235,7 +244,7 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
         />
       ) : decidindo ? null : (
         <div className="flex flex-wrap items-center gap-2">
-          <Botao tamanho="pequeno" variante={quadro.configurado ? 'secundaria' : 'primaria'} onClick={() => setConfigurando(true)}>
+          <Botao tamanho="pequeno" variante={quadro.configurado ? 'secundaria' : 'primaria'} onClick={() => void configurarAgora()}>
             {quadro.configurado ? 'Mudar a configuração' : 'Configurar agora'}
           </Botao>
           <Botao tamanho="pequeno" onClick={() => void ler()}>
