@@ -311,7 +311,12 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       let lista: IssueRemota[];
       let cortado: boolean;
       try {
-        ({ issues: lista, cortado } = await provedor.issuesDoProject(filtro.project, filtro));
+        const r = await provedor.itensDoProject(filtro.project, filtro);
+        cortado = r.cortado;
+        // Só issues abertas, sem os campos do board.
+        lista = r.itens
+          .filter((i) => !i.issue.fechada)
+          .map(({ issue: { issueId: _id, pai: _pai, fechada: _f, ...issue } }) => issue);
       } catch (erro) {
         const aviso = filtro.project.startsWith('@me/')
           ? ' Projects de usuário podem não aceitar o token do GitHub App: use um token clássico com read:project.'

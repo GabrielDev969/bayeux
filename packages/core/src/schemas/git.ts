@@ -500,13 +500,37 @@ export type ResultadoTesteNotificacao = z.infer<typeof ResultadoTesteNotificacao
 
 // ── Issues como tarefas ─────────────────────────────────────────────────────
 
-/** `https://github.com/orgs/<org>/projects/<n>[/views/...]` (ou `users/<login>`) vira `<dono>/<n>`; o resto fica igual. */
-export function projectDoLink(valor: string): string {
+export interface LinkDoProject {
+  /** `dono/número`. */
+  project: string;
+  /** Número da visão (`/views/<v>`), se o link for de uma. */
+  visao: number | null;
+  /** `filterQuery` do link (já decodificado), se tiver. */
+  filterQuery: string | null;
+}
+
+/** Lê o link do navegador `orgs|users/<x>/projects/<n>[/views/<v>][?filterQuery=...]`; `null` se não for um link de Project. */
+export function lerLinkDoProject(valor: string): LinkDoProject | null {
   const m =
-    /^https?:\/\/(?:www\.)?github\.com\/(?:orgs|users)\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/projects\/(\d{1,6})(?:[/?#].*)?$/i.exec(
+    /^https?:\/\/(?:www\.)?github\.com\/(?:orgs|users)\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/projects\/(\d{1,6})(?:\/views\/(\d{1,6}))?([/?#].*)?$/i.exec(
       valor.trim(),
     );
-  return m ? `${m[1]}/${m[2]}` : valor;
+  if (!m) return null;
+  let filterQuery: string | null = null;
+  const consulta = /[?&]filterQuery=([^&#]*)/.exec(m[4] ?? '');
+  if (consulta) {
+    try {
+      filterQuery = decodeURIComponent(consulta[1]!.replace(/\+/g, ' ')) || null;
+    } catch {
+      filterQuery = null;
+    }
+  }
+  return { project: `${m[1]}/${m[2]}`, visao: m[3] ? Number(m[3]) : null, filterQuery };
+}
+
+/** `https://github.com/orgs/<org>/projects/<n>[/views/...]` (ou `users/<login>`) vira `<dono>/<n>`; o resto fica igual. */
+export function projectDoLink(valor: string): string {
+  return lerLinkDoProject(valor)?.project ?? valor;
 }
 
 export const FiltroIssues = z.object({
@@ -516,6 +540,16 @@ export const FiltroIssues = z.object({
   responsavel: z.string().trim().max(100).optional(),
   /** Valor do campo Status do board (ex.: Ready); só com o GitHub Project. */
   status: z.string().trim().max(100).optional(),
+  /** Número da visão do board; a busca usa o filtro dela. */
+  visao: z.number().int().positive().optional(),
+  /** Consulta livre na sintaxe do filtro do board (ex.: `status:Ready assignee:@me`). */
+  consulta: z.string().trim().max(300).optional(),
+  /** Valor do campo Priority do board (ex.: P1). */
+  prioridade: z.string().trim().max(100).optional(),
+  /** Valor do campo Item Type do board (ex.: Bug). */
+  itemType: z.string().trim().max(100).optional(),
+  /** Valor do campo Size do board (ex.: M). */
+  tamanho: z.string().trim().max(100).optional(),
   /**
    * GitHub Project: `org/12` ou `@me/3` (usuário). Aceita também o link colado do navegador
    * (`https://github.com/orgs/org/projects/12`, com ou sem `/views/...`). Sem ele, as issues do repositório.

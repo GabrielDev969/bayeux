@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { CampoBoard, VisaoBoard } from '@bayeux/core';
 
 /**
  * GitHub simulado para os testes da v0.9: login pelo navegador (device flow), usuário, PRs, checks,
@@ -35,6 +36,64 @@ export interface IssueFalsa {
   responsaveis?: string[];
   /** Valor do campo Status no board (GitHub Project). */
   statusNoBoard?: string;
+  /** Issue fechada (o padrão é aberta). */
+  fechada?: boolean;
+  /** Issue pai nativa (sub-issues). */
+  pai?: { repo: string; numero: number };
+}
+
+export interface ItemFalso {
+  itemId: string;
+  repo: string;
+  numero: number;
+  /** Valor por id do campo; o `valor` de single_select é o nome da opção. */
+  valores: Record<string, { valor: string | null; atualizadoEm: string }>;
+  atualizadoPor: string | null;
+}
+
+/** Project v2 simulado (v0.13): campos, visões e itens do board. */
+export interface ProjectFalso {
+  /** Login do dono (organização, ou usuário com `usuario`). */
+  dono: string;
+  numero: number;
+  id: string;
+  titulo: string;
+  podeEscrever: boolean;
+  usuario?: boolean;
+  campos: CampoBoard[];
+  visoes: VisaoBoard[];
+  itens: ItemFalso[];
+}
+
+/** Monta o board igual ao do Wave Painel (org GroupWave-Painel-3-0, Project 1) e o registra no falso. */
+export function boardDoPainel(falso: GithubFalso): ProjectFalso {
+  const opcoes = (prefixo: string, nomes: string[]) =>
+    nomes.map((nome) => ({ id: `${prefixo}-${nome.toLowerCase().replace(/\s+/g, '-')}`, nome }));
+  const board: ProjectFalso = {
+    dono: 'GroupWave-Painel-3-0',
+    numero: 1,
+    id: 'PVT_painel',
+    titulo: 'Painel 3.0',
+    podeEscrever: true,
+    campos: [
+      {
+        id: 'F_status',
+        nome: 'Status',
+        tipo: 'single_select',
+        opcoes: opcoes('st', ['Triage', 'Backlog', 'Refinement', 'Ready', 'In progress', 'In review', 'Done', 'Blocked']),
+      },
+      { id: 'F_priority', nome: 'Priority', tipo: 'single_select', opcoes: opcoes('pr', ['P0', 'P1', 'P2']) },
+      { id: 'F_size', nome: 'Size', tipo: 'single_select', opcoes: opcoes('sz', ['XS', 'S', 'M', 'L', 'XL']) },
+      { id: 'F_points', nome: 'Story points', tipo: 'number', opcoes: [] },
+      { id: 'F_start', nome: 'Start date', tipo: 'date', opcoes: [] },
+      { id: 'F_target', nome: 'Target date', tipo: 'date', opcoes: [] },
+      { id: 'F_type', nome: 'Item Type', tipo: 'single_select', opcoes: opcoes('ty', ['Bug', 'Feature', 'Task']) },
+    ],
+    visoes: [{ numero: 3, nome: 'Ready', filtro: 'status:Ready assignee:@me' }],
+    itens: [],
+  };
+  falso.projects.push(board);
+  return board;
 }
 
 export interface CheckFalso {
@@ -42,6 +101,20 @@ export interface CheckFalso {
   name: string;
   status: 'queued' | 'in_progress' | 'completed';
   conclusion: string | null;
+}
+
+const OPERACOES = new Set([
+  'LerProject',
+  'ItensDoProject',
+  'ItensPorIds',
+  'AdicionarAoProject',
+  'AtualizarCampo',
+  'LimparCampo',
+  'AdicionarSubIssue',
+]);
+
+function idDaIssue(repo: string, numero: number): string {
+  return `I_${repo}#${numero}`;
 }
 
 export class GithubFalso {
@@ -109,6 +182,17 @@ export class GithubFalso {
   falharPatchDePr = 0;
   /** Repositórios (`dono/nome`) cuja lista de issues responde 500. */
   falharIssuesDe = new Set<string>();
+  /** Projects v2 (v0.13); sem nenhum, o GraphQL antigo serve as `issues` como itens do board. */
+  projects: ProjectFalso[] = [];
+  /** Mutações GraphQL recebidas, com as variáveis. */
+  mutacoes: { nome: string; variaveis: Record<string, unknown> }[] = [];
+  /** Cabeçalho `X-OAuth-Scopes` de `GET /user`; `null` = não manda (token fine-grained ou de App). */
+  escopos: string | null = null;
+  milestones: { repo: string; numero: number; titulo: string }[] = [];
+  /** Modelos em `.github/ISSUE_TEMPLATE` (markdown com front matter). */
+  modelos: { repo: string; arquivo: string; conteudo: string }[] = [];
+  /** Repositório em que `POST /issues` responde 500. */
+  falharCriarIssueEm: string | null = null;
 
   async iniciar(): Promise<void> {
     this.servidor = createServer((req, res) => void this.tratar(req, res));
@@ -162,6 +246,196 @@ export class GithubFalso {
     };
   }
 
+  private projectDe(dono: string, numero: number): ProjectFalso | undefined {
+    const d = dono.toLowerCase();
+    return this.projects.find((p) => p.dono.toLowerCase() === d && p.numero === numero);
+  }
+
+  private issueDoItem(it: ItemFalso): IssueFalsa | undefined {
+    return this.issues.find((i) => i.repo === it.repo && i.number === it.numero);
+  }
+
+  private conteudo(i: IssueFalsa) {
+    return {
+      __typename: 'Issue',
+      id: idDaIssue(i.repo, i.number),
+      number: i.number,
+      title: i.title,
+      body: i.body,
+      url: `https://github.com/${i.repo}/issues/${i.number}`,
+      state: i.fechada ? 'CLOSED' : 'OPEN',
+      authorAssociation: i.associacao,
+      author: { login: i.autor },
+      repository: { nameWithOwner: i.repo },
+      labels: { nodes: i.labels.map((name) => ({ name })) },
+      milestone: i.milestone ? { title: i.milestone } : null,
+      assignees: { nodes: (i.responsaveis ?? []).map((login) => ({ login })) },
+      parent: i.pai ? { number: i.pai.numero, repository: { nameWithOwner: i.pai.repo } } : null,
+    };
+  }
+
+  private noDoItem(p: ProjectFalso, it: ItemFalso) {
+    const i = this.issueDoItem(it);
+    if (!i) return null;
+    const status = p.campos.find((c) => c.nome === 'Status');
+    const valores = Object.entries(it.valores).flatMap(([fieldId, v]): Record<string, unknown>[] => {
+      const campo = p.campos.find((c) => c.id === fieldId);
+      if (!campo || v.valor === null) return [];
+      const field = { id: campo.id, name: campo.nome };
+      const base = { updatedAt: v.atualizadoEm, field };
+      if (campo.tipo === 'single_select')
+        return [
+          {
+            __typename: 'ProjectV2ItemFieldSingleSelectValue',
+            name: v.valor,
+            optionId: campo.opcoes.find((o) => o.nome === v.valor)?.id ?? null,
+            ...base,
+            ...(campo.id === status?.id && it.atualizadoPor ? { creator: { login: it.atualizadoPor } } : {}),
+          },
+        ];
+      if (campo.tipo === 'date') return [{ __typename: 'ProjectV2ItemFieldDateValue', date: v.valor, ...base }];
+      if (campo.tipo === 'number')
+        return [{ __typename: 'ProjectV2ItemFieldNumberValue', number: Number(v.valor), ...base }];
+      return [{ __typename: 'ProjectV2ItemFieldTextValue', text: v.valor, ...base }];
+    });
+    return { id: it.itemId, content: this.conteudo(i), fieldValues: { nodes: valores } };
+  }
+
+  /** Itens que a issue tem no board, sem `is:` e com os termos do filtro (`status:`, `priority:`...). */
+  private filtrarItens(p: ProjectFalso, q: string): ItemFalso[] {
+    const termos = [...q.matchAll(/(\S+?):("[^"]*"|\S+)/g)].map(
+      (m) => [m[1]!.toLowerCase(), m[2]!.replace(/"/g, '').toLowerCase()] as const,
+    );
+    const valorDo = (it: ItemFalso, nomeCampo: string) => {
+      const campo = p.campos.find((c) => c.nome.toLowerCase().replace(/\s+/g, '-') === nomeCampo);
+      return campo ? it.valores[campo.id]?.valor?.toLowerCase() : undefined;
+    };
+    return p.itens.filter((it) => {
+      const i = this.issueDoItem(it);
+      if (!i) return false;
+      return termos.every(([k, v]) => {
+        if (k === 'is') return v === 'open' ? !i.fechada : v === 'closed' ? !!i.fechada : true;
+        if (k === 'assignee') return (i.responsaveis ?? []).some((r) => r.toLowerCase() === v);
+        if (k === 'label') return i.labels.some((l) => l.toLowerCase() === v);
+        if (k === 'milestone') return i.milestone?.toLowerCase() === v;
+        if (k === 'type') return true;
+        return valorDo(it, k) === v;
+      });
+    });
+  }
+
+  private operacao(nome: string, query: string, v: Record<string, unknown>): unknown {
+    const erro = (message: string) => ({ errors: [{ message }] });
+    const lerProject = (): ProjectFalso | null | 'sem-dono' => {
+      const dono = /viewer \{/.test(query) ? this.login : String(v.o ?? '');
+      const p = this.projectDe(dono, Number(v.n));
+      if (!p) return null;
+      // Project de usuário só responde pela raiz `user`/`viewer`; de organização, só por `organization`.
+      if (query.includes('organization(') && p.usuario) return 'sem-dono';
+      if (query.includes('user(') && !p.usuario) return 'sem-dono';
+      return p;
+    };
+    const raiz = (p: unknown) =>
+      /viewer \{/.test(query)
+        ? { viewer: { projectV2: p } }
+        : query.includes('organization(')
+          ? { organization: { projectV2: p } }
+          : { user: { projectV2: p } };
+    switch (nome) {
+      case 'LerProject': {
+        const p = lerProject();
+        if (p === 'sem-dono') return erro('Could not resolve to an Organization or User with that login.');
+        if (!p) return { data: raiz(null) };
+        const nos = p.campos.map((c) =>
+          c.tipo === 'single_select'
+            ? { __typename: 'ProjectV2SingleSelectField', id: c.id, name: c.nome, dataType: 'SINGLE_SELECT', options: c.opcoes.map((o) => ({ id: o.id, name: o.nome })) }
+            : c.tipo === 'outro'
+              ? { __typename: 'ProjectV2IterationField', id: c.id, name: c.nome, dataType: 'ITERATION' }
+              : { __typename: 'ProjectV2Field', id: c.id, name: c.nome, dataType: c.tipo.toUpperCase() },
+        );
+        return {
+          data: raiz({
+            id: p.id,
+            title: p.titulo,
+            url: `https://github.com/${p.usuario ? 'users' : 'orgs'}/${p.dono}/projects/${p.numero}`,
+            viewerCanUpdate: p.podeEscrever,
+            fields: { nodes: nos },
+            views: { nodes: p.visoes.map((x) => ({ number: x.numero, name: x.nome, filter: x.filtro })) },
+          }),
+        };
+      }
+      case 'ItensDoProject': {
+        const p = lerProject();
+        if (p === 'sem-dono') return erro('Could not resolve to an Organization or User with that login.');
+        if (!p) return { data: raiz(null) };
+        const todos = this.filtrarItens(p, String(v.q ?? ''));
+        const inicio = Number(v.c ?? 0);
+        const pagina = todos.slice(inicio, inicio + this.tamanhoPaginaProject);
+        const fim = inicio + pagina.length;
+        return {
+          data: raiz({
+            items: {
+              pageInfo: { hasNextPage: fim < todos.length, endCursor: String(fim) },
+              nodes: pagina.map((it) => this.noDoItem(p, it)),
+            },
+          }),
+        };
+      }
+      case 'ItensPorIds': {
+        const nos = (v.ids as string[]).map((id) => {
+          for (const p of this.projects) {
+            const it = p.itens.find((x) => x.itemId === id);
+            if (it) return this.noDoItem(p, it);
+          }
+          return null;
+        });
+        return { data: { nodes: nos } };
+      }
+      case 'AdicionarAoProject': {
+        this.mutacoes.push({ nome, variaveis: v });
+        const p = this.projects.find((x) => x.id === v.projectId);
+        const i = this.issues.find((x) => idDaIssue(x.repo, x.number) === v.contentId);
+        if (!p || !i) return erro('Could not resolve to a node with the global id');
+        const existente = p.itens.find((x) => x.repo === i.repo && x.numero === i.number);
+        const itemId = existente?.itemId ?? `item-${p.id}-${p.itens.length + 1}`;
+        if (!existente)
+          p.itens.push({ itemId, repo: i.repo, numero: i.number, valores: {}, atualizadoPor: null });
+        return { data: { addProjectV2ItemById: { item: { id: itemId } } } };
+      }
+      case 'AtualizarCampo':
+      case 'LimparCampo': {
+        this.mutacoes.push({ nome, variaveis: v });
+        const p = this.projects.find((x) => x.id === v.projectId);
+        const it = p?.itens.find((x) => x.itemId === v.itemId);
+        const campo = p?.campos.find((c) => c.id === v.fieldId);
+        if (!p || !it || !campo) return erro('Could not resolve to a node with the global id');
+        if (!p.podeEscrever) return erro('Resource not accessible by personal access token');
+        if (nome === 'LimparCampo') delete it.valores[campo.id];
+        else {
+          const val = v.valor as Record<string, unknown>;
+          let valor: string;
+          if (typeof val.singleSelectOptionId === 'string') {
+            const o = campo.opcoes.find((x) => x.id === val.singleSelectOptionId);
+            if (!o) return erro('The single select option id is invalid');
+            valor = o.nome;
+          } else valor = String(val.date ?? val.number ?? val.text ?? '');
+          it.valores[campo.id] = { valor, atualizadoEm: new Date().toISOString() };
+          if (campo.nome === 'Status') it.atualizadoPor = this.login;
+        }
+        return { data: { [nome === 'LimparCampo' ? 'clearProjectV2ItemFieldValue' : 'updateProjectV2ItemFieldValue']: { projectV2Item: { id: it.itemId } } } };
+      }
+      case 'AdicionarSubIssue': {
+        this.mutacoes.push({ nome, variaveis: v });
+        const pai = this.issues.find((x) => idDaIssue(x.repo, x.number) === v.issueId);
+        const filha = this.issues.find((x) => idDaIssue(x.repo, x.number) === v.subIssueId);
+        if (!pai || !filha) return erro('Could not resolve to a node with the global id');
+        filha.pai = { repo: pai.repo, numero: pai.number };
+        return { data: { addSubIssue: { issue: { id: v.issueId } } } };
+      }
+    }
+    return erro(`Operação desconhecida: ${nome}`);
+  }
+
   private async tratar(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://x');
     const metodo = req.method ?? 'GET';
@@ -204,7 +478,14 @@ export class GithubFalso {
 
     if (this.tokenRevogado || req.headers.authorization !== `Bearer ${this.token}`)
       return this.json(res, 401, { message: 'Bad credentials' });
-    if (rota === '/user') return this.json(res, 200, { login: this.login });
+    if (rota === '/user') {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        ...(this.escopos !== null ? { 'x-oauth-scopes': this.escopos } : {}),
+      });
+      res.end(JSON.stringify({ login: this.login }));
+      return;
+    }
     if (rota === '/user/repos')
       return this.json(
         res,
@@ -219,6 +500,9 @@ export class GithubFalso {
     if (rota === '/graphql') {
       const c = await this.corpo(req);
       this.consultasProject.push(c.variables as Record<string, unknown>);
+      const operacao = /^\s*(?:query|mutation)\s+(\w+)/.exec(String(c.query))?.[1];
+      if (operacao && OPERACOES.has(operacao) && !(operacao === 'ItensDoProject' && !this.projects.length))
+        return this.json(res, 200, this.operacao(operacao, String(c.query), (c.variables ?? {}) as Record<string, unknown>));
       // A busca do board: `is:issue is:open assignee:x label:y status:z` (valores com aspas se tiverem espaço).
       const termos = [...String((c.variables as { q?: string })?.q ?? '').matchAll(/(\w+):("[^"]*"|\S+)/g)].map(
         (m) => [m[1]!, m[2]!.replace(/"/g, '').toLowerCase()] as const,
@@ -240,20 +524,9 @@ export class GithubFalso {
       const pagina = todos.slice(inicio, inicio + this.tamanhoPaginaProject);
       const fim = inicio + pagina.length;
       const nos = pagina.map((i) => ({
-        content: {
-          __typename: 'Issue',
-          number: i.number,
-          title: i.title,
-          body: i.body,
-          url: `https://github.com/${i.repo}/issues/${i.number}`,
-          state: 'OPEN',
-          authorAssociation: i.associacao,
-          author: { login: i.autor },
-          repository: { nameWithOwner: i.repo },
-          labels: { nodes: i.labels.map((name) => ({ name })) },
-          milestone: i.milestone ? { title: i.milestone } : null,
-          assignees: { nodes: (i.responsaveis ?? []).map((login) => ({ login })) },
-        },
+        id: `item-${i.repo}#${i.number}`,
+        content: this.conteudo(i),
+        fieldValues: { nodes: [] },
       }));
       const projeto = {
         items: { pageInfo: { hasNextPage: fim < todos.length, endCursor: String(fim) }, nodes: nos },
@@ -419,6 +692,48 @@ export class GithubFalso {
           .filter((i) => i.repo === repo && (!label || i.labels.includes(label)))
           .map((i) => this.paraIssue(i)),
       );
+    }
+    if (resto === '/issues' && metodo === 'POST') {
+      if (this.falharCriarIssueEm === repo) return this.json(res, 500, { message: 'Server Error' });
+      const c = await this.corpo(req);
+      const numero = Math.max(0, ...this.issues.filter((i) => i.repo === repo).map((i) => i.number)) + 1;
+      const marco = this.milestones.find((x) => x.repo === repo && x.numero === Number(c.milestone));
+      this.issues.push({
+        repo,
+        number: numero,
+        title: String(c.title),
+        body: String(c.body ?? ''),
+        autor: this.login,
+        associacao: 'OWNER',
+        labels: (c.labels as string[] | undefined) ?? [],
+        responsaveis: (c.assignees as string[] | undefined) ?? [],
+        ...(marco ? { milestone: marco.titulo } : {}),
+      });
+      return this.json(res, 201, {
+        number: numero,
+        html_url: `https://github.com/${repo}/issues/${numero}`,
+        node_id: idDaIssue(repo, numero),
+      });
+    }
+    if (resto === '/labels' && metodo === 'GET')
+      return this.json(res, 200, [...this.labels].map((name) => ({ name, color: 'ededed', description: '' })));
+    if (resto === '/milestones' && metodo === 'GET')
+      return this.json(
+        res,
+        200,
+        this.milestones.filter((x) => x.repo === repo).map((x) => ({ number: x.numero, title: x.titulo })),
+      );
+    const modelo = /^\/contents\/\.github\/ISSUE_TEMPLATE(?:\/(.+))?$/.exec(resto);
+    if (modelo) {
+      const deste = this.modelos.filter((x) => x.repo === repo);
+      if (!modelo[1])
+        return deste.length
+          ? this.json(res, 200, deste.map((x) => ({ name: x.arquivo, type: 'file' })))
+          : this.json(res, 404, { message: 'Not Found' });
+      const arq = deste.find((x) => x.arquivo === decodeURIComponent(modelo[1]!));
+      return arq
+        ? this.json(res, 200, { type: 'file', encoding: 'base64', content: Buffer.from(arq.conteudo).toString('base64') })
+        : this.json(res, 404, { message: 'Not Found' });
     }
     const issue = /^\/issues\/(\d+)$/.exec(resto);
     if (issue) {
