@@ -286,6 +286,9 @@ export function ImportarIssues({
                   }
                 />
               </div>
+              {listas.aviso && (
+                <p className="col-span-4 text-[12px] text-texto-2">{listas.aviso}</p>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-4 items-end gap-2">

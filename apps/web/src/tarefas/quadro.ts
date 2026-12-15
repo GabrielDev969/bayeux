@@ -86,6 +86,19 @@ export function colunasDiferentes(
   return por.map((p) => `${p.repoId}: ${nome(p.colunaId)}`).join(' · ');
 }
 
+/**
+ * Board do GitHub em que o Bayeux não escreve (sem configurar ou só de leitura): o cartão não se move por aqui
+ * (o daemon responde 409). Devolve o aviso de só leitura; `null` quando dá para mover (o local sempre dá).
+ */
+export function soLeitura(
+  quadro: Pick<QuadroBoard, 'tipo' | 'configurado' | 'permissoes'>,
+): 'sem-configurar' | string | null {
+  if (quadro.tipo !== 'github') return null;
+  if (!quadro.configurado) return 'sem-configurar';
+  if (quadro.permissoes?.escrever) return null;
+  return `Só leitura: ${quadro.permissoes?.falta ?? 'falta a permissão de escrever no board.'} O Bayeux lê o board, mas não move cartões nele.`;
+}
+
 /** Quadro aberto ao entrar: o guardado se ainda existe, senão o local (senão o primeiro). */
 export function quadroInicial(quadros: QuadroBoard[], guardado: string | null): QuadroBoard | null {
   return (

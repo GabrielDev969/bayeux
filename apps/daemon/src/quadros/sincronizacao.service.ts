@@ -10,6 +10,7 @@ import {
   type CampoBoard,
   type EditarCamposTarefa,
   type QuadroBoard,
+  type Tarefa,
 } from '@bayeux/core';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
@@ -40,6 +41,22 @@ type CampoDaTarefa = CampoTarefaBoard;
 const ESPERAS = [1, 5, 30];
 /** Chave em `valores` com os labels da issue vistos por último (labels são da issue, não do Project). */
 const CHAVE_LABELS = '__labels';
+/**
+ * Chave em `valores` com as escritas que falharam e esperam nova tentativa: `{ [de]: em }` em JSON, onde `de` é
+ * `coluna`, um campo da tarefa ou `labels`, e `em` é quando a mudança foi feita no Bayeux.
+ */
+const CHAVE_PENDENTES = '__pendentes';
+/** Chave em `valores` com quantas voltas seguidas o item faltou no board (com o board acessível). */
+const CHAVE_FALTOU = '__faltou';
+/** Chave em `valores` da issue que saiu do board (a linha fica fora de quadro e a tarefa avisa). */
+const CHAVE_SAIU = '__saiu';
+/** Voltas seguidas sem o item, com o board acessível, para a issue sair do board. */
+const VOLTAS_PARA_SAIR = 2;
+/** Chaves internas de `valores` (não são campos do board). */
+const interna = (k: string) => k.startsWith('__');
+
+/** O que se escreve no board: a coluna, um campo da tarefa ou os labels. */
+type De = 'coluna' | CampoDaTarefa | 'labels';
 
 /** Um campo a escrever no item: o Status (coluna) ou um campo da tarefa pela correspondência. */
 interface Alvo {
@@ -148,7 +165,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     if (!(await this.github.token())) return 0;
     const dono = projetoId ? this.quadros.dono(projetoId) : null;
     const doGithub = this.banco
-      .select({ id: quadros.id, projetoId: quadros.projetoId })
+      .select({ id: quadros.id, projetoId: quadros.projetoId, project: quadros.project })
       .from(quadros)
       .where(
         dono
@@ -172,41 +189,79 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       .all();
     if (!ligadas.length) return 0;
     const cliente = await this.github.cliente();
-    const lidoEm = new Date().toISOString();
-    const { itens, ausentes } = await cliente.itensPorIds([
-      ...new Set(ligadas.map((l) => l.itemId!)),
-    ]);
-    const porItem = new Map(itens.map((i) => [i.itemId, i]));
-    let mudadas = this.saiuDoBoard(ligadas, ausentes);
-    const grupos = new Map<string, { tarefaId: string; quadroId: string; dono: string }>();
-    for (const l of ligadas) {
-      const q = doGithub.find((x) => x.id === l.quadroId)!;
-      grupos.set(`${l.tarefaId}|${q.id}`, {
-        tarefaId: l.tarefaId,
-        quadroId: q.id,
-        dono: q.projetoId,
+    let mudadas = 0;
+    // Cada quadro à parte: um board sem acesso (ou um lote que falha) não derruba a volta dos outros.
+    for (const q of doGithub) {
+      if (this.parado) break;
+      const doQuadro = ligadas.filter((l) => l.quadroId === q.id);
+      if (!doQuadro.length) continue;
+      mudadas += await this.voltaDoQuadro(cliente, q, doQuadro).catch((erro: unknown) => {
+        this.logger.warn(`Polling do board ${q.project ?? q.id}: ${(erro as Error).message}`);
+        return 0;
       });
     }
-    for (const g of grupos.values()) {
+    return mudadas;
+  }
+
+  private async voltaDoQuadro(
+    cliente: ClienteGithub,
+    q: { id: string; projetoId: string; project: string | null },
+    ligadas: LinhaIssue[],
+  ): Promise<number> {
+    const lidoEm = new Date().toISOString();
+    const ids = [...new Set(ligadas.map((l) => l.itemId!))];
+    const itens: ItemProject[] = [];
+    const ausentes: string[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      try {
+        const r = await cliente.itensPorIds(ids.slice(i, i + 100));
+        itens.push(...r.itens);
+        ausentes.push(...r.ausentes);
+      } catch (erro) {
+        // O lote fica para a próxima volta; nenhum item dele conta como fora do board.
+        this.logger.warn(`Itens do board ${q.project ?? q.id}: ${(erro as Error).message}`);
+      }
+    }
+    const porItem = new Map(itens.map((i) => [i.itemId, i]));
+    // "Não achei o item" só vale se o board em si foi lido agora: sem acesso (token trocado, SAML, repositório
+    // privado), o GitHub também diz que não acha.
+    const acessivel =
+      ausentes.length > 0 && !!q.project
+        ? await cliente.lerProject(q.project).then(
+            () => true,
+            () => false,
+          )
+        : false;
+    let mudadas = this.contarAusencias(ligadas, porItem, ausentes, acessivel);
+    for (const tarefaId of new Set(ligadas.map((l) => l.tarefaId))) {
       if (this.parado) break;
       // Tarefa com escrita na fila (talvez esperando uma nova tentativa): fica para a próxima volta, sem travar
       // as outras nem o `POST sincronizar` da tela.
-      if (this.fila.ocupada(g.tarefaId)) continue;
+      if (this.fila.ocupada(tarefaId)) continue;
       const mudou = await this.fila
-        .rodar(g.tarefaId, async () =>
+        .rodar(tarefaId, async () =>
           this.aplicarDoBoard(
-            g.dono,
-            g.tarefaId,
-            this.quadros.obterQuadro(g.dono, g.quadroId),
+            q.projetoId,
+            tarefaId,
+            this.quadros.obterQuadro(q.projetoId, q.id),
             porItem,
             lidoEm,
           ),
         )
         .catch((erro: unknown) => {
-          this.logger.warn(`Board → tarefa ${g.tarefaId}: ${(erro as Error).message}`);
+          this.logger.warn(`Board → tarefa ${tarefaId}: ${(erro as Error).message}`);
           return false;
         });
       if (mudou) mudadas++;
+      // Escritas que falharam antes tentam de novo, na fila da tarefa (sem segurar a volta).
+      if (this.linhasNoQuadro(tarefaId, q.id).some((l) => this.pendentesDe(l).size))
+        this.pendentes.push(
+          this.fila
+            .rodar(tarefaId, () => this.reenviar(q.projetoId, tarefaId, q.id))
+            .catch((erro: unknown) =>
+              this.logger.warn(`Reenviar ao board ${tarefaId}: ${(erro as Error).message}`),
+            ),
+        );
     }
     return mudadas;
   }
@@ -244,18 +299,30 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       const item = porItem.get(l.itemId!)!;
       const guardados = JSON.parse(l.valores) as Valores;
       const escritoDepois = (id: string) => (guardados[id]?.escritoEm ?? '') > lidoEm;
+      const pendentes = this.pendentesDe(l);
       const novos: Valores = {
         ...item.valores,
         [CHAVE_LABELS]: { valor: rotulosDe(item), atualizadoEm: '' },
+        // As escritas pendentes continuam pendentes; a contagem de voltas sem o item recomeça.
+        ...(guardados[CHAVE_PENDENTES] ? { [CHAVE_PENDENTES]: guardados[CHAVE_PENDENTES] } : {}),
       };
       for (const id of Object.keys(guardados).filter(escritoDepois)) novos[id] = guardados[id]!;
       const ids = new Set(
         [...Object.keys(item.valores), ...Object.keys(guardados)].filter(
-          (k) => k !== CHAVE_LABELS && !escritoDepois(k),
+          (k) => !interna(k) && !escritoDepois(k),
         ),
       );
+      // Mudança do Bayeux ainda sem chegar ao board (escrita pendente) e mais nova que a do board: fica a do
+      // Bayeux, que a nova tentativa leva ao board.
+      const bayeuxMaisNovo = (id: string) => {
+        const de = id === ctx.statusId ? 'coluna' : campoDaTarefa.get(id);
+        const em = de ? pendentes.get(de) : undefined;
+        return !!em && em > (item.valores[id]?.atualizadoEm ?? '');
+      };
       const mudados = [...ids].filter(
-        (id) => (item.valores[id]?.valor ?? null) !== (guardados[id]?.valor ?? null),
+        (id) =>
+          (item.valores[id]?.valor ?? null) !== (guardados[id]?.valor ?? null) &&
+          !bayeuxMaisNovo(id),
       );
       const base = guardados[CHAVE_LABELS]?.valor;
       if (base !== undefined && !escritoDepois(CHAVE_LABELS) && base !== rotulosDe(item)) {
@@ -292,6 +359,9 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       }
       depois.push(() => gravarValores(this.banco, chaveDe(l), novos));
     }
+    // A coluna mudou no Bayeux depois da mudança do board (corrida entre a leitura e esta aplicação): a do Bayeux
+    // é a mais recente e fica; a escrita dela no board vem na fila.
+    if (coluna && this.movidaNoBayeuxDepois(tarefaId, quadro.id, coluna.em)) coluna = null;
     if (coluna) {
       this.quadros.mover(dono, tarefaId, { quadroId: quadro.id, colunaId: coluna.id }, 'board');
       this.colunasPorIssue(linhas, quadro, campoStatus, porItem);
@@ -314,7 +384,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     }
     for (const f of depois) f();
     if (!coluna && !nomes.size) return false;
-    this.limparAviso(dono, tarefaId);
+    this.reavaliarAviso(dono, tarefaId);
     this.eventos.emitir({
       tipo: 'tarefa.board',
       projetoId: dono,
@@ -341,22 +411,9 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     const dono = this.quadros.dono(projetoId);
     const quadro = this.quadroQueEscreve(dono, quadroId);
     if (!quadro) return;
-    const atual = this.banco
-      .select()
-      .from(tarefasColunas)
-      .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadro.id)))
-      .get();
-    const coluna = quadro.colunas.find((c) => c.id === atual?.colunaId);
-    const { campoStatus } = destinoDaEscrita(this.banco, quadro);
-    if (!coluna || !campoStatus) return;
-    await this.escrever(
-      dono,
-      tarefaId,
-      quadro,
-      [{ campo: campoStatus, valor: statusDaColuna(campoStatus, coluna), de: 'coluna' }],
-      false,
-      em,
-    );
+    const alvo = this.alvoDaColuna(tarefaId, quadro);
+    if (!alvo) return;
+    await this.escrever(dono, tarefaId, quadro, [alvo], false, em);
   }
 
   private async escreverCampos(
@@ -370,13 +427,10 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     for (const q of await this.quadros.quadros(dono)) {
       const quadro = q.tipo === 'github' ? this.quadroQueEscreve(dono, q.id) : null;
       if (!quadro) continue;
-      const linhas = this.linhasNoQuadro(tarefaId, quadro.id);
       const alvos = mudados.flatMap((de): Alvo[] => {
         if (de === 'labels') return [];
-        const campo = quadro.campos.find((c) => c.id === quadro.correspondencia[de]);
-        // Pontos são por repositório: só vão ao board da tarefa com uma issue só.
-        if (!campo || (de === 'pontos' && linhas.length > 1)) return [];
-        return [{ campo, valor: tarefa.campos[de], de }];
+        const alvo = this.alvoDoCampo(tarefa, quadro, de);
+        return alvo ? [alvo] : [];
       });
       await this.escrever(
         dono,
@@ -389,10 +443,62 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     }
   }
 
+  /** O Status da coluna em que a tarefa está no quadro; `null` sem coluna ou sem campo Status. */
+  private alvoDaColuna(tarefaId: string, quadro: QuadroBoard): Alvo | null {
+    const coluna = quadro.colunas.find((c) => c.id === this.colunaDaTarefa(tarefaId, quadro.id));
+    const { campoStatus } = destinoDaEscrita(this.banco, quadro);
+    if (!coluna || !campoStatus) return null;
+    return { campo: campoStatus, valor: statusDaColuna(campoStatus, coluna), de: 'coluna' };
+  }
+
+  /** O campo do board para o campo da tarefa; `null` sem correspondência (ou pontos com várias issues). */
+  private alvoDoCampo(
+    tarefa: Pick<Tarefa, 'id' | 'campos'>,
+    quadro: QuadroBoard,
+    de: CampoDaTarefa,
+  ): Alvo | null {
+    const campo = quadro.campos.find((c) => c.id === quadro.correspondencia[de]);
+    // Pontos são por repositório: só vão ao board da tarefa com uma issue só.
+    if (!campo || (de === 'pontos' && this.linhasNoQuadro(tarefa.id, quadro.id).length > 1))
+      return null;
+    return { campo, valor: tarefa.campos[de], de };
+  }
+
+  /**
+   * Nova tentativa das escritas que falharam (pela volta do polling): o valor é o que a tarefa tem agora, e o
+   * horário da mudança é o guardado, para o conflito com o board seguir valendo a mais recente.
+   */
+  private async reenviar(dono: string, tarefaId: string, quadroId: string): Promise<void> {
+    const quadro = this.quadroQueEscreve(dono, quadroId);
+    if (!quadro) return;
+    const linhas = this.linhasNoQuadro(tarefaId, quadro.id);
+    const pendentes = new Map<De, string>();
+    for (const l of linhas)
+      for (const [de, em] of this.pendentesDe(l))
+        if (em > (pendentes.get(de) ?? '')) pendentes.set(de, em);
+    if (!pendentes.size) return;
+    const tarefa = this.tarefas.obter(dono, tarefaId).tarefa;
+    for (const [de, em] of pendentes) {
+      if (de === 'labels') {
+        await this.escrever(dono, tarefaId, quadro, [], tarefa.campos.labels, em);
+        continue;
+      }
+      const alvo =
+        de === 'coluna'
+          ? this.alvoDaColuna(tarefaId, quadro)
+          : this.alvoDoCampo(tarefa, quadro, de);
+      // Nada mais a escrever (a coluna ou a correspondência sumiu): a pendência acaba.
+      if (!alvo) this.tirarPendente(linhas, de, em);
+      else await this.escrever(dono, tarefaId, quadro, [alvo], false, em);
+    }
+    this.reavaliarAviso(dono, tarefaId);
+  }
+
   /**
    * Escreve os campos em cada issue ligada da tarefa no quadro. Se o board mudou o campo desde a última leitura
    * e depois da mudança do Bayeux, fica a do board (aplicada com origem `board`); senão, o Bayeux escreve. Os
-   * dois casos avisam na tarefa. Erro depois das novas tentativas: aviso "Não consegui atualizar o board".
+   * dois casos avisam na tarefa. Erro depois das novas tentativas: aviso "Não consegui atualizar o board" e a
+   * escrita fica pendente, para a próxima volta do polling tentar de novo.
    */
   private async escrever(
     dono: string,
@@ -406,82 +512,121 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     if (!linhas.length || (!alvos.length && labels === false)) return;
     const { projectId, campoStatus } = destinoDaEscrita(this.banco, quadro);
     if (!projectId) return;
+    let cliente: ClienteGithub;
+    let itens: ItemProject[];
     try {
-      const cliente = await this.github.cliente();
-      const { itens, ausentes } = await this.tentar(() =>
-        cliente.itensPorIds(linhas.map((l) => l.itemId!)),
-      );
-      this.saiuDoBoard(linhas, ausentes);
-      let avisou = false;
-      const porItem = new Map(itens.map((i) => [i.itemId, i]));
-      const lidas = linhas.flatMap((l) => {
-        const item = porItem.get(l.itemId!);
-        return item ? [{ l, item }] : [];
-      });
-      for (const alvo of alvos) {
-        const quer = textoDe(alvo.valor);
-        const estados = lidas.map(({ l, item }) => ({
-          l,
-          item,
-          guardado: lerValores(this.banco, chaveDe(l))[alvo.campo.id]?.valor ?? null,
-          noBoard: item.valores[alvo.campo.id]?.valor ?? null,
-          boardEm: item.valores[alvo.campo.id]?.atualizadoEm ?? '',
-        }));
-        // Alguém mexeu no board desde a última leitura (e não para o mesmo valor do Bayeux).
-        const mexidos = estados.filter((x) => x.noBoard !== x.guardado && x.noBoard !== quer);
-        const maisNovo = mexidos
-          .filter((x) => x.boardEm > em)
-          .sort((a, b) => b.boardEm.localeCompare(a.boardEm))[0];
-        if (maisNovo) {
-          this.ficarComOBoard(dono, tarefaId, quadro, campoStatus, alvo, maisNovo.item, estados);
-          avisou = true;
-          continue;
-        }
-        for (const x of estados) {
-          if (x.noBoard === quer) {
-            this.guardar(
-              x.l,
-              alvo.campo.id,
-              x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' },
-            );
-            continue;
-          }
-          await this.tentar(() =>
-            escreverCampoDoItem({
-              banco: this.banco,
-              cliente,
-              projectId,
-              itemId: x.item.itemId,
-              chave: chaveDe(x.l),
-              campo: alvo.campo,
-              valor: alvo.valor,
-            }),
-          );
-        }
-        if (alvo.de === 'coluna')
-          this.banco
-            .update(tarefasIssues)
-            .set({ colunaId: this.colunaDaTarefa(tarefaId, quadro.id) })
-            .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id)))
-            .run();
-        if (alvo.de === 'pontos' && estados.length === 1)
-          this.banco
-            .update(tarefasIssues)
-            .set({ pontos: alvo.valor === null ? null : Number(alvo.valor) })
-            .where(this.daLinha(estados[0]!.l))
-            .run();
-        if (mexidos.length) {
-          this.avisar(dono, tarefaId, `O board mudou também; ficou ${quer ?? 'vazio'}.`);
-          avisou = true;
-        }
-      }
-      if (labels !== false) await this.escreverLabels(cliente, lidas, labels);
-      if (!avisou && !ausentes.length && lidas.length) this.limparAviso(dono, tarefaId);
+      cliente = await this.github.cliente();
+      ({ itens } = await this.tentar(() => cliente.itensPorIds(linhas.map((l) => l.itemId!))));
     } catch (erro) {
-      const mensagem = erro instanceof Error ? erro.message : String(erro);
-      this.logger.warn(`Não consegui atualizar o board da tarefa ${tarefaId}: ${mensagem}`);
-      this.avisar(dono, tarefaId, `Não consegui atualizar o board: ${mensagem}`);
+      for (const alvo of alvos) this.marcarPendente(linhas, alvo.de, em);
+      if (labels !== false) this.marcarPendente(linhas, 'labels', em);
+      this.falhou(dono, tarefaId, erro);
+      return;
     }
+    const porItem = new Map(itens.map((i) => [i.itemId, i]));
+    // Item que não veio (fora do board ou sem acesso agora) não recebe escrita; o polling cuida dele.
+    const lidas = linhas.flatMap((l) => {
+      const item = porItem.get(l.itemId!);
+      return item ? [{ l, item }] : [];
+    });
+    let avisou = false;
+    let falha: unknown = null;
+    for (const alvo of alvos) {
+      try {
+        if (await this.escreverAlvo(dono, tarefaId, quadro, campoStatus, cliente, alvo, lidas, em))
+          avisou = true;
+        this.tirarPendente(linhas, alvo.de, em);
+      } catch (erro) {
+        falha = erro;
+        this.marcarPendente(linhas, alvo.de, em);
+      }
+    }
+    if (labels !== false) {
+      try {
+        await this.escreverLabels(cliente, lidas, labels);
+        this.tirarPendente(linhas, 'labels', em);
+      } catch (erro) {
+        falha = erro;
+        this.marcarPendente(linhas, 'labels', em);
+      }
+    }
+    if (falha) this.falhou(dono, tarefaId, falha);
+    else if (!avisou) this.reavaliarAviso(dono, tarefaId);
+  }
+
+  /** Escreve um alvo nas issues lidas; devolve se avisou (conflito com o board). */
+  private async escreverAlvo(
+    dono: string,
+    tarefaId: string,
+    quadro: QuadroBoard,
+    campoStatus: CampoBoard | undefined,
+    cliente: ClienteGithub,
+    alvo: Alvo,
+    lidas: { l: LinhaIssue; item: ItemProject }[],
+    em: string,
+  ): Promise<boolean> {
+    const { projectId } = destinoDaEscrita(this.banco, quadro);
+    const quer = textoDe(alvo.valor);
+    const estados = lidas.map(({ l, item }) => ({
+      l,
+      item,
+      guardado: lerValores(this.banco, chaveDe(l))[alvo.campo.id]?.valor ?? null,
+      noBoard: item.valores[alvo.campo.id]?.valor ?? null,
+      boardEm: item.valores[alvo.campo.id]?.atualizadoEm ?? '',
+    }));
+    // Alguém mexeu no board desde a última leitura (e não para o mesmo valor do Bayeux).
+    const mexidos = estados.filter((x) => x.noBoard !== x.guardado && x.noBoard !== quer);
+    const maisNovo = mexidos
+      .filter((x) => x.boardEm > em)
+      .sort((a, b) => b.boardEm.localeCompare(a.boardEm))[0];
+    if (maisNovo) {
+      this.ficarComOBoard(dono, tarefaId, quadro, campoStatus, alvo, maisNovo.item, estados);
+      return true;
+    }
+    for (const x of estados) {
+      if (x.noBoard === quer) {
+        this.guardar(
+          x.l,
+          alvo.campo.id,
+          x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' },
+        );
+        continue;
+      }
+      await this.tentar(() =>
+        escreverCampoDoItem({
+          banco: this.banco,
+          cliente,
+          projectId: projectId!,
+          itemId: x.item.itemId,
+          chave: chaveDe(x.l),
+          campo: alvo.campo,
+          valor: alvo.valor,
+        }),
+      );
+    }
+    if (alvo.de === 'coluna')
+      this.banco
+        .update(tarefasIssues)
+        .set({ colunaId: this.colunaDaTarefa(tarefaId, quadro.id) })
+        .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id)))
+        .run();
+    if (alvo.de === 'pontos' && estados.length === 1)
+      this.banco
+        .update(tarefasIssues)
+        .set({ pontos: alvo.valor === null ? null : Number(alvo.valor) })
+        .where(this.daLinha(estados[0]!.l))
+        .run();
+    if (mexidos.length) {
+      this.avisar(dono, tarefaId, `O board mudou também; ficou ${quer ?? 'vazio'}.`);
+      return true;
+    }
+    return false;
+  }
+
+  private falhou(dono: string, tarefaId: string, erro: unknown): void {
+    const mensagem = erro instanceof Error ? erro.message : String(erro);
+    this.logger.warn(`Não consegui atualizar o board da tarefa ${tarefaId}: ${mensagem}`);
+    this.avisar(dono, tarefaId, `Não consegui atualizar o board: ${mensagem}`);
   }
 
   /** O board ganhou o conflito: o valor dele entra na tarefa (origem `board`) e fica guardado em cada issue. */
@@ -688,19 +833,94 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     });
   }
 
-  /** Item que sumiu do Project: a issue deixa o board (para de sincronizar) e a tarefa avisa. Devolve quantas tarefas. */
-  private saiuDoBoard(linhas: LinhaIssue[], ausentes: string[]): number {
+  /**
+   * Itens que o GitHub não achou: com o board acessível nesta volta, conta mais uma volta sem o item; na
+   * `VOLTAS_PARA_SAIR`-ésima seguida, a issue deixa o board (para de sincronizar) e a tarefa avisa. Item que
+   * voltou zera a contagem. Devolve quantas tarefas tiveram issue saindo do board.
+   */
+  private contarAusencias(
+    linhas: LinhaIssue[],
+    porItem: Map<string, ItemProject>,
+    ausentes: string[],
+    acessivel: boolean,
+  ): number {
     const tarefasAvisadas = new Set<string>();
-    for (const l of linhas.filter((x) => x.itemId && ausentes.includes(x.itemId))) {
+    for (const l of linhas) {
+      const valores = JSON.parse(l.valores) as Valores;
+      if (porItem.has(l.itemId!)) {
+        if (valores[CHAVE_FALTOU]) {
+          delete valores[CHAVE_FALTOU];
+          gravarValores(this.banco, chaveDe(l), valores);
+        }
+        continue;
+      }
+      if (!acessivel || !ausentes.includes(l.itemId!)) continue;
+      const voltas = Number(valores[CHAVE_FALTOU]?.valor ?? 0) + 1;
+      if (voltas < VOLTAS_PARA_SAIR) {
+        valores[CHAVE_FALTOU] = { valor: String(voltas), atualizadoEm: new Date().toISOString() };
+        gravarValores(this.banco, chaveDe(l), valores);
+        continue;
+      }
+      delete valores[CHAVE_FALTOU];
+      delete valores[CHAVE_PENDENTES];
+      valores[CHAVE_SAIU] = { valor: 'sim', atualizadoEm: new Date().toISOString() };
       this.banco
         .update(tarefasIssues)
-        .set({ itemId: null, quadroId: null, colunaId: null })
+        .set({ itemId: null, quadroId: null, colunaId: null, valores: JSON.stringify(valores) })
         .where(this.daLinha(l))
         .run();
       this.avisar(l.projetoId, l.tarefaId, `A issue ${l.repo}#${l.numero} saiu do board.`);
       tarefasAvisadas.add(l.tarefaId);
     }
     return tarefasAvisadas.size;
+  }
+
+  /** As escritas pendentes da issue: `de` → quando a mudança foi feita no Bayeux. */
+  private pendentesDe(l: Pick<LinhaIssue, 'valores'>): Map<De, string> {
+    const bruto = (JSON.parse(l.valores) as Valores)[CHAVE_PENDENTES]?.valor;
+    return new Map(bruto ? (Object.entries(JSON.parse(bruto)) as [De, string][]) : []);
+  }
+
+  private gravarPendentes(l: LinhaIssue, mudar: (p: Map<De, string>) => void): void {
+    const valores = lerValores(this.banco, chaveDe(l));
+    const atual = new Map(
+      valores[CHAVE_PENDENTES]?.valor
+        ? (Object.entries(JSON.parse(valores[CHAVE_PENDENTES].valor)) as [De, string][])
+        : [],
+    );
+    mudar(atual);
+    if (atual.size)
+      valores[CHAVE_PENDENTES] = {
+        valor: JSON.stringify(Object.fromEntries(atual)),
+        atualizadoEm: '',
+      };
+    else delete valores[CHAVE_PENDENTES];
+    gravarValores(this.banco, chaveDe(l), valores);
+  }
+
+  private marcarPendente(linhas: LinhaIssue[], de: De, em: string): void {
+    for (const l of linhas)
+      this.gravarPendentes(l, (p) => {
+        if (em > (p.get(de) ?? '')) p.set(de, em);
+      });
+  }
+
+  /** A escrita de `em` chegou ao board: some a pendência dela (uma mudança mais nova continua pendente). */
+  private tirarPendente(linhas: LinhaIssue[], de: De, em: string): void {
+    for (const l of linhas)
+      this.gravarPendentes(l, (p) => {
+        if ((p.get(de) ?? '') <= em) p.delete(de);
+      });
+  }
+
+  /** A coluna da tarefa no quadro mudou no Bayeux (não pelo board) depois de `em`. */
+  private movidaNoBayeuxDepois(tarefaId: string, quadroId: string, em: string): boolean {
+    const atual = this.banco
+      .select({ em: tarefasColunas.mudadaEm, origem: tarefasColunas.origem })
+      .from(tarefasColunas)
+      .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadroId)))
+      .get();
+    return !!atual && atual.origem !== 'board' && atual.em > em;
   }
 
   /** "Movida no board por @ana para Done." no histórico, sem mudar o estado. */
@@ -720,14 +940,28 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     );
   }
 
-  private limparAviso(dono: string, tarefaId: string): void {
+  /**
+   * O aviso da tarefa depois de uma escrita ou leitura que deu certo: fica enquanto houver escrita pendente; sem
+   * pendência, vira o de uma issue que saiu do board (se houver) ou some.
+   */
+  private reavaliarAviso(dono: string, tarefaId: string): void {
+    const linhas = this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(eq(tarefasIssues.tarefaId, tarefaId))
+      .all();
+    if (linhas.some((l) => l.quadroId && this.pendentesDe(l).size)) return;
+    const saiu = linhas.find(
+      (l) => !l.itemId && (JSON.parse(l.valores) as Valores)[CHAVE_SAIU] !== undefined,
+    );
+    const texto = saiu ? `A issue ${saiu.repo}#${saiu.numero} saiu do board.` : null;
     const atual = this.banco
       .select({ a: tarefas.avisoBoard })
       .from(tarefas)
       .where(eq(tarefas.id, tarefaId))
       .get();
-    if (!atual?.a) return;
-    this.banco.update(tarefas).set({ avisoBoard: null }).where(eq(tarefas.id, tarefaId)).run();
+    if (!atual || (atual.a ?? null) === texto) return;
+    this.banco.update(tarefas).set({ avisoBoard: texto }).where(eq(tarefas.id, tarefaId)).run();
     this.atualizada(dono, tarefaId);
   }
 }

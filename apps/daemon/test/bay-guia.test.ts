@@ -41,6 +41,9 @@ describe('guia do Bay', () => {
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
     expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
+    // O Bay não move cartões (v0.15): quem move é o usuário ou o agente.
+    expect(GUIA_DO_BAYEUX).toContain('seja você ou o agente');
+    expect(GUIA_DO_BAYEUX).not.toContain('eu ou o agente');
     expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
   });
 });

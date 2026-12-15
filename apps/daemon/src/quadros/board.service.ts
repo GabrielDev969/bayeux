@@ -21,7 +21,7 @@ import {
   type QuadroBoard,
   type ResultadoLeituraBoard,
 } from '@bayeux/core';
-import { and, asc, eq, isNull, max } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, max } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
 import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
@@ -31,11 +31,13 @@ import {
   type ItemProject,
   type ProjectLido,
 } from '../git/github/cliente';
+import { FilaPorChave } from '../comum/fila';
 import { GithubService } from '../git/github.service';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 import { type ContextoBoard } from './campos-do-item';
+import { colunaDoStatus, destinoDaEscrita } from './escrita';
 import { propor } from './proposta';
-import { QuadrosService } from './quadros.service';
+import { QuadrosService, quadroEscreve } from './quadros.service';
 import { reposDoProjeto } from './repos';
 
 type LinhaQuadro = typeof quadros.$inferSelect;
@@ -47,6 +49,8 @@ const PREFIXO_TITULO = /^\s*\[[^\]]+\]/;
 /** Ligar, configurar e ler de novo os boards do GitHub Projects (v0.13). */
 @Injectable()
 export class BoardService {
+  private readonly filaLigar = new FilaPorChave();
+
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
     private readonly github: GithubService,
@@ -56,11 +60,16 @@ export class BoardService {
 
   /** `escrever` só vale com o board configurado. */
   podeEscrever(quadro: Pick<QuadroBoard, 'configurado' | 'permissoes'>): boolean {
-    return quadro.configurado && !!quadro.permissoes?.escrever;
+    return quadroEscreve({ ...quadro, tipo: 'github' });
   }
 
-  async ligar(projetoId: string, corpo: { link: string }): Promise<ResultadoLeituraBoard> {
+  /** Liga o board. Um ligar por vez em cada projeto dono: o duplo clique não liga o mesmo Project duas vezes. */
+  ligar(projetoId: string, corpo: { link: string }): Promise<ResultadoLeituraBoard> {
     const dono = this.quadros.dono(projetoId);
+    return this.filaLigar.rodar(dono, () => this.ligarAgora(dono, corpo));
+  }
+
+  private async ligarAgora(dono: string, corpo: { link: string }): Promise<ResultadoLeituraBoard> {
     const project = projectDoLink(corpo.link);
     if (!/^[^/\s]+\/\d+$/.test(project))
       throw new BadRequestException({
@@ -135,14 +144,7 @@ export class BoardService {
         .run();
       if (linhas.length) tx.insert(colunas).values(linhas).run();
     });
-    const avisos = await this.ligarTarefas(
-      dono,
-      quadroId,
-      linhas,
-      lido,
-      itens,
-      correspondencia.pontos,
-    );
+    const avisos = await this.ligarTarefas(dono, quadroId, linhas, lido, correspondencia.pontos);
     return { quadro: this.quadro(dono, quadroId), avisos };
   }
 
@@ -152,7 +154,11 @@ export class BoardService {
     return propor(q.colunas, q.campos, local);
   }
 
-  configurar(projetoId: string, quadroId: string, corpo: ConfigurarBoard): QuadroBoard {
+  async configurar(
+    projetoId: string,
+    quadroId: string,
+    corpo: ConfigurarBoard,
+  ): Promise<QuadroBoard> {
     const dono = this.quadros.dono(projetoId);
     const linha = this.linhaGithub(dono, quadroId);
     const ids = new Set(
@@ -185,7 +191,57 @@ export class BoardService {
         .where(eq(quadros.id, linha.id))
         .run();
     });
+    await this.reporColunas(dono, quadroId);
     return this.quadro(dono, quadroId);
+  }
+
+  /**
+   * Põe cada tarefa ligada ao quadro na coluna do Status que o board tem agora (origem `board`, sem eco). Antes
+   * de configurar o Bayeux não escreve no board, então a coluna dele é a que vale. Sem conseguir ler, fica como
+   * está: a próxima volta do polling acerta.
+   */
+  private async reporColunas(dono: string, quadroId: string): Promise<void> {
+    const ligadas = this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(and(eq(tarefasIssues.quadroId, quadroId), isNotNull(tarefasIssues.itemId)))
+      .all();
+    if (!ligadas.length) return;
+    const quadro = this.quadros.obterQuadro(dono, quadroId);
+    const { campoStatus } = destinoDaEscrita(this.banco, quadro);
+    let itens: ItemProject[];
+    try {
+      itens = (await (await this.github.cliente()).itensPorIds(ligadas.map((l) => l.itemId!)))
+        .itens;
+    } catch {
+      return;
+    }
+    const porItem = new Map(itens.map((i) => [i.itemId, i]));
+    const porTarefa = new Map<string, { coluna: string; em: string }>();
+    for (const l of ligadas) {
+      const item = porItem.get(l.itemId!);
+      if (!item || !campoStatus) continue;
+      const valor = item.valores[campoStatus.id];
+      const coluna = colunaDoStatus(quadro, campoStatus, valor?.valor ?? null);
+      if (!coluna) continue;
+      this.banco
+        .update(tarefasIssues)
+        .set({ colunaId: coluna.id, valores: JSON.stringify(item.valores) })
+        .where(
+          and(
+            eq(tarefasIssues.tarefaId, l.tarefaId),
+            eq(tarefasIssues.repo, l.repo),
+            eq(tarefasIssues.numero, l.numero),
+          ),
+        )
+        .run();
+      // Várias issues: vale o Status mudado mais recentemente (como no polling).
+      const antes = porTarefa.get(l.tarefaId);
+      const em = valor?.atualizadoEm ?? '';
+      if (!antes || em > antes.em) porTarefa.set(l.tarefaId, { coluna: coluna.id, em });
+    }
+    for (const [tarefaId, { coluna }] of porTarefa)
+      this.quadros.mover(dono, tarefaId, { quadroId, colunaId: coluna }, 'board');
   }
 
   async lerDeNovo(projetoId: string, quadroId: string): Promise<ResultadoLeituraBoard> {
@@ -293,6 +349,10 @@ export class BoardService {
         .where(eq(quadros.id, linha.id))
         .run();
     });
+    // Religa as issues das tarefas que estão no board e ficaram fora dele (saíram e voltaram, ou ligadas depois).
+    const cols = this.banco.select().from(colunas).where(eq(colunas.quadroId, linha.id)).all();
+    const pontos = this.quadros.obterQuadro(dono, quadroId).correspondencia.pontos;
+    avisos.push(...(await this.ligarTarefas(dono, linha.id, cols, lido, pontos)));
     return { quadro: this.quadro(dono, quadroId), avisos };
   }
 
@@ -397,7 +457,8 @@ export class BoardService {
     const em = p.em ?? new Date().toISOString();
     const valores = JSON.stringify(p.item.valores);
     this.banco.transaction((tx) => {
-      tx.insert(tarefasIssues)
+      const gravada = tx
+        .insert(tarefasIssues)
         .values({
           tarefaId: p.tarefaId,
           projetoId: p.dono,
@@ -428,7 +489,8 @@ export class BoardService {
           setWhere: and(eq(tarefasIssues.tarefaId, p.tarefaId), isNull(tarefasIssues.quadroId)),
         })
         .run();
-      if (p.colunaId)
+      // A issue é de outra tarefa (ou já está noutro board): esta tarefa não entra no quadro por ela.
+      if (p.colunaId && gravada.changes > 0)
         tx.insert(tarefasColunas)
           .values({
             tarefaId: p.tarefaId,
@@ -545,14 +607,10 @@ export class BoardService {
     quadroId: string,
     cols: LinhaColuna[],
     lido: ProjectLido,
-    itens: ItemProject[],
     campoPontos: string | undefined,
   ): Promise<string[]> {
     const repos = await reposDoProjeto(this.banco, this.workspaces, dono);
     const idDoStatus = lido.campoStatus?.id;
-    const porItem = new Map(
-      itens.map((i) => [`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i]),
-    );
     const linhas = this.banco
       .select({ id: tarefas.id, origem: tarefas.origem, status: tarefas.status })
       .from(tarefas)
@@ -569,6 +627,19 @@ export class BoardService {
       const bruto = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
       return Number.isFinite(bruto) ? bruto : null;
     };
+    const porTarefa = new Map<
+      string,
+      Map<
+        string,
+        {
+          repo: string;
+          numero: number;
+          repoId: string | null;
+          papel: 'filha' | 'raiz';
+          daOrigem: boolean;
+        }
+      >
+    >();
     for (const l of linhas) {
       // Candidatas da tarefa: a issue de `origem` (v0.9) e toda linha dela ainda fora de board.
       const candidatas = new Map<
@@ -601,6 +672,18 @@ export class BoardService {
           daOrigem: antes?.daOrigem ?? false,
         });
       }
+      porTarefa.set(l.id, candidatas);
+    }
+    // Só os itens destas issues, lidos pela issue: o board pode ter milhares de itens.
+    const pedidas = [...porTarefa.values()].flatMap((c) => [...c.values()]);
+    const porItem = new Map<string, ItemProject>();
+    if (pedidas.length) {
+      const cliente = await this.github.cliente();
+      const { itens } = await this.chamar(() => cliente.itensDasIssues(lido.id, pedidas));
+      for (const i of itens) porItem.set(`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i);
+    }
+    for (const l of linhas) {
+      const candidatas = porTarefa.get(l.id)!;
       for (const [chave, c] of candidatas) {
         const item = porItem.get(chave);
         if (!item) continue;

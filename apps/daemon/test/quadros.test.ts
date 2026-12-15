@@ -237,6 +237,21 @@ describe('quadro local', () => {
     expect((await quadroLocal()).destinos.falhou).toBeNull();
   });
 
+  it('tirar a coluna que é a reserva não deixa destino apontando para ela', async () => {
+    const q = await quadroLocal();
+    const falhou = q.colunas.find((c) => c.nome === 'Falhou')!;
+    banco().update(quadros).set({ reserva: falhou.id }).where(eq(quadros.id, q.id)).run();
+    await http
+      .delete(`/projetos/${projetoId}/colunas/${falhou.id}`)
+      .set(amb.auth)
+      .send({})
+      .expect(200);
+    const depois = await quadroLocal();
+    expect(depois.reserva).toBeNull();
+    expect(Object.values(depois.destinos)).not.toContain(falhou.id);
+    expect(depois.destinos.falhou).toBeNull();
+  });
+
   it('campos: criar com campos e editar emite tarefa.campos', async () => {
     const t = await nova();
     const rota = `/projetos/${projetoId}/tarefas/${t.id}/campos`;

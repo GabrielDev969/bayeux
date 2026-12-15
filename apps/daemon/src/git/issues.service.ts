@@ -37,6 +37,7 @@ import { GrafoService } from '../grafo/grafo.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { BoardService } from '../quadros/board.service';
 import { camposDoItem, complexidadeDoTamanho, statusDoItem, tipoDoBoard, type ContextoBoard } from '../quadros/campos-do-item';
+import { destinoDaEscrita } from '../quadros/escrita';
 import { propor } from '../quadros/proposta';
 import { QuadrosService } from '../quadros/quadros.service';
 import { reposDoProjeto, temBoardGithub } from '../quadros/repos';
@@ -225,6 +226,8 @@ function achadosDaIssue(issue: IssueRemota): AchadoInjecao[] {
 export class IssuesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('Issues');
   private readonly fila = new FilaPorChave();
+  /** Importações em fila por projeto dono (sem duplicar tarefas). */
+  private readonly filaImportar = new FilaPorChave();
   private parar: (() => void) | null = null;
   private pendentes: Promise<unknown>[] = [];
 
@@ -560,7 +563,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     try {
       const cliente = await this.github.cliente();
       const { ctx, status, visoes, campos } = await this.contextoDe(project, ligado);
-      const [{ itens }, usuario] = await Promise.all([cliente.itensDoProject(project, {}), cliente.usuario().catch(() => null)]);
+      const [{ itens, cortado }, usuario] = await Promise.all([cliente.itensDoProject(project, {}), cliente.usuario().catch(() => null)]);
       const abertos = itens.filter((i) => !i.issue.fechada);
       const quantidade = new Map<string, number>();
       for (const i of abertos) {
@@ -582,6 +585,9 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         itemTypes: opcoesDe(ctx.correspondencia.tipoNoBoard),
         tamanhos: opcoesDe(ctx.correspondencia.tamanho),
         filtroDoLink: consulta ? filtroDaConsulta(consulta) : null,
+        aviso: cortado
+          ? `O board tem mais de ${MAX_ITENS_PROJECT} issues abertas: as contagens e as listas vêm só das primeiras ${MAX_ITENS_PROJECT}. A busca filtra no GitHub e chega nas outras.`
+          : null,
       };
     } catch (erro) {
       if (erro instanceof ErroGithub) throw new BadRequestException({ mensagem: erro.message });
@@ -636,21 +642,45 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     return unidades;
   }
 
-  /** Cria as tarefas "Na fila"; as já importadas só se atualizam. Achados de injeção exigem confirmação. */
+  /**
+   * Cria as tarefas "Na fila"; as já importadas só se atualizam. Achados de injeção exigem confirmação. Uma
+   * importação por vez em cada projeto dono: duas ao mesmo tempo não criam a mesma tarefa duas vezes.
+   */
   async importar(projetoId: string, corpo: ImportarIssues): Promise<TarefaDetalhe[]> {
     buscarProjeto(this.banco, projetoId);
+    return this.filaImportar.rodar(this.quadros.dono(projetoId), () => this.importarAgora(projetoId, corpo));
+  }
+
+  /**
+   * Itens das issues pedidas (e, com `comFilhas`, das sub-issues abertas delas) no board ligado, lidos pela issue:
+   * o board inteiro pode ter milhares de itens e não é percorrido.
+   */
+  private async itensDoPedido(quadro: QuadroBoard, corpo: ImportarIssues): Promise<ItensPorIssue> {
+    const { projectId } = destinoDaEscrita(this.banco, quadro);
+    if (!projectId) return new Map();
+    try {
+      const cliente = await this.github.cliente();
+      const pedidas = [...corpo.issues, ...corpo.juntar.flat()].map((i) => ({ repo: i.repo, numero: i.numero }));
+      const { itens, filhas } = await cliente.itensDasIssues(projectId, pedidas);
+      const mapa: ItensPorIssue = new Map(itens.map((i) => [chave(i.issue.repo, i.issue.numero), i]));
+      if (corpo.comFilhas) {
+        const lidas = new Set(pedidas.map((i) => chave(i.repo, i.numero)));
+        const novas = [...filhas.values()].flat().filter((f) => !lidas.has(chave(f.repo, f.numero)));
+        if (novas.length)
+          for (const i of (await cliente.itensDasIssues(projectId, novas)).itens) mapa.set(chave(i.issue.repo, i.issue.numero), i);
+      }
+      return mapa;
+    } catch (erro) {
+      throw new BadRequestException({ mensagem: (erro as Error).message });
+    }
+  }
+
+  private async importarAgora(projetoId: string, corpo: ImportarIssues): Promise<TarefaDetalhe[]> {
     const provedor = await this.github.provedor();
     const dono = this.quadros.dono(projetoId);
     const quadro = this.board.quadroGithub(projetoId);
     const ctx = quadro ? this.board.contextoDoQuadro(quadro) : null;
-    let itens: ItensPorIssue = new Map();
-    if (quadro) {
-      try {
-        itens = new Map((await provedor.itensDoProject(quadro.project!, {})).itens.map((i) => [chave(i.issue.repo, i.issue.numero), i]));
-      } catch (erro) {
-        throw new BadRequestException({ mensagem: (erro as Error).message });
-      }
-    }
+    const itens: ItensPorIssue = quadro ? await this.itensDoPedido(quadro, corpo) : new Map();
     const unidades = this.unidades(corpo, itens);
     const ligadas = this.ligadas(dono);
     const repos = await this.doWorkspace(projetoId);

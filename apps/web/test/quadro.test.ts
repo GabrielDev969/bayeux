@@ -9,6 +9,7 @@ import {
   moverParaColuna,
   quadroDaTarefa,
   quadroInicial,
+  soLeitura,
   tarefasDoQuadro,
 } from '@/tarefas/quadro';
 import {
@@ -329,5 +330,30 @@ describe('envio ao GitHub pendente', () => {
       issues: [issue('PVTI_1', GITHUB)],
     };
     expect(envioPendente(t, [local, board])).toBe('concluir');
+  });
+});
+
+describe('soLeitura', () => {
+  it('local move; board sem configurar ou sem escrita não move e diz o motivo', () => {
+    expect(soLeitura({ tipo: 'local', configurado: true, permissoes: null })).toBeNull();
+    expect(soLeitura({ tipo: 'github', configurado: false, permissoes: null })).toBe(
+      'sem-configurar',
+    );
+    expect(
+      soLeitura({
+        tipo: 'github',
+        configurado: true,
+        permissoes: { ler: true, escrever: true, falta: null },
+      }),
+    ).toBeNull();
+    expect(
+      soLeitura({
+        tipo: 'github',
+        configurado: true,
+        permissoes: { ler: true, escrever: false, falta: 'O token precisa da permissão project.' },
+      }),
+    ).toBe(
+      'Só leitura: O token precisa da permissão project. O Bayeux lê o board, mas não move cartões nele.',
+    );
   });
 });

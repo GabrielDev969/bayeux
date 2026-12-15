@@ -174,25 +174,65 @@ describe('proposta', () => {
 });
 
 describe('ligar', () => {
-  it('board sem configurar não escreve', async () => {
+  it('board sem configurar não escreve nem move; configurar põe na coluna do board', async () => {
     issueNoBoard(7, 'Ready');
     const t = await tarefaDaIssue(7);
     const { quadro } = await ligar();
     expect(quadro.configurado).toBe(false);
     expect(quadro.nome).toBe(board.titulo);
-    await http
+    const colunaNoBoard = async () =>
+      TarefaDetalhe.parse(
+        (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+      ).tarefa.colunas.find((c) => c.quadroId === quadro.id)?.colunaId;
+    // Arrastar num board sem configurar é recusado: mover só aqui deixaria o cartão diferente do board.
+    const r = await http
       .patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`)
       .set(amb.auth)
-      .send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'In progress').id })
-      .expect(200);
-    // A tarefa está ligada à issue do board: só não escreve porque o board não foi configurado.
+      .send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id })
+      .expect(409);
+    expect(r.body.mensagem).toBe('Board sem configurar: configure na seção Board para mover.');
+    // A orquestração também não mexe na coluna desse board (o estado interno muda normalmente).
+    await amb.app.get(TarefasService).mudarStatus(projetoId, t.id, 'trabalhando', 'agente');
     await esperarEscrita();
+    expect(await colunaNoBoard()).toBe(colunaNomeada(quadro, 'Ready').id);
+    // O agente (mover_coluna) também não move nesse board: move no quadro local.
+    let erro: unknown = null;
+    try {
+      quadrosSvc().moverPorNome(projetoId, t.id, 'Done');
+    } catch (e) {
+      erro = e;
+    }
+    expect((erro as { getResponse: () => { mensagem: string } }).getResponse().mensagem).toMatch(
+      /^Coluna Done não existe\. Colunas: Na fila/,
+    );
+    expect(quadrosSvc().moverPorNome(projetoId, t.id, 'Pronto')).toBe('Pronto');
+    await esperarEscrita();
+    expect(await colunaNoBoard()).toBe(colunaNomeada(quadro, 'Ready').id);
+    // A tarefa está ligada à issue do board: só não escreve porque o board não foi configurado.
     expect(
       (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body
         .tarefa.issues[0],
     ).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
     expect(github.mutacoes).toEqual([]);
     await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK }).expect(409);
+
+    // No GitHub a issue andou; configurar relê os itens ligados e põe a tarefa na coluna do Status.
+    board.itens[0]!.valores[campo('Status').id] = {
+      valor: 'In review',
+      atualizadoEm: '2026-12-11T10:00:00Z',
+    };
+    const p = await http
+      .get(`/projetos/${projetoId}/board/${quadro.id}/proposta`)
+      .set(amb.auth)
+      .expect(200);
+    await http
+      .put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`)
+      .set(amb.auth)
+      .send(p.body)
+      .expect(200);
+    await esperarEscrita();
+    expect(await colunaNoBoard()).toBe(colunaNomeada(quadro, 'In review').id);
+    expect(github.mutacoes).toEqual([]);
   });
 
   it('ligar leva as tarefas importadas antes', async () => {
@@ -235,11 +275,12 @@ describe('ligar', () => {
       .set(amb.auth)
       .send(p.body)
       .expect(200);
-    await http
+    const r = await http
       .patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`)
       .set(amb.auth)
       .send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id })
-      .expect(200);
+      .expect(409);
+    expect(r.body.mensagem).toMatch(/^Só leitura: O token precisa da permissão project/);
     await http
       .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
       .set(amb.auth)
@@ -355,6 +396,49 @@ describe('ligar', () => {
     );
     expect(det.tarefa.issues[0]).toMatchObject({ quadroId: primeiro.quadro.id, itemId: 'it-7' });
     expect(det.tarefa.colunas.some((c) => c.quadroId === segundo.quadro.id)).toBe(false);
+  });
+
+  it('duplo clique em Ligar liga o board uma vez só', async () => {
+    const pedido = () =>
+      http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK });
+    const [a, b] = await Promise.all([pedido(), pedido()]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    expect((await listar()).filter((q) => q.tipo === 'github')).toHaveLength(1);
+  });
+
+  it('ligar acha a issue da tarefa mesmo além dos primeiros 2000 itens do board', async () => {
+    // Board grande (como o do Wave Painel): a issue da tarefa é o item 2101, depois do limite da leitura.
+    for (let n = 1; n <= 2100; n++) issueNoBoard(n, 'Backlog');
+    issueNoBoard(9999, 'In review');
+    const t = await tarefaDaIssue(9999);
+    const { quadro } = await ligar();
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
+    expect(det.tarefa.issues[0]).toMatchObject({ numero: 9999, itemId: 'it-9999' });
+    const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
+    expect(nomeDe(quadro, col.colunaId)).toBe('In review');
+  });
+
+  it('issue de outra tarefa não põe esta tarefa no board', async () => {
+    issueNoBoard(7, 'In review');
+    // A tarefa A importou a issue sem board; a B (da v0.9) tem a mesma issue só na origem.
+    github.projects = [];
+    const importada = await http
+      .post(`/projetos/${projetoId}/github/issues/importar`)
+      .set(amb.auth)
+      .send({ issues: [{ repo: REPO, numero: 7 }] })
+      .expect(201);
+    const a = TarefaDetalhe.parse(importada.body[0]).tarefa;
+    github.projects = [board];
+    const b = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    const colunas = async (id: string) =>
+      TarefaDetalhe.parse(
+        (await http.get(`/projetos/${projetoId}/tarefas/${id}`).set(amb.auth).expect(200)).body,
+      ).tarefa.colunas.filter((c) => c.quadroId === quadro.id);
+    expect((await colunas(a.id)).map((c) => nomeDe(quadro, c.colunaId))).toEqual(['In review']);
+    expect(await colunas(b.id)).toEqual([]);
   });
 
   it('dois boards no mesmo projeto', async () => {

@@ -40,6 +40,7 @@ import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { nomeDaColunaNoPrompt } from './nome-coluna';
 
 type LinhaQuadro = typeof quadros.$inferSelect;
 type LinhaColuna = typeof colunas.$inferSelect;
@@ -60,6 +61,13 @@ function paraColuna(c: LinhaColuna): Coluna {
     papel: c.papel as PapelColuna,
     opcaoId: c.opcaoId ?? null,
   };
+}
+
+/** O Bayeux escreve no quadro: o local sempre; o do GitHub só configurado e com permissão de escrita. */
+export function quadroEscreve(
+  quadro: Pick<QuadroBoard, 'tipo' | 'configurado' | 'permissoes'>,
+): boolean {
+  return quadro.tipo !== 'github' || (quadro.configurado && !!quadro.permissoes?.escrever);
 }
 
 function destinosDe(json: string): DestinosQuadro {
@@ -160,24 +168,27 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     const dela = ids.size
       ? todos.filter((q) => ids.has(q.id))
       : todos.filter((q) => q.tipo === 'local');
-    const github = dela.filter((q) => q.tipo === 'github');
-    return github.length ? github : dela;
+    // Board sem configurar ou só de leitura não recebe a mudança: o agente move no quadro local.
+    const github = dela.filter((q) => q.tipo === 'github' && quadroEscreve(q));
+    return github.length ? github : dela.filter((q) => q.tipo === 'local');
   }
 
   /** Nomes das colunas dos quadros da tarefa, sem repetir (para o prompt do agente). */
   nomesDasColunas(projetoId: string, tarefaId: string): string[] {
     return [
       ...new Set(
-        this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => q.colunas.map((c) => c.nome)),
+        this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) =>
+          q.colunas.map((c) => nomeDaColunaNoPrompt(c.nome)),
+        ),
       ),
     ];
   }
 
   /** O agente move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
   moverPorNome(projetoId: string, tarefaId: string, nome: string): string {
-    const alvo = nome.trim().toLowerCase();
+    const alvo = nomeDaColunaNoPrompt(nome).toLowerCase();
     const achadas = this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => {
-      const c = q.colunas.find((x) => x.nome.trim().toLowerCase() === alvo);
+      const c = q.colunas.find((x) => nomeDaColunaNoPrompt(x.nome).toLowerCase() === alvo);
       return c ? [{ quadroId: q.id, coluna: c }] : [];
     });
     if (!achadas.length) {
@@ -291,6 +302,8 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     this.banco.transaction((tx) => {
       tx.delete(colunas).where(eq(colunas.id, colunaId)).run();
       const destinos = destinosDe(quadro.destinos);
+      // A coluna tirada deixa de ser a reserva; nenhum destino passa a apontar para ela.
+      const reserva = quadro.reserva === colunaId ? null : (quadro.reserva ?? null);
       for (const papel of PAPEIS_COLUNA) {
         if (destinos[papel] !== colunaId) continue;
         const outra = tx
@@ -299,7 +312,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
           .where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, papel)))
           .orderBy(asc(colunas.ordem))
           .all()[0];
-        destinos[papel] = outra?.id ?? quadro.reserva ?? null;
+        destinos[papel] = outra?.id ?? reserva;
       }
       tx.update(quadros)
         .set({
@@ -377,6 +390,14 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
    */
   async arrastar(projetoId: string, tarefaId: string, corpo: MoverColuna): Promise<TarefaDetalhe> {
     const dono = this.dono(projetoId);
+    const alvo = this.carregar(dono).find((q) => q.id === corpo.quadroId);
+    // Board em que o Bayeux não escreve: mover só aqui deixaria o cartão diferente do board para sempre.
+    if (alvo && !quadroEscreve(alvo))
+      throw new ConflictException({
+        mensagem: alvo.configurado
+          ? `Só leitura: ${alvo.permissoes?.falta ?? 'falta a permissão de escrever no board.'} Mova no GitHub.`
+          : 'Board sem configurar: configure na seção Board para mover.',
+      });
     const coluna = this.banco.select().from(colunas).where(eq(colunas.id, corpo.colunaId)).get();
     const detalhe = this.mover(dono, tarefaId, corpo, 'usuario');
     const status = coluna ? STATUS_DO_PAPEL[coluna.papel as PapelColuna] : null;
@@ -416,6 +437,8 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     this.garantirLocal(dono, false);
     const papel = PAPEL_DO_STATUS[para];
     for (const q of this.carregar(dono)) {
+      // O board em que o Bayeux não escreve segue só o que se lê dele (polling).
+      if (!quadroEscreve(q)) continue;
       const linha = this.banco
         .select()
         .from(tarefasColunas)

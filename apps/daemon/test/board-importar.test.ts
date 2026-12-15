@@ -146,6 +146,7 @@ describe('filtros do board', () => {
       .body;
     expect(r.quadroId).toBe(q.id);
     expect(r.filtroDoLink).toBeNull();
+    expect(r.aviso).toBeNull();
     expect(r.colunas.find((c: { nome: string }) => c.nome === 'Ready').quantidade).toBe(1);
   });
 });
@@ -273,6 +274,37 @@ describe('importar com o board', () => {
       origem: 'board',
     });
     expect(segunda.issues).toHaveLength(1);
+  });
+
+  it('board grande: a issue além dos primeiros 2000 itens chega com coluna e campos', async () => {
+    // Como o Wave Painel (milhares de itens): a lida do board inteiro para em 2000.
+    for (let n = 1; n <= 2100; n++) issueNoBoard(REPO, n, 'Backlog');
+    issueNoBoard(REPO, 9999, 'In progress', { campos: completa });
+    const q = await ligar();
+    const t = TarefaDetalhe.parse(
+      (await importar(projetoId, [{ repo: REPO, numero: 9999 }]).expect(201)).body[0],
+    ).tarefa;
+    expect(t.colunas.find((c) => c.quadroId === q.id)).toMatchObject({
+      colunaId: colunaNomeada(q, 'In progress').id,
+    });
+    expect(t.campos).toMatchObject({ prioridade: 'P1', tamanho: 'M', pontos: 3 });
+    expect(t.issues[0]).toMatchObject({ numero: 9999, itemId: 'it-9999', quadroId: q.id });
+    // Os filtros leem o board inteiro até o limite e dizem que as contagens são parciais.
+    const r = (await http.get(`/projetos/${projetoId}/board/filtros`).set(amb.auth).expect(200))
+      .body;
+    expect(r.aviso).toMatch(/^O board tem mais de 2000 issues abertas/);
+  });
+
+  it('duas importações ao mesmo tempo não duplicam a tarefa', async () => {
+    issueNoBoard(REPO, 1, 'Ready', { campos: completa });
+    await ligar();
+    const [a, b] = await Promise.all([
+      importar(projetoId, [{ repo: REPO, numero: 1 }]),
+      importar(projetoId, [{ repo: REPO, numero: 1 }]),
+    ]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(await tarefasDe(projetoId)).toHaveLength(1);
+    expect(a.body[0].tarefa.id).toBe(b.body[0].tarefa.id);
   });
 
   it('campos sem correspondência ficam só para ver', async () => {

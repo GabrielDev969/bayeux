@@ -301,6 +301,15 @@ const ESTADOS_FALHA = new Set([
   'error',
 ]);
 
+interface ErroGraphql {
+  message: string;
+  type?: string;
+  path?: (string | number)[];
+}
+
+/** Item de uma issue num Project, com o id do Project (a issue pode estar em vários). */
+type NoDoItemComProject = NoDoItem & { project?: { id: string } | null };
+
 /** Erro do GraphQL em que todos os erros são NOT_FOUND (o dono não existe como organização ou usuário). */
 function naoAchou(erro: unknown): boolean {
   return (
@@ -367,9 +376,18 @@ export class ClienteGithub {
     variaveis: Record<string, unknown>,
     toleradas: string[] = [],
   ): Promise<T> {
+    return (await this.graphqlParcial<T>(consulta, variaveis, toleradas)).data;
+  }
+
+  /** Como `graphql`, devolvendo também os erros tolerados (com o caminho de cada um). */
+  private async graphqlParcial<T>(
+    consulta: string,
+    variaveis: Record<string, unknown>,
+    toleradas: string[] = [],
+  ): Promise<{ data: T; erros: ErroGraphql[] }> {
     const r = await this.req<{
       data?: T;
-      errors?: { message: string; type?: string }[];
+      errors?: ErroGraphql[];
     }>('POST', '/graphql', { query: consulta, variables: variaveis });
     const graves = (r.errors ?? []).filter(
       (e) => !(r.data && e.type && toleradas.includes(e.type)),
@@ -380,7 +398,7 @@ export class ClienteGithub {
         200,
         graves.map((e) => e.type ?? 'DESCONHECIDO'),
       );
-    return r.data as T;
+    return { data: r.data as T, erros: r.errors ?? [] };
   }
 
   // ── conta ───────────────────────────────────────────────────────────────
@@ -794,25 +812,102 @@ export class ClienteGithub {
     return { itens: nos.map(paraItem).filter((i): i is ItemProject => !!i), cortado };
   }
 
-  /** Relê itens pelo id (polling do board), em lotes de 100; `ausentes` são os ids que o GitHub não achou mais. */
-  async itensPorIds(itemIds: string[]): Promise<{ itens: ItemProject[]; ausentes: string[] }> {
+  /**
+   * Relê itens pelo id (polling do board), em lotes de 100. `ausentes` são os ids que o GitHub disse não achar
+   * (`NOT_FOUND`); `semAcesso`, os que ele não mostrou por outro motivo (`FORBIDDEN`, SAML...): esses não contam
+   * como fora do board.
+   */
+  async itensPorIds(
+    itemIds: string[],
+  ): Promise<{ itens: ItemProject[]; ausentes: string[]; semAcesso: string[] }> {
     const itens: ItemProject[] = [];
     const ausentes: string[] = [];
+    const semAcesso: string[] = [];
     for (let i = 0; i < itemIds.length; i += 100) {
       const lote = itemIds.slice(i, i + 100);
-      const r = await this.graphql<{ nodes: (NoDoItem | null)[] }>(
+      const { data, erros } = await this.graphqlParcial<{ nodes: (NoDoItem | null)[] }>(
         `query ItensPorIds($ids: [ID!]!) { nodes(ids: $ids) { ... on ProjectV2Item { ${CAMPOS_DO_ITEM} } } }`,
         { ids: lote },
-        ['NOT_FOUND'],
+        ['NOT_FOUND', 'FORBIDDEN'],
       );
+      const outros = erros.filter((e) => e.type !== 'NOT_FOUND');
+      const indiceDe = (e: ErroGraphql) => (typeof e.path?.[1] === 'number' ? e.path[1] : null);
+      const bloqueados = new Set(outros.map(indiceDe));
       lote.forEach((id, k) => {
-        const no = r.nodes[k] ?? null;
+        const no = data.nodes[k] ?? null;
         const item = paraItem(no);
         if (item) itens.push(item);
-        else if (!no) ausentes.push(id);
+        else if (no) return;
+        // Erro sem caminho que não é NOT_FOUND: não dá para saber qual sumiu, então nenhum sumiu.
+        else if (bloqueados.has(k) || bloqueados.has(null)) semAcesso.push(id);
+        else ausentes.push(id);
       });
     }
-    return { itens, ausentes };
+    return { itens, ausentes, semAcesso };
+  }
+
+  /**
+   * Itens das issues no Project `projectId` (node id), lidos pela issue: não percorre o board, então serve para
+   * boards de qualquer tamanho. `filhas` traz as sub-issues abertas de cada issue (`repo#numero` em minúsculas).
+   * Issue ou repositório que o GitHub não acha fica sem item.
+   */
+  async itensDasIssues(
+    projectId: string,
+    issues: { repo: string; numero: number }[],
+  ): Promise<{ itens: ItemProject[]; filhas: Map<string, { repo: string; numero: number }[]> }> {
+    type NoIssue = {
+      issue: {
+        projectItems: { nodes: (NoDoItemComProject | null)[] };
+        subIssues?: {
+          nodes: ({
+            number: number;
+            state: string;
+            repository: { nameWithOwner: string };
+          } | null)[];
+        };
+      } | null;
+    } | null;
+    const itens: ItemProject[] = [];
+    const filhas = new Map<string, { repo: string; numero: number }[]>();
+    const unicas = [
+      ...new Map(issues.map((i) => [`${i.repo.toLowerCase()}#${i.numero}`, i])).values(),
+    ];
+    for (let i = 0; i < unicas.length; i += 25) {
+      const lote = unicas.slice(i, i + 25);
+      const variaveis: Record<string, unknown> = {};
+      const declaracoes: string[] = [];
+      const selecoes = lote.map((x, k) => {
+        const [dono, nome] = x.repo.split('/');
+        variaveis[`o${k}`] = dono;
+        variaveis[`r${k}`] = nome;
+        variaveis[`n${k}`] = x.numero;
+        declaracoes.push(`$o${k}: String!, $r${k}: String!, $n${k}: Int!`);
+        return `i${k}: repository(owner: $o${k}, name: $r${k}) { issue(number: $n${k}) {
+          projectItems(first: 20) { nodes { project { id } ${CAMPOS_DO_ITEM} } }
+          subIssues(first: 50) { nodes { number state repository { nameWithOwner } } } } }`;
+      });
+      const { data } = await this.graphqlParcial<Record<string, NoIssue>>(
+        `query ItensDasIssues(${declaracoes.join(', ')}) { ${selecoes.join('\n')} }`,
+        variaveis,
+        ['NOT_FOUND'],
+      );
+      lote.forEach((x, k) => {
+        const issue = data?.[`i${k}`]?.issue;
+        if (!issue) return;
+        for (const no of issue.projectItems.nodes) {
+          if (no?.project?.id !== projectId) continue;
+          const item = paraItem(no);
+          if (item) itens.push(item);
+        }
+        filhas.set(
+          `${x.repo.toLowerCase()}#${x.numero}`,
+          (issue.subIssues?.nodes ?? [])
+            .filter((f): f is NonNullable<typeof f> => !!f && f.state === 'OPEN')
+            .map((f) => ({ repo: f.repository.nameWithOwner, numero: f.number })),
+        );
+      });
+    }
+    return { itens, filhas };
   }
 
   /** Cria a issue (REST) e devolve o número, o link e o id global para as mutações do board. */

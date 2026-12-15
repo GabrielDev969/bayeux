@@ -674,5 +674,7 @@ export const FiltrosDoBoard = z.object({
   tamanhos: z.array(z.string()),
   /** Filtros da visão ou do `filterQuery` do link colado. */
   filtroDoLink: FiltroIssues.nullable(),
+  /** Board grande demais para ler inteiro: as contagens e as listas são parciais. */
+  aviso: z.string().nullable().default(null),
 });
 export type FiltrosDoBoard = z.infer<typeof FiltrosDoBoard>;

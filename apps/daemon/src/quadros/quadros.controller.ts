@@ -93,7 +93,7 @@ export class QuadrosController {
   @Patch('tarefas/:tarefaId/coluna')
   @ApiOperation({
     summary:
-      'O usuário move a tarefa para uma coluna; o estado muda só se o papel da coluna impõe um',
+      'O usuário move a tarefa para uma coluna; o estado muda só se o papel da coluna impõe um. 409 em board sem configurar ou só de leitura',
   })
   @ApiBody({ schema: esquemaOpenApi(MoverColuna) })
   arrastar(
@@ -137,19 +137,23 @@ export class QuadrosController {
   }
 
   @Put('board/:quadroId/configuracao')
-  @ApiOperation({ summary: 'Confirma a configuração do board (papéis, destinos, reserva, campos)' })
+  @ApiOperation({
+    summary:
+      'Confirma a configuração do board (papéis, destinos, reserva, campos) e põe as tarefas ligadas na coluna do Status do board',
+  })
   @ApiBody({ schema: esquemaOpenApi(ConfigurarBoard) })
   configurar(
     @Param('id') id: string,
     @Param('quadroId') quadroId: string,
     @Body(new ZodPipe(ConfigurarBoard)) corpo: z.infer<typeof ConfigurarBoard>,
-  ): QuadroBoard {
+  ): Promise<QuadroBoard> {
     return this.board.configurar(id, quadroId, corpo);
   }
 
   @Post('board/:quadroId/ler')
   @ApiOperation({
-    summary: 'Ler de novo: atualiza colunas, campos, visões, padrão e permissões do board',
+    summary:
+      'Ler de novo: atualiza colunas, campos, visões, padrão e permissões do board e religa as issues das tarefas que estão nele',
   })
   lerDeNovo(
     @Param('id') id: string,

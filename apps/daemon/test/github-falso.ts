@@ -107,6 +107,7 @@ const OPERACOES = new Set([
   'LerProject',
   'ItensDoProject',
   'ItensPorIds',
+  'ItensDasIssues',
   'AdicionarAoProject',
   'AtualizarCampo',
   'LimparCampo',
@@ -193,6 +194,10 @@ export class GithubFalso {
   milestones: { repo: string; numero: number; titulo: string }[] = [];
   /** Modelos em `.github/ISSUE_TEMPLATE` (markdown com front matter). */
   modelos: { repo: string; arquivo: string; conteudo: string }[] = [];
+  /** Itens que `nodes(ids:)` não mostra por falta de acesso (`FORBIDDEN`, como SAML ou repositório privado). */
+  itensProibidos = new Set<string>();
+  /** Consultas `ItensPorIds` que ainda respondem 502 (lote inteiro falha). */
+  falharItensPorIds = 0;
   /** Quantas mutações `AtualizarCampo` ainda respondem 502 (erro passageiro do GitHub). */
   falharAtualizarCampo = 0;
   /** Repositório em que `POST /issues` responde 500. */
@@ -387,7 +392,11 @@ export class GithubFalso {
         };
       }
       case 'ItensPorIds': {
+        const proibidos = (v.ids as string[]).flatMap((id, i) =>
+          this.itensProibidos.has(id) ? [{ type: 'FORBIDDEN', path: ['nodes', i], message: 'Resource not accessible by integration' }] : [],
+        );
         const nos = (v.ids as string[]).map((id) => {
+          if (this.itensProibidos.has(id)) return null;
           for (const p of this.projects) {
             const it = p.itens.find((x) => x.itemId === id);
             if (it) return this.noDoItem(p, it);
@@ -395,9 +404,36 @@ export class GithubFalso {
           return null;
         });
         const erros = (v.ids as string[]).flatMap((id, i) =>
-          nos[i] ? [] : [{ type: 'NOT_FOUND', path: ['nodes', i], message: `Could not resolve to a node with the global id of '${id}'` }],
+          nos[i] || this.itensProibidos.has(id) ? [] : [{ type: 'NOT_FOUND', path: ['nodes', i], message: `Could not resolve to a node with the global id of '${id}'` }],
         );
-        return { data: { nodes: nos }, ...(erros.length ? { errors: erros } : {}) };
+        const todos = [...erros, ...proibidos];
+        return { data: { nodes: nos }, ...(todos.length ? { errors: todos } : {}) };
+      }
+      case 'ItensDasIssues': {
+        // `i<k>: repository(owner: $o<k>, name: $r<k>) { issue(number: $n<k>) { projectItems subIssues } }`
+        const data: Record<string, unknown> = {};
+        const erros: Record<string, unknown>[] = [];
+        for (let k = 0; v[`o${k}`] !== undefined; k++) {
+          const repo = `${String(v[`o${k}`])}/${String(v[`r${k}`])}`;
+          const numero = Number(v[`n${k}`]);
+          const i = this.issues.find((x) => x.repo.toLowerCase() === repo.toLowerCase() && x.number === numero);
+          if (!i) {
+            data[`i${k}`] = { issue: null };
+            erros.push({ type: 'NOT_FOUND', path: [`i${k}`, 'issue'], message: `Could not resolve to an issue with the number of ${numero}.` });
+            continue;
+          }
+          const itens = this.projects.flatMap((p) =>
+            p.itens.filter((it) => it.repo === i.repo && it.numero === i.number).map((it) => ({ ...this.noDoItem(p, it), project: { id: p.id } })),
+          );
+          const filhas = this.issues.filter((f) => f.pai && f.pai.repo === i.repo && f.pai.numero === i.number);
+          data[`i${k}`] = {
+            issue: {
+              projectItems: { nodes: itens },
+              subIssues: { nodes: filhas.map((f) => ({ number: f.number, state: f.fechada ? 'CLOSED' : 'OPEN', repository: { nameWithOwner: f.repo } })) },
+            },
+          };
+        }
+        return { data, ...(erros.length ? { errors: erros } : {}) };
       }
       case 'AdicionarAoProject': {
         this.mutacoes.push({ nome, variaveis: v });
@@ -509,6 +545,10 @@ export class GithubFalso {
       const c = await this.corpo(req);
       this.consultasProject.push(c.variables as Record<string, unknown>);
       const operacao = /^\s*(?:query|mutation)\s+(\w+)/.exec(String(c.query))?.[1];
+      if (operacao === 'ItensPorIds' && this.falharItensPorIds > 0) {
+        this.falharItensPorIds--;
+        return this.json(res, 502, { message: 'Bad Gateway' });
+      }
       if (operacao === 'AtualizarCampo' && this.falharAtualizarCampo > 0) {
         this.falharAtualizarCampo--;
         this.mutacoes.push({ nome: operacao, variaveis: (c.variables ?? {}) as Record<string, unknown> });

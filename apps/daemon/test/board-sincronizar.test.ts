@@ -11,6 +11,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { BANCO } from '../src/banco/banco';
+import { tarefasColunas } from '../src/banco/schema';
 import { EventosService } from '../src/eventos/eventos.service';
 import { QuadrosService } from '../src/quadros/quadros.service';
 import { SincronizacaoBoardService } from '../src/quadros/sincronizacao.service';
@@ -52,6 +55,9 @@ beforeEach(async () => {
   github.milestones = [];
   github.modelos = [];
   github.falharAtualizarCampo = 0;
+  github.falharItensPorIds = 0;
+  github.itensProibidos = new Set();
+  github.erroDeOrganizacao = null;
   process.env.BAYEUX_BOARD_ESPERA_MS = '0';
   board = boardDoPainel(github);
   fake = new FakeProvider(roteiros);
@@ -313,6 +319,38 @@ describe('board → Bayeux', () => {
     );
   });
 
+  it('mudança do board mais velha que o movimento no Bayeux (ainda sem escrita) não o desfaz', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    // O polling leu o item (Done, mudado há 5 s); antes de aplicar, o usuário move no Bayeux e a escrita
+    // dele ainda está na fila (nada escrito, nada pendente).
+    const lidoEm = new Date(Date.now() - 1000).toISOString();
+    amb.app
+      .get(BANCO)
+      .update(tarefasColunas)
+      .set({ colunaId: colunaNomeada(q, 'In progress').id, mudadaEm: daqui(0), origem: 'usuario' })
+      .where(and(eq(tarefasColunas.tarefaId, t.id), eq(tarefasColunas.quadroId, q.id)))
+      .run();
+    const s = sinc() as unknown as { aplicarDoBoard: (...a: unknown[]) => boolean };
+    const itemProject = {
+      itemId: 'it-1',
+      issue: { repo: REPO, numero: 1, rotulos: [] },
+      valores: { [campo('Status').id]: v('Done', daqui(-5_000)) },
+      atualizadoPor: 'maria',
+    };
+    s.aplicarDoBoard(projetoId, t.id, q, new Map([['it-1', itemProject]]), lidoEm);
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(
+      colunaNomeada(q, 'In progress').id,
+    );
+    // Uma mudança do board depois do movimento vale.
+    itemProject.valores[campo('Status').id] = v('Blocked', daqui(5_000));
+    expect(s.aplicarDoBoard(projetoId, t.id, q, new Map([['it-1', itemProject]]), lidoEm)).toBe(
+      true,
+    );
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'Blocked').id);
+  });
+
   it('issue fechada segue o Status do board', async () => {
     issueNoBoard(REPO, 1, 'In review');
     const q = await ligar();
@@ -460,18 +498,145 @@ describe('conflito', () => {
     expect((await ler(projetoId, t.id)).campos.prioridade).toBe('P0');
   });
 
-  it('item que saiu do board para de sincronizar e avisa', async () => {
+  it('item que saiu do board em duas voltas seguidas para de sincronizar e avisa', async () => {
     issueNoBoard(REPO, 1, 'Ready');
     const q = await ligar();
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const fora = board.itens.find((i) => i.numero === 1)!;
     board.itens = board.itens.filter((i) => i.numero !== 1);
+    // Uma volta só sem o item não basta (pode ser um tropeço do GitHub).
+    expect(await sincronizar()).toBe(0);
+    expect((await ler(projetoId, t.id)).issues[0]).toMatchObject({ itemId: 'it-1' });
     expect(await sincronizar()).toBe(1);
     const depois = await ler(projetoId, t.id);
     expect(depois.avisoBoard).toBe(`A issue ${REPO}#1 saiu do board.`);
     expect(depois.issues[0]).toMatchObject({ numero: 1, itemId: null, quadroId: null });
     expect(await sincronizar()).toBe(0);
-    await arrastar(projetoId, t.id, q, 'In progress');
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ prioridade: 'P0' })
+      .expect(200);
+    await esperar();
     expect(github.mutacoes).toEqual([]);
+
+    // A issue voltou ao board: Ler de novo religa.
+    board.itens.push(fora);
+    await http.post(`/projetos/${projetoId}/board/${q.id}/ler`).set(amb.auth).expect(201);
+    expect((await ler(projetoId, t.id)).issues[0]).toMatchObject({
+      itemId: 'it-1',
+      quadroId: q.id,
+    });
+    await arrastar(projetoId, t.id, q, 'In progress');
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress');
+  });
+
+  it('item que falta numa volta e volta na seguinte continua ligado', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const it1 = item(1);
+    for (let i = 0; i < 3; i++) {
+      board.itens = board.itens.filter((x) => x.numero !== 1);
+      expect(await sincronizar()).toBe(0);
+      board.itens.push(it1);
+      expect(await sincronizar()).toBe(0);
+    }
+    const depois = await ler(projetoId, t.id);
+    expect(depois.issues[0]).toMatchObject({ itemId: 'it-1' });
+    expect(depois.avisoBoard).toBeNull();
+  });
+
+  it('sem acesso ao board (token trocado, SAML) não desliga nada', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    // Sem acesso, o GitHub diz que não acha o item e o Project também não lê.
+    board.itens = board.itens.filter((i) => i.numero !== 1);
+    github.erroDeOrganizacao = { type: 'FORBIDDEN', message: 'Resource protected by SAML' };
+    for (let i = 0; i < 3; i++) expect(await sincronizar()).toBe(0);
+    const depois = await ler(projetoId, t.id);
+    expect(depois.issues[0]).toMatchObject({ itemId: 'it-1' });
+    expect(depois.avisoBoard).toBeNull();
+  });
+
+  it('item sem acesso ou lote que falha não derruba a volta das outras tarefas', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    issueNoBoard(REPO, 2, 'Ready');
+    const q = await ligar();
+    const t1 = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const t2 = await importar(projetoId, [{ repo: REPO, numero: 2 }]);
+    github.itensProibidos.add('it-1');
+    item(2).valores[campo('Status').id] = v('Done', daqui(0));
+    expect(await sincronizar()).toBe(1);
+    expect(colunaEm(await ler(projetoId, t2.id), q).colunaId).toBe(colunaNomeada(q, 'Done').id);
+    expect(await sincronizar()).toBe(0);
+    expect((await ler(projetoId, t1.id)).issues[0]).toMatchObject({ itemId: 'it-1' });
+    // O lote inteiro falhando (502) também não desliga nem quebra.
+    github.itensProibidos.clear();
+    github.falharItensPorIds = 1;
+    expect(await sincronizar()).toBe(0);
+    item(1).valores[campo('Status').id] = v('Blocked', daqui(0));
+    expect(await sincronizar()).toBe(1);
+    expect(colunaEm(await ler(projetoId, t1.id), q).colunaId).toBe(colunaNomeada(q, 'Blocked').id);
+  });
+
+  it('escrita que falhou nas tentativas fica pendente e a próxima volta reenvia', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    github.falharAtualizarCampo = 4;
+    await arrastar(projetoId, t.id, q, 'In review');
+    expect(escritasDeStatus('it-1')).toHaveLength(4);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('Ready');
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board/);
+    // O board ainda diz Ready, mas a tarefa não volta: a mudança do Bayeux é a mais nova e vai na volta.
+    expect(await sincronizar()).toBe(0);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
+    const depois = await ler(projetoId, t.id);
+    expect(colunaEm(depois, q).colunaId).toBe(colunaNomeada(q, 'In review').id);
+    expect(depois.avisoBoard).toBeNull();
+    expect(await sincronizar()).toBe(0);
+    expect(escritasDeStatus('it-1')).toHaveLength(5);
+  });
+
+  it('movimento no Bayeux depois da mudança do board não é desfeito por ela', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    // O board mudou há pouco (o polling ainda não viu) e o usuário move depois; a escrita falha.
+    item(1).valores[campo('Status').id] = v('Done', daqui(-5_000));
+    board.podeEscrever = false;
+    await arrastar(projetoId, t.id, q, 'In progress');
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board/);
+    board.podeEscrever = true;
+    expect(await sincronizar()).toBe(0);
+    const depois = await ler(projetoId, t.id);
+    expect(colunaEm(depois, q).colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress');
+    expect(depois.avisoBoard).toBeNull();
+  });
+
+  it('o aviso de issue que saiu do board não some por escrita de outro campo', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    issueNoBoard(REPO, 2, 'Ready');
+    github.issues.find((i) => i.number === 2)!.pai = { repo: REPO, numero: 1 };
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    expect(t.issues).toHaveLength(2);
+    board.itens = board.itens.filter((i) => i.numero !== 2);
+    await sincronizar();
+    await sincronizar();
+    const aviso = `A issue ${REPO}#2 saiu do board.`;
+    expect((await ler(projetoId, t.id)).avisoBoard).toBe(aviso);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ prioridade: 'P0' })
+      .expect(200);
+    await esperar();
+    expect(item(1).valores[campo('Priority').id]!.valor).toBe('P0');
+    expect((await ler(projetoId, t.id)).avisoBoard).toBe(aviso);
   });
 });
 

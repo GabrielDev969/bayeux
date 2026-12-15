@@ -63,6 +63,7 @@ import {
   linhaNoQuadro,
   moverParaColuna,
   quadroInicial,
+  soLeitura,
   tarefasDoQuadro,
 } from './quadro';
 import { diaMes, labelsDoCartao } from './campos';
@@ -98,6 +99,7 @@ function Cartao({
   aoMover,
   acoes,
   fantasma = false,
+  travado = false,
 }: {
   tarefa: Tarefa;
   quadro: QuadroBoard;
@@ -107,10 +109,12 @@ function Cartao({
   aoMover?: (colunaId: string) => void;
   acoes?: AcaoMenu[];
   fantasma?: boolean;
+  /** Board em que o Bayeux não escreve: sem arrastar. */
+  travado?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: tarefa.id,
-    disabled: fantasma,
+    disabled: fantasma || travado,
   });
   const { campos } = tarefa;
   const labels = labelsDoCartao(campos.labels);
@@ -134,15 +138,17 @@ function Cartao({
         fantasma && 'shadow-lg',
       )}
     >
-      <button
-        type="button"
-        aria-label={`Arrastar ${tarefa.codigo}`}
-        className="mt-0.5 cursor-grab rounded p-0.5 text-texto-2 hover:bg-superficie-2 hover:text-texto active:cursor-grabbing"
-        {...listeners}
-        {...attributes}
-      >
-        <GripVertical size={14} strokeWidth={1.5} />
-      </button>
+      {!travado && (
+        <button
+          type="button"
+          aria-label={`Arrastar ${tarefa.codigo}`}
+          className="mt-0.5 cursor-grab rounded p-0.5 text-texto-2 hover:bg-superficie-2 hover:text-texto active:cursor-grabbing"
+          {...listeners}
+          {...attributes}
+        >
+          <GripVertical size={14} strokeWidth={1.5} />
+        </button>
+      )}
       <button type="button" onClick={aoAbrir} className="min-w-0 flex-1 text-left">
         <span className="flex items-center gap-1 font-mono text-[11px] text-texto-2">
           {tarefa.codigo}
@@ -328,6 +334,7 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
   );
 
   const quadro = quadros ? quadroInicial(quadros, quadroId) : null;
+  const leitura = quadro ? soLeitura(quadro) : null;
   const temBoard = !!quadros?.some((q) => q.tipo === 'github');
   const boardLink =
     (quadro?.tipo === 'github' ? quadro : quadros?.find((q) => q.tipo === 'github'))?.project ??
@@ -506,13 +513,13 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
         </Botao>
       </div>
 
-      {quadro?.tipo === 'github' && !quadro.configurado && (
+      {leitura === 'sem-configurar' && (
         <div className="px-4 pt-3">
           <Aviso>
             <span className="flex flex-wrap items-center gap-2">
               <span className="flex-1">
-                Board sem configurar: dá para ver e importar, mas nada é escrito no GitHub até você
-                confirmar os papéis das colunas.
+                Board sem configurar: dá para ver e importar, mas nada é escrito no GitHub e os
+                cartões não se movem por aqui até você confirmar os papéis das colunas.
               </span>
               <Botao tamanho="pequeno" onClick={irParaBoard}>
                 <Settings2 strokeWidth={1.5} />
@@ -520,6 +527,12 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
               </Botao>
             </span>
           </Aviso>
+        </div>
+      )}
+
+      {leitura && leitura !== 'sem-configurar' && (
+        <div className="px-4 pt-3">
+          <Aviso>{leitura}</Aviso>
         </div>
       )}
 
@@ -569,6 +582,7 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
                     aoAbrir={() => ir({ tipo: 'tarefa', tarefaId: t.id })}
                     aoMover={(c) => void mover(t.id, c)}
                     acoes={acoesDoCartao(t)}
+                    travado={!!leitura}
                   />
                 ))}
               </Coluna>
