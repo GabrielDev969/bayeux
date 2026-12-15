@@ -28,8 +28,14 @@ describe('filtro de issues: GitHub Project', () => {
 
   it('o link de uma visão preenche visao e consulta, sem passar por cima do que veio', () => {
     const url = 'https://github.com/orgs/org/projects/12/views/3?filterQuery=status%3AReady';
-    expect(FiltroIssues.parse({ project: url })).toMatchObject({ project: 'org/12', visao: 3, consulta: 'status:Ready' });
-    expect(FiltroIssues.parse({ project: url, consulta: 'label:bug' })).toMatchObject({ consulta: 'label:bug' });
+    expect(FiltroIssues.parse({ project: url })).toMatchObject({
+      project: 'org/12',
+      visao: 3,
+      consulta: 'status:Ready',
+    });
+    expect(FiltroIssues.parse({ project: url, consulta: 'label:bug' })).toMatchObject({
+      consulta: 'label:bug',
+    });
     expect(FiltroIssues.parse({ project: 'org/12', visao: '3' }).visao).toBe(3);
   });
 });

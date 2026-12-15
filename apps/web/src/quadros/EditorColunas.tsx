@@ -1,6 +1,16 @@
 'use client';
 
-import { COR_DO_PAPEL, PAPEIS_COLUNA, ROTULO_PAPEL_COLUNA, ROTULO_STATUS_TAREFA, STATUS_TAREFA, type Coluna, type PapelColuna, type QuadroBoard, type StatusTarefa } from '@bayeux/core';
+import {
+  COR_DO_PAPEL,
+  PAPEIS_COLUNA,
+  ROTULO_PAPEL_COLUNA,
+  ROTULO_STATUS_TAREFA,
+  STATUS_TAREFA,
+  type Coluna,
+  type PapelColuna,
+  type QuadroBoard,
+  type StatusTarefa,
+} from '@bayeux/core';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -88,17 +98,29 @@ function Linha({
           aria-label={`Nome da coluna ${coluna.nome}`}
           value={nome}
           onChange={(e) => setNome(e.target.value)}
-          onBlur={() => nome.trim() && nome.trim() !== coluna.nome && void editar({ nome: nome.trim() })}
+          onBlur={() =>
+            nome.trim() && nome.trim() !== coluna.nome && void editar({ nome: nome.trim() })
+          }
           className="h-8 w-44 text-[13px]"
         />
-        <select aria-label={`Papel da coluna ${coluna.nome}`} className={seletor} value={coluna.papel} onChange={(e) => void editar({ papel: e.target.value as PapelColuna })}>
+        <select
+          aria-label={`Papel da coluna ${coluna.nome}`}
+          className={seletor}
+          value={coluna.papel}
+          onChange={(e) => void editar({ papel: e.target.value as PapelColuna })}
+        >
           {PAPEIS_COLUNA.map((p) => (
             <option key={p} value={p}>
               {ROTULO_PAPEL_COLUNA[p]}
             </option>
           ))}
         </select>
-        <select aria-label={`Cor da coluna ${coluna.nome}`} className={seletor} value={coluna.cor} onChange={(e) => void editar({ cor: e.target.value as StatusTarefa })}>
+        <select
+          aria-label={`Cor da coluna ${coluna.nome}`}
+          className={seletor}
+          value={coluna.cor}
+          onChange={(e) => void editar({ cor: e.target.value as StatusTarefa })}
+        >
           {STATUS_TAREFA.map((c) => (
             <option key={c} value={c}>
               {ROTULO_STATUS_TAREFA[c]}
@@ -106,13 +128,30 @@ function Linha({
           ))}
         </select>
         <div className="ml-auto flex items-center gap-1">
-          <Botao variante="fantasma" tamanho="icone" aria-label={`Subir ${coluna.nome}`} disabled={primeira} onClick={() => aoSubirDescer(-1)}>
+          <Botao
+            variante="fantasma"
+            tamanho="icone"
+            aria-label={`Subir ${coluna.nome}`}
+            disabled={primeira}
+            onClick={() => aoSubirDescer(-1)}
+          >
             <ArrowUp strokeWidth={1.5} />
           </Botao>
-          <Botao variante="fantasma" tamanho="icone" aria-label={`Descer ${coluna.nome}`} disabled={ultima} onClick={() => aoSubirDescer(1)}>
+          <Botao
+            variante="fantasma"
+            tamanho="icone"
+            aria-label={`Descer ${coluna.nome}`}
+            disabled={ultima}
+            onClick={() => aoSubirDescer(1)}
+          >
             <ArrowDown strokeWidth={1.5} />
           </Botao>
-          <Botao variante="fantasma" tamanho="icone" aria-label={`Tirar ${coluna.nome}`} onClick={() => void tirar()}>
+          <Botao
+            variante="fantasma"
+            tamanho="icone"
+            aria-label={`Tirar ${coluna.nome}`}
+            onClick={() => void tirar()}
+          >
             <Trash2 strokeWidth={1.5} />
           </Botao>
         </div>
@@ -125,16 +164,26 @@ function Linha({
           ) : (
             <>
               <span>Para onde elas vão?</span>
-          <select aria-label="Mover as tarefas para" className={seletor} value={destino} onChange={(e) => setDestino(e.target.value)}>
-            {outras.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.nome}
-              </option>
-            ))}
-          </select>
-          <Botao tamanho="pequeno" variante="perigo" disabled={!destino} onClick={() => void tirar(destino)}>
-            Tirar a coluna
-          </Botao>
+              <select
+                aria-label="Mover as tarefas para"
+                className={seletor}
+                value={destino}
+                onChange={(e) => setDestino(e.target.value)}
+              >
+                {outras.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.nome}
+                  </option>
+                ))}
+              </select>
+              <Botao
+                tamanho="pequeno"
+                variante="perigo"
+                disabled={!destino}
+                onClick={() => void tirar(destino)}
+              >
+                Tirar a coluna
+              </Botao>
             </>
           )}
           <Botao tamanho="pequeno" variante="fantasma" onClick={() => setTirando(null)}>
@@ -157,7 +206,11 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
   async function criar() {
     if (!cliente || !nome.trim()) return;
     try {
-      await cliente.criarColuna(projetoId, quadro.id, { nome: nome.trim(), papel, cor: COR_DO_PAPEL[papel] });
+      await cliente.criarColuna(projetoId, quadro.id, {
+        nome: nome.trim(),
+        papel,
+        cor: COR_DO_PAPEL[papel],
+      });
       setNome('');
       setErro(null);
       avisarQuadros();
@@ -170,7 +223,9 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
     const troca = trocarOrdem(colunas, id, sentido);
     if (!troca || !cliente) return;
     try {
-      await Promise.all(troca.map((t) => cliente.editarColuna(projetoId, t.id, { ordem: t.ordem })));
+      await Promise.all(
+        troca.map((t) => cliente.editarColuna(projetoId, t.id, { ordem: t.ordem })),
+      );
       setErro(null);
       avisarQuadros();
     } catch (e) {
@@ -203,8 +258,19 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
           void criar();
         }}
       >
-        <Entrada aria-label="Nome da nova coluna" placeholder="Nome da coluna" value={nome} onChange={(e) => setNome(e.target.value)} className="h-8 w-44 text-[13px]" />
-        <select aria-label="Papel da nova coluna" className={seletor} value={papel} onChange={(e) => setPapel(e.target.value as PapelColuna)}>
+        <Entrada
+          aria-label="Nome da nova coluna"
+          placeholder="Nome da coluna"
+          value={nome}
+          onChange={(e) => setNome(e.target.value)}
+          className="h-8 w-44 text-[13px]"
+        />
+        <select
+          aria-label="Papel da nova coluna"
+          className={seletor}
+          value={papel}
+          onChange={(e) => setPapel(e.target.value as PapelColuna)}
+        >
           {PAPEIS_COLUNA.map((p) => (
             <option key={p} value={p}>
               {ROTULO_PAPEL_COLUNA[p]}

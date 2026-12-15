@@ -86,7 +86,9 @@ describe('lerProject', () => {
       message: 'Resource protected by organization SAML enforcement.',
     };
     try {
-      await expect(cliente.lerProject('GroupWave-Painel-3-0/1')).rejects.toThrow(/SAML enforcement/);
+      await expect(cliente.lerProject('GroupWave-Painel-3-0/1')).rejects.toThrow(
+        /SAML enforcement/,
+      );
     } finally {
       falso.erroDeOrganizacao = null;
     }
@@ -99,7 +101,15 @@ describe('lerProject', () => {
 describe('itensDoProject', () => {
   it('traz valores com atualizadoEm, quem mudou e o pai nativo', async () => {
     falso.issues.push(
-      { repo: REPO, number: 1, title: 'Épico', body: '', autor: 'a', associacao: 'MEMBER', labels: [] },
+      {
+        repo: REPO,
+        number: 1,
+        title: 'Épico',
+        body: '',
+        autor: 'a',
+        associacao: 'MEMBER',
+        labels: [],
+      },
       {
         repo: REPO,
         number: 2,
@@ -143,7 +153,15 @@ describe('itensDoProject', () => {
     expect(i.atualizadoPor).toBe('maria');
   });
   it('itensPorIds busca pelos ids dos itens', async () => {
-    falso.issues.push({ repo: REPO, number: 5, title: 'x', body: '', autor: 'a', associacao: 'MEMBER', labels: [] });
+    falso.issues.push({
+      repo: REPO,
+      number: 5,
+      title: 'x',
+      body: '',
+      autor: 'a',
+      associacao: 'MEMBER',
+      labels: [],
+    });
     board.itens.push({ itemId: 'it-5', repo: REPO, numero: 5, valores: {}, atualizadoPor: null });
     const r = await cliente.itensPorIds(['it-5', 'nao-existe']);
     expect(r.itens.map((i) => i.itemId)).toEqual(['it-5']);
@@ -181,7 +199,10 @@ describe('criar e mexer no board', () => {
       'AtualizarCampo',
       'LimparCampo',
     ]);
-    expect(falso.mutacoes[0]!.variaveis).toMatchObject({ projectId: board.id, contentId: nova.issueId });
+    expect(falso.mutacoes[0]!.variaveis).toMatchObject({
+      projectId: board.id,
+      contentId: nova.issueId,
+    });
     expect(falso.mutacoes[1]!.variaveis).toMatchObject({
       projectId: board.id,
       itemId,
@@ -201,21 +222,36 @@ describe('criar e mexer no board', () => {
     expect(item.valores[campo('Story points').id]!.valor).toBe('3');
     expect(item.valores[campo('Priority').id]).toBeUndefined();
 
-    const pai = await cliente.criarIssue(REPO, { titulo: 'Pai', corpo: '', labels: [], responsaveis: [], milestone: null });
+    const pai = await cliente.criarIssue(REPO, {
+      titulo: 'Pai',
+      corpo: '',
+      labels: [],
+      responsaveis: [],
+      milestone: null,
+    });
     await cliente.adicionarSubIssue(pai.issueId, nova.issueId);
     expect(falso.mutacoes.at(-1)).toEqual({
       nome: 'AdicionarSubIssue',
       variaveis: { issueId: pai.issueId, subIssueId: nova.issueId },
     });
-    expect(falso.issues.find((i) => i.number === nova.numero)?.pai).toEqual({ repo: REPO, numero: pai.numero });
+    expect(falso.issues.find((i) => i.number === nova.numero)?.pai).toEqual({
+      repo: REPO,
+      numero: pai.numero,
+    });
   });
   it('opção inexistente no single_select dá erro e falha na criação aparece', async () => {
-    await expect(
-      cliente.atualizarCampo(board.id, 'x', campo('Priority'), 'P9'),
-    ).rejects.toThrow(/P9/);
+    await expect(cliente.atualizarCampo(board.id, 'x', campo('Priority'), 'P9')).rejects.toThrow(
+      /P9/,
+    );
     falso.falharCriarIssueEm = REPO;
     await expect(
-      cliente.criarIssue(REPO, { titulo: 'x', corpo: '', labels: [], responsaveis: [], milestone: null }),
+      cliente.criarIssue(REPO, {
+        titulo: 'x',
+        corpo: '',
+        labels: [],
+        responsaveis: [],
+        milestone: null,
+      }),
     ).rejects.toThrow(/500/);
   });
 });

@@ -1,4 +1,13 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import {
   COLUNAS_PADRAO,
   COR_DO_PAPEL,
@@ -42,7 +51,15 @@ function destinosVazios(): DestinosQuadro {
 }
 
 function paraColuna(c: LinhaColuna): Coluna {
-  return { id: c.id, quadroId: c.quadroId, nome: c.nome, cor: StatusTarefa.parse(c.cor), ordem: c.ordem, papel: c.papel as PapelColuna, opcaoId: c.opcaoId ?? null };
+  return {
+    id: c.id,
+    quadroId: c.quadroId,
+    nome: c.nome,
+    cor: StatusTarefa.parse(c.cor),
+    ordem: c.ordem,
+    papel: c.papel as PapelColuna,
+    opcaoId: c.opcaoId ?? null,
+  };
 }
 
 function destinosDe(json: string): DestinosQuadro {
@@ -104,10 +121,21 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     const dono = this.dono(projetoId);
     this.garantirLocal(dono, true);
     const alvo = nome.trim().toLowerCase();
-    const dosQuadros = this.banco.select({ q: tarefasColunas.quadroId }).from(tarefasColunas).where(eq(tarefasColunas.tarefaId, tarefaId)).all().map((l) => l.q);
+    const dosQuadros = this.banco
+      .select({ q: tarefasColunas.quadroId })
+      .from(tarefasColunas)
+      .where(eq(tarefasColunas.tarefaId, tarefaId))
+      .all()
+      .map((l) => l.q);
     const quadrosDela = dosQuadros.length ? dosQuadros : this.carregar(dono).map((q) => q.id);
     for (const quadroId of quadrosDela) {
-      const c = this.banco.select().from(colunas).where(eq(colunas.quadroId, quadroId)).orderBy(asc(colunas.ordem)).all().find((x) => x.nome.trim().toLowerCase() === alvo);
+      const c = this.banco
+        .select()
+        .from(colunas)
+        .where(eq(colunas.quadroId, quadroId))
+        .orderBy(asc(colunas.ordem))
+        .all()
+        .find((x) => x.nome.trim().toLowerCase() === alvo);
       if (c) return Promise.resolve(paraColuna(c));
     }
     return Promise.resolve(null);
@@ -121,15 +149,28 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     const dono = this.dono(projetoId);
     this.garantirLocal(dono, true);
     const todos = this.carregar(dono);
-    const ids = new Set(this.banco.select({ q: tarefasColunas.quadroId }).from(tarefasColunas).where(eq(tarefasColunas.tarefaId, tarefaId)).all().map((l) => l.q));
-    const dela = ids.size ? todos.filter((q) => ids.has(q.id)) : todos.filter((q) => q.tipo === 'local');
+    const ids = new Set(
+      this.banco
+        .select({ q: tarefasColunas.quadroId })
+        .from(tarefasColunas)
+        .where(eq(tarefasColunas.tarefaId, tarefaId))
+        .all()
+        .map((l) => l.q),
+    );
+    const dela = ids.size
+      ? todos.filter((q) => ids.has(q.id))
+      : todos.filter((q) => q.tipo === 'local');
     const github = dela.filter((q) => q.tipo === 'github');
     return github.length ? github : dela;
   }
 
   /** Nomes das colunas dos quadros da tarefa, sem repetir (para o prompt do agente). */
   nomesDasColunas(projetoId: string, tarefaId: string): string[] {
-    return [...new Set(this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => q.colunas.map((c) => c.nome)))];
+    return [
+      ...new Set(
+        this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => q.colunas.map((c) => c.nome)),
+      ),
+    ];
   }
 
   /** O agente move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
@@ -140,9 +181,12 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
       return c ? [{ quadroId: q.id, coluna: c }] : [];
     });
     if (!achadas.length) {
-      throw new BadRequestException({ mensagem: `Coluna ${nome} não existe. Colunas: ${this.nomesDasColunas(projetoId, tarefaId).join(', ')}.` });
+      throw new BadRequestException({
+        mensagem: `Coluna ${nome} não existe. Colunas: ${this.nomesDasColunas(projetoId, tarefaId).join(', ')}.`,
+      });
     }
-    for (const a of achadas) this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
+    for (const a of achadas)
+      this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
     return achadas[0]!.coluna.nome;
   }
 
@@ -150,15 +194,36 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
 
   criarColuna(projetoId: string, quadroId: string, corpo: CriarColuna): Coluna {
     const quadro = this.quadroEditavel(projetoId, quadroId);
-    const ordem = (this.banco.select({ m: max(colunas.ordem) }).from(colunas).where(eq(colunas.quadroId, quadro.id)).get()?.m ?? -1) + 1;
+    const ordem =
+      (this.banco
+        .select({ m: max(colunas.ordem) })
+        .from(colunas)
+        .where(eq(colunas.quadroId, quadro.id))
+        .get()?.m ?? -1) + 1;
     const id = randomUUID();
-    const linha: LinhaColuna = { id, quadroId: quadro.id, nome: corpo.nome, cor: corpo.cor ?? COR_DO_PAPEL[corpo.papel], ordem, papel: corpo.papel, opcaoId: null };
+    const linha: LinhaColuna = {
+      id,
+      quadroId: quadro.id,
+      nome: corpo.nome,
+      cor: corpo.cor ?? COR_DO_PAPEL[corpo.papel],
+      ordem,
+      papel: corpo.papel,
+      opcaoId: null,
+    };
     this.banco.transaction((tx) => {
       tx.insert(colunas).values(linha).run();
       const destinos = destinosDe(quadro.destinos);
       if (destinos[corpo.papel] === null && !this.existeDestino(quadro.id, destinos[corpo.papel])) {
-        const outras = tx.select().from(colunas).where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, corpo.papel))).all();
-        if (outras.length === 1) tx.update(quadros).set({ destinos: JSON.stringify({ ...destinos, [corpo.papel]: id }) }).where(eq(quadros.id, quadro.id)).run();
+        const outras = tx
+          .select()
+          .from(colunas)
+          .where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, corpo.papel)))
+          .all();
+        if (outras.length === 1)
+          tx.update(quadros)
+            .set({ destinos: JSON.stringify({ ...destinos, [corpo.papel]: id }) })
+            .where(eq(quadros.id, quadro.id))
+            .run();
       }
     });
     return paraColuna(linha);
@@ -172,16 +237,25 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     if (corpo.ordem !== undefined) mudancas.ordem = corpo.ordem;
     if (corpo.papel !== undefined) mudancas.papel = corpo.papel;
     this.banco.transaction((tx) => {
-      if (Object.keys(mudancas).length) tx.update(colunas).set(mudancas).where(eq(colunas.id, colunaId)).run();
+      if (Object.keys(mudancas).length)
+        tx.update(colunas).set(mudancas).where(eq(colunas.id, colunaId)).run();
       if (corpo.papel !== undefined && corpo.papel !== coluna.papel) {
         const destinos = destinosDe(quadro.destinos);
         // O papel antigo perde esta coluna como destino; o novo ganha, se estava sem.
         if (destinos[coluna.papel as PapelColuna] === colunaId) {
-          const outra = tx.select().from(colunas).where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, coluna.papel))).orderBy(asc(colunas.ordem)).all()[0];
+          const outra = tx
+            .select()
+            .from(colunas)
+            .where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, coluna.papel)))
+            .orderBy(asc(colunas.ordem))
+            .all()[0];
           destinos[coluna.papel as PapelColuna] = outra?.id ?? null;
         }
         if (destinos[corpo.papel] === null) destinos[corpo.papel] = colunaId;
-        tx.update(quadros).set({ destinos: JSON.stringify(destinos) }).where(eq(quadros.id, quadro.id)).run();
+        tx.update(quadros)
+          .set({ destinos: JSON.stringify(destinos) })
+          .where(eq(quadros.id, quadro.id))
+          .run();
       }
     });
     return paraColuna(this.banco.select().from(colunas).where(eq(colunas.id, colunaId)).get()!);
@@ -189,28 +263,49 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
 
   tirarColuna(projetoId: string, colunaId: string, corpo: TirarColuna): QuadroBoard {
     const { coluna, quadro } = this.colunaEditavel(projetoId, colunaId);
-    const ocupantes = this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.quadroId, quadro.id), eq(tarefasColunas.colunaId, colunaId))).all();
+    const ocupantes = this.banco
+      .select()
+      .from(tarefasColunas)
+      .where(and(eq(tarefasColunas.quadroId, quadro.id), eq(tarefasColunas.colunaId, colunaId)))
+      .all();
     let destinoDasTarefas: string | null = null;
     if (ocupantes.length) {
       if (!corpo.moverPara) {
-        throw new ConflictException({ mensagem: `A coluna "${coluna.nome}" tem ${ocupantes.length} tarefa(s). Escolha para onde movê-las.` });
+        throw new ConflictException({
+          mensagem: `A coluna "${coluna.nome}" tem ${ocupantes.length} tarefa(s). Escolha para onde movê-las.`,
+        });
       }
       const alvo = this.banco.select().from(colunas).where(eq(colunas.id, corpo.moverPara)).get();
-      if (!alvo || alvo.quadroId !== quadro.id || alvo.id === colunaId) throw new BadRequestException({ mensagem: 'A coluna de destino não é deste quadro.' });
+      if (!alvo || alvo.quadroId !== quadro.id || alvo.id === colunaId)
+        throw new BadRequestException({ mensagem: 'A coluna de destino não é deste quadro.' });
       destinoDasTarefas = alvo.id;
     }
     const dono = this.dono(projetoId);
-    for (const o of ocupantes) this.mover(dono, o.tarefaId, { quadroId: quadro.id, colunaId: destinoDasTarefas! }, 'usuario');
+    for (const o of ocupantes)
+      this.mover(
+        dono,
+        o.tarefaId,
+        { quadroId: quadro.id, colunaId: destinoDasTarefas! },
+        'usuario',
+      );
     this.banco.transaction((tx) => {
       tx.delete(colunas).where(eq(colunas.id, colunaId)).run();
       const destinos = destinosDe(quadro.destinos);
       for (const papel of PAPEIS_COLUNA) {
         if (destinos[papel] !== colunaId) continue;
-        const outra = tx.select().from(colunas).where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, papel))).orderBy(asc(colunas.ordem)).all()[0];
+        const outra = tx
+          .select()
+          .from(colunas)
+          .where(and(eq(colunas.quadroId, quadro.id), eq(colunas.papel, papel)))
+          .orderBy(asc(colunas.ordem))
+          .all()[0];
         destinos[papel] = outra?.id ?? quadro.reserva ?? null;
       }
       tx.update(quadros)
-        .set({ destinos: JSON.stringify(destinos), ...(quadro.reserva === colunaId ? { reserva: null } : {}) })
+        .set({
+          destinos: JSON.stringify(destinos),
+          ...(quadro.reserva === colunaId ? { reserva: null } : {}),
+        })
         .where(eq(quadros.id, quadro.id))
         .run();
     });
@@ -220,27 +315,58 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
   // ── Movimento ───────────────────────────────────────────────────────────────
 
   /** Põe a tarefa na coluna e avisa. Em quadro do GitHub grava a coluna também em cada issue da tarefa. */
-  mover(projetoId: string, tarefaId: string, corpo: MoverColuna, origem: OrigemColuna): TarefaDetalhe {
+  mover(
+    projetoId: string,
+    tarefaId: string,
+    corpo: MoverColuna,
+    origem: OrigemColuna,
+  ): TarefaDetalhe {
     const dono = this.dono(projetoId);
     this.tarefas.obter(dono, tarefaId);
-    const quadro = this.banco.select().from(quadros).where(and(eq(quadros.id, corpo.quadroId), eq(quadros.projetoId, dono))).get();
+    const quadro = this.banco
+      .select()
+      .from(quadros)
+      .where(and(eq(quadros.id, corpo.quadroId), eq(quadros.projetoId, dono)))
+      .get();
     if (!quadro) throw new NotFoundException({ mensagem: 'Quadro não encontrado.' });
-    const coluna = this.banco.select().from(colunas).where(and(eq(colunas.id, corpo.colunaId), eq(colunas.quadroId, quadro.id))).get();
+    const coluna = this.banco
+      .select()
+      .from(colunas)
+      .where(and(eq(colunas.id, corpo.colunaId), eq(colunas.quadroId, quadro.id)))
+      .get();
     if (!coluna) throw new BadRequestException({ mensagem: 'A coluna não é deste quadro.' });
-    const atual = this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadro.id))).get();
+    const atual = this.banco
+      .select()
+      .from(tarefasColunas)
+      .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadro.id)))
+      .get();
     if (atual?.colunaId === coluna.id) return this.tarefas.obter(dono, tarefaId);
     const em = new Date().toISOString();
     this.banco.transaction((tx) => {
       tx.insert(tarefasColunas)
         .values({ tarefaId, quadroId: quadro.id, colunaId: coluna.id, mudadaEm: em, origem })
-        .onConflictDoUpdate({ target: [tarefasColunas.tarefaId, tarefasColunas.quadroId], set: { colunaId: coluna.id, mudadaEm: em, origem } })
+        .onConflictDoUpdate({
+          target: [tarefasColunas.tarefaId, tarefasColunas.quadroId],
+          set: { colunaId: coluna.id, mudadaEm: em, origem },
+        })
         .run();
       if (quadro.tipo === 'github') {
-        tx.update(tarefasIssues).set({ colunaId: coluna.id }).where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id))).run();
+        tx.update(tarefasIssues)
+          .set({ colunaId: coluna.id })
+          .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id)))
+          .run();
       }
     });
     const detalhe = this.tarefas.obter(dono, tarefaId);
-    this.eventos.emitir({ tipo: 'tarefa.coluna', projetoId: dono, tarefaId, quadroId: quadro.id, de: atual?.colunaId ?? null, para: coluna.id, origem });
+    this.eventos.emitir({
+      tipo: 'tarefa.coluna',
+      projetoId: dono,
+      tarefaId,
+      quadroId: quadro.id,
+      de: atual?.colunaId ?? null,
+      para: coluna.id,
+      origem,
+    });
     this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId: dono, tarefa: detalhe.tarefa });
     return detalhe;
   }
@@ -254,7 +380,8 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     const coluna = this.banco.select().from(colunas).where(eq(colunas.id, corpo.colunaId)).get();
     const detalhe = this.mover(dono, tarefaId, corpo, 'usuario');
     const status = coluna ? STATUS_DO_PAPEL[coluna.papel as PapelColuna] : null;
-    if (status && status !== detalhe.tarefa.status) return this.tarefas.mudarStatus(dono, tarefaId, status, 'usuario');
+    if (status && status !== detalhe.tarefa.status)
+      return this.tarefas.mudarStatus(dono, tarefaId, status, 'usuario');
     return detalhe;
   }
 
@@ -265,19 +392,35 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     this.garantirLocal(dono, false);
     for (const q of this.carregar(dono)) {
       if (q.tipo !== 'local') continue;
-      if (this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, q.id))).get()) continue;
+      if (
+        this.banco
+          .select()
+          .from(tarefasColunas)
+          .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, q.id)))
+          .get()
+      )
+        continue;
       const coluna = this.colunaDeEntrada(q, 'esperando', true);
       if (coluna) this.mover(dono, tarefaId, { quadroId: q.id, colunaId: coluna }, 'sistema');
     }
   }
 
   /** A tarefa só sai da coluna se o papel dela não bate com o novo estado (regra "fica se o papel bate"). */
-  private aoMudarStatus(projetoId: string, tarefaId: string, para: StatusTarefa, origemStatus: 'usuario' | 'agente' | 'sistema'): void {
+  private aoMudarStatus(
+    projetoId: string,
+    tarefaId: string,
+    para: StatusTarefa,
+    origemStatus: 'usuario' | 'agente' | 'sistema',
+  ): void {
     const dono = this.dono(projetoId);
     this.garantirLocal(dono, false);
     const papel = PAPEL_DO_STATUS[para];
     for (const q of this.carregar(dono)) {
-      const linha = this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, q.id))).get();
+      const linha = this.banco
+        .select()
+        .from(tarefasColunas)
+        .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, q.id)))
+        .get();
       if (!linha) {
         if (q.tipo !== 'local') continue;
         const coluna = this.colunaDeEntrada(q, papel, true);
@@ -306,12 +449,23 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
   }
 
   private carregar(dono: string): QuadroBoard[] {
-    const linhas = this.banco.select().from(quadros).where(eq(quadros.projetoId, dono)).orderBy(asc(quadros.ordem)).all();
+    const linhas = this.banco
+      .select()
+      .from(quadros)
+      .where(eq(quadros.projetoId, dono))
+      .orderBy(asc(quadros.ordem))
+      .all();
     return linhas.map((l) => this.paraQuadro(l));
   }
 
   private paraQuadro(l: LinhaQuadro): QuadroBoard {
-    const cols = this.banco.select().from(colunas).where(eq(colunas.quadroId, l.id)).orderBy(asc(colunas.ordem)).all().map(paraColuna);
+    const cols = this.banco
+      .select()
+      .from(colunas)
+      .where(eq(colunas.quadroId, l.id))
+      .orderBy(asc(colunas.ordem))
+      .all()
+      .map(paraColuna);
     return {
       id: l.id,
       projetoId: l.projetoId,
@@ -326,8 +480,12 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
       correspondencia: CorrespondenciaCampos.catch({}).parse(JSON.parse(l.correspondencia)),
       campos: z.array(CampoBoard).catch([]).parse(JSON.parse(l.campos)),
       visoes: z.array(VisaoBoard).catch([]).parse(JSON.parse(l.visoes)),
-      padrao: l.padrao === null ? null : PadraoBoard.nullable().catch(null).parse(JSON.parse(l.padrao)),
-      permissoes: l.permissoes === null ? null : PermissoesBoard.nullable().catch(null).parse(JSON.parse(l.permissoes)),
+      padrao:
+        l.padrao === null ? null : PadraoBoard.nullable().catch(null).parse(JSON.parse(l.padrao)),
+      permissoes:
+        l.permissoes === null
+          ? null
+          : PermissoesBoard.nullable().catch(null).parse(JSON.parse(l.permissoes)),
       colunas: cols,
       lidoEm: l.lidoEm ?? null,
     };
@@ -338,18 +496,46 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
    * `preencher`, põe cada tarefa sem coluna no quadro local, na coluna de destino do papel do estado dela.
    */
   private garantirLocal(dono: string, preencher: boolean): void {
-    const tem = this.banco.select({ id: quadros.id }).from(quadros).where(eq(quadros.projetoId, dono)).get();
+    const tem = this.banco
+      .select({ id: quadros.id })
+      .from(quadros)
+      .where(eq(quadros.projetoId, dono))
+      .get();
     if (!tem) this.criarLocal(dono);
     if (!preencher) return;
-    const local = this.banco.select().from(quadros).where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'local'))).orderBy(asc(quadros.ordem)).get();
+    const local = this.banco
+      .select()
+      .from(quadros)
+      .where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'local')))
+      .orderBy(asc(quadros.ordem))
+      .get();
     if (!local) return;
     const quadro = this.paraQuadro(local);
-    const postas = new Set(this.banco.select({ t: tarefasColunas.tarefaId }).from(tarefasColunas).where(eq(tarefasColunas.quadroId, local.id)).all().map((l) => l.t));
+    const postas = new Set(
+      this.banco
+        .select({ t: tarefasColunas.tarefaId })
+        .from(tarefasColunas)
+        .where(eq(tarefasColunas.quadroId, local.id))
+        .all()
+        .map((l) => l.t),
+    );
     const em = new Date().toISOString();
-    for (const t of this.banco.select({ id: tarefas.id, status: tarefas.status }).from(tarefas).where(eq(tarefas.projetoId, dono)).all()) {
+    for (const t of this.banco
+      .select({ id: tarefas.id, status: tarefas.status })
+      .from(tarefas)
+      .where(eq(tarefas.projetoId, dono))
+      .all()) {
       if (postas.has(t.id)) continue;
-      const colunaId = this.colunaDeEntrada(quadro, PAPEL_DO_STATUS[StatusTarefa.parse(t.status)], true);
-      if (colunaId) this.banco.insert(tarefasColunas).values({ tarefaId: t.id, quadroId: local.id, colunaId, mudadaEm: em, origem: 'sistema' }).run();
+      const colunaId = this.colunaDeEntrada(
+        quadro,
+        PAPEL_DO_STATUS[StatusTarefa.parse(t.status)],
+        true,
+      );
+      if (colunaId)
+        this.banco
+          .insert(tarefasColunas)
+          .values({ tarefaId: t.id, quadroId: local.id, colunaId, mudadaEm: em, origem: 'sistema' })
+          .run();
     }
   }
 
@@ -359,11 +545,27 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     const linhas: LinhaColuna[] = COLUNAS_PADRAO.map((c, ordem) => {
       const id = randomUUID();
       if (destinos[c.papel] === null) destinos[c.papel] = id;
-      return { id, quadroId, nome: c.nome, cor: COR_DO_PAPEL[c.papel], ordem, papel: c.papel, opcaoId: null };
+      return {
+        id,
+        quadroId,
+        nome: c.nome,
+        cor: COR_DO_PAPEL[c.papel],
+        ordem,
+        papel: c.papel,
+        opcaoId: null,
+      };
     });
     this.banco.transaction((tx) => {
       tx.insert(quadros)
-        .values({ id: quadroId, projetoId: dono, tipo: 'local', nome: 'Só no Bayeux', ordem: 0, configurado: true, destinos: JSON.stringify(destinos) })
+        .values({
+          id: quadroId,
+          projetoId: dono,
+          tipo: 'local',
+          nome: 'Só no Bayeux',
+          ordem: 0,
+          configurado: true,
+          destinos: JSON.stringify(destinos),
+        })
         .run();
       tx.insert(colunas).values(linhas).run();
     });
@@ -374,32 +576,50 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
    * reserva; destino `null` não mexe (`null`). Com `primeira`, o destino `null` cai na primeira coluna do papel
    * (tarefa nova ou ainda sem coluna precisa estar em algum lugar).
    */
-  private colunaDeEntrada(quadro: QuadroBoard, papel: PapelColuna, primeira: boolean): string | null {
+  private colunaDeEntrada(
+    quadro: QuadroBoard,
+    papel: PapelColuna,
+    primeira: boolean,
+  ): string | null {
     const destino = quadro.destinos[papel];
     if (destino !== null) {
       if (quadro.colunas.some((c) => c.id === destino)) return destino;
-      if (quadro.reserva && quadro.colunas.some((c) => c.id === quadro.reserva)) return quadro.reserva;
+      if (quadro.reserva && quadro.colunas.some((c) => c.id === quadro.reserva))
+        return quadro.reserva;
       return primeira ? (quadro.colunas.find((c) => c.papel === papel)?.id ?? null) : null;
     }
     return primeira ? (quadro.colunas.find((c) => c.papel === papel)?.id ?? null) : null;
   }
 
   private existeDestino(quadroId: string, colunaId: string | null): boolean {
-    return colunaId !== null && !!this.banco.select({ id: colunas.id }).from(colunas).where(and(eq(colunas.id, colunaId), eq(colunas.quadroId, quadroId))).get();
+    return (
+      colunaId !== null &&
+      !!this.banco
+        .select({ id: colunas.id })
+        .from(colunas)
+        .where(and(eq(colunas.id, colunaId), eq(colunas.quadroId, quadroId)))
+        .get()
+    );
   }
 
   private quadroEditavel(projetoId: string, quadroId: string): LinhaQuadro {
     const dono = this.dono(projetoId);
-    const quadro = this.banco.select().from(quadros).where(and(eq(quadros.id, quadroId), eq(quadros.projetoId, dono))).get();
+    const quadro = this.banco
+      .select()
+      .from(quadros)
+      .where(and(eq(quadros.id, quadroId), eq(quadros.projetoId, dono)))
+      .get();
     if (!quadro) throw new NotFoundException({ mensagem: 'Quadro não encontrado.' });
     if (quadro.tipo === 'github') throw new BadRequestException({ mensagem: MENSAGEM_GITHUB });
     return quadro;
   }
 
-  private colunaEditavel(projetoId: string, colunaId: string): { coluna: LinhaColuna; quadro: LinhaQuadro } {
+  private colunaEditavel(
+    projetoId: string,
+    colunaId: string,
+  ): { coluna: LinhaColuna; quadro: LinhaQuadro } {
     const coluna = this.banco.select().from(colunas).where(eq(colunas.id, colunaId)).get();
     if (!coluna) throw new NotFoundException({ mensagem: 'Coluna não encontrada.' });
     return { coluna, quadro: this.quadroEditavel(projetoId, coluna.quadroId) };
   }
 }
-

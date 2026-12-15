@@ -44,7 +44,8 @@ beforeEach(async () => {
   http = request(amb.app.getHttpServer());
   const dir = join(amb.dirProjetos, 'painel');
   await mkdir(dir);
-  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200)).body.projeto.id;
+  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200))
+    .body.projeto.id;
   await http.post('/github/token').set(amb.auth).send({ token: github.token }).expect(200);
 });
 afterEach(async () => {
@@ -63,25 +64,57 @@ async function esperarEscrita() {
 const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!;
 
 function issueNoBoard(numero: number, status: string, titulo = `Issue ${numero}`) {
-  github.issues.push({ repo: REPO, number: numero, title: titulo, body: 'corpo', autor: 'ana', associacao: 'MEMBER', labels: [] });
-  board.itens.push({ itemId: `it-${numero}`, repo: REPO, numero, valores: { [campo('Status').id]: { valor: status, atualizadoEm: '2026-12-10T10:00:00Z' } }, atualizadoPor: null });
+  github.issues.push({
+    repo: REPO,
+    number: numero,
+    title: titulo,
+    body: 'corpo',
+    autor: 'ana',
+    associacao: 'MEMBER',
+    labels: [],
+  });
+  board.itens.push({
+    itemId: `it-${numero}`,
+    repo: REPO,
+    numero,
+    valores: { [campo('Status').id]: { valor: status, atualizadoEm: '2026-12-10T10:00:00Z' } },
+    atualizadoPor: null,
+  });
 }
 
 async function ligar(link = LINK) {
-  const r = await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link }).expect(201);
+  const r = await http
+    .post(`/projetos/${projetoId}/board`)
+    .set(amb.auth)
+    .send({ link })
+    .expect(201);
   return ResultadoLeituraBoard.parse(r.body);
 }
 async function listar(): Promise<QuadroBoard[]> {
   await quadrosSvc().aguardar();
-  return ListaQuadros.parse((await http.get(`/projetos/${projetoId}/quadros`).set(amb.auth).expect(200)).body).quadros;
+  return ListaQuadros.parse(
+    (await http.get(`/projetos/${projetoId}/quadros`).set(amb.auth).expect(200)).body,
+  ).quadros;
 }
 const nomeDe = (q: QuadroBoard, id: string) => q.colunas.find((c) => c.id === id)!.nome;
 const colunaNomeada = (q: QuadroBoard, nome: string) => q.colunas.find((c) => c.nome === nome)!;
 
 async function tarefaDaIssue(numero: number) {
   const t = await criarTarefa(http, amb, projetoId);
-  const origem = { tipo: 'github-issue', repo: REPO, numero, url: `https://github.com/${REPO}/issues/${numero}`, autor: 'ana', externa: false, aprovadaEm: null };
-  banco().update(tarefas).set({ origem: JSON.stringify(origem) }).where(eq(tarefas.id, t.id)).run();
+  const origem = {
+    tipo: 'github-issue',
+    repo: REPO,
+    numero,
+    url: `https://github.com/${REPO}/issues/${numero}`,
+    autor: 'ana',
+    externa: false,
+    aprovadaEm: null,
+  };
+  banco()
+    .update(tarefas)
+    .set({ origem: JSON.stringify(origem) })
+    .where(eq(tarefas.id, t.id))
+    .run();
   await quadrosSvc().aguardar();
   return t;
 }
@@ -89,9 +122,15 @@ async function tarefaDaIssue(numero: number) {
 describe('proposta', () => {
   it('proposta do PainelWave', async () => {
     const { quadro } = await ligar();
-    const { body } = await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200);
-    const papelDe = (nome: string) => body.papeis.find((p: { colunaId: string }) => p.colunaId === colunaNomeada(quadro, nome).id).papel;
-    for (const n of ['Triage', 'Backlog', 'Refinement', 'Ready']) expect(papelDe(n)).toBe('esperando');
+    const { body } = await http
+      .get(`/projetos/${projetoId}/board/${quadro.id}/proposta`)
+      .set(amb.auth)
+      .expect(200);
+    const papelDe = (nome: string) =>
+      body.papeis.find((p: { colunaId: string }) => p.colunaId === colunaNomeada(quadro, nome).id)
+        .papel;
+    for (const n of ['Triage', 'Backlog', 'Refinement', 'Ready'])
+      expect(papelDe(n)).toBe('esperando');
     expect(papelDe('In progress')).toBe('trabalhando');
     expect(papelDe('In review')).toBe('revisao');
     expect(papelDe('Done')).toBe('pronto');
@@ -118,9 +157,18 @@ describe('proposta', () => {
     });
   });
   it('propor é pura e reconhece nomes sem caixa nem acento', () => {
-    const r = propor([{ id: 'a', nome: 'TO DO' }, { id: 'b', nome: 'Doing' }, { id: 'c', nome: 'Revisão' }], []);
+    const r = propor(
+      [
+        { id: 'a', nome: 'TO DO' },
+        { id: 'b', nome: 'Doing' },
+        { id: 'c', nome: 'Revisão' },
+      ],
+      [],
+    );
     expect(r.papeis.map((p) => p.papel)).toEqual(['esperando', 'trabalhando', 'esperando']);
-    const r2 = propor([{ id: 'c', nome: 'Revisão' }], [], { colunas: [{ nome: 'revisao', papel: 'revisao' }] });
+    const r2 = propor([{ id: 'c', nome: 'Revisão' }], [], {
+      colunas: [{ nome: 'revisao', papel: 'revisao' }],
+    });
     expect(r2.papeis[0]!.papel).toBe('revisao');
   });
 });
@@ -132,10 +180,17 @@ describe('ligar', () => {
     const { quadro } = await ligar();
     expect(quadro.configurado).toBe(false);
     expect(quadro.nome).toBe(board.titulo);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'In progress').id }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`)
+      .set(amb.auth)
+      .send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'In progress').id })
+      .expect(200);
     // A tarefa está ligada à issue do board: só não escreve porque o board não foi configurado.
     await esperarEscrita();
-    expect((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body.tarefa.issues[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
+    expect(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body
+        .tarefa.issues[0],
+    ).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
     expect(github.mutacoes).toEqual([]);
     await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK }).expect(409);
   });
@@ -144,9 +199,20 @@ describe('ligar', () => {
     issueNoBoard(7, 'In review');
     const t = await tarefaDaIssue(7);
     const { quadro } = await ligar();
-    expect(quadro.colunas.map((c) => c.nome)).toEqual(['Triage', 'Backlog', 'Refinement', 'Ready', 'In progress', 'In review', 'Done', 'Blocked']);
+    expect(quadro.colunas.map((c) => c.nome)).toEqual([
+      'Triage',
+      'Backlog',
+      'Refinement',
+      'Ready',
+      'In progress',
+      'In review',
+      'Done',
+      'Blocked',
+    ]);
     expect(quadro.colunas.every((c) => c.opcaoId)).toBe(true);
-    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
     expect(det.tarefa.issues[0]).toMatchObject({ numero: 7, quadroId: quadro.id, itemId: 'it-7' });
     const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
     expect(nomeDe(quadro, col.colunaId)).toBe('In review');
@@ -160,13 +226,31 @@ describe('ligar', () => {
     const { quadro } = await ligar();
     expect(quadro.permissoes).toMatchObject({ ler: true, escrever: false });
     expect(quadro.permissoes!.falta).toMatch(/project/);
-    const p = await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200);
-    await http.put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`).set(amb.auth).send(p.body).expect(200);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id }).expect(200);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P0' }).expect(200);
+    const p = await http
+      .get(`/projetos/${projetoId}/board/${quadro.id}/proposta`)
+      .set(amb.auth)
+      .expect(200);
+    await http
+      .put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`)
+      .set(amb.auth)
+      .send(p.body)
+      .expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`)
+      .set(amb.auth)
+      .send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id })
+      .expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ prioridade: 'P0' })
+      .expect(200);
     // Configurado e com a tarefa ligada: só não escreve porque o token não tem `project`.
     await esperarEscrita();
-    expect((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body.tarefa.issues[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
+    expect(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body
+        .tarefa.issues[0],
+    ).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
     expect(github.mutacoes).toEqual([]);
     const q = (await listar()).find((x) => x.id === quadro.id)!;
     expect(q.configurado).toBe(true);
@@ -175,10 +259,18 @@ describe('ligar', () => {
 
   it('configurar grava papéis, destinos e correspondência', async () => {
     const { quadro } = await ligar();
-    const p = (await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200)).body;
-    p.papeis = p.papeis.map((x: { colunaId: string; papel: string }) => (x.colunaId === colunaNomeada(quadro, 'Blocked').id ? { ...x, papel: 'falhou' } : x));
+    const p = (
+      await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200)
+    ).body;
+    p.papeis = p.papeis.map((x: { colunaId: string; papel: string }) =>
+      x.colunaId === colunaNomeada(quadro, 'Blocked').id ? { ...x, papel: 'falhou' } : x,
+    );
     p.destinos.falhou = colunaNomeada(quadro, 'Blocked').id;
-    const { body } = await http.put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`).set(amb.auth).send(p).expect(200);
+    const { body } = await http
+      .put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`)
+      .set(amb.auth)
+      .send(p)
+      .expect(200);
     expect(body.configurado).toBe(true);
     expect(colunaNomeada(body, 'Blocked').papel).toBe('falhou');
     expect(body.destinos.falhou).toBe(colunaNomeada(quadro, 'Blocked').id);
@@ -190,10 +282,15 @@ describe('ligar', () => {
     const { quadro } = await ligar();
     const status = campo('Status');
     status.opcoes = status.opcoes.filter((o) => o.nome !== 'Blocked');
-    const r = ResultadoLeituraBoard.parse((await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201)).body);
+    const r = ResultadoLeituraBoard.parse(
+      (await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201))
+        .body,
+    );
     expect(r.avisos[0]).toMatch(/Blocked/);
     expect(r.quadro.colunas.map((c) => c.nome)).not.toContain('Blocked');
-    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
     const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
     expect(nomeDe(r.quadro, col.colunaId)).toBe('In progress');
   });
@@ -203,7 +300,10 @@ describe('ligar', () => {
     const status = campo('Status');
     status.opcoes.find((o) => o.nome === 'Ready')!.nome = 'Pronto para fazer';
     status.opcoes.push({ id: 'st-qa', nome: 'Done QA' });
-    const r = ResultadoLeituraBoard.parse((await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201)).body);
+    const r = ResultadoLeituraBoard.parse(
+      (await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201))
+        .body,
+    );
     expect(colunaNomeada(r.quadro, 'Pronto para fazer').id).toBe(colunaNomeada(quadro, 'Ready').id);
     expect(colunaNomeada(r.quadro, 'Done QA').papel).toBe('esperando');
   });
@@ -225,7 +325,9 @@ describe('ligar', () => {
     await http.delete(`/projetos/${projetoId}/board/${quadro.id}`).set(amb.auth).expect(200);
     board.itens[0]!.valores[campo('Status').id]!.valor = 'Done';
     const { quadro: novo } = await ligar();
-    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
     expect(det.tarefa.issues[0]).toMatchObject({ quadroId: novo.id, itemId: 'it-7' });
     const col = det.tarefa.colunas.find((c) => c.quadroId === novo.id)!;
     expect(nomeDe(novo, col.colunaId)).toBe('Done');
@@ -238,11 +340,19 @@ describe('ligar', () => {
     outro.numero = 2;
     outro.id = 'PVT_outro';
     outro.titulo = 'Backend';
-    outro.itens.push({ ...board.itens[0]!, itemId: 'it-b7', valores: { [outro.campos[0]!.id]: { valor: 'Done', atualizadoEm: '2026-12-10T10:00:00Z' } } });
+    outro.itens.push({
+      ...board.itens[0]!,
+      itemId: 'it-b7',
+      valores: { [outro.campos[0]!.id]: { valor: 'Done', atualizadoEm: '2026-12-10T10:00:00Z' } },
+    });
     const primeiro = await ligar();
     const segundo = await ligar('https://github.com/orgs/GroupWave-Painel-3-0/projects/2');
-    expect(segundo.avisos).toEqual([`1 issue(s) já estão ligadas ao board ${primeiro.quadro.nome} e ficam nele.`]);
-    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    expect(segundo.avisos).toEqual([
+      `1 issue(s) já estão ligadas ao board ${primeiro.quadro.nome} e ficam nele.`,
+    ]);
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
     expect(det.tarefa.issues[0]).toMatchObject({ quadroId: primeiro.quadro.id, itemId: 'it-7' });
     expect(det.tarefa.colunas.some((c) => c.quadroId === segundo.quadro.id)).toBe(false);
   });

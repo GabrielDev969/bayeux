@@ -1,6 +1,12 @@
 import { PAPEIS_COLUNA, type Coluna, type QuadroBoard } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
-import { ROTULO_MOMENTO, colunasDoPapel, resumoPermissoes, temBoardLigado, trocarOrdem } from '@/quadros/proposta';
+import {
+  ROTULO_MOMENTO,
+  colunasDoPapel,
+  resumoPermissoes,
+  temBoardLigado,
+  trocarOrdem,
+} from '@/quadros/proposta';
 
 const coluna = (n: number, papel: Coluna['papel'], ordem = n): Coluna => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
@@ -16,9 +22,13 @@ const quadro = (tipo: 'local' | 'github', colunas: Coluna[]) => ({ tipo, colunas
 
 describe('proposta do board', () => {
   it('resume as permissões', () => {
-    expect(resumoPermissoes({ ler: true, escrever: false, falta: 'o token não escreve' })).toBe('Só leitura: o token não escreve');
+    expect(resumoPermissoes({ ler: true, escrever: false, falta: 'o token não escreve' })).toBe(
+      'Só leitura: o token não escreve',
+    );
     expect(resumoPermissoes({ ler: true, escrever: true, falta: null })).toBe('Lê e escreve');
-    expect(resumoPermissoes({ ler: false, escrever: false, falta: 'sem acesso' })).toBe('Sem acesso: sem acesso');
+    expect(resumoPermissoes({ ler: false, escrever: false, falta: 'sem acesso' })).toBe(
+      'Sem acesso: sem acesso',
+    );
   });
 
   it('rotula os 7 papéis', () => {
@@ -28,7 +38,11 @@ describe('proposta do board', () => {
   });
 
   it('colunas de um papel, em ordem', () => {
-    const q = quadro('github', [coluna(3, 'pronto', 2), coluna(1, 'pronto', 1), coluna(2, 'esperando')]);
+    const q = quadro('github', [
+      coluna(3, 'pronto', 2),
+      coluna(1, 'pronto', 1),
+      coluna(2, 'esperando'),
+    ]);
     expect(colunasDoPapel(q, 'pronto').map((c) => c.nome)).toEqual(['Col 1', 'Col 3']);
   });
 

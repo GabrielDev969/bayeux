@@ -1,12 +1,13 @@
-import { type CampoBoard, type ConfigurarBoard, type CorrespondenciaCampos, type DestinosQuadro, type PapelColuna } from '@bayeux/core';
+import {
+  type CampoBoard,
+  type ConfigurarBoard,
+  type CorrespondenciaCampos,
+  type DestinosQuadro,
+  type PapelColuna,
+} from '@bayeux/core';
 
 const normalizar = (s: string): string =>
-  s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 const PAPEL_DO_NOME: Record<string, PapelColuna> = {
   triage: 'esperando',
@@ -28,14 +29,15 @@ export function papelDoNome(nome: string): PapelColuna {
   return PAPEL_DO_NOME[normalizar(nome)] ?? 'esperando';
 }
 
-const CAMPOS: { campo: keyof CorrespondenciaCampos; tipo: CampoBoard['tipo']; nomes: string[] }[] = [
-  { campo: 'prioridade', tipo: 'single_select', nomes: ['priority', 'prioridade'] },
-  { campo: 'tamanho', tipo: 'single_select', nomes: ['size', 'tamanho'] },
-  { campo: 'pontos', tipo: 'number', nomes: ['story points', 'points', 'estimate', 'pontos'] },
-  { campo: 'inicio', tipo: 'date', nomes: ['start date', 'inicio'] },
-  { campo: 'entrega', tipo: 'date', nomes: ['target date', 'due date', 'entrega'] },
-  { campo: 'tipoNoBoard', tipo: 'single_select', nomes: ['item type', 'type', 'tipo'] },
-];
+const CAMPOS: { campo: keyof CorrespondenciaCampos; tipo: CampoBoard['tipo']; nomes: string[] }[] =
+  [
+    { campo: 'prioridade', tipo: 'single_select', nomes: ['priority', 'prioridade'] },
+    { campo: 'tamanho', tipo: 'single_select', nomes: ['size', 'tamanho'] },
+    { campo: 'pontos', tipo: 'number', nomes: ['story points', 'points', 'estimate', 'pontos'] },
+    { campo: 'inicio', tipo: 'date', nomes: ['start date', 'inicio'] },
+    { campo: 'entrega', tipo: 'date', nomes: ['target date', 'due date', 'entrega'] },
+    { campo: 'tipoNoBoard', tipo: 'single_select', nomes: ['item type', 'type', 'tipo'] },
+  ];
 
 /**
  * Proposta de configuração de um board (função pura): papel de cada coluna pelo nome, destino de cada papel
@@ -48,7 +50,10 @@ export function propor(
   quadroLocal?: { colunas: { nome: string; papel: PapelColuna }[] },
 ): ConfigurarBoard {
   const doLocal = new Map((quadroLocal?.colunas ?? []).map((c) => [normalizar(c.nome), c.papel]));
-  const papeis = colunas.map((c) => ({ colunaId: c.id, papel: PAPEL_DO_NOME[normalizar(c.nome)] ?? doLocal.get(normalizar(c.nome)) ?? 'esperando' }));
+  const papeis = colunas.map((c) => ({
+    colunaId: c.id,
+    papel: PAPEL_DO_NOME[normalizar(c.nome)] ?? doLocal.get(normalizar(c.nome)) ?? 'esperando',
+  }));
   const primeira = (papel: PapelColuna) => papeis.find((p) => p.papel === papel)?.colunaId ?? null;
   const trabalhando = primeira('trabalhando');
   // Desenho §10: entregar para revisar cai na revisão (se há); perguntar, bloquear e falhar ficam em "trabalhando".

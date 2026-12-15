@@ -12,7 +12,10 @@ export function avisarQuadros(): void {
 }
 
 /** Quadros do projeto; recarrega quando uma tela os muda e quando o board do GitHub traz mudança. */
-export function useQuadros(projetoId: string): { quadros: QuadroBoard[] | null; recarregar: () => Promise<void> } {
+export function useQuadros(projetoId: string): {
+  quadros: QuadroBoard[] | null;
+  recarregar: () => Promise<void>;
+} {
   const { cliente, ouvirEventos } = useApp();
   const [quadros, setQuadros] = useState<QuadroBoard[] | null>(null);
 

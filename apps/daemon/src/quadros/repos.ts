@@ -24,13 +24,24 @@ export async function repoDaPasta(caminho: string): Promise<string | null> {
 }
 
 /** Repositórios do projeto na ordem infra → backend → frontend; o projeto de um repositório só é `[{ repoId: '' }]`. */
-export async function reposDoProjeto(banco: Banco, workspaces: Pick<WorkspacesService, 'repositorios'>, projetoId: string): Promise<RepoDoProjeto[]> {
+export async function reposDoProjeto(
+  banco: Banco,
+  workspaces: Pick<WorkspacesService, 'repositorios'>,
+  projetoId: string,
+): Promise<RepoDoProjeto[]> {
   const p = buscarProjeto(banco, projetoId);
-  if (p.tipo !== 'workspace') return [{ repoId: '', repo: await repoDaPasta(p.caminho), papel: null, projetoId: p.id }];
+  if (p.tipo !== 'workspace')
+    return [{ repoId: '', repo: await repoDaPasta(p.caminho), papel: null, projetoId: p.id }];
   const lista: RepoDoProjeto[] = [];
   for (const r of await workspaces.repositorios(projetoId)) {
     const repo = r.disponivel ? await repoDaPasta(buscarProjeto(banco, r.projetoId).caminho) : null;
-    lista.push({ repoId: r.id, repo, papel: r.papel ?? null, projetoId: r.projetoId, ...(r.disponivel ? {} : { indisponivel: true }) });
+    lista.push({
+      repoId: r.id,
+      repo,
+      papel: r.papel ?? null,
+      projetoId: r.projetoId,
+      ...(r.disponivel ? {} : { indisponivel: true }),
+    });
   }
   return lista;
 }
@@ -39,5 +50,9 @@ export async function reposDoProjeto(banco: Banco, workspaces: Pick<WorkspacesSe
 export function temBoardGithub(banco: Banco, projetoId: string): boolean {
   const p = buscarProjeto(banco, projetoId);
   const dono = p.tipo === 'repositorio' && p.workspaceId ? p.workspaceId : p.id;
-  return !!banco.select({ id: quadros.id }).from(quadros).where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github'))).get();
+  return !!banco
+    .select({ id: quadros.id })
+    .from(quadros)
+    .where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github')))
+    .get();
 }

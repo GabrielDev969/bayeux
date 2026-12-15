@@ -1,4 +1,12 @@
-import type { ArquivoPr, CampoBoard, CheckCi, CommitPr, EstadoPr, EstadoRevisao, VisaoBoard } from '@bayeux/core';
+import type {
+  ArquivoPr,
+  CampoBoard,
+  CheckCi,
+  CommitPr,
+  EstadoPr,
+  EstadoRevisao,
+  VisaoBoard,
+} from '@bayeux/core';
 
 /**
  * Cliente mínimo do GitHub (REST e GraphQL) feito com `fetch`, sem Octokit. Os endereços vêm de
@@ -363,7 +371,9 @@ export class ClienteGithub {
       data?: T;
       errors?: { message: string; type?: string }[];
     }>('POST', '/graphql', { query: consulta, variables: variaveis });
-    const graves = (r.errors ?? []).filter((e) => !(r.data && e.type && toleradas.includes(e.type)));
+    const graves = (r.errors ?? []).filter(
+      (e) => !(r.data && e.type && toleradas.includes(e.type)),
+    );
     if (graves.length)
       throw new ErroGithub(
         `GitHub (GraphQL): ${graves.map((e) => e.message).join(' — ')}`,
@@ -724,9 +734,16 @@ export class ClienteGithub {
                 : c.dataType === 'TEXT'
                   ? 'text'
                   : 'outro';
-        return { id: c.id, nome: c.name, tipo, opcoes: (c.options ?? []).map((o) => ({ id: o.id, nome: o.name })) };
+        return {
+          id: c.id,
+          nome: c.name,
+          tipo,
+          opcoes: (c.options ?? []).map((o) => ({ id: o.id, nome: o.name })),
+        };
       });
-    const status = campos.find((c) => c.tipo === 'single_select' && c.nome.toLowerCase() === 'status');
+    const status = campos.find(
+      (c) => c.tipo === 'single_select' && c.nome.toLowerCase() === 'status',
+    );
     return {
       id: p.id,
       titulo: p.title,
@@ -749,7 +766,10 @@ export class ClienteGithub {
     project: string,
     filtro: FiltroDoProject = {},
   ): Promise<{ itens: ItemProject[]; cortado: boolean }> {
-    type Pagina = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: (NoDoItem | null)[] };
+    type Pagina = {
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      nodes: (NoDoItem | null)[];
+    };
     const q = consultaDoProject(filtro);
     const nos: (NoDoItem | null)[] = [];
     let cursor: string | null = null;
@@ -905,7 +925,8 @@ export class ClienteGithub {
       const f = await this.req<{ content: string }>('GET', `${base}/${encodeURIComponent(a.name)}`);
       const texto = Buffer.from(f.content, 'base64').toString('utf8');
       const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(texto);
-      const campo = (k: string) => new RegExp(`^${k}:\\s*(.*)$`, 'm').exec(fm?.[1] ?? '')?.[1]?.trim();
+      const campo = (k: string) =>
+        new RegExp(`^${k}:\\s*(.*)$`, 'm').exec(fm?.[1] ?? '')?.[1]?.trim();
       const unquote = (v: string | undefined) => (v ?? '').replace(/^["']|["']$/g, '');
       modelos.push({
         nome: unquote(campo('name')) || a.name.replace(/\.md$/i, ''),

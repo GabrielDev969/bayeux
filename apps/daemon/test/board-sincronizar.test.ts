@@ -1,4 +1,10 @@
-import { ListaQuadros, TarefaDetalhe, type Evento, type QuadroBoard, type Tarefa } from '@bayeux/core';
+import {
+  ListaQuadros,
+  TarefaDetalhe,
+  type Evento,
+  type QuadroBoard,
+  type Tarefa,
+} from '@bayeux/core';
 import { FakeProvider, type Roteiros } from '@bayeux/providers';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -35,7 +41,8 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await github.parar();
-  for (const k of ['BAYEUX_GITHUB_API', 'BAYEUX_BOARD_INTERVALO_MS', 'BAYEUX_BOARD_ESPERA_MS']) delete process.env[k];
+  for (const k of ['BAYEUX_GITHUB_API', 'BAYEUX_BOARD_INTERVALO_MS', 'BAYEUX_BOARD_ESPERA_MS'])
+    delete process.env[k];
 });
 beforeEach(async () => {
   github.issues = [];
@@ -54,7 +61,8 @@ beforeEach(async () => {
   amb.app.get(EventosService).ouvir((e) => eventos.push(e));
   const dir = join(amb.dirProjetos, 'painel');
   await mkdir(dir);
-  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200)).body.projeto.id;
+  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200))
+    .body.projeto.id;
   await http.post('/github/token').set(amb.auth).send({ token: github.token }).expect(200);
 });
 afterEach(async () => {
@@ -67,7 +75,12 @@ const colunaNomeada = (q: QuadroBoard, nome: string) => q.colunas.find((c) => c.
 const sinc = (): SincronizacaoBoardService => amb.app.get(SincronizacaoBoardService);
 const item = (numero: number) => board.itens.find((i) => i.numero === numero)!;
 const escritasDeStatus = (itemId?: string) =>
-  github.mutacoes.filter((m) => m.nome === 'AtualizarCampo' && m.variaveis.fieldId === campo('Status').id && (!itemId || m.variaveis.itemId === itemId));
+  github.mutacoes.filter(
+    (m) =>
+      m.nome === 'AtualizarCampo' &&
+      m.variaveis.fieldId === campo('Status').id &&
+      (!itemId || m.variaveis.itemId === itemId),
+  );
 
 /** Espera as reações aos eventos (coluna pela orquestração e escrita no board) acabarem. */
 async function esperar(): Promise<void> {
@@ -77,37 +90,75 @@ async function esperar(): Promise<void> {
   }
 }
 
-function issueNoBoard(repo: string, numero: number, status: string, campos: Record<string, string> = {}) {
-  github.issues.push({ repo, number: numero, title: `Issue ${numero}`, body: 'corpo', autor: 'ana', associacao: 'MEMBER', labels: [] });
-  const valores: Record<string, { valor: string; atualizadoEm: string }> = { [campo('Status').id]: v(status) };
+function issueNoBoard(
+  repo: string,
+  numero: number,
+  status: string,
+  campos: Record<string, string> = {},
+) {
+  github.issues.push({
+    repo,
+    number: numero,
+    title: `Issue ${numero}`,
+    body: 'corpo',
+    autor: 'ana',
+    associacao: 'MEMBER',
+    labels: [],
+  });
+  const valores: Record<string, { valor: string; atualizadoEm: string }> = {
+    [campo('Status').id]: v(status),
+  };
   for (const [nome, valor] of Object.entries(campos)) valores[campo(nome).id] = v(valor);
   board.itens.push({ itemId: `it-${numero}`, repo, numero, valores, atualizadoPor: null });
 }
 
 async function ligar(id = projetoId): Promise<QuadroBoard> {
   await http.post(`/projetos/${id}/board`).set(amb.auth).send({ link: LINK }).expect(201);
-  const lista = async () => ListaQuadros.parse((await http.get(`/projetos/${id}/quadros`).set(amb.auth).expect(200)).body).quadros.find((q) => q.tipo === 'github')!;
+  const lista = async () =>
+    ListaQuadros.parse(
+      (await http.get(`/projetos/${id}/quadros`).set(amb.auth).expect(200)).body,
+    ).quadros.find((q) => q.tipo === 'github')!;
   const q = await lista();
-  const proposta = (await http.get(`/projetos/${id}/board/${q.id}/proposta`).set(amb.auth).expect(200)).body;
-  await http.put(`/projetos/${id}/board/${q.id}/configuracao`).set(amb.auth).send(proposta).expect(200);
+  const proposta = (
+    await http.get(`/projetos/${id}/board/${q.id}/proposta`).set(amb.auth).expect(200)
+  ).body;
+  await http
+    .put(`/projetos/${id}/board/${q.id}/configuracao`)
+    .set(amb.auth)
+    .send(proposta)
+    .expect(200);
   return lista();
 }
 
-async function importar(id: string, issues: { repo: string; numero: number }[], extra: Record<string, unknown> = {}): Promise<Tarefa> {
-  const r = await http.post(`/projetos/${id}/github/issues/importar`).set(amb.auth).send({ issues, ...extra }).expect(201);
+async function importar(
+  id: string,
+  issues: { repo: string; numero: number }[],
+  extra: Record<string, unknown> = {},
+): Promise<Tarefa> {
+  const r = await http
+    .post(`/projetos/${id}/github/issues/importar`)
+    .set(amb.auth)
+    .send({ issues, ...extra })
+    .expect(201);
   await esperar();
   return TarefaDetalhe.parse(r.body[0]).tarefa;
 }
 
 async function detalhe(id: string, tarefaId: string): Promise<TarefaDetalhe> {
-  return TarefaDetalhe.parse((await http.get(`/projetos/${id}/tarefas/${tarefaId}`).set(amb.auth).expect(200)).body);
+  return TarefaDetalhe.parse(
+    (await http.get(`/projetos/${id}/tarefas/${tarefaId}`).set(amb.auth).expect(200)).body,
+  );
 }
 async function ler(id: string, tarefaId: string): Promise<Tarefa> {
   return (await detalhe(id, tarefaId)).tarefa;
 }
 
 async function arrastar(id: string, tarefaId: string, q: QuadroBoard, nome: string): Promise<void> {
-  await http.patch(`/projetos/${id}/tarefas/${tarefaId}/coluna`).set(amb.auth).send({ quadroId: q.id, colunaId: colunaNomeada(q, nome).id }).expect(200);
+  await http
+    .patch(`/projetos/${id}/tarefas/${tarefaId}/coluna`)
+    .set(amb.auth)
+    .send({ quadroId: q.id, colunaId: colunaNomeada(q, nome).id })
+    .expect(200);
   await esperar();
 }
 
@@ -127,7 +178,9 @@ describe('Bayeux → board', () => {
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
     expect(github.mutacoes).toEqual([]);
     await arrastar(projetoId, t.id, q, 'In review');
-    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([{ singleSelectOptionId: 'st-in-review' }]);
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([
+      { singleSelectOptionId: 'st-in-review' },
+    ]);
     expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
     // Já escrito: o polling não traz de volta (o valor gravado é o do board).
     expect(await sincronizar()).toBe(0);
@@ -141,19 +194,28 @@ describe('Bayeux → board', () => {
     await tarefas.mudarStatus(projetoId, t.id, 'estudando', 'agente');
     await esperar();
     expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress');
-    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(
+      colunaNomeada(q, 'In progress').id,
+    );
     // Aprovado e PR aberto: o destino de `pronto` no PainelWave é In review.
     await tarefas.mudarStatus(projetoId, t.id, 'pronto', 'usuario');
     await esperar();
     expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
-    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([{ singleSelectOptionId: 'st-in-progress' }, { singleSelectOptionId: 'st-in-review' }]);
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([
+      { singleSelectOptionId: 'st-in-progress' },
+      { singleSelectOptionId: 'st-in-review' },
+    ]);
   });
 
   it('campos mudados no Bayeux vão ao board', async () => {
     issueNoBoard(REPO, 1, 'Ready', { Priority: 'P1' });
     await ligar();
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P2', entrega: '2026-12-30' }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ prioridade: 'P2', entrega: '2026-12-30' })
+      .expect(200);
     await esperar();
     expect(item(1).valores[campo('Priority').id]!.valor).toBe('P2');
     expect(item(1).valores[campo('Target date').id]!.valor).toBe('2026-12-30');
@@ -169,11 +231,19 @@ describe('labels', () => {
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
     // A 1ª leitura guarda os labels vistos na issue.
     expect(await sincronizar()).toBe(0);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ labels: ['bug', 'inventada'] }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ labels: ['bug', 'inventada'] })
+      .expect(200);
     await esperar();
     expect(github.issues[0]!.labels).toEqual(['bug']);
     expect(await sincronizar()).toBe(0);
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ labels: ['api'] }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ labels: ['api'] })
+      .expect(200);
     await esperar();
     expect(github.issues[0]!.labels).toEqual(['api']);
     // Mudou na issue: volta para a tarefa.
@@ -195,13 +265,26 @@ describe('board → Bayeux', () => {
 
     expect(await sincronizar()).toBe(1);
     const depois = await ler(projetoId, t.id);
-    expect(colunaEm(depois, q)).toMatchObject({ colunaId: colunaNomeada(q, 'In progress').id, origem: 'board' });
+    expect(colunaEm(depois, q)).toMatchObject({
+      colunaId: colunaNomeada(q, 'In progress').id,
+      origem: 'board',
+    });
     expect(depois.campos.prioridade).toBe('P0');
     expect(depois.status).toBe('na-fila');
-    expect((await detalhe(projetoId, t.id)).historico.at(-1)).toMatchObject({ de: 'na-fila', para: 'na-fila', origem: 'sistema', motivo: 'Movida no board por @maria para In progress.' });
+    expect((await detalhe(projetoId, t.id)).historico.at(-1)).toMatchObject({
+      de: 'na-fila',
+      para: 'na-fila',
+      origem: 'sistema',
+      motivo: 'Movida no board por @maria para In progress.',
+    });
     const doBoard = eventos.filter((e) => e.tipo === 'tarefa.board');
     expect(doBoard).toHaveLength(1);
-    expect(doBoard[0]).toMatchObject({ tarefaId: t.id, quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id, por: 'maria' });
+    expect(doBoard[0]).toMatchObject({
+      tarefaId: t.id,
+      quadroId: q.id,
+      colunaId: colunaNomeada(q, 'In progress').id,
+      por: 'maria',
+    });
     expect(fake.chamadas).toHaveLength(0);
     expect(fake.opcoesRecebidas).toHaveLength(0);
     expect(github.mutacoes).toHaveLength(mutacoesAntes);
@@ -217,10 +300,17 @@ describe('board → Bayeux', () => {
     const lidoEm = new Date(Date.now() - 1000).toISOString();
     await arrastar(projetoId, t.id, q, 'In progress');
     const antigo = { ...item(1), valores: { [campo('Status').id]: v('Ready') } };
-    const itemProject = { itemId: 'it-1', issue: { repo: REPO, numero: 1, rotulos: [] }, valores: antigo.valores, atualizadoPor: null };
+    const itemProject = {
+      itemId: 'it-1',
+      issue: { repo: REPO, numero: 1, rotulos: [] },
+      valores: antigo.valores,
+      atualizadoPor: null,
+    };
     const mudou = s.aplicarDoBoard(projetoId, t.id, q, new Map([['it-1', itemProject]]), lidoEm);
     expect(mudou).toBe(false);
-    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(
+      colunaNomeada(q, 'In progress').id,
+    );
   });
 
   it('issue fechada segue o Status do board', async () => {
@@ -244,7 +334,11 @@ describe('board → Bayeux', () => {
     item(2).valores[campo('Status').id] = v('Done', daqui(0));
     expect(await sincronizar()).toBe(0);
     await arrastar(projetoId, t.id, q, 'In progress');
-    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P0' }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)
+      .set(amb.auth)
+      .send({ prioridade: 'P0' })
+      .expect(200);
     await esperar();
     expect(escritasDeStatus('it-1')).toHaveLength(1);
     expect(github.mutacoes.filter((m) => m.variaveis.itemId === 'it-2')).toEqual([]);
@@ -266,7 +360,10 @@ describe('conflito', () => {
     const a = await ler(projetoId, t1!.id);
     expect(colunaEm(a, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
     expect(a.avisoBoard).toBe('O board mudou também; ficou Done.');
-    expect((await detalhe(projetoId, t1!.id)).historico.at(-1)).toMatchObject({ origem: 'sistema', motivo: 'Movida no board para Done.' });
+    expect((await detalhe(projetoId, t1!.id)).historico.at(-1)).toMatchObject({
+      origem: 'sistema',
+      motivo: 'Movida no board para Done.',
+    });
     expect(escritasDeStatus('it-1')).toEqual([]);
     expect(item(1).valores[campo('Status').id]!.valor).toBe('Done');
 
@@ -294,7 +391,9 @@ describe('conflito', () => {
     board.podeEscrever = false;
     await arrastar(projetoId, t.id, q, 'In progress');
     expect(escritasDeStatus('it-1')).toHaveLength(1);
-    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board: .*Resource not accessible/);
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(
+      /^Não consegui atualizar o board: .*Resource not accessible/,
+    );
   });
 
   it('erro passageiro: tenta de novo e escreve', async () => {
@@ -310,7 +409,9 @@ describe('conflito', () => {
     github.falharAtualizarCampo = 10;
     await arrastar(projetoId, t.id, q, 'In review');
     expect(escritasDeStatus('it-1')).toHaveLength(7);
-    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board: GitHub respondeu 502/);
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(
+      /^Não consegui atualizar o board: GitHub respondeu 502/,
+    );
   });
 
   it('escrita esperando nova tentativa não trava o sincronizar nem o fechar', async () => {
@@ -321,13 +422,20 @@ describe('conflito', () => {
     const t2 = await importar(projetoId, [{ repo: REPO, numero: 2 }]);
     process.env.BAYEUX_BOARD_ESPERA_MS = '60000';
     github.falharAtualizarCampo = 100;
-    await http.patch(`/projetos/${projetoId}/tarefas/${t1.id}/coluna`).set(amb.auth).send({ quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id }).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t1.id}/coluna`)
+      .set(amb.auth)
+      .send({ quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id })
+      .expect(200);
     await amb.app.get(QuadrosService).aguardar();
     await vi.waitFor(() => expect(escritasDeStatus('it-1')).toHaveLength(1));
     // A t1 espera 60 s pela nova tentativa; a t2 muda no board e o sincronizar volta logo.
     item(2).valores[campo('Status').id] = v('Done', daqui(0));
     const inicio = Date.now();
-    const { body } = await http.post(`/projetos/${projetoId}/board/sincronizar`).set(amb.auth).expect(200);
+    const { body } = await http
+      .post(`/projetos/${projetoId}/board/sincronizar`)
+      .set(amb.auth)
+      .expect(200);
     expect(body).toEqual({ mudadas: 1 });
     expect(colunaEm(await ler(projetoId, t2.id), q).colunaId).toBe(colunaNomeada(q, 'Done').id);
     // Fechar corta a espera e não tenta de novo.
@@ -341,9 +449,11 @@ describe('conflito', () => {
     await ligar();
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
     item(1).valores[campo('Priority').id] = v('P0', daqui(0));
-    const espiao = vi.spyOn(amb.app.get(TarefasService), 'editarCampos').mockImplementationOnce(() => {
-      throw new Error('banco ocupado');
-    });
+    const espiao = vi
+      .spyOn(amb.app.get(TarefasService), 'editarCampos')
+      .mockImplementationOnce(() => {
+        throw new Error('banco ocupado');
+      });
     expect(await sincronizar()).toBe(0);
     espiao.mockRestore();
     expect(await sincronizar()).toBe(1);
@@ -381,7 +491,10 @@ describe('várias issues', () => {
     issueNoBoard(BACK, 10, 'Ready');
     issueNoBoard(FRONT, 11, 'Ready');
     const q = await ligar(ws.id);
-    const grupo = [{ repo: BACK, numero: 10 }, { repo: FRONT, numero: 11 }];
+    const grupo = [
+      { repo: BACK, numero: 10 },
+      { repo: FRONT, numero: 11 },
+    ];
     const t = await importar(ws.id, grupo, { juntar: [grupo] });
     expect(t.issues).toHaveLength(2);
 
@@ -393,10 +506,17 @@ describe('várias issues', () => {
     expect(col.colunaId).toBe(colunaNomeada(q, 'Done').id);
     const porRepo = Object.fromEntries(col.porRepositorio.map((p) => [p.repoId, p.colunaId]));
     const repoDe = (repo: string) => depois.issues.find((i) => i.repo === repo)!.repoId;
-    expect(porRepo).toEqual({ [repoDe(BACK)]: colunaNomeada(q, 'Done').id, [repoDe(FRONT)]: colunaNomeada(q, 'In progress').id });
+    expect(porRepo).toEqual({
+      [repoDe(BACK)]: colunaNomeada(q, 'Done').id,
+      [repoDe(FRONT)]: colunaNomeada(q, 'In progress').id,
+    });
 
     await arrastar(ws.id, t.id, q, 'Ready');
-    expect(escritasDeStatus().map((m) => m.variaveis.itemId).sort()).toEqual(['it-10', 'it-11']);
+    expect(
+      escritasDeStatus()
+        .map((m) => m.variaveis.itemId)
+        .sort(),
+    ).toEqual(['it-10', 'it-11']);
     expect(item(10).valores[campo('Status').id]!.valor).toBe('Ready');
     expect(item(11).valores[campo('Status').id]!.valor).toBe('Ready');
     expect(colunaEm(await ler(ws.id, t.id), q).porRepositorio).toEqual([]);
@@ -423,17 +543,30 @@ describe('ferramenta mover_coluna do agente', () => {
     const q = await ligar();
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
     const antes = await ler(projetoId, t.id);
-    await http.post(`/projetos/${projetoId}/tarefas/${t.id}/aprovar-origem`).set(amb.auth).expect(200);
+    await http
+      .post(`/projetos/${projetoId}/tarefas/${t.id}/aprovar-origem`)
+      .set(amb.auth)
+      .expect(200);
     await http.post(`/projetos/${projetoId}/tarefas/${t.id}/sessao`).set(amb.auth).expect(201);
-    for (let i = 0; i < 100 && fake.resultados.filter((r) => r.nome === 'mover_coluna').length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    for (
+      let i = 0;
+      i < 100 && fake.resultados.filter((r) => r.nome === 'mover_coluna').length < 2;
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 50));
     await esperar();
     const [erro, ok] = fake.resultados.filter((r) => r.nome === 'mover_coluna');
-    expect(erro).toMatchObject({ erro: true, texto: expect.stringMatching(/Coluna xyz não existe\. Colunas: .*Done/) });
+    expect(erro).toMatchObject({
+      erro: true,
+      texto: expect.stringMatching(/Coluna xyz não existe\. Colunas: .*Done/),
+    });
     expect(ok).toMatchObject({ erro: false, texto: 'Tarefa em Done.' });
     const depois = await ler(projetoId, t.id);
     expect(colunaEm(depois, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
     expect(item(1).valores[campo('Status').id]!.valor).toBe('Done');
-    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toContainEqual({ singleSelectOptionId: 'st-done' });
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toContainEqual({
+      singleSelectOptionId: 'st-done',
+    });
     // Só a coluna: o estado interno não muda por causa dela.
     expect(depois.status).toBe(antes.status);
   });

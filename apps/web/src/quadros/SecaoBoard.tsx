@@ -40,13 +40,24 @@ function configInicial(q: QuadroBoard, proposta: ConfigurarBoard | null): Config
   };
 }
 
-function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: string; quadro: QuadroBoard; proposta: ConfigurarBoard | null; aoFechar: () => void }) {
+function Configurar({
+  projetoId,
+  quadro,
+  proposta,
+  aoFechar,
+}: {
+  projetoId: string;
+  quadro: QuadroBoard;
+  proposta: ConfigurarBoard | null;
+  aoFechar: () => void;
+}) {
   const { cliente } = useApp();
   const [config, setConfig] = useState<ConfigurarBoard>(() => configInicial(quadro, proposta));
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
-  const papelDe = (id: string) => config.papeis.find((p) => p.colunaId === id)?.papel ?? 'esperando';
+  const papelDe = (id: string) =>
+    config.papeis.find((p) => p.colunaId === id)?.papel ?? 'esperando';
 
   async function salvar() {
     if (!cliente) return;
@@ -63,17 +74,28 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-borda bg-superficie-2 p-3" aria-label={`Configurar ${quadro.nome}`}>
+    <div
+      className="flex flex-col gap-3 rounded-lg border border-borda bg-superficie-2 p-3"
+      aria-label={`Configurar ${quadro.nome}`}
+    >
       <div className="flex flex-col gap-1.5">
         <h4 className="text-[12px] font-medium text-texto-2">O que cada coluna significa</h4>
         {quadro.colunas.map((c) => (
-          <label key={c.id} className="flex items-center justify-between gap-3 text-[13px] text-texto">
+          <label
+            key={c.id}
+            className="flex items-center justify-between gap-3 text-[13px] text-texto"
+          >
             <span>{c.nome}</span>
             <select
               className={seletor}
               value={papelDe(c.id)}
               onChange={(e) =>
-                setConfig({ ...config, papeis: config.papeis.map((p) => (p.colunaId === c.id ? { ...p, papel: e.target.value as PapelColuna } : p)) })
+                setConfig({
+                  ...config,
+                  papeis: config.papeis.map((p) =>
+                    p.colunaId === c.id ? { ...p, papel: e.target.value as PapelColuna } : p,
+                  ),
+                })
               }
             >
               {PAPEIS_COLUNA.map((p) => (
@@ -89,12 +111,20 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
       <div className="flex flex-col gap-1.5">
         <h4 className="text-[12px] font-medium text-texto-2">Quando o Bayeux mexe na tarefa</h4>
         {PAPEIS_COLUNA.map((papel) => (
-          <label key={papel} className="flex items-center justify-between gap-3 text-[13px] text-texto">
+          <label
+            key={papel}
+            className="flex items-center justify-between gap-3 text-[13px] text-texto"
+          >
             <span>Quando: {ROTULO_MOMENTO[papel]}</span>
             <select
               className={seletor}
               value={config.destinos[papel] ?? ''}
-              onChange={(e) => setConfig({ ...config, destinos: { ...config.destinos, [papel]: e.target.value || null } })}
+              onChange={(e) =>
+                setConfig({
+                  ...config,
+                  destinos: { ...config.destinos, [papel]: e.target.value || null },
+                })
+              }
             >
               <option value="">Não mexer</option>
               {quadro.colunas.map((c) => (
@@ -107,7 +137,11 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
         ))}
         <label className="flex items-center justify-between gap-3 text-[13px] text-texto">
           <span>Coluna de reserva (quando a coluna some do board)</span>
-          <select className={seletor} value={config.reserva ?? ''} onChange={(e) => setConfig({ ...config, reserva: e.target.value || null })}>
+          <select
+            className={seletor}
+            value={config.reserva ?? ''}
+            onChange={(e) => setConfig({ ...config, reserva: e.target.value || null })}
+          >
             <option value="">Nenhuma</option>
             {quadro.colunas.map((c) => (
               <option key={c.id} value={c.id}>
@@ -121,14 +155,20 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
       <div className="flex flex-col gap-1.5">
         <h4 className="text-[12px] font-medium text-texto-2">Campos da tarefa no board</h4>
         {CAMPOS.map(({ campo, rotulo, tipo }) => (
-          <label key={campo} className="flex items-center justify-between gap-3 text-[13px] text-texto">
+          <label
+            key={campo}
+            className="flex items-center justify-between gap-3 text-[13px] text-texto"
+          >
             <span>{rotulo}</span>
             <select
               className={seletor}
               value={config.correspondencia[campo] ?? ''}
               onChange={(e) => {
                 const { [campo]: _tira, ...resto } = config.correspondencia;
-                setConfig({ ...config, correspondencia: e.target.value ? { ...resto, [campo]: e.target.value } : resto });
+                setConfig({
+                  ...config,
+                  correspondencia: e.target.value ? { ...resto, [campo]: e.target.value } : resto,
+                });
               }}
             >
               <option value="">Só no Bayeux</option>
@@ -146,7 +186,12 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
 
       {erro && <Aviso>{erro}</Aviso>}
       <div className="flex gap-2">
-        <Botao tamanho="pequeno" variante="primaria" disabled={salvando} onClick={() => void salvar()}>
+        <Botao
+          tamanho="pequeno"
+          variante="primaria"
+          disabled={salvando}
+          onClick={() => void salvar()}
+        >
           Salvar configuração
         </Botao>
         <Botao tamanho="pequeno" variante="fantasma" onClick={aoFechar}>
@@ -157,7 +202,17 @@ function Configurar({ projetoId, quadro, proposta, aoFechar }: { projetoId: stri
   );
 }
 
-function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }: { projetoId: string; quadro: QuadroBoard; propostaInicial: ConfigurarBoard | null; aoDispensarProposta: () => void }) {
+function CartaoBoard({
+  projetoId,
+  quadro,
+  propostaInicial,
+  aoDispensarProposta,
+}: {
+  projetoId: string;
+  quadro: QuadroBoard;
+  propostaInicial: ConfigurarBoard | null;
+  aoDispensarProposta: () => void;
+}) {
   const { cliente } = useApp();
   const [configurando, setConfigurando] = useState(false);
   const [propostaBuscada, setProposta] = useState<ConfigurarBoard | null>(null);
@@ -198,24 +253,44 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
   }
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-borda bg-superficie p-3" aria-label={quadro.nome}>
+    <li
+      className="flex flex-col gap-2 rounded-lg border border-borda bg-superficie p-3"
+      aria-label={quadro.nome}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-medium text-texto">{quadro.nome}</span>
-        <span className="rounded-md border border-borda bg-superficie-2 px-1.5 py-0.5 text-[11px] text-texto-2">{quadro.configurado ? 'Configurado' : 'Sem configurar'}</span>
+        <span className="rounded-md border border-borda bg-superficie-2 px-1.5 py-0.5 text-[11px] text-texto-2">
+          {quadro.configurado ? 'Configurado' : 'Sem configurar'}
+        </span>
         {quadro.url && (
-          <a href={quadro.url} target="_blank" rel="noreferrer" className="text-[12px] text-texto-2 underline underline-offset-2 hover:text-texto">
+          <a
+            href={quadro.url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-[12px] text-texto-2 underline underline-offset-2 hover:text-texto"
+          >
             {quadro.url}
           </a>
         )}
       </div>
-      {quadro.permissoes && <p className="text-[12px] text-texto-2">{resumoPermissoes(quadro.permissoes)}</p>}
+      {quadro.permissoes && (
+        <p className="text-[12px] text-texto-2">{resumoPermissoes(quadro.permissoes)}</p>
+      )}
       {decidindo && (
-        <div className="flex flex-col gap-2 rounded-lg border border-borda bg-superficie-2 p-3" aria-label="Proposta de configuração">
+        <div
+          className="flex flex-col gap-2 rounded-lg border border-borda bg-superficie-2 p-3"
+          aria-label="Proposta de configuração"
+        >
           <p className="text-[13px] text-texto">O Bayeux leu o board e propõe isto:</p>
           <ul className="flex flex-col gap-0.5 text-[12px] text-texto-2">
             {quadro.colunas.map((c) => (
               <li key={c.id}>
-                {c.nome}: {ROTULO_PAPEL_COLUNA[propostaInicial.papeis.find((p) => p.colunaId === c.id)?.papel ?? c.papel]}
+                {c.nome}:{' '}
+                {
+                  ROTULO_PAPEL_COLUNA[
+                    propostaInicial.papeis.find((p) => p.colunaId === c.id)?.papel ?? c.papel
+                  ]
+                }
               </li>
             ))}
           </ul>
@@ -230,7 +305,9 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
         </div>
       )}
       {!quadro.configurado && !configurando && !decidindo && (
-        <p className="text-[12px] text-texto-2">Enquanto o board não é configurado, o Bayeux só lê; nada é movido nem escrito nele.</p>
+        <p className="text-[12px] text-texto-2">
+          Enquanto o board não é configurado, o Bayeux só lê; nada é movido nem escrito nele.
+        </p>
       )}
       {configurando ? (
         <Configurar
@@ -244,7 +321,11 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
         />
       ) : decidindo ? null : (
         <div className="flex flex-wrap items-center gap-2">
-          <Botao tamanho="pequeno" variante={quadro.configurado ? 'secundaria' : 'primaria'} onClick={() => void configurarAgora()}>
+          <Botao
+            tamanho="pequeno"
+            variante={quadro.configurado ? 'secundaria' : 'primaria'}
+            onClick={() => void configurarAgora()}
+          >
             {quadro.configurado ? 'Mudar a configuração' : 'Configurar agora'}
           </Botao>
           <Botao tamanho="pequeno" onClick={() => void ler()}>
@@ -276,7 +357,15 @@ function CartaoBoard({ projetoId, quadro, propostaInicial, aoDispensarProposta }
 }
 
 /** Seção "Board" do projeto/workspace (v0.13): ligar GitHub Projects, configurar e editar as colunas do Bayeux. */
-export function SecaoBoard({ projetoId, quadros, rolar }: { projetoId: string; quadros: QuadroBoard[] | null; rolar?: boolean }) {
+export function SecaoBoard({
+  projetoId,
+  quadros,
+  rolar,
+}: {
+  projetoId: string;
+  quadros: QuadroBoard[] | null;
+  rolar?: boolean;
+}) {
   const { cliente } = useApp();
   const raiz = useRef<HTMLElement>(null);
   const [link, setLink] = useState('');
@@ -341,7 +430,13 @@ export function SecaoBoard({ projetoId, quadros, rolar }: { projetoId: string; q
           Link do GitHub Project
         </label>
         <div className="flex gap-2">
-          <Entrada id="link-board" value={link} placeholder="https://github.com/orgs/empresa/projects/1" onChange={(e) => setLink(e.target.value)} className="text-[13px]" />
+          <Entrada
+            id="link-board"
+            value={link}
+            placeholder="https://github.com/orgs/empresa/projects/1"
+            onChange={(e) => setLink(e.target.value)}
+            className="text-[13px]"
+          />
           <Botao type="submit" tamanho="pequeno" disabled={!link.trim() || ligando}>
             Ligar
           </Botao>

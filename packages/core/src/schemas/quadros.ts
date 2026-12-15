@@ -4,7 +4,15 @@ import { StatusTarefa, TarefaDetalhe } from './tarefas.js';
 // ── Papéis e colunas (v0.13) ──────────────────────────────────────────────────
 
 /** O que cada coluna significa para o sistema, qualquer que seja o nome dela. */
-export const PAPEIS_COLUNA = ['esperando', 'trabalhando', 'aguardando', 'revisao', 'pronto', 'bloqueado', 'falhou'] as const;
+export const PAPEIS_COLUNA = [
+  'esperando',
+  'trabalhando',
+  'aguardando',
+  'revisao',
+  'pronto',
+  'bloqueado',
+  'falhou',
+] as const;
 export const PapelColuna = z.enum(PAPEIS_COLUNA);
 export type PapelColuna = z.infer<typeof PapelColuna>;
 
@@ -92,7 +100,14 @@ export type DestinosQuadro = z.infer<typeof DestinosQuadro>;
 
 // ── Campos do board ───────────────────────────────────────────────────────────
 
-export const CampoTarefaBoard = z.enum(['prioridade', 'tamanho', 'pontos', 'inicio', 'entrega', 'tipoNoBoard']);
+export const CampoTarefaBoard = z.enum([
+  'prioridade',
+  'tamanho',
+  'pontos',
+  'inicio',
+  'entrega',
+  'tipoNoBoard',
+]);
 export type CampoTarefaBoard = z.infer<typeof CampoTarefaBoard>;
 
 /** Campo da tarefa → id do campo no Project. */
@@ -114,18 +129,35 @@ export const CampoBoard = z.object({
 });
 export type CampoBoard = z.infer<typeof CampoBoard>;
 
-export const VisaoBoard = z.object({ numero: z.number().int(), nome: z.string(), filtro: z.string() });
+export const VisaoBoard = z.object({
+  numero: z.number().int(),
+  nome: z.string(),
+  filtro: z.string(),
+});
 export type VisaoBoard = z.infer<typeof VisaoBoard>;
 
 export const PadraoBoard = z.object({
-  labels: z.array(z.object({ repo: z.string(), nome: z.string(), cor: z.string(), descricao: z.string() })),
+  labels: z.array(
+    z.object({ repo: z.string(), nome: z.string(), cor: z.string(), descricao: z.string() }),
+  ),
   milestones: z.array(z.object({ repo: z.string(), numero: z.number().int(), titulo: z.string() })),
-  modelos: z.array(z.object({ repo: z.string(), nome: z.string(), corpo: z.string(), labels: z.array(z.string()) })),
+  modelos: z.array(
+    z.object({
+      repo: z.string(),
+      nome: z.string(),
+      corpo: z.string(),
+      labels: z.array(z.string()),
+    }),
+  ),
   padraoTitulo: z.string().nullable(),
 });
 export type PadraoBoard = z.infer<typeof PadraoBoard>;
 
-export const PermissoesBoard = z.object({ ler: z.boolean(), escrever: z.boolean(), falta: z.string().nullable() });
+export const PermissoesBoard = z.object({
+  ler: z.boolean(),
+  escrever: z.boolean(),
+  falta: z.string().nullable(),
+});
 export type PermissoesBoard = z.infer<typeof PermissoesBoard>;
 
 // ── Quadros ───────────────────────────────────────────────────────────────────
@@ -172,11 +204,20 @@ export type PropostaBoard = z.infer<typeof PropostaBoard>;
 export const ResultadoLeituraBoard = z.object({ quadro: QuadroBoard, avisos: z.array(z.string()) });
 export type ResultadoLeituraBoard = z.infer<typeof ResultadoLeituraBoard>;
 
-export const CriarColuna = z.object({ nome: z.string().trim().min(1).max(60), papel: PapelColuna, cor: CorColuna.optional() });
+export const CriarColuna = z.object({
+  nome: z.string().trim().min(1).max(60),
+  papel: PapelColuna,
+  cor: CorColuna.optional(),
+});
 export type CriarColuna = z.infer<typeof CriarColuna>;
 
 export const EditarColuna = z
-  .object({ nome: z.string().trim().min(1).max(60), papel: PapelColuna, cor: CorColuna, ordem: z.number().int() })
+  .object({
+    nome: z.string().trim().min(1).max(60),
+    papel: PapelColuna,
+    cor: CorColuna,
+    ordem: z.number().int(),
+  })
   .partial()
   .strict();
 export type EditarColuna = z.infer<typeof EditarColuna>;
@@ -207,7 +248,14 @@ export const EnviarAoGithub = z.object({
   colunaId: z.uuid(),
   issues: z.array(IssueAEnviar).min(1),
   /** Issue raiz com as filhas como sub-issues; `repoId` é o repositório onde ela nasce. */
-  raiz: z.object({ repoId: z.string(), titulo: z.string().trim().min(1).max(256), corpo: z.string().max(60000) }).nullable().default(null),
+  raiz: z
+    .object({
+      repoId: z.string(),
+      titulo: z.string().trim().min(1).max(256),
+      corpo: z.string().max(60000),
+    })
+    .nullable()
+    .default(null),
 });
 export type EnviarAoGithub = z.infer<typeof EnviarAoGithub>;
 
@@ -215,7 +263,10 @@ export type EnviarAoGithub = z.infer<typeof EnviarAoGithub>;
 export const PreviaEnvio = EnviarAoGithub.extend({
   modelos: PadraoBoard.shape.modelos,
   labelsDisponiveis: z.record(z.string(), z.array(z.string())),
-  milestonesDisponiveis: z.record(z.string(), z.array(z.object({ numero: z.number().int(), titulo: z.string() }))),
+  milestonesDisponiveis: z.record(
+    z.string(),
+    z.array(z.object({ numero: z.number().int(), titulo: z.string() })),
+  ),
   quadros: z.array(z.object({ id: z.uuid(), nome: z.string() })),
 });
 export type PreviaEnvio = z.infer<typeof PreviaEnvio>;
@@ -224,7 +275,13 @@ export const ResultadoEnvio = z.object({
   tarefa: TarefaDetalhe,
   criadas: z.array(z.object({ repo: z.string(), numero: z.number().int(), url: z.string() })),
   /** O que não deu certo; o envio de novo retoma daqui sem recriar o que existe. */
-  faltam: z.array(z.object({ repo: z.string(), etapa: z.enum(['issue', 'project', 'campos', 'sub-issue']), erro: z.string() })),
+  faltam: z.array(
+    z.object({
+      repo: z.string(),
+      etapa: z.enum(['issue', 'project', 'campos', 'sub-issue']),
+      erro: z.string(),
+    }),
+  ),
 });
 export type ResultadoEnvio = z.infer<typeof ResultadoEnvio>;
 

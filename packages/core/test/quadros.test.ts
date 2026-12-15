@@ -38,11 +38,27 @@ describe('papéis de coluna', () => {
     for (const p of PAPEIS_COLUNA) expect(STATUS_TAREFA).toContain(COR_DO_PAPEL[p]);
   });
   it('colunas padrão cobrem os sete papéis, na ordem', () => {
-    expect(COLUNAS_PADRAO.map((c) => c.papel)).toEqual(['esperando', 'trabalhando', 'aguardando', 'revisao', 'pronto', 'bloqueado', 'falhou']);
+    expect(COLUNAS_PADRAO.map((c) => c.papel)).toEqual([
+      'esperando',
+      'trabalhando',
+      'aguardando',
+      'revisao',
+      'pronto',
+      'bloqueado',
+      'falhou',
+    ]);
   });
   it('Tarefa antiga (sem campos) ainda valida', () => {
     const t = Tarefa.parse(tarefaDaV012);
-    expect(t.campos).toEqual({ labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null });
+    expect(t.campos).toEqual({
+      labels: [],
+      inicio: null,
+      entrega: null,
+      prioridade: null,
+      tamanho: null,
+      pontos: null,
+      tipoNoBoard: null,
+    });
     expect(t.colunas).toEqual([]);
     expect(t.avisoBoard).toBeNull();
   });

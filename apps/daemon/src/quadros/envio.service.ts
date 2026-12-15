@@ -1,5 +1,14 @@
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
-import type { CamposTarefa, CampoBoard, EnviarAoGithub, PreviaEnvio, QuadroBoard, ResultadoEnvio, Tarefa, TipoTarefa } from '@bayeux/core';
+import type {
+  CamposTarefa,
+  CampoBoard,
+  EnviarAoGithub,
+  PreviaEnvio,
+  QuadroBoard,
+  ResultadoEnvio,
+  Tarefa,
+  TipoTarefa,
+} from '@bayeux/core';
 import { and, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { quadros, tarefasIssues } from '../banco/schema';
@@ -59,9 +68,13 @@ export class EnvioService {
     const tarefa = this.tarefas.obter(dono, tarefaId).tarefa;
     const lista = await this.quadros.quadros(dono);
     const github = lista.filter((q) => q.tipo === 'github');
-    if (!github.length) throw new BadRequestException({ mensagem: 'Ligue um board do GitHub para enviar a tarefa.' });
+    if (!github.length)
+      throw new BadRequestException({ mensagem: 'Ligue um board do GitHub para enviar a tarefa.' });
     const quadro = quadroId ? github.find((q) => q.id === quadroId) : github[0];
-    if (!quadro) throw new BadRequestException({ mensagem: 'Este quadro não é um board do GitHub deste projeto.' });
+    if (!quadro)
+      throw new BadRequestException({
+        mensagem: 'Este quadro não é um board do GitHub deste projeto.',
+      });
     const colunaId = quadro.destinos.esperando ?? quadro.colunas[0]?.id;
     if (!colunaId) throw new BadRequestException({ mensagem: 'O board não tem colunas.' });
     const repos = await this.reposDaTarefa(dono, tarefa);
@@ -107,11 +120,16 @@ export class EnvioService {
     return previa;
   }
 
-  async enviar(projetoId: string, tarefaId: string, corpo: EnviarAoGithub): Promise<ResultadoEnvio> {
+  async enviar(
+    projetoId: string,
+    tarefaId: string,
+    corpo: EnviarAoGithub,
+  ): Promise<ResultadoEnvio> {
     const dono = this.quadros.dono(projetoId);
     const tarefa = this.tarefas.obter(dono, tarefaId).tarefa;
     const quadro = this.quadros.obterQuadro(dono, corpo.quadroId);
-    if (quadro.tipo !== 'github') throw new BadRequestException({ mensagem: 'Escolha um board do GitHub.' });
+    if (quadro.tipo !== 'github')
+      throw new BadRequestException({ mensagem: 'Escolha um board do GitHub.' });
     if (!this.board.podeEscrever(quadro)) {
       throw new ConflictException({
         mensagem: quadro.configurado
@@ -119,28 +137,50 @@ export class EnvioService {
           : 'O board ainda não foi configurado. Confirme a configuração antes de enviar.',
       });
     }
-    if (!quadro.colunas.some((c) => c.id === corpo.colunaId)) throw new BadRequestException({ mensagem: 'A coluna não é deste board.' });
+    if (!quadro.colunas.some((c) => c.id === corpo.colunaId))
+      throw new BadRequestException({ mensagem: 'A coluna não é deste board.' });
     const repos = await this.reposDaTarefa(dono, tarefa);
     const itens = this.itensDe(corpo, repos);
     const cliente = await this.github.cliente();
     // Nada é criado antes de todas as labels existirem nos repositórios.
     for (const repo of new Set(itens.map((i) => i.repo))) {
-      const existentes = new Set((await this.chamar(() => cliente.labelsDoRepo(repo))).map((l) => l.nome.toLowerCase()));
-      const faltando = [...new Set(itens.filter((i) => i.repo === repo).flatMap((i) => i.labels))].filter((l) => !existentes.has(l.toLowerCase()));
-      if (faltando.length) throw new BadRequestException({ mensagem: `${repo} não tem a(s) label(s): ${faltando.join(', ')}. Labels só se criam no GitHub.` });
+      const existentes = new Set(
+        (await this.chamar(() => cliente.labelsDoRepo(repo))).map((l) => l.nome.toLowerCase()),
+      );
+      const faltando = [
+        ...new Set(itens.filter((i) => i.repo === repo).flatMap((i) => i.labels)),
+      ].filter((l) => !existentes.has(l.toLowerCase()));
+      if (faltando.length)
+        throw new BadRequestException({
+          mensagem: `${repo} não tem a(s) label(s): ${faltando.join(', ')}. Labels só se criam no GitHub.`,
+        });
     }
-    return this.fila.rodar(tarefaId, () => this.executar(dono, tarefa, quadro, corpo, itens, cliente));
+    return this.fila.rodar(tarefaId, () =>
+      this.executar(dono, tarefa, quadro, corpo, itens, cliente),
+    );
   }
 
   // ── Internos ────────────────────────────────────────────────────────────────
 
   /** Repositórios da tarefa na ordem infra → backend → frontend; todos precisam ter o GitHub. */
-  private async reposDaTarefa(dono: string, tarefa: Tarefa): Promise<(RepoDoProjeto & { repo: string })[]> {
+  private async reposDaTarefa(
+    dono: string,
+    tarefa: Tarefa,
+  ): Promise<(RepoDoProjeto & { repo: string })[]> {
     const todos = await reposDoProjeto(this.banco, this.workspaces, dono);
-    const doProjeto = todos.filter((r) => r.repoId === '' || tarefa.repositorios.length === 0 || tarefa.repositorios.includes(r.repoId));
+    const doProjeto = todos.filter(
+      (r) =>
+        r.repoId === '' ||
+        tarefa.repositorios.length === 0 ||
+        tarefa.repositorios.includes(r.repoId),
+    );
     const sem = doProjeto.filter((r) => !r.repo);
     if (sem.length || !doProjeto.length) {
-      throw new BadRequestException({ mensagem: doProjeto.length ? 'Um repositório da tarefa não tem remoto do GitHub (origin ou bayeux.github).' : 'A tarefa não tem repositório.' });
+      throw new BadRequestException({
+        mensagem: doProjeto.length
+          ? 'Um repositório da tarefa não tem remoto do GitHub (origin ou bayeux.github).'
+          : 'A tarefa não tem repositório.',
+      });
     }
     return doProjeto as (RepoDoProjeto & { repo: string })[];
   }
@@ -155,27 +195,76 @@ export class EnvioService {
     };
     const vistos = new Set<string>();
     const itens: ItemDeEnvio[] = corpo.issues.map((i) => {
-      if (vistos.has(i.repoId)) throw new BadRequestException({ mensagem: 'Só uma issue por repositório.' });
+      if (vistos.has(i.repoId))
+        throw new BadRequestException({ mensagem: 'Só uma issue por repositório.' });
       vistos.add(i.repoId);
-      return { papel: 'filha', repoId: i.repoId, repo: doRepo(i.repoId, i.repo), titulo: i.titulo, corpo: i.corpo, labels: i.labels, responsaveis: i.responsaveis, milestone: i.milestone, pontos: i.pontos };
+      return {
+        papel: 'filha',
+        repoId: i.repoId,
+        repo: doRepo(i.repoId, i.repo),
+        titulo: i.titulo,
+        corpo: i.corpo,
+        labels: i.labels,
+        responsaveis: i.responsaveis,
+        milestone: i.milestone,
+        pontos: i.pontos,
+      };
     });
     if (corpo.raiz) {
       const login = itens[0]!.responsaveis;
-      itens.push({ papel: 'raiz', repoId: corpo.raiz.repoId, repo: doRepo(corpo.raiz.repoId), titulo: corpo.raiz.titulo, corpo: corpo.raiz.corpo, labels: [], responsaveis: login, milestone: null, pontos: null });
+      itens.push({
+        papel: 'raiz',
+        repoId: corpo.raiz.repoId,
+        repo: doRepo(corpo.raiz.repoId),
+        titulo: corpo.raiz.titulo,
+        corpo: corpo.raiz.corpo,
+        labels: [],
+        responsaveis: login,
+        milestone: null,
+        pontos: null,
+      });
     }
     return itens;
   }
 
-  private async executar(dono: string, tarefa: Tarefa, quadro: QuadroBoard, corpo: EnviarAoGithub, itens: ItemDeEnvio[], cliente: ClienteGithub): Promise<ResultadoEnvio> {
+  private async executar(
+    dono: string,
+    tarefa: Tarefa,
+    quadro: QuadroBoard,
+    corpo: EnviarAoGithub,
+    itens: ItemDeEnvio[],
+    cliente: ClienteGithub,
+  ): Promise<ResultadoEnvio> {
     const { projectId, campoStatus } = destinoDaEscrita(this.banco, quadro);
     const criadas: ResultadoEnvio['criadas'] = [];
     const faltam: Faltam = [];
     for (const item of itens) {
-      await this.enviarUma({ dono, tarefa, quadro, projectId: projectId!, campoStatus, colunaId: corpo.colunaId, item, cliente, criadas, faltam });
+      await this.enviarUma({
+        dono,
+        tarefa,
+        quadro,
+        projectId: projectId!,
+        campoStatus,
+        colunaId: corpo.colunaId,
+        item,
+        cliente,
+        criadas,
+        faltam,
+      });
     }
     if (corpo.raiz) await this.ligarSubIssues(dono, tarefa.id, itens, cliente, faltam);
-    const noQuadro = this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.tarefaId, tarefa.id), eq(tarefasIssues.quadroId, quadro.id))).all();
-    if (noQuadro.length) this.quadros.mover(dono, tarefa.id, { quadroId: quadro.id, colunaId: corpo.colunaId }, 'usuario');
+    const noQuadro = this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(and(eq(tarefasIssues.tarefaId, tarefa.id), eq(tarefasIssues.quadroId, quadro.id)))
+      .all();
+    if (noQuadro.length)
+      this.quadros.mover(
+        dono,
+        tarefa.id,
+        { quadroId: quadro.id, colunaId: corpo.colunaId },
+        'usuario',
+      );
     return { tarefa: this.tarefas.obter(dono, tarefa.id), criadas, faltam };
   }
 
@@ -193,7 +282,12 @@ export class EnvioService {
     faltam: Faltam;
   }): Promise<void> {
     const { item } = p;
-    const falha = (etapa: Faltam[number]['etapa'], erro: unknown) => p.faltam.push({ repo: item.repo, etapa, erro: erro instanceof Error ? erro.message : String(erro) });
+    const falha = (etapa: Faltam[number]['etapa'], erro: unknown) =>
+      p.faltam.push({
+        repo: item.repo,
+        etapa,
+        erro: erro instanceof Error ? erro.message : String(erro),
+      });
     let linha = this.banco
       .select()
       .from(tarefasIssues)
@@ -202,7 +296,13 @@ export class EnvioService {
       .find((l) => l.papel === item.papel && l.repo.toLowerCase() === item.repo.toLowerCase());
     if (!linha) {
       try {
-        const nova = await p.cliente.criarIssue(item.repo, { titulo: item.titulo, corpo: item.corpo, labels: item.labels, responsaveis: item.responsaveis, milestone: item.milestone });
+        const nova = await p.cliente.criarIssue(item.repo, {
+          titulo: item.titulo,
+          corpo: item.corpo,
+          labels: item.labels,
+          responsaveis: item.responsaveis,
+          milestone: item.milestone,
+        });
         linha = {
           tarefaId: p.tarefa.id,
           projetoId: p.dono,
@@ -228,16 +328,34 @@ export class EnvioService {
     }
     // Ligada sem o id do nó (importada sem board) ou a um outro board: não dá para pôr neste.
     if (!linha.issueId) {
-      falha('project', new Error('issue importada sem id do GitHub; ligue o board ou use Ler de novo'));
+      falha(
+        'project',
+        new Error('issue importada sem id do GitHub; ligue o board ou use Ler de novo'),
+      );
       return;
     }
     if (linha.quadroId && linha.quadroId !== p.quadro.id) {
-      const outro = this.banco.select({ n: quadros.nome }).from(quadros).where(eq(quadros.id, linha.quadroId)).get()?.n ?? 'outro board';
+      const outro =
+        this.banco
+          .select({ n: quadros.nome })
+          .from(quadros)
+          .where(eq(quadros.id, linha.quadroId))
+          .get()?.n ?? 'outro board';
       falha('project', new Error(`já está no board ${outro} (uma issue, um board)`));
       return;
     }
     const gravar = (mudancas: Partial<LinhaIssue>) =>
-      this.banco.update(tarefasIssues).set(mudancas).where(and(eq(tarefasIssues.tarefaId, p.tarefa.id), eq(tarefasIssues.repo, linha!.repo), eq(tarefasIssues.numero, linha!.numero))).run();
+      this.banco
+        .update(tarefasIssues)
+        .set(mudancas)
+        .where(
+          and(
+            eq(tarefasIssues.tarefaId, p.tarefa.id),
+            eq(tarefasIssues.repo, linha!.repo),
+            eq(tarefasIssues.numero, linha!.numero),
+          ),
+        )
+        .run();
     let itemId = linha.itemId;
     if (!itemId) {
       try {
@@ -251,11 +369,25 @@ export class EnvioService {
     const chave = { tarefaId: p.tarefa.id, repo: linha.repo, numero: linha.numero };
     const valores = lerValores(this.banco, chave);
     const coluna = p.quadro.colunas.find((c) => c.id === p.colunaId)!;
-    for (const [campo, valor] of this.camposDe(p.tarefa.campos, p.quadro, p.campoStatus, statusDaColuna(p.campoStatus, coluna), item.pontos)) {
+    for (const [campo, valor] of this.camposDe(
+      p.tarefa.campos,
+      p.quadro,
+      p.campoStatus,
+      statusDaColuna(p.campoStatus, coluna),
+      item.pontos,
+    )) {
       // Só pula o que o GitHub já tem igual; mudou a coluna ou o campo, escreve de novo.
       if (valores[campo.id]?.valor === String(valor)) continue;
       try {
-        await escreverCampoDoItem({ banco: this.banco, cliente: p.cliente, projectId: p.projectId, itemId, chave, campo, valor });
+        await escreverCampoDoItem({
+          banco: this.banco,
+          cliente: p.cliente,
+          projectId: p.projectId,
+          itemId,
+          chave,
+          campo,
+          valor,
+        });
       } catch (erro) {
         falha('campos', erro);
         return;
@@ -265,7 +397,13 @@ export class EnvioService {
   }
 
   /** Campos a escrever, na ordem: Status, depois os da correspondência que a tarefa preencheu. */
-  private camposDe(c: CamposTarefa, quadro: QuadroBoard, status: CampoBoard | undefined, nomeDaColuna: string, pontos: number | null): [CampoBoard, string | number][] {
+  private camposDe(
+    c: CamposTarefa,
+    quadro: QuadroBoard,
+    status: CampoBoard | undefined,
+    nomeDaColuna: string,
+    pontos: number | null,
+  ): [CampoBoard, string | number][] {
     const lista: [CampoBoard | undefined, string | number | null][] = [
       [status, nomeDaColuna],
       [this.porId(quadro, quadro.correspondencia.prioridade), c.prioridade],
@@ -283,19 +421,40 @@ export class EnvioService {
   }
 
   /** Cada filha vira sub-issue da raiz; refazer é inofensivo (o GitHub responde "já existe"). */
-  private async ligarSubIssues(dono: string, tarefaId: string, itens: ItemDeEnvio[], cliente: ClienteGithub, faltam: Faltam): Promise<void> {
-    const linhas = this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.projetoId, dono))).all();
+  private async ligarSubIssues(
+    dono: string,
+    tarefaId: string,
+    itens: ItemDeEnvio[],
+    cliente: ClienteGithub,
+    faltam: Faltam,
+  ): Promise<void> {
+    const linhas = this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.projetoId, dono)))
+      .all();
     const raiz = linhas.find((l) => l.papel === 'raiz' && l.issueId);
     if (!raiz) return;
     for (const item of itens.filter((i) => i.papel === 'filha')) {
-      const filha = linhas.find((l) => l.papel === 'filha' && l.repo.toLowerCase() === item.repo.toLowerCase() && l.issueId);
+      const filha = linhas.find(
+        (l) => l.papel === 'filha' && l.repo.toLowerCase() === item.repo.toLowerCase() && l.issueId,
+      );
       if (!filha) continue;
       try {
         await cliente.adicionarSubIssue(raiz.issueId, filha.issueId);
       } catch (erro) {
         // "Já é sub-issue desta raiz" vale; "já tem outro pai" é falha.
-        if (erro instanceof ErroGithub && JA_EXISTE.test(erro.message) && !/parent/i.test(erro.message)) continue;
-        faltam.push({ repo: item.repo, etapa: 'sub-issue', erro: erro instanceof Error ? erro.message : String(erro) });
+        if (
+          erro instanceof ErroGithub &&
+          JA_EXISTE.test(erro.message) &&
+          !/parent/i.test(erro.message)
+        )
+          continue;
+        faltam.push({
+          repo: item.repo,
+          etapa: 'sub-issue',
+          erro: erro instanceof Error ? erro.message : String(erro),
+        });
       }
     }
   }

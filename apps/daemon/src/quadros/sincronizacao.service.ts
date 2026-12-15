@@ -1,5 +1,16 @@
-import { Inject, Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
-import { CampoTarefaBoard, type CampoBoard, type EditarCamposTarefa, type QuadroBoard } from '@bayeux/core';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationShutdown,
+  type OnModuleInit,
+} from '@nestjs/common';
+import {
+  CampoTarefaBoard,
+  type CampoBoard,
+  type EditarCamposTarefa,
+  type QuadroBoard,
+} from '@bayeux/core';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
@@ -10,7 +21,16 @@ import { GithubService } from '../git/github.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { BoardService } from './board.service';
 import { camposDoItem } from './campos-do-item';
-import { colunaDoStatus, destinoDaEscrita, escreverCampoDoItem, gravarValores, lerValores, statusDaColuna, type ChaveIssue, type Valores } from './escrita';
+import {
+  colunaDoStatus,
+  destinoDaEscrita,
+  escreverCampoDoItem,
+  gravarValores,
+  lerValores,
+  statusDaColuna,
+  type ChaveIssue,
+  type Valores,
+} from './escrita';
 import { QuadrosService } from './quadros.service';
 
 type LinhaIssue = typeof tarefasIssues.$inferSelect;
@@ -39,7 +59,11 @@ export function erroPassageiro(erro: unknown): boolean {
   return false;
 }
 
-const chaveDe = (l: Pick<LinhaIssue, 'tarefaId' | 'repo' | 'numero'>): ChaveIssue => ({ tarefaId: l.tarefaId, repo: l.repo, numero: l.numero });
+const chaveDe = (l: Pick<LinhaIssue, 'tarefaId' | 'repo' | 'numero'>): ChaveIssue => ({
+  tarefaId: l.tarefaId,
+  repo: l.repo,
+  numero: l.numero,
+});
 const textoDe = (v: string | number | null) => (v === null ? null : String(v));
 const rotulosDe = (item: ItemProject) => JSON.stringify([...item.issue.rotulos].sort());
 
@@ -77,13 +101,23 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       if (e.origem === 'board') return;
       const em = new Date().toISOString();
       const envio = this.fila
-        .rodar(e.tarefaId, () => (e.tipo === 'tarefa.coluna' ? this.escreverColuna(e.projetoId, e.tarefaId, e.quadroId, em) : this.escreverCampos(e.projetoId, e.tarefaId, e.campos, em)))
+        .rodar(e.tarefaId, () =>
+          e.tipo === 'tarefa.coluna'
+            ? this.escreverColuna(e.projetoId, e.tarefaId, e.quadroId, em)
+            : this.escreverCampos(e.projetoId, e.tarefaId, e.campos, em),
+        )
         .catch((erro: unknown) => this.logger.warn(`Board da tarefa: ${(erro as Error).message}`));
       this.pendentes.push(envio);
     });
     const intervalo = Number(process.env.BAYEUX_BOARD_INTERVALO_MS ?? 60_000);
     if (!Number.isFinite(intervalo) || intervalo <= 0) return;
-    this.temporizador = setInterval(() => void this.verificar().catch((erro: unknown) => this.logger.warn(`Polling do board: ${(erro as Error).message}`)), intervalo);
+    this.temporizador = setInterval(
+      () =>
+        void this.verificar().catch((erro: unknown) =>
+          this.logger.warn(`Polling do board: ${(erro as Error).message}`),
+        ),
+      intervalo,
+    );
     this.temporizador.unref();
   }
 
@@ -116,24 +150,42 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     const doGithub = this.banco
       .select({ id: quadros.id, projetoId: quadros.projetoId })
       .from(quadros)
-      .where(dono ? and(eq(quadros.tipo, 'github'), eq(quadros.projetoId, dono)) : eq(quadros.tipo, 'github'))
+      .where(
+        dono
+          ? and(eq(quadros.tipo, 'github'), eq(quadros.projetoId, dono))
+          : eq(quadros.tipo, 'github'),
+      )
       .all();
     if (!doGithub.length) return 0;
     const ligadas = this.banco
       .select()
       .from(tarefasIssues)
-      .where(and(inArray(tarefasIssues.quadroId, doGithub.map((q) => q.id)), isNotNull(tarefasIssues.itemId)))
+      .where(
+        and(
+          inArray(
+            tarefasIssues.quadroId,
+            doGithub.map((q) => q.id),
+          ),
+          isNotNull(tarefasIssues.itemId),
+        ),
+      )
       .all();
     if (!ligadas.length) return 0;
     const cliente = await this.github.cliente();
     const lidoEm = new Date().toISOString();
-    const { itens, ausentes } = await cliente.itensPorIds([...new Set(ligadas.map((l) => l.itemId!))]);
+    const { itens, ausentes } = await cliente.itensPorIds([
+      ...new Set(ligadas.map((l) => l.itemId!)),
+    ]);
     const porItem = new Map(itens.map((i) => [i.itemId, i]));
     let mudadas = this.saiuDoBoard(ligadas, ausentes);
     const grupos = new Map<string, { tarefaId: string; quadroId: string; dono: string }>();
     for (const l of ligadas) {
       const q = doGithub.find((x) => x.id === l.quadroId)!;
-      grupos.set(`${l.tarefaId}|${q.id}`, { tarefaId: l.tarefaId, quadroId: q.id, dono: q.projetoId });
+      grupos.set(`${l.tarefaId}|${q.id}`, {
+        tarefaId: l.tarefaId,
+        quadroId: q.id,
+        dono: q.projetoId,
+      });
     }
     for (const g of grupos.values()) {
       if (this.parado) break;
@@ -141,7 +193,15 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       // as outras nem o `POST sincronizar` da tela.
       if (this.fila.ocupada(g.tarefaId)) continue;
       const mudou = await this.fila
-        .rodar(g.tarefaId, async () => this.aplicarDoBoard(g.dono, g.tarefaId, this.quadros.obterQuadro(g.dono, g.quadroId), porItem, lidoEm))
+        .rodar(g.tarefaId, async () =>
+          this.aplicarDoBoard(
+            g.dono,
+            g.tarefaId,
+            this.quadros.obterQuadro(g.dono, g.quadroId),
+            porItem,
+            lidoEm,
+          ),
+        )
         .catch((erro: unknown) => {
           this.logger.warn(`Board → tarefa ${g.tarefaId}: ${(erro as Error).message}`);
           return false;
@@ -157,12 +217,20 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
    * mudado mais recentemente, e cada issue guarda a sua. Um valor que o Bayeux escreveu depois de `lidoEm` é
    * mais novo que a leitura e fica.
    */
-  private aplicarDoBoard(dono: string, tarefaId: string, quadro: QuadroBoard, porItem: Map<string, ItemProject>, lidoEm: string): boolean {
+  private aplicarDoBoard(
+    dono: string,
+    tarefaId: string,
+    quadro: QuadroBoard,
+    porItem: Map<string, ItemProject>,
+    lidoEm: string,
+  ): boolean {
     const ctx = this.board.contextoDoQuadro(quadro);
     const { campoStatus } = destinoDaEscrita(this.banco, quadro);
     const linhas = this.linhasNoQuadro(tarefaId, quadro.id).filter((l) => porItem.has(l.itemId!));
     if (!linhas.length) return false;
-    const campoDaTarefa = new Map(Object.entries(quadro.correspondencia).map(([k, id]) => [id, k as CampoDaTarefa]));
+    const campoDaTarefa = new Map(
+      Object.entries(quadro.correspondencia).map(([k, id]) => [id, k as CampoDaTarefa]),
+    );
     let coluna: { id: string; em: string; por: string | null } | null = null;
     const campos: EditarCamposTarefa = {};
     const nomes = new Set<string>();
@@ -176,10 +244,19 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       const item = porItem.get(l.itemId!)!;
       const guardados = JSON.parse(l.valores) as Valores;
       const escritoDepois = (id: string) => (guardados[id]?.escritoEm ?? '') > lidoEm;
-      const novos: Valores = { ...item.valores, [CHAVE_LABELS]: { valor: rotulosDe(item), atualizadoEm: '' } };
+      const novos: Valores = {
+        ...item.valores,
+        [CHAVE_LABELS]: { valor: rotulosDe(item), atualizadoEm: '' },
+      };
       for (const id of Object.keys(guardados).filter(escritoDepois)) novos[id] = guardados[id]!;
-      const ids = new Set([...Object.keys(item.valores), ...Object.keys(guardados)].filter((k) => k !== CHAVE_LABELS && !escritoDepois(k)));
-      const mudados = [...ids].filter((id) => (item.valores[id]?.valor ?? null) !== (guardados[id]?.valor ?? null));
+      const ids = new Set(
+        [...Object.keys(item.valores), ...Object.keys(guardados)].filter(
+          (k) => k !== CHAVE_LABELS && !escritoDepois(k),
+        ),
+      );
+      const mudados = [...ids].filter(
+        (id) => (item.valores[id]?.valor ?? null) !== (guardados[id]?.valor ?? null),
+      );
       const base = guardados[CHAVE_LABELS]?.valor;
       if (base !== undefined && !escritoDepois(CHAVE_LABELS) && base !== rotulosDe(item)) {
         labels = true;
@@ -200,7 +277,13 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         }
         const lido = camposDoItem(ctx, item, []).campos;
         if (campo === 'pontos') {
-          depois.push(() => this.banco.update(tarefasIssues).set({ pontos: lido.pontos }).where(this.daLinha(l)).run());
+          depois.push(() =>
+            this.banco
+              .update(tarefasIssues)
+              .set({ pontos: lido.pontos })
+              .where(this.daLinha(l))
+              .run(),
+          );
           // Pontos são por repositório: o da tarefa só segue o board quando ela tem uma issue só.
           if (linhas.length > 1) continue;
         }
@@ -216,12 +299,17 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     }
     if (Object.keys(campos).length) this.tarefas.editarCampos(dono, tarefaId, campos, 'board');
     if (labels) {
-      const todos = [...new Set(linhas.flatMap((l) => porItem.get(l.itemId!)!.issue.rotulos))].slice(0, 30);
+      const todos = [
+        ...new Set(linhas.flatMap((l) => porItem.get(l.itemId!)!.issue.rotulos)),
+      ].slice(0, 30);
       this.tarefas.editarCampos(dono, tarefaId, { labels: todos }, 'board');
     }
     if (doBoard) {
       const prim = linhas.find((l) => l.papel === 'raiz') ?? linhas[0]!;
-      this.board.gravarCamposDoBoard(tarefaId, camposDoItem(ctx, porItem.get(prim.itemId!)!, []).camposDoBoard);
+      this.board.gravarCamposDoBoard(
+        tarefaId,
+        camposDoItem(ctx, porItem.get(prim.itemId!)!, []).camposDoBoard,
+      );
       nomes.add('camposDoBoard');
     }
     for (const f of depois) f();
@@ -237,24 +325,46 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       por: coluna?.por ?? por,
       conflito: null,
     });
-    if (doBoard && !coluna && !Object.keys(campos).length && !labels) this.atualizada(dono, tarefaId);
+    if (doBoard && !coluna && !Object.keys(campos).length && !labels)
+      this.atualizada(dono, tarefaId);
     return true;
   }
 
   // ── Bayeux → board ──────────────────────────────────────────────────────────
 
-  private async escreverColuna(projetoId: string, tarefaId: string, quadroId: string, em: string): Promise<void> {
+  private async escreverColuna(
+    projetoId: string,
+    tarefaId: string,
+    quadroId: string,
+    em: string,
+  ): Promise<void> {
     const dono = this.quadros.dono(projetoId);
     const quadro = this.quadroQueEscreve(dono, quadroId);
     if (!quadro) return;
-    const atual = this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadro.id))).get();
+    const atual = this.banco
+      .select()
+      .from(tarefasColunas)
+      .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadro.id)))
+      .get();
     const coluna = quadro.colunas.find((c) => c.id === atual?.colunaId);
     const { campoStatus } = destinoDaEscrita(this.banco, quadro);
     if (!coluna || !campoStatus) return;
-    await this.escrever(dono, tarefaId, quadro, [{ campo: campoStatus, valor: statusDaColuna(campoStatus, coluna), de: 'coluna' }], false, em);
+    await this.escrever(
+      dono,
+      tarefaId,
+      quadro,
+      [{ campo: campoStatus, valor: statusDaColuna(campoStatus, coluna), de: 'coluna' }],
+      false,
+      em,
+    );
   }
 
-  private async escreverCampos(projetoId: string, tarefaId: string, mudados: (CampoDaTarefa | 'labels')[], em: string): Promise<void> {
+  private async escreverCampos(
+    projetoId: string,
+    tarefaId: string,
+    mudados: (CampoDaTarefa | 'labels')[],
+    em: string,
+  ): Promise<void> {
     const dono = this.quadros.dono(projetoId);
     const tarefa = this.tarefas.obter(dono, tarefaId).tarefa;
     for (const q of await this.quadros.quadros(dono)) {
@@ -268,7 +378,14 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         if (!campo || (de === 'pontos' && linhas.length > 1)) return [];
         return [{ campo, valor: tarefa.campos[de], de }];
       });
-      await this.escrever(dono, tarefaId, quadro, alvos, mudados.includes('labels') ? tarefa.campos.labels : false, em);
+      await this.escrever(
+        dono,
+        tarefaId,
+        quadro,
+        alvos,
+        mudados.includes('labels') ? tarefa.campos.labels : false,
+        em,
+      );
     }
   }
 
@@ -277,14 +394,23 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
    * e depois da mudança do Bayeux, fica a do board (aplicada com origem `board`); senão, o Bayeux escreve. Os
    * dois casos avisam na tarefa. Erro depois das novas tentativas: aviso "Não consegui atualizar o board".
    */
-  private async escrever(dono: string, tarefaId: string, quadro: QuadroBoard, alvos: Alvo[], labels: string[] | false, em: string): Promise<void> {
+  private async escrever(
+    dono: string,
+    tarefaId: string,
+    quadro: QuadroBoard,
+    alvos: Alvo[],
+    labels: string[] | false,
+    em: string,
+  ): Promise<void> {
     const linhas = this.linhasNoQuadro(tarefaId, quadro.id);
     if (!linhas.length || (!alvos.length && labels === false)) return;
     const { projectId, campoStatus } = destinoDaEscrita(this.banco, quadro);
     if (!projectId) return;
     try {
       const cliente = await this.github.cliente();
-      const { itens, ausentes } = await this.tentar(() => cliente.itensPorIds(linhas.map((l) => l.itemId!)));
+      const { itens, ausentes } = await this.tentar(() =>
+        cliente.itensPorIds(linhas.map((l) => l.itemId!)),
+      );
       this.saiuDoBoard(linhas, ausentes);
       let avisou = false;
       const porItem = new Map(itens.map((i) => [i.itemId, i]));
@@ -303,7 +429,9 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         }));
         // Alguém mexeu no board desde a última leitura (e não para o mesmo valor do Bayeux).
         const mexidos = estados.filter((x) => x.noBoard !== x.guardado && x.noBoard !== quer);
-        const maisNovo = mexidos.filter((x) => x.boardEm > em).sort((a, b) => b.boardEm.localeCompare(a.boardEm))[0];
+        const maisNovo = mexidos
+          .filter((x) => x.boardEm > em)
+          .sort((a, b) => b.boardEm.localeCompare(a.boardEm))[0];
         if (maisNovo) {
           this.ficarComOBoard(dono, tarefaId, quadro, campoStatus, alvo, maisNovo.item, estados);
           avisou = true;
@@ -311,13 +439,37 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         }
         for (const x of estados) {
           if (x.noBoard === quer) {
-            this.guardar(x.l, alvo.campo.id, x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' });
+            this.guardar(
+              x.l,
+              alvo.campo.id,
+              x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' },
+            );
             continue;
           }
-          await this.tentar(() => escreverCampoDoItem({ banco: this.banco, cliente, projectId, itemId: x.item.itemId, chave: chaveDe(x.l), campo: alvo.campo, valor: alvo.valor }));
+          await this.tentar(() =>
+            escreverCampoDoItem({
+              banco: this.banco,
+              cliente,
+              projectId,
+              itemId: x.item.itemId,
+              chave: chaveDe(x.l),
+              campo: alvo.campo,
+              valor: alvo.valor,
+            }),
+          );
         }
-        if (alvo.de === 'coluna') this.banco.update(tarefasIssues).set({ colunaId: this.colunaDaTarefa(tarefaId, quadro.id) }).where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id))).run();
-        if (alvo.de === 'pontos' && estados.length === 1) this.banco.update(tarefasIssues).set({ pontos: alvo.valor === null ? null : Number(alvo.valor) }).where(this.daLinha(estados[0]!.l)).run();
+        if (alvo.de === 'coluna')
+          this.banco
+            .update(tarefasIssues)
+            .set({ colunaId: this.colunaDaTarefa(tarefaId, quadro.id) })
+            .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id)))
+            .run();
+        if (alvo.de === 'pontos' && estados.length === 1)
+          this.banco
+            .update(tarefasIssues)
+            .set({ pontos: alvo.valor === null ? null : Number(alvo.valor) })
+            .where(this.daLinha(estados[0]!.l))
+            .run();
         if (mexidos.length) {
           this.avisar(dono, tarefaId, `O board mudou também; ficou ${quer ?? 'vazio'}.`);
           avisou = true;
@@ -349,40 +501,80 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       if (coluna) {
         colunaId = coluna.id;
         this.quadros.mover(dono, tarefaId, { quadroId: quadro.id, colunaId: coluna.id }, 'board');
-        this.colunasPorIssue(estados.map((x) => x.l), quadro, campoStatus, new Map(estados.map((x) => [x.item.itemId, x.item])));
+        this.colunasPorIssue(
+          estados.map((x) => x.l),
+          quadro,
+          campoStatus,
+          new Map(estados.map((x) => [x.item.itemId, x.item])),
+        );
         this.anotarMovida(dono, tarefaId, quadro, coluna.id, item.atualizadoPor);
       }
     } else {
       const lido = camposDoItem(this.board.contextoDoQuadro(quadro), item, []).campos;
       this.tarefas.editarCampos(dono, tarefaId, { [alvo.de]: lido[alvo.de] }, 'board');
     }
-    for (const x of estados) this.guardar(x.l, alvo.campo.id, x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' });
+    for (const x of estados)
+      this.guardar(
+        x.l,
+        alvo.campo.id,
+        x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' },
+      );
     const aviso = `O board mudou também; ficou ${valor ?? 'vazio'}.`;
     this.avisar(dono, tarefaId, aviso);
-    this.eventos.emitir({ tipo: 'tarefa.board', projetoId: dono, tarefaId, quadroId: quadro.id, colunaId, campos: [alvo.de], por: alvo.de === 'coluna' ? item.atualizadoPor : null, conflito: aviso });
+    this.eventos.emitir({
+      tipo: 'tarefa.board',
+      projetoId: dono,
+      tarefaId,
+      quadroId: quadro.id,
+      colunaId,
+      campos: [alvo.de],
+      por: alvo.de === 'coluna' ? item.atualizadoPor : null,
+      conflito: aviso,
+    });
   }
 
   /**
    * Labels vão à issue (não ao Project): entram as da tarefa que o repositório tem (o Bayeux não cria label) e
    * saem as que a tarefa tirou desde a última leitura. Labels que o Bayeux nunca viu na tarefa ficam.
    */
-  private async escreverLabels(cliente: ClienteGithub, lidas: { l: LinhaIssue; item: ItemProject }[], labels: string[]): Promise<void> {
+  private async escreverLabels(
+    cliente: ClienteGithub,
+    lidas: { l: LinhaIssue; item: ItemProject }[],
+    labels: string[],
+  ): Promise<void> {
     const doRepo = new Map<string, Set<string>>();
     for (const { l, item } of lidas) {
       const repo = item.issue.repo;
-      if (!doRepo.has(repo)) doRepo.set(repo, new Set((await this.tentar(() => cliente.labelsDoRepo(repo))).map((x) => x.nome.toLowerCase())));
+      if (!doRepo.has(repo))
+        doRepo.set(
+          repo,
+          new Set(
+            (await this.tentar(() => cliente.labelsDoRepo(repo))).map((x) => x.nome.toLowerCase()),
+          ),
+        );
       const existem = doRepo.get(repo)!;
       const naIssue = new Set(item.issue.rotulos.map((x) => x.toLowerCase()));
       const quer = new Set(labels.map((x) => x.toLowerCase()));
       const base = lerValores(this.banco, chaveDe(l))[CHAVE_LABELS]?.valor;
       const vistas: string[] = base ? (JSON.parse(base) as string[]) : [];
-      const entrar = labels.filter((x) => !naIssue.has(x.toLowerCase()) && existem.has(x.toLowerCase()));
-      const sair = item.issue.rotulos.filter((x) => !quer.has(x.toLowerCase()) && vistas.some((v) => v.toLowerCase() === x.toLowerCase()));
-      if (entrar.length) await this.tentar(() => cliente.adicionarLabels(repo, item.issue.numero, entrar));
-      for (const x of sair) await this.tentar(() => cliente.removerLabel(repo, item.issue.numero, x));
+      const entrar = labels.filter(
+        (x) => !naIssue.has(x.toLowerCase()) && existem.has(x.toLowerCase()),
+      );
+      const sair = item.issue.rotulos.filter(
+        (x) =>
+          !quer.has(x.toLowerCase()) && vistas.some((v) => v.toLowerCase() === x.toLowerCase()),
+      );
+      if (entrar.length)
+        await this.tentar(() => cliente.adicionarLabels(repo, item.issue.numero, entrar));
+      for (const x of sair)
+        await this.tentar(() => cliente.removerLabel(repo, item.issue.numero, x));
       const final = [...item.issue.rotulos.filter((x) => !sair.includes(x)), ...entrar].sort();
       const agora = new Date().toISOString();
-      this.guardar(l, CHAVE_LABELS, { valor: JSON.stringify(final), atualizadoEm: agora, escritoEm: agora });
+      this.guardar(l, CHAVE_LABELS, {
+        valor: JSON.stringify(final),
+        atualizadoEm: agora,
+        escritoEm: agora,
+      });
     }
   }
 
@@ -399,19 +591,39 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     return this.banco
       .select()
       .from(tarefasIssues)
-      .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadroId), isNotNull(tarefasIssues.itemId)))
+      .where(
+        and(
+          eq(tarefasIssues.tarefaId, tarefaId),
+          eq(tarefasIssues.quadroId, quadroId),
+          isNotNull(tarefasIssues.itemId),
+        ),
+      )
       .all();
   }
 
   private colunaDaTarefa(tarefaId: string, quadroId: string): string | null {
-    return this.banco.select({ c: tarefasColunas.colunaId }).from(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadroId))).get()?.c ?? null;
+    return (
+      this.banco
+        .select({ c: tarefasColunas.colunaId })
+        .from(tarefasColunas)
+        .where(and(eq(tarefasColunas.tarefaId, tarefaId), eq(tarefasColunas.quadroId, quadroId)))
+        .get()?.c ?? null
+    );
   }
 
   /** Cada issue guarda a coluna do próprio Status (o `mover` põe a da tarefa em todas). */
-  private colunasPorIssue(linhas: LinhaIssue[], quadro: QuadroBoard, campoStatus: CampoBoard | undefined, porItem: Map<string, ItemProject>): void {
+  private colunasPorIssue(
+    linhas: LinhaIssue[],
+    quadro: QuadroBoard,
+    campoStatus: CampoBoard | undefined,
+    porItem: Map<string, ItemProject>,
+  ): void {
     for (const l of linhas) {
       const item = porItem.get(l.itemId!);
-      const c = item && campoStatus ? colunaDoStatus(quadro, campoStatus, item.valores[campoStatus.id]?.valor ?? null) : null;
+      const c =
+        item && campoStatus
+          ? colunaDoStatus(quadro, campoStatus, item.valores[campoStatus.id]?.valor ?? null)
+          : null;
       if (c) this.banco.update(tarefasIssues).set({ colunaId: c.id }).where(this.daLinha(l)).run();
     }
   }
@@ -423,7 +635,11 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   }
 
   private daLinha(l: Pick<LinhaIssue, 'tarefaId' | 'repo' | 'numero'>) {
-    return and(eq(tarefasIssues.tarefaId, l.tarefaId), eq(tarefasIssues.repo, l.repo), eq(tarefasIssues.numero, l.numero));
+    return and(
+      eq(tarefasIssues.tarefaId, l.tarefaId),
+      eq(tarefasIssues.repo, l.repo),
+      eq(tarefasIssues.numero, l.numero),
+    );
   }
 
   private avisar(dono: string, tarefaId: string, texto: string): void {
@@ -432,7 +648,11 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   }
 
   private atualizada(dono: string, tarefaId: string): void {
-    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId: dono, tarefa: this.tarefas.obter(dono, tarefaId).tarefa });
+    this.eventos.emitir({
+      tipo: 'tarefa.atualizada',
+      projetoId: dono,
+      tarefa: this.tarefas.obter(dono, tarefaId).tarefa,
+    });
   }
 
   /**
@@ -472,7 +692,11 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   private saiuDoBoard(linhas: LinhaIssue[], ausentes: string[]): number {
     const tarefasAvisadas = new Set<string>();
     for (const l of linhas.filter((x) => x.itemId && ausentes.includes(x.itemId))) {
-      this.banco.update(tarefasIssues).set({ itemId: null, quadroId: null, colunaId: null }).where(this.daLinha(l)).run();
+      this.banco
+        .update(tarefasIssues)
+        .set({ itemId: null, quadroId: null, colunaId: null })
+        .where(this.daLinha(l))
+        .run();
       this.avisar(l.projetoId, l.tarefaId, `A issue ${l.repo}#${l.numero} saiu do board.`);
       tarefasAvisadas.add(l.tarefaId);
     }
@@ -480,13 +704,28 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   }
 
   /** "Movida no board por @ana para Done." no histórico, sem mudar o estado. */
-  private anotarMovida(dono: string, tarefaId: string, quadro: QuadroBoard, colunaId: string, por: string | null): void {
+  private anotarMovida(
+    dono: string,
+    tarefaId: string,
+    quadro: QuadroBoard,
+    colunaId: string,
+    por: string | null,
+  ): void {
     const nome = quadro.colunas.find((c) => c.id === colunaId)?.nome ?? 'outra coluna';
-    this.tarefas.anotarNoHistorico(dono, tarefaId, 'sistema', por ? `Movida no board por @${por} para ${nome}.` : `Movida no board para ${nome}.`);
+    this.tarefas.anotarNoHistorico(
+      dono,
+      tarefaId,
+      'sistema',
+      por ? `Movida no board por @${por} para ${nome}.` : `Movida no board para ${nome}.`,
+    );
   }
 
   private limparAviso(dono: string, tarefaId: string): void {
-    const atual = this.banco.select({ a: tarefas.avisoBoard }).from(tarefas).where(eq(tarefas.id, tarefaId)).get();
+    const atual = this.banco
+      .select({ a: tarefas.avisoBoard })
+      .from(tarefas)
+      .where(eq(tarefas.id, tarefaId))
+      .get();
     if (!atual?.a) return;
     this.banco.update(tarefas).set({ avisoBoard: null }).where(eq(tarefas.id, tarefaId)).run();
     this.atualizada(dono, tarefaId);

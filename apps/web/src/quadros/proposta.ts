@@ -26,7 +26,11 @@ export function temBoardLigado(quadros: Pick<QuadroBoard, 'tipo'>[]): boolean {
 }
 
 /** Novas ordens de duas colunas vizinhas ao subir (-1) ou descer (1) uma; `null` na ponta. */
-export function trocarOrdem(colunas: Coluna[], id: string, sentido: -1 | 1): { id: string; ordem: number }[] | null {
+export function trocarOrdem(
+  colunas: Coluna[],
+  id: string,
+  sentido: -1 | 1,
+): { id: string; ordem: number }[] | null {
   const l = [...colunas].sort((a, b) => a.ordem - b.ordem);
   const i = l.findIndex((c) => c.id === id);
   const j = i + sentido;

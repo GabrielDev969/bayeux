@@ -557,7 +557,10 @@ const FiltroIssuesCampos = z.object({
   project: z
     .string()
     .trim()
-    .regex(/^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/, 'Use dono/número, como org/12, ou o link do Project.')
+    .regex(
+      /^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/,
+      'Use dono/número, como org/12, ou o link do Project.',
+    )
     .optional(),
 });
 
@@ -633,7 +636,16 @@ export const ImportarIssues = z.object({
   confirmarAchados: z.boolean().default(false),
   /** Grupos de issues que viram uma tarefa só (uma por repositório em cada grupo). */
   juntar: z
-    .array(z.array(z.object({ repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/), numero: z.number().int().positive() })).min(2))
+    .array(
+      z
+        .array(
+          z.object({
+            repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
+            numero: z.number().int().positive(),
+          }),
+        )
+        .min(2),
+    )
     .default([]),
   /** A raiz marcada traz as sub-issues ligadas (como `filha`; a raiz entra como `raiz`). */
   comFilhas: z.boolean().default(true),

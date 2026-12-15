@@ -1,4 +1,11 @@
-import type { CampoBoard, CampoLidoDoBoard, CamposTarefa, Complexidade, CorrespondenciaCampos, TipoTarefa } from '@bayeux/core';
+import type {
+  CampoBoard,
+  CampoLidoDoBoard,
+  CamposTarefa,
+  Complexidade,
+  CorrespondenciaCampos,
+  TipoTarefa,
+} from '@bayeux/core';
 import type { ItemProject } from '../git/github/cliente';
 
 /** O que se precisa de um board para ler um item: pode vir do quadro ligado ou de uma leitura avulsa do Project. */
@@ -16,15 +23,26 @@ const DATA = /^\d{4}-\d{2}-\d{2}/;
  * Valores do item em campos da tarefa (pela correspondência) e, em `camposDoBoard`, os campos que o Bayeux não
  * conhece (nome e valor, só leitura). O Status vira coluna e os labels vêm da issue, não do Project.
  */
-export function camposDoItem(ctx: ContextoBoard, item: ItemProject, labels: string[]): { campos: CamposTarefa; camposDoBoard: CampoLidoDoBoard[] } {
-  const lido = (id: string | undefined): string | null => (id ? (item.valores[id]?.valor ?? null) : null);
+export function camposDoItem(
+  ctx: ContextoBoard,
+  item: ItemProject,
+  labels: string[],
+): { campos: CamposTarefa; camposDoBoard: CampoLidoDoBoard[] } {
+  const lido = (id: string | undefined): string | null =>
+    id ? (item.valores[id]?.valor ?? null) : null;
   const texto = (id: string | undefined) => lido(id)?.trim() || null;
   const data = (id: string | undefined) => {
     const v = lido(id);
     return v && DATA.test(v) ? v.slice(0, 10) : null;
   };
   const pontosBrutos = lido(ctx.correspondencia.pontos);
-  const pontos = pontosBrutos !== null && pontosBrutos.trim() !== '' && Number.isFinite(Number(pontosBrutos)) && Number(pontosBrutos) >= 0 ? Number(pontosBrutos) : null;
+  const pontos =
+    pontosBrutos !== null &&
+    pontosBrutos.trim() !== '' &&
+    Number.isFinite(Number(pontosBrutos)) &&
+    Number(pontosBrutos) >= 0
+      ? Number(pontosBrutos)
+      : null;
   const campos: CamposTarefa = {
     labels,
     inicio: data(ctx.correspondencia.inicio),
@@ -34,7 +52,10 @@ export function camposDoItem(ctx: ContextoBoard, item: ItemProject, labels: stri
     pontos,
     tipoNoBoard: texto(ctx.correspondencia.tipoNoBoard),
   };
-  const conhecidos = new Set<string>([...Object.values(ctx.correspondencia).filter((x): x is string => !!x), ...(ctx.statusId ? [ctx.statusId] : [])]);
+  const conhecidos = new Set<string>([
+    ...Object.values(ctx.correspondencia).filter((x): x is string => !!x),
+    ...(ctx.statusId ? [ctx.statusId] : []),
+  ]);
   const nomes = new Map(ctx.campos.map((c) => [c.id, c.nome]));
   const camposDoBoard: CampoLidoDoBoard[] = [];
   for (const [id, v] of Object.entries(item.valores)) {
@@ -46,7 +67,10 @@ export function camposDoItem(ctx: ContextoBoard, item: ItemProject, labels: stri
 }
 
 /** Status do item (nome da opção); `null` sem Status. */
-export function statusDoItem(ctx: Pick<ContextoBoard, 'statusId'>, item: ItemProject): string | null {
+export function statusDoItem(
+  ctx: Pick<ContextoBoard, 'statusId'>,
+  item: ItemProject,
+): string | null {
   return ctx.statusId ? (item.valores[ctx.statusId]?.valor ?? null) : null;
 }
 

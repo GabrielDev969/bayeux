@@ -30,7 +30,8 @@ beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'bayeux quadros '));
   const dir = join(amb.dirProjetos, 'loja');
   await mkdir(dir);
-  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200)).body.projeto.id;
+  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200))
+    .body.projeto.id;
 });
 afterEach(async () => {
   await amb.fechar();
@@ -43,7 +44,9 @@ const tarefasSvc = (): TarefasService => amb.app.get(TarefasService);
 
 async function listar(id = projetoId): Promise<QuadroBoard[]> {
   await quadrosSvc().aguardar();
-  return ListaQuadros.parse((await http.get(`/projetos/${id}/quadros`).set(amb.auth).expect(200)).body).quadros;
+  return ListaQuadros.parse(
+    (await http.get(`/projetos/${id}/quadros`).set(amb.auth).expect(200)).body,
+  ).quadros;
 }
 
 async function quadroLocal(): Promise<QuadroBoard> {
@@ -65,12 +68,22 @@ async function nomeDaColuna(tarefaId: string): Promise<string> {
 
 async function mover(tarefaId: string, quadroId: string, colunaId: string) {
   return TarefaDetalhe.parse(
-    (await http.patch(`/projetos/${projetoId}/tarefas/${tarefaId}/coluna`).set(amb.auth).send({ quadroId, colunaId }).expect(200)).body,
+    (
+      await http
+        .patch(`/projetos/${projetoId}/tarefas/${tarefaId}/coluna`)
+        .set(amb.auth)
+        .send({ quadroId, colunaId })
+        .expect(200)
+    ).body,
   );
 }
 
 async function criarColuna(quadroId: string, nome: string, papel: string) {
-  const { body } = await http.post(`/projetos/${projetoId}/quadros/${quadroId}/colunas`).set(amb.auth).send({ nome, papel }).expect(201);
+  const { body } = await http
+    .post(`/projetos/${projetoId}/quadros/${quadroId}/colunas`)
+    .set(amb.auth)
+    .send({ nome, papel })
+    .expect(201);
   return body as { id: string; nome: string };
 }
 
@@ -89,7 +102,13 @@ describe('quadro local', () => {
     expect(lista[0]!.nome).toBe('Só no Bayeux');
     expect(lista[0]!.configurado).toBe(true);
     expect(lista[0]!.colunas.map((c) => c.nome)).toEqual([
-      'Na fila', 'Trabalhando', 'Aguardando você', 'Para revisar', 'Pronto', 'Bloqueado', 'Falhou',
+      'Na fila',
+      'Trabalhando',
+      'Aguardando você',
+      'Para revisar',
+      'Pronto',
+      'Bloqueado',
+      'Falhou',
     ]);
     expect(await nomeDaColuna(t.id)).toBe('Para revisar');
   });
@@ -132,7 +151,11 @@ describe('quadro local', () => {
     const porNome = (n: string) => q.colunas.find((c) => c.nome === n)!;
 
     // Destino de trabalhando = null: a tarefa não sai de "Na fila".
-    banco().update(quadros).set({ destinos: JSON.stringify({ ...q.destinos, trabalhando: null }) }).where(eq(quadros.id, q.id)).run();
+    banco()
+      .update(quadros)
+      .set({ destinos: JSON.stringify({ ...q.destinos, trabalhando: null }) })
+      .where(eq(quadros.id, q.id))
+      .run();
     await tarefasSvc().mudarStatus(projetoId, t.id, 'trabalhando', 'agente');
     await quadrosSvc().aguardar();
     expect(await nomeDaColuna(t.id)).toBe('Na fila');
@@ -142,7 +165,10 @@ describe('quadro local', () => {
     banco()
       .update(quadros)
       .set({
-        destinos: JSON.stringify({ ...q.destinos, trabalhando: '00000000-0000-4000-8000-000000000000' }),
+        destinos: JSON.stringify({
+          ...q.destinos,
+          trabalhando: '00000000-0000-4000-8000-000000000000',
+        }),
         reserva: reserva.id,
       })
       .where(eq(quadros.id, q.id))
@@ -178,8 +204,16 @@ describe('quadro local', () => {
     const naFila = q.colunas.find((c) => c.nome === 'Na fila')!;
     const outra = await criarColuna(q.id, 'Backlog', 'esperando');
 
-    await http.delete(`/projetos/${projetoId}/colunas/${naFila.id}`).set(amb.auth).send({}).expect(409);
-    await http.delete(`/projetos/${projetoId}/colunas/${naFila.id}`).set(amb.auth).send({ moverPara: outra.id }).expect(200);
+    await http
+      .delete(`/projetos/${projetoId}/colunas/${naFila.id}`)
+      .set(amb.auth)
+      .send({})
+      .expect(409);
+    await http
+      .delete(`/projetos/${projetoId}/colunas/${naFila.id}`)
+      .set(amb.auth)
+      .send({ moverPara: outra.id })
+      .expect(200);
     expect(await nomeDaColuna(t.id)).toBe('Backlog');
     // O destino de esperando deixou de ser a coluna tirada.
     const depois = await quadroLocal();
@@ -190,36 +224,62 @@ describe('quadro local', () => {
   it('editar e tirar a última coluna de um papel zera o destino', async () => {
     const q = await quadroLocal();
     const falhou = q.colunas.find((c) => c.nome === 'Falhou')!;
-    await http.patch(`/projetos/${projetoId}/colunas/${falhou.id}`).set(amb.auth).send({ nome: 'Quebrou' }).expect(200);
-    await http.delete(`/projetos/${projetoId}/colunas/${falhou.id}`).set(amb.auth).send({}).expect(200);
+    await http
+      .patch(`/projetos/${projetoId}/colunas/${falhou.id}`)
+      .set(amb.auth)
+      .send({ nome: 'Quebrou' })
+      .expect(200);
+    await http
+      .delete(`/projetos/${projetoId}/colunas/${falhou.id}`)
+      .set(amb.auth)
+      .send({})
+      .expect(200);
     expect((await quadroLocal()).destinos.falhou).toBeNull();
   });
 
   it('campos: criar com campos e editar emite tarefa.campos', async () => {
     const t = await nova();
     const rota = `/projetos/${projetoId}/tarefas/${t.id}/campos`;
-    const { body } = await http.patch(rota).set(amb.auth).send({ prioridade: 'Alta', labels: ['bug'] }).expect(200);
+    const { body } = await http
+      .patch(rota)
+      .set(amb.auth)
+      .send({ prioridade: 'Alta', labels: ['bug'] })
+      .expect(200);
     const detalhe = TarefaDetalhe.parse(body);
     expect(detalhe.tarefa.campos.prioridade).toBe('Alta');
     expect(detalhe.tarefa.campos.labels).toEqual(['bug']);
     const ev = eventos.find((e) => e.tipo === 'tarefa.campos');
-    expect(ev?.tipo === 'tarefa.campos' && ev.campos).toEqual(expect.arrayContaining(['prioridade', 'labels']));
+    expect(ev?.tipo === 'tarefa.campos' && ev.campos).toEqual(
+      expect.arrayContaining(['prioridade', 'labels']),
+    );
     await http.patch(rota).set(amb.auth).send({ cor: 'x' }).expect(400);
     // Só os enviados mudam.
-    const de = TarefaDetalhe.parse((await http.patch(rota).set(amb.auth).send({ tamanho: 'M' }).expect(200)).body);
+    const de = TarefaDetalhe.parse(
+      (await http.patch(rota).set(amb.auth).send({ tamanho: 'M' }).expect(200)).body,
+    );
     expect(de.tarefa.campos.prioridade).toBe('Alta');
     expect(de.tarefa.campos.tamanho).toBe('M');
   });
 
   it('criar com campos iniciais', async () => {
-    const form = { titulo: 'Com campos', locais: [], detalhes: { tipo: 'bug', atual: 'a', esperado: 'b' } };
-    const previa = (await http.post(`/projetos/${projetoId}/tarefas/prompt`).set(amb.auth).send(form).expect(200)).body;
+    const form = {
+      titulo: 'Com campos',
+      locais: [],
+      detalhes: { tipo: 'bug', atual: 'a', esperado: 'b' },
+    };
+    const previa = (
+      await http.post(`/projetos/${projetoId}/tarefas/prompt`).set(amb.auth).send(form).expect(200)
+    ).body;
     const { body } = await http
       .post(`/projetos/${projetoId}/tarefas`)
       .set(amb.auth)
       .send({ ...form, prompt: previa.prompt, campos: { prioridade: 'Alta', labels: ['x'] } })
       .expect(201);
-    expect(TarefaDetalhe.parse(body).tarefa.campos).toMatchObject({ prioridade: 'Alta', labels: ['x'], pontos: null });
+    expect(TarefaDetalhe.parse(body).tarefa.campos).toMatchObject({
+      prioridade: 'Alta',
+      labels: ['x'],
+      pontos: null,
+    });
   });
 
   it('workspace: o repositório filho usa os quadros do workspace', async () => {
