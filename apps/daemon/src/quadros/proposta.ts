@@ -1,4 +1,4 @@
-import { PAPEIS_COLUNA, type CampoBoard, type ConfigurarBoard, type CorrespondenciaCampos, type DestinosQuadro, type PapelColuna } from '@bayeux/core';
+import { type CampoBoard, type ConfigurarBoard, type CorrespondenciaCampos, type DestinosQuadro, type PapelColuna } from '@bayeux/core';
 
 const normalizar = (s: string): string =>
   s
@@ -50,8 +50,18 @@ export function propor(
   const doLocal = new Map((quadroLocal?.colunas ?? []).map((c) => [normalizar(c.nome), c.papel]));
   const papeis = colunas.map((c) => ({ colunaId: c.id, papel: PAPEL_DO_NOME[normalizar(c.nome)] ?? doLocal.get(normalizar(c.nome)) ?? 'esperando' }));
   const primeira = (papel: PapelColuna) => papeis.find((p) => p.papel === papel)?.colunaId ?? null;
-  const destinos = Object.fromEntries(PAPEIS_COLUNA.map((p) => [p, p === 'esperando' ? null : primeira(p)])) as DestinosQuadro;
-  const reserva = primeira('trabalhando');
+  const trabalhando = primeira('trabalhando');
+  // Desenho §10: entregar para revisar cai na revisão (se há); perguntar, bloquear e falhar ficam em "trabalhando".
+  const destinos: DestinosQuadro = {
+    esperando: null,
+    trabalhando,
+    aguardando: trabalhando,
+    revisao: trabalhando,
+    pronto: primeira('revisao') ?? primeira('pronto'),
+    bloqueado: trabalhando,
+    falhou: trabalhando,
+  };
+  const reserva = trabalhando;
   const correspondencia: CorrespondenciaCampos = {};
   for (const { campo, tipo, nomes } of CAMPOS) {
     const achado = campos.find((c) => c.tipo === tipo && nomes.includes(normalizar(c.nome)));

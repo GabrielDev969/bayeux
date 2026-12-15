@@ -89,9 +89,17 @@ describe('proposta', () => {
     expect(papelDe('Done')).toBe('pronto');
     expect(papelDe('Blocked')).toBe('bloqueado');
     expect(body.destinos.esperando).toBeNull();
-    expect(body.destinos.trabalhando).toBe(colunaNomeada(quadro, 'In progress').id);
-    expect(body.reserva).toBe(colunaNomeada(quadro, 'In progress').id);
-    expect(body.destinos.aguardando).toBeNull();
+    const emProgresso = colunaNomeada(quadro, 'In progress').id;
+    expect(body.destinos).toEqual({
+      esperando: null,
+      trabalhando: emProgresso,
+      aguardando: emProgresso,
+      revisao: emProgresso,
+      pronto: colunaNomeada(quadro, 'In review').id,
+      bloqueado: emProgresso,
+      falhou: emProgresso,
+    });
+    expect(body.reserva).toBe(emProgresso);
     expect(body.correspondencia).toEqual({
       prioridade: campo('Priority').id,
       tamanho: campo('Size').id,
@@ -193,6 +201,35 @@ describe('ligar', () => {
     amb.app.get(TarefasService).mudarStatus(projetoId, t.id, 'trabalhando', 'usuario');
     await amb.app.get(IssuesService).aguardar();
     expect([...github.labels].filter((l) => l.startsWith('bayeux:'))).toEqual([]);
+  });
+
+  it('ligar, tirar e ligar de novo sincroniza a issue com o board', async () => {
+    issueNoBoard(7, 'Ready');
+    const t = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    await http.delete(`/projetos/${projetoId}/board/${quadro.id}`).set(amb.auth).expect(200);
+    board.itens[0]!.valores[campo('Status').id]!.valor = 'Done';
+    const { quadro: novo } = await ligar();
+    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    expect(det.tarefa.issues[0]).toMatchObject({ quadroId: novo.id, itemId: 'it-7' });
+    const col = det.tarefa.colunas.find((c) => c.quadroId === novo.id)!;
+    expect(nomeDe(novo, col.colunaId)).toBe('Done');
+  });
+
+  it('uma issue fica no primeiro board em que foi ligada', async () => {
+    issueNoBoard(7, 'Ready');
+    const t = await tarefaDaIssue(7);
+    const outro = boardDoPainel(github);
+    outro.numero = 2;
+    outro.id = 'PVT_outro';
+    outro.titulo = 'Backend';
+    outro.itens.push({ ...board.itens[0]!, itemId: 'it-b7', valores: { [outro.campos[0]!.id]: { valor: 'Done', atualizadoEm: '2026-12-10T10:00:00Z' } } });
+    const primeiro = await ligar();
+    const segundo = await ligar('https://github.com/orgs/GroupWave-Painel-3-0/projects/2');
+    expect(segundo.avisos).toEqual([`1 issue(s) já estão ligadas ao board ${primeiro.quadro.nome} e ficam nele.`]);
+    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    expect(det.tarefa.issues[0]).toMatchObject({ quadroId: primeiro.quadro.id, itemId: 'it-7' });
+    expect(det.tarefa.colunas.some((c) => c.quadroId === segundo.quadro.id)).toBe(false);
   });
 
   it('dois boards no mesmo projeto', async () => {

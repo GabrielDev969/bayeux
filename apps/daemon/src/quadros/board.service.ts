@@ -14,7 +14,7 @@ import {
   type QuadroBoard,
   type ResultadoLeituraBoard,
 } from '@bayeux/core';
-import { and, asc, eq, isNotNull, max } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, max } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
 import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
@@ -101,8 +101,8 @@ export class BoardService {
         .run();
       if (linhas.length) tx.insert(colunas).values(linhas).run();
     });
-    await this.ligarTarefas(dono, quadroId, linhas, lido, itens, correspondencia.pontos);
-    return { quadro: this.quadro(dono, quadroId), avisos: [] };
+    const avisos = await this.ligarTarefas(dono, quadroId, linhas, lido, itens, correspondencia.pontos);
+    return { quadro: this.quadro(dono, quadroId), avisos };
   }
 
   async proposta(projetoId: string, quadroId: string): Promise<PropostaBoard> {
@@ -271,12 +271,13 @@ export class BoardService {
   }
 
   /** Tarefas já importadas cuja issue está no board entram nele, na coluna do Status lido. */
-  private async ligarTarefas(dono: string, quadroId: string, cols: LinhaColuna[], lido: ProjectLido, itens: ItemProject[], campoPontos: string | undefined): Promise<void> {
+  private async ligarTarefas(dono: string, quadroId: string, cols: LinhaColuna[], lido: ProjectLido, itens: ItemProject[], campoPontos: string | undefined): Promise<string[]> {
     const repos = await reposDoProjeto(this.banco, this.workspaces, dono);
     const idDoStatus = lido.campoStatus?.id;
     const porItem = new Map(itens.map((i) => [`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i]));
     const linhas = this.banco.select({ id: tarefas.id, origem: tarefas.origem, status: tarefas.status }).from(tarefas).where(and(eq(tarefas.projetoId, dono), isNotNull(tarefas.origem))).all();
     const em = new Date().toISOString();
+    const emOutroBoard = new Map<string, number>();
     for (const l of linhas) {
       const o = OrigemTarefa.safeParse(JSON.parse(l.origem!));
       const item = o.success ? porItem.get(`${o.data.repo.toLowerCase()}#${o.data.numero}`) : undefined;
@@ -285,6 +286,17 @@ export class BoardService {
       const coluna = (status ? cols.find((c) => c.nome === status) : undefined) ?? cols.find((c) => c.papel === PAPEL_DO_STATUS[StatusTarefa.catch('na-fila').parse(l.status)]);
       const repoDoProjeto = repos.find((r) => r.repo?.toLowerCase() === o.data.repo.toLowerCase()) ?? (repos.length === 1 && repos[0]!.repoId === '' ? repos[0] : undefined);
       if (!repoDoProjeto) continue;
+      const existente = this.banco
+        .select({ quadroId: tarefasIssues.quadroId, tarefaId: tarefasIssues.tarefaId })
+        .from(tarefasIssues)
+        .where(and(eq(tarefasIssues.projetoId, dono), eq(tarefasIssues.repo, item.issue.repo), eq(tarefasIssues.numero, item.issue.numero)))
+        .get();
+      // Uma issue só tem um board (v0.13): a que já está noutro fica nele.
+      if (existente?.quadroId && existente.quadroId !== quadroId) {
+        const nome = this.banco.select({ n: quadros.nome }).from(quadros).where(eq(quadros.id, existente.quadroId)).get()?.n ?? 'outro board';
+        emOutroBoard.set(nome, (emOutroBoard.get(nome) ?? 0) + 1);
+        continue;
+      }
       const pontos = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
       this.banco.transaction((tx) => {
         tx.insert(tarefasIssues)
@@ -304,10 +316,15 @@ export class BoardService {
             valores: JSON.stringify(item.valores),
             sincronizadaEm: em,
           })
-          .onConflictDoNothing()
+          .onConflictDoUpdate({
+            target: [tarefasIssues.projetoId, tarefasIssues.repo, tarefasIssues.numero],
+            set: { quadroId, itemId: item.itemId, colunaId: coluna?.id ?? null, valores: JSON.stringify(item.valores), sincronizadaEm: em },
+            setWhere: and(eq(tarefasIssues.tarefaId, l.id), isNull(tarefasIssues.quadroId)),
+          })
           .run();
         if (coluna) tx.insert(tarefasColunas).values({ tarefaId: l.id, quadroId, colunaId: coluna.id, mudadaEm: em, origem: 'board' }).onConflictDoNothing().run();
       });
     }
+    return [...emOutroBoard].map(([nome, n]) => `${n} issue(s) já estão ligadas ao board ${nome} e ficam nele.`);
   }
 }
