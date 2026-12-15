@@ -22,11 +22,12 @@ import { EquipesService } from './equipes.service';
 import { EquipesProjetoController, OrquestracaoTarefaController } from './orquestracao.controller';
 import { OrquestradorService } from './orquestrador.service';
 import { SessaoTarefaController, SessoesController } from './sessoes.controller';
+import { QuadrosModule } from '../quadros/quadros.module';
 import { SessoesService } from './sessoes.service';
 import { VerificacaoService } from './verificacao.service';
 
 @Module({
-  imports: [EventosModule, GrafoModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule],
+  imports: [EventosModule, GrafoModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule, QuadrosModule],
   controllers: [SessaoTarefaController, SessoesController, OrquestracaoTarefaController, EquipesProjetoController, AssistenteController, BayController, VozController, FalaController],
   providers: [SessoesService, EquipesService, VerificacaoService, OrquestradorService, AssistenteService, BayContextoService, BayService, BayAvisosService, VozService, FalaService, EscutaService],
 })

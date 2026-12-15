@@ -338,6 +338,7 @@ describe('FakeProvider', () => {
 
   const ctx: ContextoFerramentas = {
     atualizarStatus: async (s) => (chamadas.push(`status:${s}`), 'ok'),
+    moverColuna: async (c) => (chamadas.push(`coluna:${c}`), 'ok'),
     concluirEtapa: async (a) => (chamadas.push(`etapa:${a}`), 'ok'),
     verQuadro: async () => 'quadro',
     enviarMensagem: async (a) => (chamadas.push(`mensagem:${a}`), 'ok'),

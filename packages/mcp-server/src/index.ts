@@ -27,6 +27,8 @@ export const ENTREGAVEIS = ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]) as [string, ..
  */
 export interface ContextoFerramentas extends ContextoDocs {
   atualizarStatus(status: StatusDoAgente, motivo: string | undefined): Promise<string>;
+  /** Move a tarefa para a coluna do quadro (v0.13); só a coluna, nunca o estado. */
+  moverColuna(coluna: string, motivo: string | undefined): Promise<string>;
   concluirEtapa(
     arquivo: string,
     extra: { conteudo?: string; resultado?: 'aprovado' | 'reprovado'; motivo?: string; repositorios?: string[] },
@@ -120,6 +122,11 @@ const memoriaEntrada = {
   texto: z.string().min(1).max(2000).describe('O que registrar, em uma ou duas frases.'),
 };
 
+const moverColunaEntrada = {
+  coluna: z.string().min(1).max(60).describe('Nome da coluna do quadro, como aparece nele (ex.: "In review").'),
+  motivo: z.string().max(500).optional().describe('Por que mover, em uma frase.'),
+};
+
 /** As ferramentas MCP do Bayeux da v0.5 (especificação, "Ferramentas MCP que o daemon expõe aos agentes"). */
 export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[] {
   return [
@@ -133,6 +140,17 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
       executar: (a) => {
         const { status, motivo } = z.object(statusEntrada).parse(a);
         return ctx.atualizarStatus(status, motivo);
+      },
+    },
+    {
+      nome: 'mover_coluna',
+      alteraProjeto: false,
+      descricao:
+        'Move a tarefa para uma coluna do quadro (o mesmo que mover no GitHub). Só muda a coluna: não aprova, não entrega e não faz push.',
+      entrada: moverColunaEntrada,
+      executar: (a) => {
+        const { coluna, motivo } = z.object(moverColunaEntrada).parse(a);
+        return ctx.moverColuna(coluna, motivo);
       },
     },
     {

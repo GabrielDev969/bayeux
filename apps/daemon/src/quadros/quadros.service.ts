@@ -113,6 +113,39 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     return Promise.resolve(null);
   }
 
+  /**
+   * Quadros em que a tarefa está para o agente mover: os do GitHub, se houver; senão o local.
+   * O agente enxerga só os nomes das colunas, não ids.
+   */
+  private quadrosDaTarefa(projetoId: string, tarefaId: string): QuadroBoard[] {
+    const dono = this.dono(projetoId);
+    this.garantirLocal(dono, true);
+    const todos = this.carregar(dono);
+    const ids = new Set(this.banco.select({ q: tarefasColunas.quadroId }).from(tarefasColunas).where(eq(tarefasColunas.tarefaId, tarefaId)).all().map((l) => l.q));
+    const dela = ids.size ? todos.filter((q) => ids.has(q.id)) : todos.filter((q) => q.tipo === 'local');
+    const github = dela.filter((q) => q.tipo === 'github');
+    return github.length ? github : dela;
+  }
+
+  /** Nomes das colunas dos quadros da tarefa, sem repetir (para o prompt do agente). */
+  nomesDasColunas(projetoId: string, tarefaId: string): string[] {
+    return [...new Set(this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => q.colunas.map((c) => c.nome)))];
+  }
+
+  /** O agente move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
+  moverPorNome(projetoId: string, tarefaId: string, nome: string): string {
+    const alvo = nome.trim().toLowerCase();
+    const achadas = this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => {
+      const c = q.colunas.find((x) => x.nome.trim().toLowerCase() === alvo);
+      return c ? [{ quadroId: q.id, coluna: c }] : [];
+    });
+    if (!achadas.length) {
+      throw new BadRequestException({ mensagem: `Coluna ${nome} não existe. Colunas: ${this.nomesDasColunas(projetoId, tarefaId).join(', ')}.` });
+    }
+    for (const a of achadas) this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
+    return achadas[0]!.coluna.nome;
+  }
+
   // ── Colunas ─────────────────────────────────────────────────────────────────
 
   criarColuna(projetoId: string, quadroId: string, corpo: CriarColuna): Coluna {

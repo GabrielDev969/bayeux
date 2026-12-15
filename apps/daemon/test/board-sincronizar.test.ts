@@ -1,5 +1,5 @@
 import { ListaQuadros, TarefaDetalhe, type Evento, type QuadroBoard, type Tarefa } from '@bayeux/core';
-import { FakeProvider } from '@bayeux/providers';
+import { FakeProvider, type Roteiros } from '@bayeux/providers';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ const github = new GithubFalso();
 let amb: Ambiente;
 let http: ReturnType<typeof request>;
 let fake: FakeProvider;
+let roteiros: Roteiros | undefined;
 let projetoId: string;
 let board: ProjectFalso;
 let eventos: Evento[];
@@ -46,7 +47,7 @@ beforeEach(async () => {
   github.falharAtualizarCampo = 0;
   process.env.BAYEUX_BOARD_ESPERA_MS = '0';
   board = boardDoPainel(github);
-  fake = new FakeProvider();
+  fake = new FakeProvider(roteiros);
   amb = await criarAmbiente({ provedor: fake });
   http = request(amb.app.getHttpServer());
   eventos = [];
@@ -399,5 +400,41 @@ describe('várias issues', () => {
     expect(item(10).valores[campo('Status').id]!.valor).toBe('Ready');
     expect(item(11).valores[campo('Status').id]!.valor).toBe('Ready');
     expect(colunaEm(await ler(ws.id, t.id), q).porRepositorio).toEqual([]);
+  });
+});
+
+describe('ferramenta mover_coluna do agente', () => {
+  beforeAll(() => {
+    roteiros = {
+      inicial: [
+        { tipo: 'bayeux', nome: 'mover_coluna', args: { coluna: 'xyz' } },
+        { tipo: 'bayeux', nome: 'mover_coluna', args: { coluna: 'done', motivo: 'terminei' } },
+        { tipo: 'texto', texto: 'fim' },
+      ],
+      seguinte: [{ tipo: 'texto', texto: 'ok' }],
+    };
+  });
+  afterAll(() => {
+    roteiros = undefined;
+  });
+
+  it('move só a coluna (no board também) e erra com a lista de colunas', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const antes = await ler(projetoId, t.id);
+    await http.post(`/projetos/${projetoId}/tarefas/${t.id}/aprovar-origem`).set(amb.auth).expect(200);
+    await http.post(`/projetos/${projetoId}/tarefas/${t.id}/sessao`).set(amb.auth).expect(201);
+    for (let i = 0; i < 100 && fake.resultados.filter((r) => r.nome === 'mover_coluna').length < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    await esperar();
+    const [erro, ok] = fake.resultados.filter((r) => r.nome === 'mover_coluna');
+    expect(erro).toMatchObject({ erro: true, texto: expect.stringMatching(/Coluna xyz não existe\. Colunas: .*Done/) });
+    expect(ok).toMatchObject({ erro: false, texto: 'Tarefa em Done.' });
+    const depois = await ler(projetoId, t.id);
+    expect(colunaEm(depois, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('Done');
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toContainEqual({ singleSelectOptionId: 'st-done' });
+    // Só a coluna: o estado interno não muda por causa dela.
+    expect(depois.status).toBe(antes.status);
   });
 });
