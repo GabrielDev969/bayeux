@@ -298,6 +298,30 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
   }
 
   /**
+   * A pergunta da entrega vai abrir (v0.14): grava a assinatura do que ela mostra (árvore de conteúdo e texto do PR).
+   * O sim vale para essa assinatura. Sem andamento (tarefa de antes da v0.14), nada.
+   */
+  async registrarPrevia(tarefaId: string): Promise<void> {
+    if (!this.processo.andamento(tarefaId)) return;
+    const { tarefa } = this.tarefas.obter(this.projetoDe(tarefaId), tarefaId);
+    this.processo.gravarPrevia(tarefaId, await this.git.assinaturaDoWorktree(tarefa));
+  }
+
+  /**
+   * Antes de marcar o sim: o que a pergunta mostrou ainda é o que está no worktree? Se mudou, a prévia volta (pergunta
+   * nova, com a lista de agora) e lança 409, sem aprovar.
+   */
+  async conferirPrevia(tarefaId: string): Promise<void> {
+    const previa = this.processo.previa(tarefaId);
+    if (previa === null) return;
+    const projetoId = this.projetoDe(tarefaId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    if ((await this.git.assinaturaDoWorktree(tarefa)) === previa) return;
+    await this.sessoes.abrirEntrega(projetoId, tarefaId);
+    throw new EntregaMudou('A entrega mudou depois da prévia.');
+  }
+
+  /**
    * O usuário aprovou a entrega: conclui o `aprovar-entrega` da vez e anda (o `publicar` roda na mesma
    * requisição). Se a aprovação chega antes de a vez da equipe acabar, a equipe conclui junto. Só sem
    * andamento (tarefa de antes da v0.14) publica sem passo, como antes.
@@ -309,9 +333,11 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
       await this.publicar(projetoId, tarefaId, null);
       return;
     }
-    // A aprovação vale para o worktree de agora (a porta confere antes de publicar).
+    // A aprovação vale para o que a prévia mostrou (a porta confere antes de publicar, na vez da fila do commit).
+    // Sem prévia gravada (pergunta de antes desta versão), vale o worktree de agora.
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
-    this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura: await this.git.assinaturaDoWorktree(tarefa) });
+    const assinatura = this.processo.previa(tarefaId) ?? (await this.git.assinaturaDoWorktree(tarefa));
+    this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura });
     if (r.comEquipe) {
       const a = this.processo.andamento(tarefaId)!;
       this.processo.marcarEntregaGravada(tarefaId, false);

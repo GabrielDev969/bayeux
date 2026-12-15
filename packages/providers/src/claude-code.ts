@@ -19,7 +19,7 @@ import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conve
 import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
-import { ganchoGithub, negarEscritaGithub } from './github-negado.js';
+import { barreiraDoPush, ganchoGithub, negarEscritaGithub } from './github-negado.js';
 import {
   comandosForaDoIsolamento,
   configuracoesComVizinhos,
@@ -460,6 +460,8 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(isolamento ? { sandbox: isolamento } : {}),
         env: {
           ...ambiente,
+          // O push do agente para o GitHub falha mesmo se a leitura do comando deixar passar (o do Bayeux roda no daemon).
+          ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}),
           CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE,
           ...(isolamento ? { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' } : {}),
         },

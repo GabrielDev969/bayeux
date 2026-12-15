@@ -1,5 +1,6 @@
 import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
   },
 }));
 
-const { ClaudeCodeProvider, FakeProvider, MSG_GITHUB_NEGADO, negarEscritaGithub } = await import('../src/index.js');
+const { ClaudeCodeProvider, FakeProvider, MSG_GITHUB_NEGADO, negarEscritaGithub, barreiraDoPush } = await import('../src/index.js');
 type OpcoesSessao = import('../src/index.js').OpcoesSessao;
 type EventoAgente = import('../src/index.js').EventoAgente;
 
@@ -86,6 +87,46 @@ describe('negarEscritaGithub', () => {
     expect(bash('git worktree list', true)).toBeNull();
   });
 
+  it('nega os desvios da leitura do comando (revisão da v0.14)', () => {
+    const desvios = [
+      'echo push | xargs git',
+      "echo 'git push' | sh",
+      "bash <<< 'git push'",
+      'bash script.sh',
+      'git -c alias.p=push p',
+      'git config alias.p push && git p',
+      'git config --global url.x.pushInsteadOf https://github.com/',
+      'git send-pack origin HEAD',
+      'git http-push https://x/y',
+      'git subtree push --prefix d origin b',
+      'sudo -u me git push',
+      "env -S 'git push'",
+      'env -i git push',
+      'unset GIT_CONFIG_COUNT; git push',
+      'gh api graphql -f query="$(cat q.graphql)"',
+      "Q='mutation{x}'; gh api graphql -f query=\"$Q\"",
+      'gh api graphql -F query=@q.graphql',
+      'gh release create v1',
+      'gh repo edit --visibility public',
+      'gh label create x',
+      'gh workflow run ci.yml',
+      "gh alias set p 'pr create' && gh p",
+      'gh pr checkout 3',
+      'gh auth token',
+      'curl -X POST -H "Authorization: token $(gh auth token)" https://api.github.com/repos/x/y/issues',
+      'timeout 5 git push',
+      'nice -n 5 git push',
+      'git push`echo`',
+      'x=$(git push)',
+    ];
+    for (const c of desvios) expect(bash(c), c).toBe(MSG_GITHUB_NEGADO);
+  });
+
+  it('o gh só lê: view, list, status, diff, checks, search e api GET', () => {
+    for (const c of ['gh pr view 3', 'gh pr list', 'gh pr diff 3', 'gh pr checks 3', 'gh run list', 'gh search issues foo', 'gh auth status', 'gh api -X GET repos/x/y', "gh api graphql -f query='query{viewer{login}}'"])
+      expect(bash(c), c).toBeNull();
+  });
+
   it('só olha comandos de terminal', () => {
     expect(negarEscritaGithub('Write', { file_path: 'git push' }, { comProcesso: true })).toBeNull();
     expect(negarEscritaGithub('Bash', {}, { comProcesso: true })).toBeNull();
@@ -128,6 +169,8 @@ describe('a negação no provedor', () => {
     expect(d.hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: MSG_GITHUB_NEGADO });
     const livre = (await gancho({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'git status' } } as never, undefined, { signal: sinal })) as Record<string, unknown>;
     expect(livre).toEqual({});
+    // A barreira dura vai no ambiente do processo do agente.
+    expect(o.env).toMatchObject({ GIT_CONFIG_KEY_0: expect.stringContaining('pushInsteadOf') });
   });
 
   it('FakeProvider: o passo de permissão com git push vira aviso de negado, sem pergunta', async () => {
@@ -146,5 +189,43 @@ describe('a negação no provedor', () => {
     const fins = eventos.filter((e): e is Extract<EventoAgente, { tipo: 'ferramenta-fim' }> => e.tipo === 'ferramenta-fim');
     expect(fins).toHaveLength(2);
     for (const f of fins) expect(f).toMatchObject({ erro: true, saida: MSG_GITHUB_NEGADO });
+  });
+});
+
+/** Barreira dura: mesmo que a leitura do comando falhe, o git do agente não empurra para o GitHub. */
+describe('barreiraDoPush', () => {
+  let pasta: string;
+  beforeEach(async () => {
+    pasta = await mkdtemp(join(tmpdir(), 'bayeux-barreira-'));
+  });
+  afterEach(() => rm(pasta, { recursive: true, force: true }));
+
+  it('reescreve o push para o GitHub e para o site configurado; soma-se às GIT_CONFIG_* que já houver', () => {
+    const v = barreiraDoPush({ GIT_CONFIG_COUNT: '1', BAYEUX_GITHUB_WEB: 'http://127.0.0.1:9/' });
+    expect(v.GIT_CONFIG_KEY_0).toBeUndefined();
+    const valores = Object.entries(v).filter(([k]) => k.startsWith('GIT_CONFIG_VALUE_')).map(([, x]) => x);
+    expect(valores).toEqual(expect.arrayContaining(['https://github.com/', 'git@github.com:', 'ssh://git@github.com/', 'http://127.0.0.1:9/']));
+    expect(Number(v.GIT_CONFIG_COUNT)).toBe(1 + valores.length);
+    expect(v.GIT_CONFIG_KEY_1).toBe('url.bayeux-negado://.pushInsteadOf');
+  });
+
+  it('o git com esse ambiente não consegue empurrar para o remoto (e o sem ela consegue)', async () => {
+    const remoto = join(pasta, 'remoto.git');
+    const repo = join(pasta, 'repo');
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+    git(pasta, 'init', '--bare', '-q', remoto);
+    git(pasta, 'init', '-q', '-b', 'main', repo);
+    await writeFile(join(repo, 'a.txt'), 'a');
+    git(repo, 'add', '.');
+    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'a');
+    // O site do GitHub simulado aponta para a pasta do remoto: `file://<pasta>/` faz o papel de `https://github.com/`.
+    git(repo, 'remote', 'add', 'origin', `file://${pasta}/remoto.git`);
+    const env = { ...process.env, ...barreiraDoPush({ ...process.env, BAYEUX_GITHUB_WEB: `file://${pasta}` }) };
+    const negado = spawnSync('git', ['push', 'origin', 'main'], { cwd: repo, env, encoding: 'utf8' });
+    expect(negado.status).not.toBe(0);
+    expect(negado.stderr).toMatch(/bayeux-negado/);
+    // O fetch segue livre.
+    expect(spawnSync('git', ['fetch', 'origin'], { cwd: repo, env }).status).toBe(0);
+    expect(spawnSync('git', ['push', 'origin', 'main'], { cwd: repo, env: process.env }).status).toBe(0);
   });
 });

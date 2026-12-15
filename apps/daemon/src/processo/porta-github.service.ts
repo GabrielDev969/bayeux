@@ -3,7 +3,7 @@ import { travaDoPasso, type AndamentoProcesso, type ConteudoPergunta, type GitTa
 import { eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { tarefas as tabelaTarefas } from '../banco/schema';
-import { GitService } from '../git/git.service';
+import { GitService, type TravaDaPublicacao } from '../git/git.service';
 import { IssuesService } from '../git/issues.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ProcessoService } from './processo.service';
@@ -19,16 +19,10 @@ export interface PontePorta {
 
 export type AcaoEscrita = 'comentario' | 'campos';
 
-/** Resultado da conferência da trava: se valeu (consome a aprovação) ou onde ela está desligada. */
-interface Liberado {
-  trava: boolean;
-  semTrava: string | null;
-}
-
-/** O worktree mudou depois do sim: a aprovação não vale mais (a pergunta da entrega volta). */
+/** O worktree (ou o texto do PR) mudou depois do sim, ou da prévia: a aprovação não vale (a pergunta da entrega volta). */
 export class EntregaMudou extends ConflictException {
-  constructor() {
-    super({ mensagem: 'A entrega mudou depois da aprovação.' });
+  constructor(mensagem = 'A entrega mudou depois da aprovação.') {
+    super({ mensagem });
   }
 }
 
@@ -69,47 +63,49 @@ export class PortaGithubService implements OnModuleInit {
   // ── Publicar e tirar de rascunho ────────────────────────────────────────────
 
   /**
-   * Push e PR (em rascunho, se o passo disser). Com a trava ligada, exige a aprovação guardada com a assinatura do
-   * worktree de agora; se mudou, lança 409 e a pergunta da entrega volta. `tentarDeNovo` ("Tentar de novo" na tela,
-   * ação do usuário) no processo padrão segue como na v0.13, sem conferir.
+   * Push e PR (em rascunho, se o passo disser). Com a trava ligada, exige a aprovação guardada com a assinatura de
+   * agora, conferida dentro da vez da fila do commit (`TravaDaPublicacao`); se mudou, lança 409 e a pergunta da
+   * entrega volta. A aprovação é consumida na mesma vez, depois do sucesso: falhou o push, "Tentar de novo" ainda a
+   * usa (a assinatura é do conteúdo, não do `HEAD`). `tentarDeNovo` no processo padrão segue como na v0.13.
    */
   async publicar(tarefa: Tarefa, passo: PassoProcesso | null, opcoes: { tentarDeNovo?: boolean } = {}): Promise<GitTarefa[]> {
-    const liberado = await this.liberar(tarefa, passo, opcoes.tentarDeNovo ?? false);
-    const gits = await this.git.publicar(tarefa, passo?.rascunho ? { rascunho: true } : {});
-    this.depois(tarefa, liberado, 'Publicado');
+    const { trava, semTrava } = this.travaDe(tarefa, passo, opcoes.tentarDeNovo ?? false);
+    const gits = await this.git.publicar(tarefa, { ...(passo?.rascunho ? { rascunho: true } : {}), ...(trava ? { trava } : {}) });
+    if (semTrava) this.registrar(tarefa, `Publicado sem aprovação (${semTrava}).`);
     return gits;
   }
 
   /** "Ready for review" do PR, pela mesma regra do `publicar`. */
   async tirarRascunho(tarefa: Tarefa, passo: PassoProcesso | null): Promise<GitTarefa[]> {
-    const liberado = await this.liberar(tarefa, passo, false);
-    const gits = await this.git.tirarRascunho(tarefa);
-    this.depois(tarefa, liberado, 'PR tirado de rascunho');
+    const { trava, semTrava } = this.travaDe(tarefa, passo, false);
+    const gits = await this.git.tirarRascunho(tarefa, trava ?? undefined);
+    if (semTrava) this.registrar(tarefa, `PR tirado de rascunho sem aprovação (${semTrava}).`);
     return gits;
   }
 
-  /** Depois de escrever: a aprovação usada é consumida; sem trava, a escrita fica registrada. */
-  private depois(tarefa: Tarefa, liberado: Liberado, feito: string): void {
-    if (liberado.trava) this.processo.gravarAprovacao(tarefa.id, null);
-    if (liberado.semTrava) this.registrar(tarefa, `${feito} sem aprovação (${liberado.semTrava}).`);
-  }
-
-  /** Confere a trava antes de escrever (a aprovação só é consumida depois do sucesso). */
-  private async liberar(tarefa: Tarefa, passo: PassoProcesso | null, tentarDeNovo: boolean): Promise<Liberado> {
+  /** A trava que vale para esta publicação (`null` se não confere) e, desligada, onde. */
+  private travaDe(tarefa: Tarefa, passo: PassoProcesso | null, tentarDeNovo: boolean): { trava: TravaDaPublicacao | null; semTrava: string | null } {
     const a = this.processo.andamento(tarefa.id);
     // Sem processo (tarefa de antes da v0.14): a aprovação é a da pergunta da entrega, que acabou de acontecer.
-    if (!a) return { trava: false, semTrava: null };
-    const trava = passo ? travaDoPasso(a.processo, passo) : a.processo.trava;
-    if (!trava) return { trava: false, semTrava: this.ondeDesligada(passo) };
-    if (tentarDeNovo && a.padrao) return { trava: true, semTrava: null };
-    const aprovacao = this.processo.aprovacao(tarefa.id);
-    if (!aprovacao) throw new ConflictException({ mensagem: SEM_APROVACAO });
-    if ((await this.git.assinaturaDoWorktree(tarefa)) !== aprovacao.assinatura) {
-      this.processo.gravarAprovacao(tarefa.id, null);
-      await this.reabrirAprovacao(tarefa, a, passo);
-      throw new EntregaMudou();
-    }
-    return { trava: true, semTrava: null };
+    if (!a) return { trava: null, semTrava: null };
+    const ligada = passo ? travaDoPasso(a.processo, passo) : a.processo.trava;
+    if (!ligada) return { trava: null, semTrava: this.ondeDesligada(passo) };
+    if (tentarDeNovo && a.padrao) return { trava: null, semTrava: null };
+    return {
+      semTrava: null,
+      trava: {
+        conferir: async () => {
+          const aprovacao = this.processo.aprovacao(tarefa.id);
+          if (!aprovacao) throw new ConflictException({ mensagem: SEM_APROVACAO });
+          if ((await this.git.assinaturaDoWorktree(tarefa)) !== aprovacao.assinatura) {
+            this.processo.gravarAprovacao(tarefa.id, null);
+            await this.reabrirAprovacao(tarefa, this.processo.andamento(tarefa.id) ?? a, passo);
+            throw new EntregaMudou();
+          }
+        },
+        consumir: () => this.processo.gravarAprovacao(tarefa.id, null),
+      },
+    };
   }
 
   /** O passo `aprovar-entrega` antes de `passo` volta a esperar o usuário (os seguintes a pendente) e a pergunta volta. */
@@ -173,6 +169,21 @@ export class PortaGithubService implements OnModuleInit {
     const a = this.processo.andamento(tarefaId);
     const passo = a?.passoAtual ? (a.processo.passos.find((p) => p.id === a.passoAtual) ?? null) : null;
     return this.escrever(tarefa, passo, acao, alvo, previa, fazer, campos);
+  }
+
+  /**
+   * `mover_coluna` do agente (v0.14): a coluna que o passo da vez declara (`coluna` ou `colunaAoTerminar`) segue
+   * direto, porque aprovar o processo a autorizou; qualquer outra passa pela trava como campo (`coluna`).
+   */
+  async moverColuna(tarefaId: string, coluna: string, alvo: string, fazer: () => Promise<void>) {
+    const a = this.processo.andamento(tarefaId);
+    const passo = a?.passoAtual ? (a.processo.passos.find((p) => p.id === a.passoAtual) ?? null) : null;
+    const igual = (c: string | undefined) => !!c && c.trim().toLowerCase() === coluna.trim().toLowerCase();
+    if (passo && (igual(passo.coluna) || igual(passo.colunaAoTerminar))) {
+      await fazer();
+      return 'feito' as const;
+    }
+    return this.escrever(this.tarefaDe(tarefaId), passo, 'campos', alvo, `vai mover para a coluna ${coluna}`, fazer, ['coluna']);
   }
 
   /** Há uma escrita esperando a resposta desta pergunta `github`? */

@@ -1,7 +1,7 @@
 import { AndamentoProcesso, SessaoDetalhe, TarefaDetalhe, type Pergunta } from '@bayeux/core';
 import { FakeProvider, MSG_GITHUB_NEGADO, ROTEIRO_PADRAO, type PassoRoteiro, type Roteiros } from '@bayeux/providers';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { BANCO, type Banco } from '../src/banco/banco';
 import { tarefasProcesso } from '../src/banco/schema';
 import { GitService } from '../src/git/git.service';
 import { IssuesService } from '../src/git/issues.service';
+import { PortaGithubService } from '../src/processo/porta-github.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { GithubFalso } from './github-falso';
 
@@ -315,5 +316,118 @@ describe('atualizar_campos_issue', () => {
     await aprovar(c, pergunta);
     t = await tarefa(c);
     expect(t.campos.prioridade).toBe('P1');
+  });
+});
+
+describe('revisão da v0.14: assinatura do conteúdo, prévia e fila do commit', () => {
+  it('push que falha depois do commit: "Tentar de novo" publica sem pedir aprovação outra vez', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_RASCUNHO });
+    await iniciar(c);
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    // O remoto recusa o push (o commit local já foi feito quando o push falha).
+    const gancho = join(c.remoto, 'hooks', 'pre-receive');
+    await writeFile(gancho, '#!/bin/sh\necho recusado >&2\nexit 1\n', { mode: 0o755 });
+    await c.http.post(`${c.rota}/sessao/perguntas/${entrega.id}`).set(c.amb.auth).send({ tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    expect(github.prs).toEqual([]);
+    await esperar(async () => (await andamento(c)).passos.find((p) => p.id === 'publicar')?.estado === 'falhou');
+    expect(aprovacaoNoBanco(c)).not.toBeNull();
+    await rm(gancho);
+    await c.http.post(`${c.rota}/git/publicar`).set(c.amb.auth).expect(200);
+    expect(github.prs).toHaveLength(1);
+    expect(await perguntaPendente(c, 'entrega')).toBeUndefined();
+    expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'aprovacao:concluido', 'publicar:concluido']);
+    expect(aprovacaoNoBanco(c)).toBeNull();
+  });
+
+  it('o worktree muda entre a prévia e o sim: 409 "mudou depois da prévia", sem PR, e a prévia volta com a lista nova', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_RASCUNHO });
+    await iniciar(c);
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    const pasta = (await tarefa(c)).pasta;
+    const worktree = join(c.amb.dirBase, 'worktrees', c.projetoId, pasta.split('/').pop()!);
+    await writeFile(join(worktree, 'src', 'depois.ts'), 'export const escondido = true;\n');
+    const r = await aprovar(c, entrega, 409);
+    expect(r.body.mensagem).toBe('A entrega mudou depois da prévia.');
+    expect(github.prs).toEqual([]);
+    expect(branchesNoRemoto(c)).toEqual(['main']);
+    const devolta = await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(devolta.id).not.toBe(entrega.id);
+    expect(devolta.conteudo.tipo === 'entrega' && devolta.conteudo.arquivos.map((a) => a.caminho)).toContain('src/depois.ts');
+    expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'aprovacao:aguardando-usuario', 'publicar:pendente']);
+    await aprovar(c, devolta);
+    expect(github.prs).toHaveLength(1);
+  });
+
+  it('a conferência e o consumo da aprovação ficam na vez da fila: duas publicações ao mesmo tempo, um PR só', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_CONFERIR_DEPOIS });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    await esperar(() => perguntaPendente(c, 'ajuda'));
+    const t = await tarefa(c);
+    const a = await andamento(c);
+    const publicar = a.processo.passos.find((p) => p.acao === 'publicar')!;
+    const porta = c.amb.app.get(PortaGithubService);
+    const r = await Promise.allSettled([porta.publicar(t, publicar), porta.publicar(t, publicar)]);
+    expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const recusa = r.find((x): x is PromiseRejectedResult => x.status === 'rejected')!;
+    expect((recusa.reason as { getResponse(): { mensagem: string } }).getResponse().mensagem).toMatch(/aprovada antes de publicar/);
+    expect(github.prs).toHaveLength(1);
+    expect(github.pedidos.filter((p) => p.startsWith('POST ') && p.includes('/pulls'))).toHaveLength(1);
+  });
+});
+
+describe('colunas no processo próprio', () => {
+  const nomesDasColunas = async (c: Cenario) => {
+    const { quadros } = (await c.http.get(`/projetos/${c.projetoId}/quadros`).set(c.amb.auth).expect(200)).body as { quadros: { tipo: string; colunas: { id: string; nome: string }[] }[] };
+    const local = quadros.find((q) => q.tipo === 'local')!;
+    return async () => {
+      const t = await tarefa(c);
+      return t.colunas.map((x) => local.colunas.find((k) => k.id === x.colunaId)?.nome).filter(Boolean);
+    };
+  };
+
+  it('a mudança de estado não move a coluna pelo papel (no padrão, move)', async () => {
+    const proprio = await montar(roteiro(ENTREGAR), { processo: processoComTrava(true) });
+    const colunaProprio = await nomesDasColunas(proprio);
+    expect(await colunaProprio()).toEqual(['Na fila']);
+    await iniciar(proprio);
+    await esperar(() => perguntaPendente(proprio, 'entrega'));
+    expect((await tarefa(proprio)).status).toBe('para-revisar');
+    expect(await colunaProprio()).toEqual(['Na fila']);
+
+    const padrao = await montar(roteiro(ENTREGAR));
+    const colunaPadrao = await nomesDasColunas(padrao);
+    await iniciar(padrao);
+    await esperar(() => perguntaPendente(padrao, 'entrega'));
+    await esperar(async () => (await colunaPadrao()).join() === 'Para revisar');
+  });
+
+  it('mover_coluna: a coluna do passo da vez segue direto; outra vira a pergunta github e só muda com o sim', async () => {
+    const c = await montar(
+      roteiro([
+        { tipo: 'bayeux', nome: 'mover_coluna', args: { coluna: 'Trabalhando' } },
+        { tipo: 'bayeux', nome: 'mover_coluna', args: { coluna: 'Pronto' } },
+        { tipo: 'texto', texto: 'Colunas pedidas.' },
+      ]),
+      {
+        processo: `nome: Colunas
+passos:
+  - codigo: { quem: equipe, coluna: Trabalhando }
+  - aprovacao: { quem: usuario, acao: aprovar-entrega }
+  - publicar: { quem: bayeux, acao: publicar }
+`,
+      },
+    );
+    const coluna = await nomesDasColunas(c);
+    await iniciar(c);
+    const pergunta = await esperar(() => perguntaPendente(c, 'github'));
+    expect(pergunta.conteudo).toMatchObject({ tipo: 'github', acao: 'campos' });
+    expect(pergunta.conteudo.tipo === 'github' && pergunta.conteudo.previa).toMatch(/coluna Pronto/);
+    const [direto, pedido] = c.fake.resultados.filter((r) => r.nome === 'mover_coluna');
+    expect(direto).toMatchObject({ erro: false, texto: 'Tarefa em Trabalhando.' });
+    expect(pedido!.texto).toMatch(/aprovação do usuário/);
+    expect(await coluna()).toEqual(['Trabalhando']);
+    await aprovar(c, pergunta);
+    expect(await coluna()).toEqual(['Pronto']);
   });
 });

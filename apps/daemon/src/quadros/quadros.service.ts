@@ -35,7 +35,7 @@ import { and, asc, eq, max } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
-import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
+import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues, tarefasProcesso } from '../banco/schema';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
@@ -195,6 +195,18 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
 
   /** O agente move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
   moverPorNome(projetoId: string, tarefaId: string, nome: string): string {
+    const achadas = this.colunasPorNome(projetoId, tarefaId, nome);
+    for (const a of achadas)
+      this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
+    return nomeDaColunaNoPrompt(achadas[0]!.coluna.nome);
+  }
+
+  /** Nome da coluna `nome` como o `moverPorNome` a acharia, sem mover (400 com a lista se não existe). */
+  nomeDaColunaParaMover(projetoId: string, tarefaId: string, nome: string): string {
+    return nomeDaColunaNoPrompt(this.colunasPorNome(projetoId, tarefaId, nome)[0]!.coluna.nome);
+  }
+
+  private colunasPorNome(projetoId: string, tarefaId: string, nome: string): { quadroId: string; coluna: Coluna }[] {
     const alvo = nomeDaColunaNoPrompt(nome).toLowerCase();
     const achadas = this.quadrosDaTarefa(projetoId, tarefaId).flatMap((q) => {
       const c = q.colunas.find((x) => nomeDaColunaNoPrompt(x.nome).toLowerCase() === alvo);
@@ -205,9 +217,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
         mensagem: `Coluna ${nome} não existe. Colunas: ${this.nomesDasColunas(projetoId, tarefaId).join(', ')}.`,
       });
     }
-    for (const a of achadas)
-      this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
-    return nomeDaColunaNoPrompt(achadas[0]!.coluna.nome);
+    return achadas;
   }
 
   // ── Colunas ─────────────────────────────────────────────────────────────────
@@ -442,6 +452,9 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     para: StatusTarefa,
     origemStatus: 'usuario' | 'agente' | 'sistema',
   ): void {
+    // Processo de entrega próprio (v0.14): aprovar o processo autoriza só as colunas que cada passo declara; a coluna
+    // muda pelo passo ou pelo usuário, nunca pelo papel do estado. O processo padrão segue como na v0.13.
+    if (this.banco.select({ padrao: tarefasProcesso.padrao }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get()?.padrao === false) return;
     const dono = this.dono(projetoId);
     this.garantirLocal(dono, false);
     const papel = PAPEL_DO_STATUS[para];

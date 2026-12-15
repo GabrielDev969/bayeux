@@ -172,21 +172,41 @@ export class ProcessoService {
     return l?.entrega ? EntradaEntrega.parse(JSON.parse(l.entrega)) : null;
   }
 
-  /** A aprovação do usuário guardada (`{ em, assinatura }` do worktree no momento do sim); `null` sem aprovação. */
-  aprovacao(tarefaId: string): { em: string; assinatura: string } | null {
+  private lerAprovacao(tarefaId: string): { previa?: unknown; em?: unknown; assinatura?: unknown } {
     const l = this.banco.select({ aprovacao: tarefasProcesso.aprovacao }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
-    if (!l?.aprovacao) return null;
-    const a = JSON.parse(l.aprovacao) as { em?: unknown; assinatura?: unknown };
+    return l?.aprovacao ? (JSON.parse(l.aprovacao) as { previa?: unknown; em?: unknown; assinatura?: unknown }) : {};
+  }
+
+  private escreverAprovacao(tarefaId: string, valor: object | null): void {
+    this.banco
+      .update(tarefasProcesso)
+      .set({ aprovacao: valor ? JSON.stringify(valor) : null, atualizadoEm: new Date().toISOString() })
+      .where(eq(tarefasProcesso.tarefaId, tarefaId))
+      .run();
+  }
+
+  /** A aprovação do usuário guardada (`{ em, assinatura }` do que a prévia mostrou); `null` sem aprovação. */
+  aprovacao(tarefaId: string): { em: string; assinatura: string } | null {
+    const a = this.lerAprovacao(tarefaId);
     return typeof a.em === 'string' && typeof a.assinatura === 'string' ? { em: a.em, assinatura: a.assinatura } : null;
   }
 
-  /** Guarda a aprovação (ou a consome, com `null`). */
+  /** Guarda a aprovação (mantém a assinatura da prévia) ou a consome, com `null` (a prévia sai junto). */
   gravarAprovacao(tarefaId: string, aprovacao: { em: string; assinatura: string } | null): void {
-    this.banco
-      .update(tarefasProcesso)
-      .set({ aprovacao: aprovacao ? JSON.stringify(aprovacao) : null, atualizadoEm: new Date().toISOString() })
-      .where(eq(tarefasProcesso.tarefaId, tarefaId))
-      .run();
+    if (!aprovacao) return this.escreverAprovacao(tarefaId, null);
+    const { previa } = this.lerAprovacao(tarefaId);
+    this.escreverAprovacao(tarefaId, { ...(typeof previa === 'string' ? { previa } : {}), ...aprovacao });
+  }
+
+  /** Assinatura do que a pergunta da entrega mostrou (gravada ao abrir a pergunta); `null` se não há. */
+  previa(tarefaId: string): string | null {
+    const { previa } = this.lerAprovacao(tarefaId);
+    return typeof previa === 'string' ? previa : null;
+  }
+
+  /** Uma prévia nova (pergunta da entrega aberta): grava a assinatura dela e descarta a aprovação anterior. */
+  gravarPrevia(tarefaId: string, assinatura: string): void {
+    this.escreverAprovacao(tarefaId, { previa: assinatura });
   }
 
   /** Marca (ou limpa) que a equipe entregou sem pergunta e o fim da vez ainda vai fechar o passo. */

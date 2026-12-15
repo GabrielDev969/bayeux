@@ -755,7 +755,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
    */
   private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
     // Com processo, só se aprova a entrega no passo `aprovar-entrega` (409 fora dele, sem marcar a pergunta).
-    if (aprovada) this.execucao.conferirAprovacao(linha.tarefaId);
+    if (aprovada) {
+      this.execucao.conferirAprovacao(linha.tarefaId);
+      // O que a pergunta mostrou mudou: a prévia volta (pergunta nova) e o sim não vale (409).
+      await this.execucao.conferirPrevia(linha.tarefaId);
+    }
     this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
     if (aprovada) {
       // Processo de entrega (v0.14): conclui o passo `aprovar-entrega`; o passo `publicar` faz o commit, o push
@@ -805,6 +809,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       this.avisar(linha.id, 'O processo chegou à aprovação, mas não há entrega gravada nesta tarefa. Peça ao agente para entregar com `entregar_para_revisao`.', 'erro');
       return;
     }
+    // A assinatura da prévia antes de ler a lista: o que mudar depois dela invalida o sim.
+    await this.execucao.registrarPrevia(tarefaId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     const pastaDados = dadosDe(this.banco, buscarProjeto(this.banco, projetoId)).relativa;
     const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
@@ -1397,7 +1403,17 @@ ${r.resumo}
       },
       moverColuna: async (coluna) => {
         try {
-          return `Tarefa em ${this.quadros.moverPorNome(projetoId, tarefaId, coluna)}.`;
+          // Coluna inexistente erra já, com a lista; a mudança passa pela porta (v0.14): no processo próprio, só a
+          // coluna que o passo da vez declara segue sem a aprovação do usuário.
+          const nome = this.quadros.nomeDaColunaParaMover(projetoId, tarefaId, coluna);
+          const issues = this.git.issuesDaTarefa(this.tarefas.obter(projetoId, tarefaId).tarefa);
+          const alvo = issues.length ? issues.map((i) => `${i.repo}#${i.numero}`).join(', ') : `tarefa ${codigo}`;
+          const r = await this.porta.moverColuna(tarefaId, nome, alvo, async () => {
+            this.quadros.moverPorNome(projetoId, tarefaId, nome);
+          });
+          if (r === 'feito') return `Tarefa em ${nome}.`;
+          if (r === 'pergunta') return `Pedi a aprovação do usuário para mover a tarefa para ${nome}; o Bayeux move com o sim. Siga com o resto do trabalho.`;
+          throw new ErroFerramenta('Mudar a coluna precisa da aprovação do usuário e a tarefa não tem conversa para perguntar.');
         } catch (erro) {
           return comoErroDaFerramenta(erro);
         }
@@ -1482,6 +1498,8 @@ ${r.resumo}
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
+        // O sim vale para o que esta prévia mostra (worktree e texto do PR de agora).
+        await this.execucao.registrarPrevia(tarefaId);
         await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
         const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
         return this.traduzir(

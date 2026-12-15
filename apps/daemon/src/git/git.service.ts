@@ -13,7 +13,8 @@ import {
 } from '@bayeux/core';
 import { and, eq, ne } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, mkdtemp, readdir, realpath, rm, stat, utimes } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, posix, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { projetos, tarefasGit } from '../banco/schema';
@@ -63,7 +64,48 @@ import {
   urlDoOrigin,
 } from './repositorio';
 
+/**
+ * Trava de aprovação da publicação (v0.14): `conferir` roda dentro da vez da fila da tarefa, antes de qualquer commit
+ * (lança para não publicar); `consumir`, na mesma vez, depois do sucesso.
+ */
+export interface TravaDaPublicacao {
+  conferir(): Promise<void>;
+  consumir(): void;
+}
+
 const sha256 = (texto: string): string => createHash('sha256').update(texto).digest('hex');
+
+/**
+ * Árvore (`git write-tree`) do que `git add -A` com `fora` deixaria no índice, sem tocar no índice de verdade: copia o
+ * índice para um arquivo temporário (`GIT_INDEX_FILE`) e prepara lá.
+ */
+async function arvoreDoConteudo(topo: string, fora: string[], repoId: string): Promise<string> {
+  const temp = await mkdtemp(join(tmpdir(), 'bayeux-assinatura-'));
+  try {
+    const indice = join(temp, 'index');
+    const atual = await git(topo, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    if (atual.codigo === 0) {
+      // A cópia guarda as datas do índice de verdade: o git só confia no cache de `stat` como confiaria nele (um
+      // índice "mais novo" que o arquivo esconderia uma mudança feita no mesmo segundo, com o mesmo tamanho).
+      const origem = atual.saida.trim();
+      const datas = await stat(origem).catch(() => null);
+      if (datas) {
+        await copyFile(origem, indice);
+        await utimes(indice, datas.atime, datas.mtime);
+      }
+    }
+    const env = { GIT_INDEX_FILE: indice };
+    const passo = async (args: string[]) => {
+      const r = await git(topo, args, { env });
+      if (r.codigo !== 0) throw new BadRequestException({ mensagem: `Não foi possível ler o worktree de ${repoId || 'tarefa'}: ${r.erro.trim() || r.codigo}` });
+      return r.saida.trim();
+    };
+    await passo(['add', '-A', '--', '.', ...fora.map((f) => `:(exclude)${f}`)]);
+    return await passo(['write-tree']);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
 
 /** Trecho de um entregável no corpo do PR. */
 const LIMITE_SECAO = 3000;
@@ -606,17 +648,24 @@ export class GitService {
    * Falha: grava o motivo em `erroPublicacao` e lança (a tarefa fica em Para revisar). Devolve o git de cada
    * repositório (um só no projeto de um repositório).
    */
-  publicar(tarefa: Tarefa, opcoes: { rascunho?: boolean } = {}): Promise<GitTarefa[]> {
+  publicar(tarefa: Tarefa, opcoes: { rascunho?: boolean; trava?: TravaDaPublicacao } = {}): Promise<GitTarefa[]> {
     return this.fila.rodar(tarefa.id, async () => {
-      if (this.linhasDoWorkspace(tarefa).length) return this.publicarWorkspace(tarefa, opcoes);
-      const linha = linhaGit(this.banco, tarefa.id);
-      if (!linha?.worktree)
-        throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
-      try {
-        return [await this.publicarNoWorktree(tarefa, linha.worktree, opcoes)];
-      } catch (erro) {
-        throw this.falhaAoPublicar(tarefa, '', erro);
+      // A trava (v0.14) confere a aprovação na mesma vez da fila do commit: nada muda entre conferir e publicar.
+      await opcoes.trava?.conferir();
+      let gits: GitTarefa[];
+      if (this.linhasDoWorkspace(tarefa).length) gits = await this.publicarWorkspace(tarefa, opcoes);
+      else {
+        const linha = linhaGit(this.banco, tarefa.id);
+        if (!linha?.worktree)
+          throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
+        try {
+          gits = [await this.publicarNoWorktree(tarefa, linha.worktree, opcoes)];
+        } catch (erro) {
+          throw this.falhaAoPublicar(tarefa, '', erro);
+        }
       }
+      opcoes.trava?.consumir();
+      return gits;
     });
   }
 
@@ -649,53 +698,46 @@ export class GitService {
   }
 
   /** Tira de rascunho o PR aberto de cada repositório da tarefa (v0.14). Devolve o git de cada repositório. */
-  tirarRascunho(tarefa: Tarefa): Promise<GitTarefa[]> {
+  tirarRascunho(tarefa: Tarefa, trava?: TravaDaPublicacao): Promise<GitTarefa[]> {
     return this.fila.rodar(tarefa.id, async () => {
+      await trava?.conferir();
       const linhas = this.linhasDoWorkspace(tarefa);
       const todas = linhas.length ? linhas : [linhaGit(this.banco, tarefa.id)].filter((l): l is LinhaGit => !!l);
       const abertas = todas.filter((l) => l.repo && l.prNumero && l.prEstado === 'aberto');
       if (!abertas.length) throw new BadRequestException({ mensagem: 'A tarefa não tem PR aberto para tirar de rascunho.' });
       const provedor = await this.github.provedor();
       for (const l of abertas) await provedor.marcarPronto(l.repo!, l.prNumero!);
+      trava?.consumir();
       return linhas.length ? this.dosRepositorios(tarefa) : [this.obter(tarefa.id)!];
     });
   }
 
   /**
-   * Assinatura do que a publicação levaria (v0.14, trava de aprovação): por worktree, o sha do `HEAD`, o hash do
-   * `git status --porcelain` (com os arquivos novos), o do `git diff HEAD --binary` e o do conteúdo dos arquivos
-   * novos, fora o que o commit deixa de fora (a pasta da tarefa, `.bayeux/`). Em ordem de repositório. Mudou
-   * qualquer coisa no worktree, a assinatura muda. Sem worktree: `''`.
+   * Assinatura do que a publicação levaria (v0.14, trava de aprovação): por worktree, em ordem de repositório, a
+   * árvore de conteúdo que o commit gravaria (`git add -A` com o que o commit deixa de fora, num índice temporário, e
+   * `git write-tree`) e o hash do título e da descrição do PR. Não depende do `HEAD`: depois de um commit feito e de
+   * um push que falhou, a assinatura é a mesma ("Tentar de novo" não pede aprovação outra vez). Sem worktree: `''`.
    */
   async assinaturaDoWorktree(tarefa: Tarefa): Promise<string> {
     const linhas = this.linhasDoWorkspace(tarefa);
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
     const pares = linhas.length
-      ? linhas.filter((l) => l.worktree).map((l) => ({ id: l.repoId, pasta: l.worktree!, fora: this.foraDoCommitDoWorkspace(projeto) }))
-      : [linhaGit(this.banco, tarefa.id)].filter((l) => l?.worktree).map((l) => ({ id: '', pasta: l!.worktree!, fora: [dadosDe(this.banco, projeto).tarefas] }));
+      ? linhas.filter((l) => l.worktree).map((l) => ({ id: l.repoId, pasta: l.worktree!, fora: this.foraDoCommitDoWorkspace(projeto), raizTextos: projeto.caminho, repo: l.repo, linha: l as LinhaGit | null }))
+      : [linhaGit(this.banco, tarefa.id)]
+          .filter((l): l is LinhaGit => !!l?.worktree)
+          .map((l) => ({ id: '', pasta: l.worktree!, fora: [dadosDe(this.banco, projeto).tarefas], raizTextos: l.worktree!, repo: l.repo, linha: null as LinhaGit | null }));
     const partes: string[] = [];
     for (const p of pares.sort((a, b) => a.id.localeCompare(b.id))) {
-      if (!(await existe(p.pasta))) {
+      let arvore: string;
+      if (await existe(p.pasta)) arvore = await arvoreDoConteudo((await raizDoRepositorio(p.pasta)) ?? p.pasta, p.fora, p.id);
+      // Repositório de workspace sem worktree: o que iria ao PR é a árvore da branch no repositório principal.
+      else if (p.linha) arvore = (await this.arvoreDaBranch(projeto, p.linha)) ?? 'sem-worktree';
+      else {
         partes.push(`${p.id}:sem-worktree`);
         continue;
       }
-      const topo = (await raizDoRepositorio(p.pasta)) ?? p.pasta;
-      const filtro = ['--', '.', ...p.fora.map((f) => `:(exclude)${f}`)];
-      const ler = async (args: string[]) => {
-        const r = await git(topo, args);
-        if (r.codigo !== 0) throw new BadRequestException({ mensagem: `Não foi possível ler o worktree de ${p.id || 'tarefa'}: ${r.erro.trim() || r.codigo}` });
-        return r.saida;
-      };
-      const head = (await ler(['rev-parse', 'HEAD'])).trim();
-      const status = await ler(['status', '--porcelain=v1', '-uall', ...filtro]);
-      const diff = await ler(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', ...filtro]);
-      const novos = (await ler(['ls-files', '--others', '--exclude-standard', '-z', ...filtro])).split('\0').filter(Boolean).sort();
-      const conteudo = createHash('sha256');
-      for (const f of novos) {
-        conteudo.update(`${f}\0`);
-        conteudo.update(await readFile(join(topo, f)).catch(() => Buffer.from('<ilegivel>')));
-      }
-      partes.push(`${p.id}:${head}:${sha256(status)}:${sha256(diff)}:${conteudo.digest('hex')}`);
+      const textos = await this.textosDaPublicacao(tarefa, p.raizTextos, p.repo);
+      partes.push(`${p.id}:${arvore}:${sha256(`${textos.tituloPr}\0${textos.corpoPr}`)}`);
     }
     return partes.join('|');
   }
@@ -974,6 +1016,15 @@ export class GitService {
     for (const l of linhas) this.avisar(tarefa.projetoId, tarefa.id, l.repoId);
     this.logger.log(`${tarefa.codigo}: entrega publicada nos repositórios ${linhas.map((l) => l.repoId).join(', ')}.`);
     return this.dosRepositorios(tarefa);
+  }
+
+  /** Árvore da branch da tarefa no repositório principal do workspace (worktree removido); `null` se não dá para ler. */
+  private async arvoreDaBranch(ws: LinhaProjeto, linha: LinhaGit): Promise<string | null> {
+    const r = (await this.workspaces.repositorios(ws.id)).find((x) => x.id === linha.repoId);
+    const topo = r ? await raizDoRepositorio(buscarProjeto(this.banco, r.projetoId).caminho) : null;
+    if (!topo || !branchValida(linha.branch)) return null;
+    const a = await git(topo, ['rev-parse', '--verify', '--quiet', `refs/heads/${linha.branch}^{tree}`]);
+    return a.codigo === 0 ? a.saida.trim() : null;
   }
 
   /**
