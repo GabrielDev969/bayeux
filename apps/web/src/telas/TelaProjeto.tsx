@@ -14,8 +14,11 @@ import { McpsPadrao } from './McpsPadrao';
 import { GitDoProjeto } from '@/git/GitDoProjeto';
 import { EquipeEVerificacao } from './EquipeEVerificacao';
 import { Carregando } from '@/componentes/Carregando';
+import { SecaoBoard } from '@/quadros/SecaoBoard';
+import { useQuadros } from '@/quadros/useQuadros';
 
-export function TelaProjeto({ id }: { id: string }) {
+export function TelaProjeto({ id, secao }: { id: string; secao?: 'board' }) {
+  const { quadros } = useQuadros(id);
   const { cliente, projetos, despacharAbas, ir, contas, focarProjeto } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -165,6 +168,8 @@ export function TelaProjeto({ id }: { id: string }) {
       <McpsPadrao projetoId={id} />
 
       <GitDoProjeto projetoId={id} />
+
+      <SecaoBoard projetoId={id} quadros={quadros} rolar={secao === 'board'} />
 
       <EquipeEVerificacao projetoId={id} />
 

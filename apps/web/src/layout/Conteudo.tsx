@@ -94,9 +94,9 @@ export function Conteudo({ aoCriarProjeto, aoCriarWorkspace }: { aoCriarProjeto:
     case 'biblioteca':
       return <TelaBiblioteca key={pagina.novoPacote ? `docs:${pagina.novoPacote.id}` : (pagina.aba ?? 'itens')} abaInicial={pagina.aba} novoPacote={pagina.novoPacote} />;
     case 'projeto':
-      return <TelaProjeto key={id} id={id} />;
+      return <TelaProjeto key={id} id={id} secao={pagina.secao} />;
     case 'workspace':
-      return <TelaWorkspace key={id} id={id} />;
+      return <TelaWorkspace key={id} id={id} secao={pagina.secao} />;
     case 'grafo':
       return <TelaGrafo key={id} projetoId={id} noInicial={pagina.noId} />;
     case 'instrucoes':

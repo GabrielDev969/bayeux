@@ -110,6 +110,15 @@ import {
   ConfigNotificacoes,
   GitDaTarefa,
   PreviaDaTarefa,
+  ListaQuadros,
+  QuadroBoard,
+  Coluna,
+  PropostaBoard,
+  ResultadoLeituraBoard,
+  type ConfigurarBoard,
+  type CriarColuna,
+  type EditarColuna,
+  type TirarColuna,
   type PreviaPublicacao,
   PrDetalhe,
   type ResponderComentarioPr,
@@ -130,6 +139,8 @@ const rotaPacote = (id: string, versao: string) =>
   `/biblioteca/docs/${encodeURIComponent(id)}/${encodeURIComponent(versao)}`;
 const rotaCriacao = (id: string) => `/biblioteca/docs/criacoes/${encodeURIComponent(id)}`;
 const rotaDocsProjeto = (projetoId: string) => `/projetos/${encodeURIComponent(projetoId)}/docs`;
+
+const rotaProjeto = (projetoId: string) => `/projetos/${encodeURIComponent(projetoId)}`;
 
 const rotaItem = (tipo: TipoItem, id: string) =>
   `/biblioteca/itens/${tipo}/${encodeURIComponent(id)}`;
@@ -1174,6 +1185,43 @@ export class ClienteDaemon {
 
   gitDoProjeto(projetoId: string): Promise<GitDoProjeto> {
     return this.req('GET', `/projetos/${encodeURIComponent(projetoId)}/git`, GitDoProjeto);
+  }
+
+  // ── Boards e colunas (v0.13) ──
+  quadros(projetoId: string): Promise<ListaQuadros> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/quadros`, ListaQuadros);
+  }
+
+  ligarBoard(projetoId: string, link: string): Promise<ResultadoLeituraBoard> {
+    return this.req('POST', `${rotaProjeto(projetoId)}/board`, ResultadoLeituraBoard, { link });
+  }
+
+  propostaBoard(projetoId: string, quadroId: string): Promise<PropostaBoard> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/proposta`, PropostaBoard);
+  }
+
+  configurarBoard(projetoId: string, quadroId: string, config: ConfigurarBoard): Promise<QuadroBoard> {
+    return this.req('PUT', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/configuracao`, QuadroBoard, config);
+  }
+
+  lerBoard(projetoId: string, quadroId: string): Promise<ResultadoLeituraBoard> {
+    return this.req('POST', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/ler`, ResultadoLeituraBoard, {});
+  }
+
+  async tirarBoard(projetoId: string, quadroId: string): Promise<void> {
+    await this.req('DELETE', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}`, null);
+  }
+
+  criarColuna(projetoId: string, quadroId: string, coluna: CriarColuna): Promise<Coluna> {
+    return this.req('POST', `${rotaProjeto(projetoId)}/quadros/${encodeURIComponent(quadroId)}/colunas`, Coluna, coluna);
+  }
+
+  editarColuna(projetoId: string, colunaId: string, mudanca: EditarColuna): Promise<Coluna> {
+    return this.req('PATCH', `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`, Coluna, mudanca);
+  }
+
+  tirarColuna(projetoId: string, colunaId: string, corpo: TirarColuna = {}): Promise<QuadroBoard> {
+    return this.req('DELETE', `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`, QuadroBoard, corpo);
   }
 
   configurarGitProjeto(projetoId: string, mudanca: ConfigGitProjetoPatch): Promise<GitDoProjeto> {
