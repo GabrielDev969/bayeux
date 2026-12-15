@@ -41,6 +41,7 @@ describe('guia do Bay', () => {
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
     expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
+    expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
   });
 });
 
