@@ -13,6 +13,7 @@ import {
   TipoTarefa,
   arquivoPadraoDaEtapa,
   ehEtapaEmbutida,
+  etapaBase,
   rotuloPadraoDaEtapa,
   type EtapaEmbutida,
 } from './tarefas.js';
@@ -69,6 +70,8 @@ export const EtapaEquipe = z.preprocess(
     quando: CondicaoEtapa.optional(),
     /** Instruções só desta etapa, somadas às do agente. */
     instrucoes: z.string().max(4000).optional(),
+    /** Repositório da cópia da etapa numa tarefa com vários (v0.12, `expandirPorRepositorio`). */
+    repo: z.string().optional(),
   }),
 );
 export type EtapaEquipe = z.infer<typeof EtapaEquipe>;
@@ -175,7 +178,7 @@ export function validarEquipe(bruto: unknown): ValidacaoEquipe {
       return;
     }
     const nome = chaves[0]!;
-    const id = NomeEtapa.safeParse(nome);
+    const id = NomeEtapa.refine((x) => !x.includes('@'), 'O "@" é reservado para as cópias por repositório.').safeParse(nome);
     if (!id.success) {
       erros.push(`etapas.${i}: "${nome}" não serve como id de etapa. ${id.error.issues[0]?.message ?? ''}`.trim());
       return;
@@ -339,10 +342,65 @@ export function proximaEtapa(equipe: Equipe, atual: NomeEtapa): NomeEtapa | null
   return equipe.etapas[i + 1]?.etapa ?? null;
 }
 
-/** Para onde a etapa devolve a tarefa quando reprova ou falha; `null` = ela não devolve (segue em frente). */
-export function etapaDeRetorno(equipe: Equipe, atual: NomeEtapa): NomeEtapa | null {
+/**
+ * Para onde a etapa devolve a tarefa quando reprova ou falha; `null` = ela não devolve (segue em frente).
+ * Numa tarefa com vários repositórios, `repositorios` (os que a etapa reprovou) leva à primeira cópia
+ * deles; sem (ou nenhum conhecido), à primeira cópia.
+ */
+export function etapaDeRetorno(equipe: Equipe, atual: NomeEtapa, repositorios?: string[]): NomeEtapa | null {
   const e = equipe.etapas.find((x) => x.etapa === atual);
-  return e?.seReprovar ?? e?.seFalhar ?? null;
+  const alvo = e?.seReprovar ?? e?.seFalhar ?? null;
+  if (!alvo || !repositorios?.length) return alvo;
+  const base = etapaBase(alvo);
+  return equipe.etapas.find((x) => x.repo && repositorios.includes(x.repo) && etapaBase(x.etapa) === base)?.etapa ?? alvo;
+}
+
+/**
+ * Entregável da cópia de uma etapa para um repositório (`execucao.md` → `execucao-backend.md`). Com
+ * `usados`, um nome já tomado (outro id que vira o mesmo sufixo, corte em 60 letras, entregável de outra
+ * etapa) ganha um número (`execucao-backend-2.md`).
+ */
+export function entregavelDaCopia(entregavel: string, repo: string, usados: ReadonlySet<string> = new Set()): string {
+  const sufixo = repo.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+  const nome = `${entregavel.replace(/\.md$/, '')}-${sufixo}`;
+  const cortar = (x: string, max: number) => x.slice(0, max).replace(/-+$/, '');
+  let candidato = `${cortar(nome, 60)}.md`;
+  for (let n = 2; usados.has(candidato); n++) candidato = `${cortar(nome, 59 - String(n).length)}-${n}.md`;
+  return candidato;
+}
+
+/**
+ * Equipe numa tarefa com vários repositórios (v0.12): cada etapa de escrita vira uma por repositório
+ * (`execucao@backend`, `execucao@frontend`), na ordem da tarefa; as outras (estudo, revisão, testes) ficam
+ * uma só, vendo todos. Os retornos para uma etapa expandida apontam para a primeira cópia. Com um
+ * repositório (ou nenhum), a equipe fica igual.
+ */
+export function expandirPorRepositorio(equipe: Equipe, repositorios: string[]): Equipe {
+  if (repositorios.length <= 1) return equipe;
+  const primeira = new Map<string, string>();
+  const etapas: EtapaEquipe[] = [];
+  const usados = new Set<string>([...ARQUIVOS_RESERVADOS, ...equipe.etapas.map((e) => e.entregavel)]);
+  for (const e of equipe.etapas) {
+    if (e.tipo !== 'escrita' || e.repo) {
+      etapas.push(e);
+      continue;
+    }
+    repositorios.forEach((repo, i) => {
+      const etapa = `${e.etapa}@${repo}`;
+      if (i === 0) primeira.set(e.etapa, etapa);
+      const entregavel = entregavelDaCopia(e.entregavel, repo, usados);
+      usados.add(entregavel);
+      etapas.push({ ...e, etapa, repo, nome: `${e.nome} · ${repo}`.slice(0, 60), entregavel });
+    });
+  }
+  return {
+    ...equipe,
+    etapas: etapas.map((e) => ({
+      ...e,
+      ...(e.seReprovar && primeira.has(e.seReprovar) ? { seReprovar: primeira.get(e.seReprovar)! } : {}),
+      ...(e.seFalhar && primeira.has(e.seFalhar) ? { seFalhar: primeira.get(e.seFalhar)! } : {}),
+    })),
+  };
 }
 
 // ── Modelo e esforço por etapa ───────────────────────────────────────────────
@@ -451,7 +509,9 @@ export function areasDaTarefa(arquivos: string[], modulos: { nome: string; pasta
 
 /** "checkout" de `modulo:checkout`, "apps/web/app" de `pasta:apps/web/app`. */
 export function rotuloArea(area: string): string {
-  return area.replace(/^(modulo|pasta):/, '');
+  // No workspace (v0.12) a área leva o repositório na frente: `wave-front:modulo:checkout` → "wave-front/checkout".
+  const m = /^(?:([^:]+):)?(?:modulo|pasta):(.*)$/s.exec(area);
+  return m ? (m[1] ? `${m[1]}/${m[2]}` : m[2]!) : area;
 }
 
 // ── Estado da orquestração (API) ─────────────────────────────────────────────

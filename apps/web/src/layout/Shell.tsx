@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { DialogoCriarProjeto } from '@/telas/DialogoCriarProjeto';
+import { DialogoCriarWorkspace } from '@/workspaces/DialogoCriarWorkspace';
 import { useApp } from '@/estado/AppContexto';
 import { Abas } from './Abas';
 import { BarraLateral } from './BarraLateral';
@@ -17,6 +18,7 @@ export function Shell() {
   const { statusDaemon, configuracoes, atualizarConfiguracoes, aviso, mostrarAviso, abas, despacharAbas, novaJanela } = useApp();
   const [painelAberto, setPainelAberto] = useState(true);
   const [criandoProjeto, setCriandoProjeto] = useState(false);
+  const [criandoWorkspace, setCriandoWorkspace] = useState(false);
   const [paletaAberta, setPaletaAberta] = useState(false);
   const recolhida = configuracoes.barraLateralRecolhida;
 
@@ -106,7 +108,7 @@ export function Shell() {
               </div>
             )}
             <div className="min-h-0 flex-1">
-              <Conteudo aoCriarProjeto={() => setCriandoProjeto(true)} />
+              <Conteudo aoCriarProjeto={() => setCriandoProjeto(true)} aoCriarWorkspace={() => setCriandoWorkspace(true)} />
             </div>
           </section>
         </main>
@@ -114,6 +116,7 @@ export function Shell() {
       </div>
       <BarraStatus painelAberto={painelAberto} aoAlternarPainel={() => setPainelAberto((v) => !v)} />
       <DialogoCriarProjeto aberto={criandoProjeto} aoMudarAberto={setCriandoProjeto} />
+      <DialogoCriarWorkspace aberto={criandoWorkspace} aoMudarAberto={setCriandoWorkspace} />
       <PaletaComandos aberta={paletaAberta} aoMudarAberta={setPaletaAberta} />
     </div>
   );

@@ -15,11 +15,11 @@ import {
   LocalTarefa,
   MudancaStatus,
   NomeEtapa,
+  etapaBase,
   OrigemTarefa,
   ResultadoEtapa,
   type MudarEquipeTarefa,
   type OrigemStatus,
-  PASTA_BAYEUX,
   StatusEtapa,
   StatusTarefa,
   codigoDaTarefa,
@@ -37,17 +37,19 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
-import { etapas, tarefas } from '../banco/schema';
+import { etapas, projetos, tarefas } from '../banco/schema';
 import { gravar, lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
-import { buscarProjeto, UUID, type LinhaProjeto } from '../comum/projeto';
+import type { DadosDoProjeto } from '../projetos/dados';
+import { buscarProjeto, dadosDe, projetoQueGrava, UUID, type LinhaProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { raizDaTarefa } from '../git/linha';
 import { GrafoService } from '../grafo/grafo.service';
 import { ManifestoService } from '../projetos/manifesto.service';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 import { sugerirComplexidade, type SugestaoComplexidade } from './complexidade';
-import { PASTA_TAREFAS, criarEntregaveis, gravarPedido, pastaDaTarefa, registrarPrompt } from './entregaveis';
+import { criarEntregaveis, gravarPedido, pastaDaTarefa, registrarPrompt } from './entregaveis';
 import { montarPrompt, trocarCodigo } from './prompt';
 
 type LinhaTarefa = typeof tarefas.$inferSelect;
@@ -97,6 +99,7 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
     equipe: l.equipe ?? null,
     urgente: l.urgente,
+    repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };
@@ -113,23 +116,28 @@ export class TarefasService {
     private readonly grafo: GrafoService,
     private readonly manifestos: ManifestoService,
     private readonly contas: ContasService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   /** Prévia do prompt; não grava nada. */
   async gerarPrompt(projetoId: string, form: FormularioTarefa): Promise<PromptGerado> {
-    const projeto = this.projeto(projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
     const contexto = await this.contexto(projetoId, form.locais);
     const sugestao = this.sugestao(form, contexto);
     const codigo = codigoDaTarefa(await this.proximoNumero(projeto));
+    const pasta = pastaDaTarefa(codigo, form.titulo, dadosDe(this.banco, projeto).tarefas);
     const prompt = montarPrompt({
       codigo,
       titulo: form.titulo,
       detalhes: form.detalhes,
       complexidade: form.complexidade ?? sugestao.nivel,
       notas: contexto.notas,
-      arquivos: contexto.arquivos,
-      docs: await this.docs(projeto.caminho),
-      pasta: pastaDaTarefa(codigo, form.titulo),
+      // Workspace: cada arquivo no worktree do repositório dele, dentro da pasta da tarefa. A sessão traduz a
+      // pasta da tarefa para o caminho visto do `cwd` (`../wave-front/src/App.tsx`).
+      arquivos: projeto.tipo === 'workspace' ? contexto.arquivos.map((a) => `${pasta}/${a}`) : contexto.arquivos,
+      docs: await this.docs(projeto.caminho, dadosDe(this.banco, projeto)),
+      pasta,
+      pastaDados: dadosDe(this.banco, projeto).relativa,
     });
     return {
       codigo,
@@ -143,22 +151,23 @@ export class TarefasService {
 
   /** Cria a tarefa (formulário ou, com `origem`, issue importada do GitHub). */
   criar(projetoId: string, corpo: CriarTarefa, origem: OrigemTarefa | null = null): Promise<TarefaDetalhe> {
-    const projeto = this.projeto(projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
     if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new BadRequestException({ mensagem: 'Conta não encontrada.' });
     return this.fila.rodar(projetoId, async () => {
+      const repositorios = await this.repositoriosDaTarefa(projeto, corpo);
       const contexto = await this.contexto(projetoId, corpo.locais);
       const sugestao = this.sugestao(corpo, contexto);
       const numero = await this.proximoNumero(projeto);
       const codigo = codigoDaTarefa(numero);
       // A prévia pode ter usado um número que outra tarefa pegou enquanto o usuário editava.
       const daPrevia = /^# Tarefa (T-\d{3,})\b/m.exec(corpo.prompt)?.[1];
-      const prompt = `${daPrevia ? trocarCodigo(corpo.prompt, daPrevia, codigo) : corpo.prompt}\n`.replace(/\n+$/, '\n');
-      const pasta = pastaDaTarefa(codigo, corpo.titulo);
+      const prompt = `${daPrevia ? trocarCodigo(corpo.prompt, daPrevia, codigo, dadosDe(this.banco, projeto).tarefas) : corpo.prompt}\n`.replace(/\n+$/, '\n');
+      const pasta = pastaDaTarefa(codigo, corpo.titulo, dadosDe(this.banco, projeto).tarefas);
       const agora = new Date();
       const em = agora.toISOString();
 
       await criarEntregaveis(projeto.caminho, pasta, prompt);
-      await registrarPrompt(projeto.caminho, codigo, prompt, agora);
+      await registrarPrompt(projeto.caminho, dadosDe(this.banco, projeto).relativa, codigo, prompt, agora);
 
       const id = randomUUID();
       const historico: MudancaStatus[] = [{ de: null, para: 'na-fila', em }];
@@ -183,6 +192,7 @@ export class TarefasService {
             esforco: corpo.esforco ?? null,
             mcps: corpo.mcps ? JSON.stringify(corpo.mcps) : null,
             origem: origem ? JSON.stringify(origem) : null,
+            repositorios: JSON.stringify(repositorios),
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -198,6 +208,28 @@ export class TarefasService {
       this.eventos.emitir({ tipo: 'tarefa.criada', projetoId, tarefa: detalhe.tarefa });
       return detalhe;
     });
+  }
+
+  /**
+   * Repositórios da tarefa de workspace (v0.12), na ordem de execução: os escolhidos, na ordem dada; senão
+   * os dos `locais`, na ordem por papel (infra → backend → frontend → outro); sem locais, todos. Projeto de
+   * um repositório: `[]`.
+   */
+  private async repositoriosDaTarefa(projeto: LinhaProjeto, corpo: CriarTarefa): Promise<string[]> {
+    const escolhidos = corpo.repositorios ?? [];
+    if (projeto.tipo !== 'workspace') {
+      if (escolhidos.length) throw new BadRequestException({ mensagem: 'Só tarefas de workspace escolhem repositórios.' });
+      return [];
+    }
+    const repos = await this.workspaces.repositorios(projeto.id);
+    if (escolhidos.length) {
+      const estranho = escolhidos.find((id) => !repos.some((r) => r.id === id));
+      if (estranho) throw new BadRequestException({ mensagem: `O repositório ${estranho} não faz parte deste workspace.` });
+      return [...new Set(escolhidos)];
+    }
+    const dosLocais = new Set(corpo.locais.map((l) => l.projetoId).filter(Boolean));
+    const lista = repos.filter((r) => dosLocais.has(r.projetoId)).map((r) => r.id);
+    return lista.length ? lista : repos.map((r) => r.id);
   }
 
   listar(projetoId: string, status?: StatusTarefa, contaId?: string): Tarefa[] {
@@ -416,9 +448,11 @@ export class TarefasService {
       const nomes = new Set(defs.map((d) => d.etapa));
       for (const l of this.banco.select().from(etapas).where(eq(etapas.tarefaId, tarefaId)).all()) {
         if (nomes.has(l.etapa) || l.status !== 'pendente') continue;
+        // Tarefa com vários repositórios (v0.12): a etapa virou uma cópia por repositório.
+        const motivo = defs.some((d) => etapaBase(d.etapa) === l.etapa) ? 'Roda uma vez por repositório.' : 'A equipe desta tarefa não tem esta etapa.';
         this.banco
           .update(etapas)
-          .set({ status: 'pulada', motivo: 'A equipe desta tarefa não tem esta etapa.', ordem: 1000 + ordemPadrao(l.etapa), atualizadaEm: em })
+          .set({ status: 'pulada', motivo, ordem: 1000 + ordemPadrao(l.etapa), atualizadaEm: em })
           .where(and(eq(etapas.tarefaId, tarefaId), eq(etapas.etapa, l.etapa)))
           .run();
       }
@@ -505,7 +539,7 @@ export class TarefasService {
       // Com worktree, o agente lê o pedido de lá.
       const raiz = raizDaTarefa(this.banco, tarefaId, projeto.caminho);
       if (raiz !== projeto.caminho) await gravarPedido(raiz, linha.pasta, prompt);
-      await registrarPrompt(projeto.caminho, codigoDaTarefa(linha.numero), prompt);
+      await registrarPrompt(projeto.caminho, dadosDe(this.banco, projeto).relativa, codigoDaTarefa(linha.numero), prompt);
       this.banco
         .update(tarefas)
         .set({ prompt, atualizadaEm: new Date().toISOString() })
@@ -528,15 +562,37 @@ export class TarefasService {
     });
   }
 
-  /** Notas e arquivos dos lugares escolhidos, conferidos no grafo. */
+  /**
+   * Projeto do grafo onde está o nó: no workspace (v0.12), o repositório do `projetoId` do local, que
+   * precisa ser deste workspace; senão, o próprio projeto.
+   */
+  private donoDoLocal(projetoId: string, local: LocalTarefa): string {
+    if (!local.projetoId || local.projetoId === projetoId) return projetoId;
+    const repo = UUID.test(local.projetoId)
+      ? this.banco.select({ workspaceId: projetos.workspaceId, tipo: projetos.tipo }).from(projetos).where(eq(projetos.id, local.projetoId)).get()
+      : undefined;
+    if (repo?.tipo !== 'repositorio' || repo.workspaceId !== projetoId)
+      throw new BadRequestException({ mensagem: `"${local.nome}" não é de um repositório deste workspace.` });
+    return local.projetoId;
+  }
+
+  /**
+   * Notas e arquivos dos lugares escolhidos, conferidos no grafo. No workspace (v0.12), cada arquivo vem com o
+   * id do repositório na frente (`wave-front/src/App.tsx`): o caminho do grafo é relativo ao repositório.
+   */
   private async contexto(projetoId: string, locais: LocalTarefa[]): Promise<ContextoLocais> {
     const notas = new Set<string>();
     const arquivos = new Set<string>();
     let vizinhos = 0;
+    const ehWorkspace = this.projeto(projetoId).tipo === 'workspace';
+    const repoDe = new Map(ehWorkspace ? (await this.workspaces.repositorios(projetoId)).map((r) => [r.projetoId, r.id]) : []);
     for (const local of locais) {
       let detalhe;
+      const dono = this.donoDoLocal(projetoId, local);
+      const repo = repoDe.get(dono);
+      const doArquivo = (caminho: string) => (repo ? `${repo}/${caminho}` : caminho);
       try {
-        detalhe = await this.grafo.obterNo(projetoId, local.noId);
+        detalhe = await this.grafo.obterNo(dono, local.noId);
       } catch (erro) {
         if (erro instanceof NotFoundException) {
           throw new BadRequestException({ mensagem: `"${local.nome}" não está mais no grafo. Escolha o lugar de novo.` });
@@ -550,20 +606,20 @@ export class TarefasService {
         if (!simbolo) {
           throw new BadRequestException({ mensagem: `O componente ${local.componente} não está mais em "${local.nome}".` });
         }
-        arquivos.add(simbolo.arquivo);
+        arquivos.add(doArquivo(simbolo.arquivo));
       } else {
-        for (const a of detalhe.no.arquivos) arquivos.add(a.caminho);
+        for (const a of detalhe.no.arquivos) arquivos.add(doArquivo(a.caminho));
       }
     }
     return { notas: [...notas], arquivos: [...arquivos].slice(0, MAX_ARQUIVOS), vizinhos };
   }
 
   /** Docs da stack listadas no `bayeux.json` que existem em `.bayeux/docs/`. */
-  private async docs(raiz: string): Promise<string[]> {
-    const manifesto = await this.manifestos.lerSeValido(raiz);
+  private async docs(raiz: string, dados: DadosDoProjeto): Promise<string[]> {
+    const manifesto = await this.manifestos.lerSeValido(dados);
     const saida: string[] = [];
     for (const doc of manifesto?.biblioteca.docs ?? []) {
-      const caminho = `${PASTA_BAYEUX}/docs/${doc}`;
+      const caminho = `${dados.relativa}/docs/${doc}`;
       try {
         await verificarSemLinks(raiz, caminho);
         if ((await lstat(join(raiz, caminho))).isDirectory()) saida.push(caminho);
@@ -582,7 +638,7 @@ export class TarefasService {
     const doBanco =
       this.banco.select({ n: max(tarefas.numero) }).from(tarefas).where(eq(tarefas.projetoId, projeto.id)).get()?.n ?? 0;
     let dasPastas = 0;
-    for (const pasta of await listarPastas(projeto.caminho, PASTA_TAREFAS)) {
+    for (const pasta of await listarPastas(projeto.caminho, dadosDe(this.banco, projeto).tarefas)) {
       const codigo = /^T-\d{3,}/.exec(pasta)?.[0];
       if (codigo && CODIGO_TAREFA.test(codigo)) dasPastas = Math.max(dasPastas, Number(codigo.slice(2)));
     }

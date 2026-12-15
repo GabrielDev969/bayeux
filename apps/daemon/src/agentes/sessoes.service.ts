@@ -38,15 +38,17 @@ import {
   type SessaoResumo,
   type Tarefa,
   NomeEtapa,
+  repoDaEtapa,
 } from '@bayeux/core';
 import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
 import { somarUso, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao, type UsoAcumulado } from '@bayeux/providers';
 import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { join, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { mensagens, orquestracoes, perguntas, sessoes, tarefas } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, vizinhosParaLeitura } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EFFORT } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
@@ -55,12 +57,12 @@ import { DocsProjetoService } from '../docs/docs-projeto.service';
 import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
 import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
-import { raizDaTarefa } from '../git/linha';
+import { linhasGit, raizDaTarefa } from '../git/linha';
 import { tituloDoCommit } from '../git/repositorio';
 import { PrService } from '../git/pr.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
-import { arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
+import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
 
@@ -249,16 +251,28 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   /** Último estado do CI visto por tarefa, para contar no chat só as mudanças (não as repetições). */
   private readonly ciVisto = new Map<string, { estado: string | null; resumo: string | null }>();
 
+  /**
+   * Sessões de tarefa de workspace (v0.12): troca os caminhos relativos à raiz do workspace (pasta da tarefa,
+   * `.bayeux-workspace/`) pelos relativos ao `cwd` (o worktree) em tudo que vai para o agente.
+   */
+  private readonly paraCwd = new Map<string, (texto: string) => string>();
+
+  private traduzir(sessaoId: string, texto: string): string {
+    return this.paraCwd.get(sessaoId)?.(texto) ?? texto;
+  }
+
   /** O resultado do CI do PR aparece na conversa da tarefa (ajuste da v0.9). */
   private aoGitDaTarefa(e: Extract<Evento, { tipo: 'tarefa.git' }>): void {
     const ci = e.git?.ci ?? null;
-    const antes = this.ciVisto.get(e.tarefaId);
-    this.ciVisto.set(e.tarefaId, { estado: ci?.estado ?? null, resumo: ci?.resumo ?? null });
+    // Um estado por repositório (tarefa de workspace, v0.12).
+    const chave = `${e.tarefaId}:${e.git?.repoId ?? ''}`;
+    const antes = this.ciVisto.get(chave);
+    this.ciVisto.set(chave, { estado: ci?.estado ?? null, resumo: ci?.resumo ?? null });
     // Sem estado anterior nesta execução do daemon: só registra (evita repetir depois de reiniciar).
     if (!antes || !ci || !e.git?.pr) return;
     const linha = this.linhaDaTarefa(e.projetoId, e.tarefaId);
     if (!linha) return;
-    const pr = `PR #${e.git.pr.numero}`;
+    const pr = `PR #${e.git.pr.numero}${e.git.repoId ? ` (${e.git.repoId})` : ''}`;
     if (antes.estado === 'pendente' && ci.estado === 'passou') {
       this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `CI do ${pr} passou: ${ci.checks.map((c) => c.nome).join(', ') || 'sem checks'}.` });
     } else if (antes.estado === 'pendente' && ci.estado === 'falhou') {
@@ -272,7 +286,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `O ${pr} não tem CI (nenhum check apareceu).` });
     }
     if (ci.resumo && ci.resumo !== antes.resumo) {
-      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: `Resumo da falha do CI (também em ci.md):\n\n${ci.resumo}` });
+      this.gravarMensagem(linha.id, {
+        papel: 'sistema',
+        nivel: 'info',
+        texto: `Resumo da falha do CI (também em ${e.git.repoId ? `ci-${e.git.repoId}.md` : 'ci.md'}):\n\n${ci.resumo}`,
+      });
     }
   }
 
@@ -424,8 +442,12 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const preparo = await this.git.preparar(n.tarefa);
     const fixos: Fixos = { modelo: n.modelo, esforco: n.esforco };
     const linhaPrevia = { id, etapa: n.etapa, agente: n.agente } as LinhaSessao;
-    const opts = await this.opcoes(id, preparo.raiz, n.tarefa, [], n.modo, n.contaId, fixos, {}, linhaPrevia);
-    const externa = await this.provedor.iniciarSessao(opts);
+    // Cópia da etapa para um repositório (v0.12): roda no worktree dele; as outras, no primeiro.
+    const opts = await this.opcoes(id, raizDaEtapa(preparo, n.etapa), n.tarefa, [], n.modo, n.contaId, fixos, {}, linhaPrevia);
+    const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
+      this.paraCwd.delete(id);
+      throw erro;
+    });
     const agora = new Date().toISOString();
     this.banco
       .insert(sessoes)
@@ -537,6 +559,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         .run();
     } catch (erro) {
       // Dois cliques ao mesmo tempo: o índice único da tarefa barra o segundo.
+      this.paraCwd.delete(id);
       await this.provedor.encerrar(externa.id);
       if (this.linhaDaTarefa(projetoId, tarefaId)) {
         throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
@@ -545,8 +568,15 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     }
     this.registradas.add(externa.id);
     const git = this.git.obter(tarefaId);
+    const doWorkspace = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
     if (git?.worktree) {
       this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: `Trabalhando na branch ${git.branch}, num worktree separado (${git.worktree}).` });
+    } else if (doWorkspace.length) {
+      this.gravarMensagem(id, {
+        papel: 'sistema',
+        nivel: 'info',
+        texto: `Trabalhando na branch ${doWorkspace[0]!.branch}, num worktree por repositório (${doWorkspace.map((g) => g.repoId).join(', ')}) dentro de ${tarefa.pasta}.`,
+      });
     }
     for (const aviso of preparo.avisos) this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: aviso });
     const texto = mensagemInicial(tarefa);
@@ -577,7 +607,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   async corrigirPeloPr(projetoId: string, tarefaId: string, pedido: CorrigirPeloPr): Promise<SessaoDetalhe> {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente. Inicie o agente primeiro.' });
-    if (!this.git.obter(tarefaId)?.worktree) {
+    if (!this.git.temWorktree(tarefaId)) {
       throw new ConflictException({ mensagem: 'O worktree da tarefa foi removido (PR mergeado ou fechado): crie uma tarefa nova para corrigir.' });
     }
     const texto = await this.prs.pedidoDeCorrecao(projetoId, tarefaId, pedido);
@@ -671,21 +701,47 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
     this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
     if (aprovada) {
-      // v0.9: com worktree, aprovar faz o commit, o push e abre o PR antes de pôr Pronto.
-      if (this.git.obter(linha.tarefaId)?.worktree) {
+      // v0.9: com worktree, aprovar faz o commit, o push e abre o PR antes de pôr Pronto (no workspace, um PR
+      // em cada repositório que mudou).
+      if (this.git.temWorktree(linha.tarefaId)) {
         const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
         try {
-          const git = await this.git.publicar(tarefa);
-          await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', `Entrega aprovada. PR #${git.pr?.numero ?? ''} aberto.`);
-          const previa = { commit: tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo) };
+          const gits = await this.git.publicar(tarefa);
+          const comPr = gits.filter((g) => g.pr);
+          await this.tarefas.mudarStatus(
+            linha.projetoId,
+            linha.tarefaId,
+            'pronto',
+            'usuario',
+            comPr.length > 1
+              ? `Entrega aprovada. PRs ${comPr.map((g) => `#${g.pr!.numero}`).join(', ')} abertos.`
+              : comPr.length
+                ? `Entrega aprovada. PR #${comPr[0]!.pr!.numero} aberto.`
+                : 'Entrega aprovada. Nenhum repositório mudou: nada foi enviado.',
+          );
+          const commit = tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo);
+          const git = gits[0]!;
           this.gravarMensagem(linha.id, {
             papel: 'sistema',
             nivel: 'info',
-            texto: [
-              `Entrega aprovada. Commit "${previa.commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
-              `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
-              'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
-            ].join('\n'),
+            texto: git.repoId
+              ? [
+                  `Entrega aprovada. Branch ${git.branch} em cada repositório:`,
+                  ...gits.map((g) =>
+                    g.pr
+                      ? `- ${g.repoId}: commit${g.sha ? ` ${g.sha.slice(0, 7)}` : ''}, PR #${g.pr.numero}: ${g.pr.url}`
+                      : `- ${g.repoId}: sem mudanças, sem commit nem PR.`,
+                  ),
+                  comPr.length > 1 ? 'Os PRs citam uns aos outros ("Parte de:").' : '',
+                  'Tarefa em Pronto. O CI de cada PR é acompanhado e o resultado aparece aqui.',
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : [
+                  `Entrega aprovada. Commit "${commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
+                  `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
+                  'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
+                ].join('\n'),
           });
         } catch (erro) {
           const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
@@ -718,6 +774,13 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const { entrega, raiz } = this.entrega(projetoId, tarefaId, perguntaId);
     const alvo = entrega.arquivos.find((a) => a.caminho === arquivo);
     if (!alvo) throw new NotFoundException({ mensagem: 'Arquivo fora da entrega.' });
+    // Tarefa de workspace (v0.12): o caminho vem com o repositório na frente (`api/src/x.ts`).
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const repo = this.git.dosRepositorios(tarefa).find((g) => g.worktree && alvo.caminho.startsWith(`${g.repoId}/`));
+    if (repo) {
+      const d = await diffDoArquivo(repo.worktree!, { ...alvo, caminho: alvo.caminho.slice(repo.repoId.length + 1) }, repo.base);
+      return { ...d, caminho: alvo.caminho };
+    }
     return diffDoArquivo(raiz, alvo, this.git.obter(tarefaId)?.base);
   }
 
@@ -860,7 +923,8 @@ ${r.resumo}
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
       // Conversa de tarefa com branch: retoma no worktree (recriado se foi removido depois do merge).
       // Conversas de antes da v0.9 continuam na pasta do projeto (o Claude Code guarda a sessão por pasta).
-      const raiz = this.git.obter(linha.tarefaId) ? (await this.git.preparar(tarefa)).raiz : projeto.caminho;
+      // A cópia de uma etapa para um repositório (v0.12) retoma no worktree dele, onde ela começou.
+      const raiz = linhasGit(this.banco, linha.tarefaId).length ? raizDaEtapa(await this.git.preparar(tarefa), linha.etapa) : projeto.caminho;
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
       await this.provedor.retomarSessao(
         linha.sessaoExterna,
@@ -932,7 +996,7 @@ ${r.resumo}
     this.mudarAtividade(viva, { vezDesde: new Date().toISOString(), ferramenta: null, fundo: [] });
     let fim: Extract<EventoAgente, { tipo: 'fim' }> | null = null;
     try {
-      for await (const evento of this.provedor.enviar(linha.sessaoExterna, texto)) {
+      for await (const evento of this.provedor.enviar(linha.sessaoExterna, this.traduzir(sessaoId, texto))) {
         if (evento.tipo === 'fim') fim = evento;
         else await this.tratar(linha, evento);
       }
@@ -1186,7 +1250,28 @@ ${r.resumo}
     const semArquivos = await this.instrucoes.paraSessao(tarefa.projetoId);
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
     const esforco = Esforco.safeParse(fixos.esforco);
-    const equipe = linha?.etapa && this.ganchos ? await this.ganchos.configDaSessao(linha as LinhaSessao, tarefa) : null;
+    // Tarefa de workspace (v0.12): o agente trabalha no worktree de um repositório; os outros e a pasta da
+    // tarefa (na raiz do workspace, fora dos repositórios) entram como diretórios adicionais, e os caminhos
+    // do prompt são relativos ao `cwd` (`..`).
+    const worktrees = projeto.tipo === 'workspace' ? this.git.dosRepositorios(tarefa).flatMap((g) => (g.worktree ? [g.worktree] : [])) : [];
+    const doWorkspace = worktrees.includes(raiz);
+    const pastaDaTarefa = join(projeto.caminho, tarefa.pasta);
+    const pastaTarefa = doWorkspace ? relative(raiz, pastaDaTarefa).split(sep).join('/') : tarefa.pasta;
+    const vista = doWorkspace ? { ...tarefa, pasta: pastaTarefa } : tarefa;
+    const pastaDados = dadosDe(this.banco, projeto).relativa;
+    // Skills, agentes e hooks do workspace chegam pelo plugin da sessão (`instrucoes.paraSessao`): o `.claude/`
+    // da raiz fica fora do `cwd` e o Claude Code não o carregaria.
+    const adicionais = doWorkspace
+      ? [...worktrees.filter((w) => w !== raiz), pastaDaTarefa, join(projeto.caminho, pastaDados)]
+      : raiz !== projeto.caminho
+        ? [projeto.caminho]
+        : [];
+    // Repositório de workspace aberto sozinho com os vizinhos ligados: os outros repositórios entram só para leitura
+    // (regras `Read` e negação de escrita e comandos no provedor), nunca como diretórios de trabalho.
+    const vizinhos = vizinhosParaLeitura(this.banco, projeto).filter((v) => !adicionais.includes(v));
+    if (doWorkspace) this.paraCwd.set(sessaoId, tradutorParaCwd(projeto.caminho, raiz, [tarefa.pasta, pastaDados, '.claude/skills']));
+    else this.paraCwd.delete(sessaoId);
+    const equipe = linha?.etapa && this.ganchos ? await this.ganchos.configDaSessao(linha as LinhaSessao, vista) : null;
     return {
       ...(linha?.etapa ? { etapa: linha.etapa, ...(linha.agente ? { agente: linha.agente } : {}) } : {}),
       ...(equipe?.ferramentasPermitidas ? { ferramentasPermitidas: equipe.ferramentasPermitidas } : {}),
@@ -1197,18 +1282,21 @@ ${r.resumo}
       mcpsDesligados: this.economia.desligados(tarefa.projetoId, equipe?.mcps ?? tarefa.mcps),
       ambiente: await this.contas.ambiente(contaId),
       ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
+      ...(vizinhos.length ? { vizinhosSomenteLeitura: vizinhos } : {}),
       cwd: raiz,
-      ...(raiz !== projeto.caminho ? { diretoriosAdicionais: [projeto.caminho] } : {}),
-      pastaTarefa: tarefa.pasta,
-      promptSistema: equipe?.promptSistema ?? promptDoFluxo(tarefa, this.git.obter(tarefa.id), this.git.padroes(tarefa.projetoId)),
-      ferramentas: definirFerramentas(this.contexto(sessaoId, raiz, tarefa)),
+      ...(adicionais.length ? { diretoriosAdicionais: adicionais } : {}),
+      pastaTarefa,
+      promptSistema: this.traduzir(sessaoId, equipe?.promptSistema ?? promptDoFluxo(vista, this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId))),
+      // Entregáveis e memória ficam na pasta da tarefa (raiz do workspace); o diff da entrega, no worktree.
+      ferramentas: definirFerramentas(this.contexto(sessaoId, doWorkspace ? projeto.caminho : raiz, tarefa, raiz)),
       regrasPermissao: [...regras],
       modo,
     };
   }
 
-  private contexto(sessaoId: string, raiz: string, tarefa: Tarefa): ContextoFerramentas {
+  private contexto(sessaoId: string, raiz: string, tarefa: Tarefa, raizCodigo = raiz): ContextoFerramentas {
     const { projetoId, id: tarefaId, codigo } = tarefa;
+    const pastaDados = dadosDe(this.banco, buscarProjeto(this.banco, projetoId)).relativa;
     const comoErroDaFerramenta = (erro: unknown): never => {
       if (erro instanceof HttpException) {
         const corpo = erro.getResponse() as { mensagem?: string };
@@ -1225,6 +1313,15 @@ ${r.resumo}
         const linha = this.linha(sessaoId);
         const papel = this.daEquipe(linha)?.papelDaEtapa(linha) ?? null;
         const etapaDaSessao = linha.etapa === null ? null : NomeEtapa.parse(linha.etapa);
+        // Tarefa com vários repositórios (v0.12): o julgamento diz quais reprovou.
+        const desconhecidos = (extra.repositorios ?? []).filter((r) => !tarefa.repositorios.includes(r));
+        if (desconhecidos.length) {
+          throw new ErroFerramenta(
+            tarefa.repositorios.length > 1
+              ? `Repositório fora da tarefa: ${desconhecidos.join(', ')}. Use ${tarefa.repositorios.join(', ')}.`
+              : 'Esta tarefa tem um repositório só: não mande `repositorios`.',
+          );
+        }
         await this.tarefas
           .concluirEtapa(projetoId, tarefaId, arquivo, {
             ...extra,
@@ -1236,7 +1333,11 @@ ${r.resumo}
           const julgou = papel?.julga || extra.resultado;
           this.banco
             .update(sessoes)
-            .set({ resultado: julgou ? (extra.resultado ?? null) : null, motivo: extra.motivo?.trim() || null })
+            .set({
+              resultado: julgou ? (extra.resultado ?? null) : null,
+              motivo: extra.motivo?.trim() || null,
+              repositorios: extra.resultado === 'reprovado' && extra.repositorios?.length ? JSON.stringify([...new Set(extra.repositorios)]) : null,
+            })
             .where(eq(sessoes.id, sessaoId))
             .run();
         }
@@ -1270,9 +1371,13 @@ ${r.resumo}
           throw new ErroFerramenta('Só a última etapa da equipe entrega para revisão. Conclua a sua etapa com `concluir_etapa`.');
         }
         await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
-        const alterados = await arquivosAlterados(raiz, this.git.obter(tarefaId)?.base);
+        // Tarefa de workspace (v0.12): as mudanças de todos os repositórios, cada caminho com o repositório na frente.
+        const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
+        const alterados = repos.length
+          ? await alteradosDosRepositorios(repos, pastaDados)
+          : await arquivosAlterados(raizCodigo, pastaDados, this.git.obter(tarefaId)?.base);
         const data = new Date().toISOString().slice(0, 10);
-        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data)).catch(comoErroDaFerramenta);
+        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data, pastaDados)).catch(comoErroDaFerramenta);
         // Textos de git no padrão do projeto: o commit e o PR da aprovação usam (fora do commit).
         await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_GIT_ENTREGA}`, `${JSON.stringify(entrega.git ?? {}, null, 2)}\n`).catch(comoErroDaFerramenta);
         // Uma entrega nova substitui a que ainda esperava revisão.
@@ -1280,11 +1385,14 @@ ${r.resumo}
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
         await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
         const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
-        return `Entregue para revisão (${arquivos}; registro em ${tarefa.pasta}/entrega.md). Termine com um resumo curto: o usuário revisa e aprova ou pede ajustes.`;
+        return this.traduzir(
+          sessaoId,
+          `Entregue para revisão (${arquivos}; registro em ${tarefa.pasta}/entrega.md). Termine com um resumo curto: o usuário revisa e aprova ou pede ajustes.`,
+        );
       },
       registrarMemoria: async (assunto, texto) => {
         try {
-          return `Memória registrada em ${await registrarMemoria(raiz, assunto, texto, codigo)}.`;
+          return this.traduzir(sessaoId, `Memória registrada em ${await registrarMemoria(raiz, pastaDados, assunto, texto, codigo)}.`);
         } catch (erro) {
           if (erro instanceof HttpException) return comoErroDaFerramenta(erro);
           throw new ErroFerramenta((erro as Error).message);
@@ -1424,4 +1532,24 @@ ${r.resumo}
     const linha = this.linha(sessaoId);
     this.eventos.emitir({ tipo: 'sessao.atualizada', projetoId: linha.projetoId, sessao: paraSessao(linha) });
   }
+}
+
+/** Pasta da sessão de uma etapa: a cópia para um repositório (`execucao@api`) roda no worktree dele. */
+function raizDaEtapa(preparo: { raiz: string; raizes: Record<string, string> }, etapa: string | null | undefined): string {
+  const repo = etapa ? repoDaEtapa(etapa) : null;
+  return (repo && preparo.raizes[repo]) || preparo.raiz;
+}
+
+/**
+ * Troca caminhos relativos à raiz do workspace (`tarefas/T-001-x`, `.bayeux-workspace`) pelos relativos ao
+ * `cwd` da sessão (`..`, `../../../.bayeux-workspace`). Só casa o caminho inteiro, no começo de um trecho
+ * (não dentro de outro caminho, nem um já traduzido).
+ */
+export function tradutorParaCwd(raizWorkspace: string, cwd: string, caminhos: string[]): (texto: string) => string {
+  const trocas = caminhos.map((de) => {
+    const escapado = de.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+    const para = relative(cwd, join(raizWorkspace, de)).split(sep).join('/') || '.';
+    return { de: new RegExp(`(?<![\\w./-])${escapado}(?![\\w.-])`, 'g'), para };
+  });
+  return (texto) => trocas.reduce((t, { de, para }) => t.replace(de, () => para), texto);
 }

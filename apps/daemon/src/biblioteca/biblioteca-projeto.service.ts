@@ -28,17 +28,20 @@ import {
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { BANCO, type Banco } from '../banco/banco';
 import { apagar, gravar, lerTexto, listarArquivos } from '../comum/arquivos';
-import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
+import { basename } from 'node:path';
+import { buscarProjeto, dadosDe, projetoQueGrava, type LinhaProjeto } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { coletarContexto } from '../instrucoes/contexto';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
+import type { DadosDoProjeto } from '../projetos/dados';
 import { ManifestoService } from '../projetos/manifesto.service';
 import { BibliotecaService } from './biblioteca.service';
 
 /** Tudo o que a biblioteca precisa saber de um projeto para resolver os itens dele. */
 interface Contexto {
   projeto: LinhaProjeto;
+  dados: DadosDoProjeto;
   raiz: string;
   contaId: string;
   itens: ItemLido[];
@@ -66,13 +69,15 @@ export class BibliotecaProjetoService {
 
   async estado(projetoId: string): Promise<BibliotecaDoProjeto> {
     const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     const contaId = this.contas.resolver(null, null, projeto.contaId);
     const { raiz } = this.biblioteca.daConta(contaId);
     const [{ itens, perfis }, linguagens, contexto, manifesto] = await Promise.all([
       this.biblioteca.lerTudo(raiz),
       detectarLinguagens(projeto.caminho),
-      coletarContexto(projeto.caminho),
-      this.manifestos.lerSeValido(projeto.caminho),
+      // A pasta de um workspace não é um projeto: não há stack a sugerir olhando a raiz.
+      projeto.tipo === 'workspace' ? Promise.resolve({ pacotes: [], stack: {}, comandos: [] }) : coletarContexto(projeto.caminho),
+      this.manifestos.lerSeValido(dados),
     ]);
     const perfisMeta = perfis.map((p) => p.metadados);
     const instalados = instaladosDoManifesto(manifesto);
@@ -83,7 +88,7 @@ export class BibliotecaProjetoService {
     const caminhosProprios = new Map<string, string>();
     for (const [chave, { item }] of resolverItens(itens, perfisMeta, linguagens)) {
       if (chavesInstaladas.has(chave)) continue;
-      const caminho = principalNoProjeto(item.metadados.tipo, item.metadados.id);
+      const caminho = principalNoProjeto(item.metadados.tipo, item.metadados.id, dados.relativa);
       if ((await lerTexto(projeto.caminho, caminho)) !== null) {
         proprios.add(chave);
         caminhosProprios.set(chave, caminho);
@@ -100,7 +105,7 @@ export class BibliotecaProjetoService {
     });
 
     const resolvidos = resolverItens(itens, perfisMeta, linguagens);
-    const ctx: Contexto = { projeto, raiz, contaId, itens, resolvidos, manifesto };
+    const ctx: Contexto = { projeto, dados, raiz, contaId, itens, resolvidos, manifesto };
     const lista: InstaladoBiblioteca[] = [];
     for (const i of instalados) lista.push(await this.situacao(ctx, i.tipo, i.id, i.versao));
 
@@ -118,6 +123,7 @@ export class BibliotecaProjetoService {
 
   /** Copia o item para a fonte do projeto, registra no `bayeux.json` e regenera o `.claude/` (se o projeto já foi gerado). */
   async adicionar(projetoId: string, corpo: AdicionarAoProjeto): Promise<BibliotecaDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     const ctx = await this.contexto(projetoId);
     const chave = chaveItem(corpo.tipo, corpo.id);
     const resolvido = ctx.resolvidos.get(chave);
@@ -127,7 +133,7 @@ export class BibliotecaProjetoService {
     if (instaladosDoManifesto(ctx.manifesto).some((i) => i.tipo === corpo.tipo && i.id === corpo.id)) {
       throw new ConflictException({ mensagem: `"${corpo.id}" já está no projeto.` });
     }
-    const principal = principalNoProjeto(corpo.tipo, corpo.id);
+    const principal = principalNoProjeto(corpo.tipo, corpo.id, ctx.dados.relativa);
     if ((await lerTexto(ctx.projeto.caminho, principal)) !== null) {
       throw new ConflictException({
         mensagem: `O projeto já tem ${artigo(corpo.tipo)} ${ROTULO_TIPO_ITEM[corpo.tipo].toLowerCase()} "${corpo.id}" (${principal}); o do projeto vale.`,
@@ -140,7 +146,7 @@ export class BibliotecaProjetoService {
   async diff(projetoId: string, tipo: TipoItem, id: string): Promise<DiffBiblioteca> {
     const ctx = await this.contexto(projetoId);
     const { instalado, resolvido } = this.instalado(ctx, tipo, id);
-    const doProjeto = await this.arquivosNoProjeto(ctx.projeto.caminho, tipo, id);
+    const doProjeto = await this.arquivosNoProjeto(ctx.projeto.caminho, ctx.dados, tipo, id);
     const novos = await lerArquivosItem(ctx.raiz, resolvido.item.perfil, tipo, id);
     const situacao = await this.situacao(ctx, tipo, id, instalado.versao);
     const caminhos = [...new Set([...doProjeto.map((a) => a.caminho), ...novos.map((a) => a.caminho)])].sort();
@@ -156,23 +162,25 @@ export class BibliotecaProjetoService {
 
   /** Aplica a versão que a biblioteca tem hoje (sobrescreve a cópia do projeto, mesmo editada). */
   async atualizar(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     const ctx = await this.contexto(projetoId);
     const { resolvido } = this.instalado(ctx, tipo, id);
-    await this.copiar(ctx, resolvido, await this.mapaNoProjeto(ctx.projeto.caminho, tipo, id));
+    await this.copiar(ctx, resolvido, await this.mapaNoProjeto(ctx.projeto.caminho, ctx.dados, tipo, id));
     return this.estado(projetoId);
   }
 
   /** Tira o item do projeto: apaga a cópia em `.bayeux/` e o registro no `bayeux.json`. */
   async remover(projetoId: string, tipo: TipoItem, id: string): Promise<BibliotecaDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     const ctx = await this.contexto(projetoId);
     if (!instaladosDoManifesto(ctx.manifesto).some((i) => i.tipo === tipo && i.id === id)) {
       throw new NotFoundException({ mensagem: `"${id}" não foi adicionado da biblioteca a este projeto.` });
     }
-    const atuais = await this.mapaNoProjeto(ctx.projeto.caminho, tipo, id);
-    await this.instrucoes.aplicarFontes(projetoId, async (pasta) => {
-      for (const caminho of atuais.keys()) await apagar(pasta, caminho, '.bayeux');
-      const manifesto = (await this.manifestos.ler(pasta)) ?? ctx.manifesto;
-      if (manifesto) await this.manifestos.gravar(pasta, registrarNoManifesto(manifesto, tipo, id, null));
+    const atuais = await this.mapaNoProjeto(ctx.projeto.caminho, ctx.dados, tipo, id);
+    await this.instrucoes.aplicarFontes(projetoId, async (pasta, dados) => {
+      for (const caminho of atuais.keys()) await apagar(pasta, caminho, dados.relativa);
+      const manifesto = (await this.manifestos.ler(dados)) ?? ctx.manifesto;
+      if (manifesto) await this.manifestos.gravar(dados, registrarNoManifesto(manifesto, tipo, id, null));
       return [...atuais.keys()];
     });
     this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId });
@@ -183,14 +191,15 @@ export class BibliotecaProjetoService {
 
   private async contexto(projetoId: string): Promise<Contexto> {
     const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     const contaId = this.contas.resolver(null, null, projeto.contaId);
     const { raiz } = this.biblioteca.daConta(contaId);
     const [{ itens, perfis }, linguagens, manifesto] = await Promise.all([
       this.biblioteca.lerTudo(raiz),
       detectarLinguagens(projeto.caminho),
-      this.manifestos.lerSeValido(projeto.caminho),
+      this.manifestos.lerSeValido(dados),
     ]);
-    return { projeto, raiz, contaId, itens, resolvidos: resolverItens(itens, perfis.map((p) => p.metadados), linguagens), manifesto };
+    return { projeto, dados, raiz, contaId, itens, resolvidos: resolverItens(itens, perfis.map((p) => p.metadados), linguagens), manifesto };
   }
 
   /** O item instalado e o que a biblioteca tem hoje para ele (a versão do nível que vale ou, se não combinar mais, a global). */
@@ -211,8 +220,8 @@ export class BibliotecaProjetoService {
 
   private async situacao(ctx: Contexto, tipo: TipoItem, id: string, versaoInstalada: string): Promise<InstaladoBiblioteca> {
     const resolvido = this.disponivel(ctx, tipo, id);
-    const doProjeto = await this.arquivosNoProjeto(ctx.projeto.caminho, tipo, id);
-    const ausente = (await lerTexto(ctx.projeto.caminho, principalNoProjeto(tipo, id))) === null;
+    const doProjeto = await this.arquivosNoProjeto(ctx.projeto.caminho, ctx.dados, tipo, id);
+    const ausente = (await lerTexto(ctx.projeto.caminho, principalNoProjeto(tipo, id, ctx.dados.relativa))) === null;
     let editadoNoProjeto = false;
     if (resolvido && !ausente) {
       // A cópia instalada é a da versão guardada em `.versoes/`; se o projeto mudou depois, foi editado lá.
@@ -236,9 +245,9 @@ export class BibliotecaProjetoService {
   }
 
   /** Arquivos do item no projeto, como caminhos do projeto. */
-  private async mapaNoProjeto(pasta: string, tipo: TipoItem, id: string): Promise<Map<string, string>> {
+  private async mapaNoProjeto(pasta: string, dados: DadosDoProjeto, tipo: TipoItem, id: string): Promise<Map<string, string>> {
     const mapa = new Map<string, string>();
-    const caminhos = tipo === 'skill' ? await listarArquivos(pasta, `.bayeux/skills/${id}`) : [principalNoProjeto(tipo, id)];
+    const caminhos = tipo === 'skill' ? await listarArquivos(pasta, `${dados.relativa}/skills/${id}`) : [principalNoProjeto(tipo, id, dados.relativa)];
     for (const caminho of caminhos) {
       const texto = await lerTexto(pasta, caminho);
       if (texto !== null) mapa.set(caminho, texto);
@@ -246,19 +255,19 @@ export class BibliotecaProjetoService {
     return mapa;
   }
 
-  private async arquivosNoProjeto(pasta: string, tipo: TipoItem, id: string): Promise<ArquivoItem[]> {
-    return arquivosDoProjeto(tipo, id, await this.mapaNoProjeto(pasta, tipo, id));
+  private async arquivosNoProjeto(pasta: string, dados: DadosDoProjeto, tipo: TipoItem, id: string): Promise<ArquivoItem[]> {
+    return arquivosDoProjeto(tipo, id, await this.mapaNoProjeto(pasta, dados, tipo, id), dados.relativa);
   }
 
   /** Grava a versão da biblioteca no projeto (apagando arquivos da skill que saíram) e registra no manifesto. */
   private async copiar(ctx: Contexto, resolvido: ItemResolvido, atuais: Map<string, string>): Promise<void> {
     const { tipo, id, versao } = resolvido.item.metadados;
-    const novos = arquivosNoProjeto(tipo, id, await lerArquivosItem(ctx.raiz, resolvido.item.perfil, tipo, id));
-    await this.instrucoes.aplicarFontes(ctx.projeto.id, async (pasta) => {
-      for (const caminho of atuais.keys()) if (!novos.has(caminho)) await apagar(pasta, caminho, '.bayeux');
+    const novos = arquivosNoProjeto(tipo, id, await lerArquivosItem(ctx.raiz, resolvido.item.perfil, tipo, id), ctx.dados.relativa);
+    await this.instrucoes.aplicarFontes(ctx.projeto.id, async (pasta, dados) => {
+      for (const caminho of atuais.keys()) if (!novos.has(caminho)) await apagar(pasta, caminho, dados.relativa);
       for (const [caminho, conteudo] of novos) await gravar(pasta, caminho, conteudo);
-      const manifesto = (await this.manifestos.lerSeValido(pasta)) ?? (await this.manifestos.garantir(pasta, {}));
-      await this.manifestos.gravar(pasta, registrarNoManifesto(manifesto, tipo, id, versao));
+      const manifesto = (await this.manifestos.lerSeValido(dados)) ?? (await this.manifestos.garantir(dados, basename(pasta), {}));
+      await this.manifestos.gravar(dados, registrarNoManifesto(manifesto, tipo, id, versao));
       return [...novos.keys(), ...[...atuais.keys()].filter((c) => !novos.has(c))];
     });
     this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId: ctx.projeto.id });

@@ -1,16 +1,18 @@
 'use client';
 
 import type { DiffArquivo, ImagemProva, Pergunta } from '@bayeux/core';
-import { Check, ChevronDown, ChevronRight, CircleAlert, FileDiff, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, CircleAlert, FileDiff, RefreshCw, X } from 'lucide-react';
 import { useState } from 'react';
 import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { useGitDaTarefa } from '@/git/useGitDaTarefa';
-import { AoAprovar } from '@/git/PreviaPublicacao';
+import { podeAprovar } from '@/git/estado';
+import { AoAprovar, AoAprovarWorkspace, useLeituraDaPrevia } from '@/git/PreviaPublicacao';
 import { cn } from '@/lib/utils';
 import type { Responder } from './CartaoPergunta';
+import { Carregando } from '@/componentes/Carregando';
 
 const ROTULO_SITUACAO = { modificado: 'M', novo: 'A', removido: 'D', renomeado: 'R' } as const;
 
@@ -79,7 +81,7 @@ function Arquivos({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: stri
               </span>
               <span className="min-w-0 truncate font-mono">{a.caminho}</span>
             </button>
-            {estado === 'carregando' && <p className="px-2 text-[12px] text-texto-2">Carregando…</p>}
+            {estado === 'carregando' && <Carregando tamanho="bloco" />}
             {estado === 'erro' && <p className="px-2 text-[12px] text-texto-2">Não foi possível abrir o diff.</p>}
             {estado && typeof estado === 'object' && <Diff diff={estado} />}
           </li>
@@ -140,8 +142,15 @@ function Secao({ titulo, children }: { titulo: string; children: React.ReactNode
 /** Entrega do agente para revisão: o que foi feito, provas e a decisão do usuário (aprovar ou pedir ajustes). */
 export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: Pergunta; projetoId: string; aberta: boolean; responder: Responder }) {
   const [ajustes, setAjustes] = useState('');
-  const [git] = useGitDaTarefa(projetoId, pergunta.tarefaId);
-  const comPr = !!git?.worktree && !!git.repo;
+  const { git, repositorios, carregado, erro: erroGit, tentarDeNovo: lerGitDeNovo } = useGitDaTarefa(projetoId, pergunta.tarefaId);
+  // Tarefa de workspace (v0.12): um PR por repositório com mudanças.
+  const reposComPr = repositorios.filter((r) => !!r.worktree && !!r.repo);
+  const workspace = repositorios.length > 0;
+  const comPr = workspace ? reposComPr.length > 0 : !!git?.worktree && !!git.repo;
+  // A prévia do que vai para o GitHub precisa carregar antes de aprovar (sem ela, aprovar seria às cegas).
+  const leitura = useLeituraDaPrevia(projetoId, pergunta.tarefaId, comPr && aberta, pergunta.id);
+  // Antes de o git da tarefa carregar, não se sabe se há envio: espera também.
+  const liberado = carregado && podeAprovar(comPr, leitura);
   const [pedindo, setPedindo] = useState(false);
   const c = pergunta.conteudo;
   if (c.tipo !== 'entrega') return null;
@@ -199,7 +208,24 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
           <Prints pergunta={pergunta} projetoId={projetoId} />
         </Secao>
       )}
-      {aberta && <AoAprovar projetoId={projetoId} tarefaId={pergunta.tarefaId} comWorktree={comPr} chave={pergunta.id} />}
+      {aberta && erroGit && (
+        <div role="alert" className="flex flex-col gap-1.5 rounded-md border border-borda bg-superficie-2 p-2 text-[12px] text-texto">
+          <p className="flex items-start gap-1.5">
+            <CircleAlert size={14} strokeWidth={1.5} className="mt-px shrink-0 text-status-falhou" />
+            {erroGit} Aprovar fica desligado até o git da tarefa carregar.
+          </p>
+          <Botao tamanho="pequeno" className="self-start" onClick={lerGitDeNovo}>
+            <RefreshCw size={14} strokeWidth={1.5} /> Tentar de novo
+          </Botao>
+        </div>
+      )}
+      {aberta &&
+        carregado &&
+        (workspace ? (
+          <AoAprovarWorkspace repositorios={repositorios} leitura={leitura} />
+        ) : (
+          <AoAprovar projetoId={projetoId} comWorktree={comPr} leitura={leitura} />
+        ))}
       {aberta &&
         (pedindo ? (
           <form
@@ -230,9 +256,24 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
         ) : (
           <>
             <div className="flex gap-2">
-              <Botao type="button" tamanho="pequeno" variante="primaria" onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}>
+              <Botao
+                type="button"
+                tamanho="pequeno"
+                variante="primaria"
+                disabled={!liberado}
+                title={liberado ? undefined : 'Espere a prévia do que vai para o GitHub carregar.'}
+                onClick={() => void responder({ tipo: 'permissao', decisao: 'permitir', motivo: '' })}
+              >
                 <Check size={14} strokeWidth={1.5} />
-                {comPr ? (git?.pr ? 'Aprovar e enviar ao PR' : 'Aprovar e abrir PR') : 'Aprovar'}
+                {!comPr
+                  ? 'Aprovar'
+                  : workspace
+                    ? reposComPr.some((r) => r.pr)
+                      ? 'Aprovar e enviar aos PRs'
+                      : 'Aprovar e abrir os PRs'
+                    : git?.pr
+                      ? 'Aprovar e enviar ao PR'
+                      : 'Aprovar e abrir PR'}
               </Botao>
               <Botao type="button" tamanho="pequeno" variante="secundaria" onClick={() => setPedindo(true)}>
                 <FileDiff size={14} strokeWidth={1.5} />
@@ -240,7 +281,9 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
               </Botao>
             </div>
             <p className="text-[11px] text-texto-2">
-              {comPr
+              {comPr && workspace
+                ? `Aprovar faz o commit e o push em cada repositório com mudanças (${reposComPr.map((r) => r.repoId).join(', ')}) e abre ou atualiza um PR em cada; repositório sem mudanças fica sem commit e sem PR. A tarefa vai para Pronto. Pedir ajustes devolve ao agente, na mesma conversa.`
+                : comPr
                 ? `Aprovar faz o commit na branch ${git!.branch}, o push e ${git!.pr ? `atualiza o PR #${git!.pr.numero}` : 'abre o PR'}; a tarefa vai para Pronto. Pedir ajustes devolve ao agente, na mesma conversa.`
                 : 'Aprovar põe a tarefa em Pronto. Pedir ajustes devolve ao agente, na mesma conversa.'}
             </p>

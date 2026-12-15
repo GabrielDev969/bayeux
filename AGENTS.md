@@ -14,6 +14,7 @@ App desktop pessoal e open source (Linux, Windows e macOS) que transforma qualqu
 - Ideia fora da versão atual: anote em "Ideias para depois" no `ROADMAP.md`, com data, e não implemente.
 - Cada versão começa com um plano aprovado pelo usuário e só fecha quando os testes do "Pronto quando" passam e o usuário valida no app.
 - Ao fechar uma versão: marque as tarefas no `ROADMAP.md`, atualize o `CHANGELOG.md` e explique como testar no app. Não avance de versão sem confirmação do usuário.
+- O Bay orquestra o sistema e precisa saber usá-lo: toda tela ou fluxo novo entra no guia do Bay (`apps/daemon/src/bay/guia.ts`) e, se tiver tela, num destino da ação "abrir", na mesma versão.
 - Se o `ROADMAP.md` e a especificação divergirem, a especificação vale; aponte a divergência ao usuário.
 
 ## Princípios
@@ -80,6 +81,7 @@ BAYEUX_PROJETO_REAL=/caminho pnpm --filter @bayeux/indexer test desempenho   # g
 - `BAYEUX_EQUIPE_PADRAO` troca a equipe embutida para projetos sem equipe (os e2e das versões anteriores usam `agente-unico`).
 - `BAYEUX_COFRE=memoria` troca o cofre do sistema (chaves de API das contas) por um em memória; `BAYEUX_CLAUDE_BIN` e `BAYEUX_COMANDO_LOGIN` trocam o Claude Code e o comando de login das contas (testes com scripts falsos). Os testes nunca usam o Keychain real.
 - `BAYEUX_GITHUB_API` (e `BAYEUX_GITHUB_WEB`) e `BAYEUX_TELEGRAM_API` apontam para o GitHub e o Telegram simulados dos testes; `BAYEUX_CI_INTERVALO_MS=0` desliga o polling do CI. Worktrees das tarefas ficam em `~/.bayeux/worktrees/` (D-014).
+- `BAYEUX_CLAUDE_HOME=/caminho` troca o `~/.claude` da importação de skills (duplicatas globais e "tirar da pasta global", que move para `~/.bayeux/lixeira/`); os testes nunca usam o real.
 - No `pnpm dev`, mudanças no daemon são recompiladas, mas o daemon só reinicia ao reabrir o Electron.
 - Os testes nunca usam o `~/.bayeux` real; os de integração usam pastas temporárias.
 

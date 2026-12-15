@@ -103,11 +103,12 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
         descricao="Issues abertas viram tarefas Na fila. O texto da issue entra no pedido como dado, nunca como instrução."
         className="flex max-h-[85vh] w-[min(760px,calc(100vw-2rem))] flex-col"
       >
-        <form onSubmit={(e) => void buscar(e)} className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] items-end gap-2">
+        <form onSubmit={(e) => void buscar(e)} className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_auto] items-end gap-2">
+          {campo('project', 'GitHub Project', 'org/12 ou o link')}
+          {campo('status', 'Status no board', 'Ready')}
+          {campo('responsavel', 'Responsável', 'login')}
           {campo('label', 'Label', 'bug')}
           {campo('milestone', 'Milestone', 'v1.2')}
-          {campo('responsavel', 'Responsável', 'login')}
-          {campo('project', 'GitHub Project', 'org/12')}
           <Botao type="submit" tamanho="pequeno" variante="secundaria" disabled={ocupado}>
             {ocupado && !previa ? 'Buscando…' : 'Buscar'}
           </Botao>

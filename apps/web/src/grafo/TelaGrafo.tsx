@@ -111,16 +111,20 @@ export function TelaGrafo({ projetoId, noInicial }: { projetoId: string; noInici
     [cliente, projetoId],
   );
 
-  // Carga inicial; um projeto nunca indexado começa a indexar sozinho.
+  // Carga inicial; um projeto nunca indexado começa a indexar sozinho. Um workspace não tem grafo próprio
+  // (cada repositório tem o seu) e nunca é indexado.
   useEffect(() => {
     let ativo = true;
-    void carregar().then((e) => {
-      if (ativo && e?.status === 'nunca') void indexar(false);
+    const tipo = cliente ? cliente.obterProjeto(projetoId).then((d) => d.tipo, () => null) : Promise.resolve(null);
+    void Promise.all([carregar(), tipo]).then(([e, t]) => {
+      if (!ativo) return;
+      if (t === 'workspace') setErro('O grafo do workspace é o de cada repositório.');
+      else if (e?.status === 'nunca') void indexar(false);
     });
     return () => {
       ativo = false;
     };
-  }, [carregar, indexar]);
+  }, [carregar, indexar, cliente, projetoId]);
 
   const carregarNo = useCallback(
     async (id: string) => {

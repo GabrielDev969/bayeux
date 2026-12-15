@@ -90,6 +90,8 @@ export interface IssueGithub {
   rotulos: string[];
   milestone: string | null;
   responsaveis: string[];
+  /** `created_at` do GitHub (ordena as issues de vários repositórios). */
+  criadaEm?: string;
 }
 
 /** Check que falhou com o id do job do Actions (para ler o log). */
@@ -107,7 +109,7 @@ export interface CodigoDispositivo {
 }
 
 export type RespostaDispositivo =
-  | { tipo: 'token'; token: string }
+  | { tipo: 'token'; token: string; expiraEmSegundos: number | null }
   | { tipo: 'pendente' }
   | { tipo: 'devagar'; intervaloSegundos: number }
   | { tipo: 'expirado' }
@@ -115,6 +117,34 @@ export type RespostaDispositivo =
   | { tipo: 'erro'; mensagem: string };
 
 const TEMPO_LIMITE_MS = 20_000;
+
+/** Itens de um Project lidos no máximo por busca (20 páginas de 100). */
+export const MAX_ITENS_PROJECT = 2000;
+
+export interface FiltroDoProject {
+  label?: string;
+  milestone?: string;
+  responsavel?: string;
+  /** Valor do campo Status do board (ex.: Ready). */
+  status?: string;
+}
+
+/** Filtros na sintaxe da busca do board do GitHub: `is:issue is:open assignee:x label:"a b" status:Ready`. */
+export function consultaDoProject(f: FiltroDoProject): string {
+  const valor = (v: string) => {
+    const limpo = v.replace(/["\\]/g, '').trim();
+    return /\s/.test(limpo) ? `"${limpo}"` : limpo;
+  };
+  const partes = ['is:issue', 'is:open'];
+  if (f.responsavel) partes.push(`assignee:${valor(f.responsavel)}`);
+  if (f.label) partes.push(`label:${valor(f.label)}`);
+  if (f.milestone) partes.push(`milestone:${valor(f.milestone)}`);
+  if (f.status) partes.push(`status:${valor(f.status)}`);
+  return partes.join(' ');
+}
+
+export const TOKEN_RECUSADO =
+  'O GitHub recusou a conexão: o token expirou ou foi revogado. Conecte de novo em Configurações → GitHub.';
 const LIMITE_LOG = 20_000;
 
 function separarRepo(repo: string): [string, string] {
@@ -136,6 +166,8 @@ export class ClienteGithub {
   constructor(
     private readonly enderecos: EnderecosGithub,
     private readonly token: string | null,
+    /** Chamado quando o GitHub recusa o token (401): expirado ou revogado. */
+    private readonly aoRecusar?: () => void,
   ) {}
 
   private async req<T>(
@@ -168,6 +200,10 @@ export class ClienteGithub {
       } catch {
         // corpo não é JSON
       }
+      if (r.status === 401 && this.token) {
+        this.aoRecusar?.();
+        throw new ErroGithub(TOKEN_RECUSADO, 401);
+      }
       throw new ErroGithub(`GitHub respondeu ${r.status}: ${mensagem}`, r.status);
     }
     if (aceitar !== 'application/vnd.github+json') return texto as T;
@@ -190,6 +226,15 @@ export class ClienteGithub {
   async usuario(): Promise<{ login: string }> {
     const u = await this.req<{ login: string }>('GET', '/user');
     return { login: u.login };
+  }
+
+  /** Repositórios da conta: próprios, de colaboração e de organizações (a primeira página, 100). */
+  async listarRepositorios(): Promise<{ repo: string; url: string; privado: boolean }[]> {
+    const lista = await this.req<{ full_name: string; clone_url: string; private: boolean }[]>(
+      'GET',
+      '/user/repos?per_page=100&affiliation=owner,collaborator,organization_member',
+    );
+    return lista.map((r) => ({ repo: r.full_name, url: r.clone_url, privado: r.private }));
   }
 
   // ── login pelo navegador (device flow do GitHub App) ────────────────────
@@ -252,11 +297,13 @@ export class ClienteGithub {
     }
     const j = (await r.json().catch(() => ({}))) as {
       access_token?: string;
+      expires_in?: number;
       error?: string;
       interval?: number;
       error_description?: string;
     };
-    if (j.access_token) return { tipo: 'token', token: j.access_token };
+    if (j.access_token)
+      return { tipo: 'token', token: j.access_token, expiraEmSegundos: j.expires_in ?? null };
     switch (j.error) {
       case 'authorization_pending':
         return { tipo: 'pendente' };
@@ -302,6 +349,12 @@ export class ClienteGithub {
       },
     );
     return this.paraPr(p);
+  }
+
+  /** Troca a descrição do PR (v0.12: a seção "Parte de:" com os PRs dos outros repositórios). */
+  async atualizarPr(repo: string, numero: number, corpo: string): Promise<void> {
+    const [dono, nome] = separarRepo(repo);
+    await this.req('PATCH', `/repos/${dono}/${nome}/pulls/${numero}`, { body: corpo });
   }
 
   /** PR aberto (ou o mais recente) da branch. */
@@ -386,6 +439,7 @@ export class ClienteGithub {
         .filter(Boolean),
       milestone: i.milestone?.title ?? null,
       responsaveis: (i.assignees ?? []).map((a) => a.login),
+      ...(i.created_at ? { criadaEm: i.created_at } : {}),
     };
   }
 
@@ -427,11 +481,18 @@ export class ClienteGithub {
     );
   }
 
-  /** Issues abertas de um GitHub Project (v2) de organização (`org/12`) ou do usuário (`@me/3`). */
-  async issuesDoProject(project: string): Promise<IssueGithub[]> {
+  /**
+   * Issues abertas de um GitHub Project (v2) de organização (`org/12`) ou do usuário (`@me/3`). Os filtros vão
+   * para o GitHub na mesma sintaxe da busca do board (boards grandes têm milhares de itens), e as páginas são
+   * lidas até `MAX_ITENS_PROJECT`; `cortado` diz se sobrou item depois disso.
+   */
+  async issuesDoProject(
+    project: string,
+    filtro: FiltroDoProject = {},
+  ): Promise<{ issues: IssueGithub[]; cortado: boolean }> {
     const [dono, numeroTexto] = project.split('/');
     const numero = Number(numeroTexto);
-    const campos = `items(first: 100) { nodes { content { __typename ... on Issue {
+    const campos = `items(first: 100, after: $c, query: $q) { pageInfo { hasNextPage endCursor } nodes { content { __typename ... on Issue {
       number title body url state authorAssociation
       author { login }
       repository { nameWithOwner }
@@ -455,29 +516,43 @@ export class ClienteGithub {
         assignees: { nodes: { login: string }[] };
       } | null;
     };
-    let nos: No[];
-    if (dono === '@me') {
-      const r = await this.graphql<{ viewer: { projectV2: { items: { nodes: No[] } } | null } }>(
-        `query($n: Int!) { viewer { projectV2(number: $n) { ${campos} } } }`,
-        { n: numero },
-      );
-      if (!r.viewer.projectV2) throw new ErroGithub(`Project ${project} não encontrado.`, 404);
-      nos = r.viewer.projectV2.items.nodes;
-    } else {
-      const r = await this.graphql<{
-        organization: { projectV2: { items: { nodes: No[] } } | null } | null;
-      }>(
-        `query($o: String!, $n: Int!) { organization(login: $o) { projectV2(number: $n) { ${campos} } } }`,
-        { o: dono, n: numero },
-      );
-      if (!r.organization?.projectV2)
-        throw new ErroGithub(
-          `Project ${project} não encontrado (ou o token não tem acesso a Projects).`,
-          404,
+    type Pagina = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: No[] };
+    const q = consultaDoProject(filtro);
+    const nos: No[] = [];
+    let cursor: string | null = null;
+    let cortado = false;
+    for (;;) {
+      let pagina: Pagina;
+      if (dono === '@me') {
+        const r = await this.graphql<{ viewer: { projectV2: { items: Pagina } | null } }>(
+          `query($n: Int!, $c: String, $q: String) { viewer { projectV2(number: $n) { ${campos} } } }`,
+          { n: numero, c: cursor, q },
         );
-      nos = r.organization.projectV2.items.nodes;
+        if (!r.viewer.projectV2) throw new ErroGithub(`Project ${project} não encontrado.`, 404);
+        pagina = r.viewer.projectV2.items;
+      } else {
+        const r = await this.graphql<{
+          organization: { projectV2: { items: Pagina } | null } | null;
+        }>(
+          `query($o: String!, $n: Int!, $c: String, $q: String) { organization(login: $o) { projectV2(number: $n) { ${campos} } } }`,
+          { o: dono, n: numero, c: cursor, q },
+        );
+        if (!r.organization?.projectV2)
+          throw new ErroGithub(
+            `Project ${project} não encontrado (ou o token não tem acesso a Projects: use um token com read:project).`,
+            404,
+          );
+        pagina = r.organization.projectV2.items;
+      }
+      nos.push(...pagina.nodes);
+      if (!pagina.pageInfo.hasNextPage || !pagina.pageInfo.endCursor) break;
+      if (nos.length >= MAX_ITENS_PROJECT) {
+        cortado = true;
+        break;
+      }
+      cursor = pagina.pageInfo.endCursor;
     }
-    return nos
+    const issues = nos
       .map((n) => n.content)
       .filter(
         (c): c is NonNullable<No['content']> =>
@@ -495,6 +570,7 @@ export class ClienteGithub {
         milestone: c.milestone?.title ?? null,
         responsaveis: c.assignees.nodes.map((a) => a.login),
       }));
+    return { issues, cortado };
   }
 
   async garantirLabel(repo: string, nome: string, cor: string, descricao: string): Promise<void> {
@@ -699,4 +775,5 @@ interface RespostaIssue {
   milestone?: { title: string } | null;
   assignees?: { login: string }[];
   pull_request?: unknown;
+  created_at?: string;
 }

@@ -1,4 +1,14 @@
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 
 /**
  * Contas de IA (v0.5.1). A do login padrão do Claude Code é criada pela migração e não sai.
@@ -19,32 +29,60 @@ export const contas = sqliteTable('contas', {
   criadaEm: text('criada_em').notNull(),
 });
 
-export const projetos = sqliteTable('projetos', {
-  id: text('id').primaryKey(),
-  caminho: text('caminho').notNull().unique(),
-  nome: text('nome').notNull(),
-  /** JSON com a stack detectada (`Record<string, string>`). */
-  stack: text('stack').notNull().default('{}'),
-  criadoEm: text('criado_em').notNull(),
-  ultimaAbertura: text('ultima_abertura').notNull(),
-  /** Conta do projeto; `null` usa a padrão geral. */
-  contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
-  /** Resume com IA, sozinho, os nós que mudarem (liga depois do primeiro "Resumir com IA"). */
-  resumosAutomaticos: integer('resumos_automaticos', { mode: 'boolean' }).notNull().default(false),
-  /** JSON: servidores MCP ligados por padrão nas tarefas (`string[]`); `null` liga todos (v0.6). */
-  mcpsPadrao: text('mcps_padrao'),
-  /** JSON: servidores MCP vistos nas conversas do projeto (`string[]`), para os seletores (v0.6). */
-  mcpsVistos: text('mcps_vistos').notNull().default('[]'),
-  /** Branch e worktree por tarefa (v0.9); `null` = automático (ligado quando a pasta é um repositório git). */
-  usarWorktree: integer('usar_worktree', { mode: 'boolean' }),
-  /** Como o status aparece na issue de origem: `label`, `comentario` ou `nenhum` (v0.9). */
-  statusNaIssue: text('status_na_issue').notNull().default('label'),
-  /** Padrões de git do projeto (JSON de `PadroesGit`); `null` = os do Bayeux. */
-  padroesGit: text('padroes_git'),
-  /** Verificação determinística (JSON de `ConfigVerificacao`); `null` = nunca confirmada, não roda (v0.10). */
-  verificacao: text('verificacao'),
-  verificacaoConfirmadaEm: text('verificacao_confirmada_em'),
-});
+export const projetos = sqliteTable(
+  'projetos',
+  {
+    id: text('id').primaryKey(),
+    /** Pasta real. Única entre projetos e workspaces; um repositório de workspace pode repetir a de um projeto antigo. */
+    caminho: text('caminho').notNull(),
+    nome: text('nome').notNull(),
+    /** JSON com a stack detectada (`Record<string, string>`). */
+    stack: text('stack').notNull().default('{}'),
+    criadoEm: text('criado_em').notNull(),
+    ultimaAbertura: text('ultima_abertura').notNull(),
+    /** Conta do projeto; `null` usa a padrão geral. */
+    contaId: text('conta_id').references(() => contas.id, { onDelete: 'set null' }),
+    /** Resume com IA, sozinho, os nós que mudarem (liga depois do primeiro "Resumir com IA"). */
+    resumosAutomaticos: integer('resumos_automaticos', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /** JSON: servidores MCP ligados por padrão nas tarefas (`string[]`); `null` liga todos (v0.6). */
+    mcpsPadrao: text('mcps_padrao'),
+    /** JSON: servidores MCP vistos nas conversas do projeto (`string[]`), para os seletores (v0.6). */
+    mcpsVistos: text('mcps_vistos').notNull().default('[]'),
+    /** Branch e worktree por tarefa (v0.9); `null` = automático (ligado quando a pasta é um repositório git). */
+    usarWorktree: integer('usar_worktree', { mode: 'boolean' }),
+    /** Como o status aparece na issue de origem: `label`, `comentario` ou `nenhum` (v0.9). */
+    statusNaIssue: text('status_na_issue').notNull().default('label'),
+    /** Padrões de git do projeto (JSON de `PadroesGit`); `null` = os do Bayeux. */
+    padroesGit: text('padroes_git'),
+    /** Verificação determinística (JSON de `ConfigVerificacao`); `null` = nunca confirmada, não roda (v0.10). */
+    verificacao: text('verificacao'),
+    verificacaoConfirmadaEm: text('verificacao_confirmada_em'),
+    /** `projeto` (um repositório só), `workspace` ou `repositorio` de um workspace (v0.12, D-022). */
+    tipo: text('tipo', { enum: ['projeto', 'workspace', 'repositorio'] })
+      .notNull()
+      .default('projeto'),
+    /** Só em `repositorio`: o workspace dono; sai junto com ele. */
+    workspaceId: text('workspace_id').references((): AnySQLiteColumn => projetos.id, {
+      onDelete: 'cascade',
+    }),
+    /** Só em `repositorio`: o `id` dele no `bayeux-workspace.json`. */
+    repoId: text('repo_id'),
+    /** Só em `repositorio`: `infra`, `backend`, `frontend` ou `outro`. */
+    papel: text('papel'),
+    /** Só em `repositorio`: desempate dentro do mesmo papel. */
+    ordem: integer('ordem'),
+    /** Projeto aberto sozinho que é repositório de um workspace: sessões veem os vizinhos só para leitura. */
+    vizinhosLeitura: integer('vizinhos_leitura', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex('projetos_caminho_unique')
+      .on(t.caminho)
+      .where(sql`${t.tipo} <> 'repositorio'`),
+    uniqueIndex('projetos_repositorio_unico').on(t.workspaceId, t.repoId),
+  ],
+);
 
 export const configuracoes = sqliteTable('configuracoes', {
   chave: text('chave').primaryKey(),
@@ -164,6 +202,8 @@ export const tarefas = sqliteTable(
     equipe: text('equipe'),
     /** Urgente não é pausada perto do limite (v0.10). */
     urgente: integer('urgente', { mode: 'boolean' }).notNull().default(false),
+    /** JSON: ids dos repositórios do workspace, na ordem de execução (v0.12); `[]` num projeto de um repositório. */
+    repositorios: text('repositorios').notNull().default('[]'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -237,6 +277,8 @@ export const sessoes = sqliteTable(
     /** Julgamento que o agente desta rodada deu em `concluir_etapa` (revisão, testes). */
     resultado: text('resultado'),
     motivo: text('motivo'),
+    /** JSON: repositórios que o julgamento reprovou numa tarefa com vários (v0.12); `null` = todos. */
+    repositorios: text('repositorios'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -264,6 +306,8 @@ export const orquestracoes = sqliteTable(
     falhas: text('falhas').notNull().default('{}'),
     /** Motivo do último retorno, entregue ao próximo agente da etapa. */
     motivoRetorno: text('motivo_retorno'),
+    /** JSON: repositórios do retorno em curso (v0.12); só as cópias da escrita deles rodam. `null` = todos. */
+    repositoriosRetorno: text('repositorios_retorno'),
     /** JSON: `{ tarefaId, codigo, area }` de quem bloqueia. */
     bloqueadaPor: text('bloqueada_por'),
     /** Quando entrou na fila (ordem FIFO). */
@@ -435,7 +479,10 @@ export const registrosUso = sqliteTable(
     resultado: text('resultado'),
     criadoEm: text('criado_em').notNull(),
   },
-  (t) => [index('registros_uso_conta').on(t.contaId, t.criadoEm), index('registros_uso_projeto').on(t.projetoId, t.criadoEm)],
+  (t) => [
+    index('registros_uso_conta').on(t.contaId, t.criadoEm),
+    index('registros_uso_projeto').on(t.projetoId, t.criadoEm),
+  ],
 );
 
 /** Amostras dos limites de cada conta (5 horas, semanal, por modelo, gasto extra), só acrescentadas (v0.6). */
@@ -538,15 +585,17 @@ export const pedidosDocs = sqliteTable(
 );
 
 /**
- * Branch, worktree, PR e CI de cada tarefa (v0.9). Criada quando a primeira sessão do agente abre o
+ * Branch, worktree, PR e CI de cada tarefa (v0.9), uma linha por repositório na tarefa de workspace (v0.12). Criada quando a primeira sessão do agente abre o
  * worktree; a branch e o PR ficam depois que o worktree é removido.
  */
 export const tarefasGit = sqliteTable(
   'tarefas_git',
   {
     tarefaId: text('tarefa_id')
-      .primaryKey()
+      .notNull()
       .references(() => tarefas.id, { onDelete: 'cascade' }),
+    /** Repositório do workspace (v0.12): uma linha por repositório da tarefa; `''` num projeto de um repositório. */
+    repoId: text('repo_id').notNull().default(''),
     projetoId: text('projeto_id')
       .notNull()
       .references(() => projetos.id, { onDelete: 'cascade' }),
@@ -576,5 +625,9 @@ export const tarefasGit = sqliteTable(
     prAResponder: text('pr_a_responder').notNull().default('[]'),
     criadoEm: text('criado_em').notNull(),
   },
-  (t) => [index('tarefas_git_projeto').on(t.projetoId), index('tarefas_git_ci').on(t.ciEstado)],
+  (t) => [
+    primaryKey({ columns: [t.tarefaId, t.repoId] }),
+    index('tarefas_git_projeto').on(t.projetoId),
+    index('tarefas_git_ci').on(t.ciEstado),
+  ],
 );

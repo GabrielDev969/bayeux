@@ -145,7 +145,7 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
             <Item
               rotulo="Instruções para IA"
               icone={<BookText {...icone} />}
-              ativo={em('instrucoes')}
+              ativo={em('instrucoes', 'importacao')}
               recolhida={recolhida}
               onClick={() => ir({ tipo: 'instrucoes' })}
             />

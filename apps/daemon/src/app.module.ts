@@ -13,12 +13,14 @@ import { DocsModule } from './docs/docs.module';
 import { EventosModule } from './eventos/eventos.module';
 import { GitModule } from './git/git.module';
 import { GrafoModule } from './grafo/grafo.module';
+import { ImportacaoModule } from './importacao/importacao.module';
 import { InstrucoesModule } from './instrucoes/instrucoes.module';
 import { NotificacoesModule } from './notificacoes/notificacoes.module';
 import { ProjetosModule } from './projetos/projetos.module';
 import { SaudeController } from './saude/saude.controller';
 import { TarefasModule } from './tarefas/tarefas.module';
 import { UsoModule } from './uso/uso.module';
+import { WorkspacesModule } from './workspaces/workspaces.module';
 
 @Module({})
 export class AppModule {
@@ -26,7 +28,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, DocsModule, TarefasModule, NotificacoesModule, GitModule, AgentesModule],
+      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, WorkspacesModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, DocsModule, TarefasModule, NotificacoesModule, GitModule, AgentesModule, ImportacaoModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

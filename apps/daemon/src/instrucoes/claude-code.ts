@@ -6,6 +6,7 @@ import {
   type Esforco,
   type Ferramenta,
   type NivelModelo,
+  PASTA_BAYEUX,
 } from '@bayeux/core';
 import { parse, stringify } from 'yaml';
 import { ErroFonte, montarFrontmatter, separarFrontmatter } from './texto';
@@ -38,10 +39,10 @@ export function nomeClaudeDoAgente(nome: string): string {
   return nome === 'explore' ? 'Explore' : nome;
 }
 
-const avisoAgente = (nome: string) =>
-  `<!-- Gerado pelo Bayeux a partir de .bayeux/agentes/${nome}.md. Edite a fonte, não este arquivo. -->`;
-const avisoSkill = (nome: string) =>
-  `<!-- Gerado pelo Bayeux a partir de .bayeux/skills/${nome}/. Edite a fonte, não este arquivo. -->`;
+const avisoAgente = (nome: string, pasta: string) =>
+  `<!-- Gerado pelo Bayeux a partir de ${pasta}/agentes/${nome}.md. Edite a fonte, não este arquivo. -->`;
+const avisoSkill = (nome: string, pasta: string) =>
+  `<!-- Gerado pelo Bayeux a partir de ${pasta}/skills/${nome}/. Edite a fonte, não este arquivo. -->`;
 const AVISO = /^<!-- Gerado pelo Bayeux[^\n]*-->\r?\n(?:\r?\n)?/;
 
 function mensagemZod(erro: { issues: { path: PropertyKey[]; message: string }[] }): string {
@@ -77,7 +78,7 @@ export function lerExtrasAgente(texto: string | null): Record<string, unknown> {
  * Neutro → `.claude/agents/<nome>.md`. Os extras entram por último e podem sobrescrever
  * os campos traduzidos; `tools: null` nos extras omite `tools` (o agente herda todas as ferramentas).
  */
-export function paraAgenteClaude(nome: string, textoNeutro: string, extras: Record<string, unknown> = {}): string {
+export function paraAgenteClaude(nome: string, textoNeutro: string, extras: Record<string, unknown> = {}, pasta: string = PASTA_BAYEUX): string {
   const { cabecalho, corpo } = lerAgenteNeutro(textoNeutro);
   const ferramentas = ORDEM_FERRAMENTAS.filter((f) => cabecalho.ferramentas.includes(f)).flatMap((f) => FERRAMENTAS[f]);
   const dados: Record<string, unknown> = {
@@ -93,7 +94,7 @@ export function paraAgenteClaude(nome: string, textoNeutro: string, extras: Reco
   for (const [chave, valor] of Object.entries(dados)) if (valor === null) delete dados[chave];
   const resultado = CabecalhoAgenteClaude.safeParse(dados);
   if (!resultado.success) throw new ErroFonte(`O agente gerado ficaria inválido: ${mensagemZod(resultado.error)}`);
-  return montarFrontmatter(dados, `${avisoAgente(nome)}\n${corpo.startsWith('\n') ? '' : '\n'}${corpo}`);
+  return montarFrontmatter(dados, `${avisoAgente(nome, pasta)}\n${corpo.startsWith('\n') ? '' : '\n'}${corpo}`);
 }
 
 /** `.claude/agents/*.md` → neutro + extras (o que não tem tradução). Usado ao importar e ao trazer para a fonte. */
@@ -183,10 +184,10 @@ export function validarSkill(nome: string, texto: string): void {
 }
 
 /** `SKILL.md` da fonte → `.claude/skills/<nome>/SKILL.md`, com o aviso logo depois do cabeçalho. */
-export function paraSkillClaude(nome: string, texto: string): string {
+export function paraSkillClaude(nome: string, texto: string, pasta: string = PASTA_BAYEUX): string {
   validarSkill(nome, texto);
   const { dados, corpo } = separarFrontmatter(texto);
-  return montarFrontmatter(dados!, `${avisoSkill(nome)}\n${corpo.startsWith('\n') ? '' : '\n'}${corpo}`);
+  return montarFrontmatter(dados!, `${avisoSkill(nome, pasta)}\n${corpo.startsWith('\n') ? '' : '\n'}${corpo}`);
 }
 
 /** Tira o aviso do Bayeux de um `SKILL.md` gerado. */
@@ -199,8 +200,8 @@ export function deSkillClaude(texto: string): string {
 
 // ── regras com escopo (v0.6) ──────────────────────────────────────────────────
 
-const avisoRegra = (nome: string) =>
-  `<!-- Gerado pelo Bayeux a partir de .bayeux/regras/${nome}.md. Edite a fonte, não este arquivo. -->`;
+const avisoRegra = (nome: string, pasta: string) =>
+  `<!-- Gerado pelo Bayeux a partir de ${pasta}/regras/${nome}.md. Edite a fonte, não este arquivo. -->`;
 
 /** Lê e valida o cabeçalho de uma regra da fonte. */
 export function lerRegra(texto: string): { cabecalho: CabecalhoRegra; corpo: string } {
@@ -212,10 +213,10 @@ export function lerRegra(texto: string): { cabecalho: CabecalhoRegra; corpo: str
 }
 
 /** `.bayeux/regras/<nome>.md` → `.claude/rules/<nome>.md`, com `paths:` (só carrega quando esses arquivos são lidos). */
-export function paraRegraClaude(nome: string, texto: string): string {
+export function paraRegraClaude(nome: string, texto: string, pasta: string = PASTA_BAYEUX): string {
   const { cabecalho, corpo } = lerRegra(texto);
   const dados = { ...(cabecalho.descricao ? { description: cabecalho.descricao } : {}), paths: cabecalho.caminhos };
-  return montarFrontmatter(dados, `${avisoRegra(nome)}\n\n${corpo.replace(/^\s+/, '')}`);
+  return montarFrontmatter(dados, `${avisoRegra(nome, pasta)}\n\n${corpo.replace(/^\s+/, '')}`);
 }
 
 /** `.claude/rules/*.md` de fora do Bayeux → fonte neutra (`paths` vira `caminhos`; sem `paths`, vale para tudo). */
@@ -229,19 +230,31 @@ export function deRegraClaude(texto: string): string {
 
 // ── CLAUDE.md ─────────────────────────────────────────────────────────────────
 
-export const AVISO_CLAUDE_MD =
-  '<!-- Gerado pelo Bayeux: não edite este arquivo. Instruções para qualquer IA ficam no AGENTS.md; extras só do Claude Code, em .bayeux/adaptadores/claude-code/CLAUDE.md. -->';
+export const avisoClaudeMd = (pasta: string = PASTA_BAYEUX) =>
+  `<!-- Gerado pelo Bayeux: não edite este arquivo. Instruções para qualquer IA ficam no AGENTS.md; extras só do Claude Code, em ${pasta}/adaptadores/claude-code/CLAUDE.md. -->`;
+
+/** O aviso do `CLAUDE.md` gerado, de qualquer pasta de dados. */
+const AVISO_CLAUDE_MD_QUALQUER = /^<!-- Gerado pelo Bayeux: não edite este arquivo\. [^\n]*-->$/;
 
 /** Comentários HTML de bloco somem do contexto do Claude Code: o extra só com o comentário-guia não ocupa espaço. */
-export function paraClaudeMd(extras: string): string {
+export function paraClaudeMd(extras: string, pasta: string = PASTA_BAYEUX): string {
   const limpo = extras.replace(/^<!--[\s\S]*?-->\s*/, '').trim();
-  return `${AVISO_CLAUDE_MD}\n\n@AGENTS.md\n${limpo === '' ? '' : `\n${limpo}\n`}`;
+  return `${avisoClaudeMd(pasta)}\n\n@AGENTS.md\n${limpo === '' ? '' : `\n${limpo}\n`}`;
+}
+
+/** Id do trecho que o Bayeux mantém no fim de um `CLAUDE.md` de fora (D-023). */
+export const ID_TRECHO_CLAUDE_MD = 'claude-code';
+
+/** Conteúdo do trecho do Bayeux num `CLAUDE.md` de fora: o import do `AGENTS.md` e os extras. */
+export function trechoClaudeMd(extras: string): string {
+  const limpo = extras.replace(/^<!--[\s\S]*?-->\s*/, '').trim();
+  return `@AGENTS.md${limpo === '' ? '' : `\n\n${limpo}`}`;
 }
 
 /** `CLAUDE.md` (gerado ou de fora) → texto extra, sem o aviso e sem o import. */
 export function deClaudeMd(texto: string): string {
   const linhas = texto.replace(/\r\n/g, '\n').split('\n');
-  const resto = linhas.filter((l) => l.trim() !== '@AGENTS.md' && l.trim() !== AVISO_CLAUDE_MD);
+  const resto = linhas.filter((l) => l.trim() !== '@AGENTS.md' && !AVISO_CLAUDE_MD_QUALQUER.test(l.trim()));
   return resto.join('\n').trim();
 }
 
@@ -265,8 +278,8 @@ export const IGNORAR_PADRAO = [
   '*.dmg',
 ];
 
-const CABECALHO_IGNORE = [
-  '# Gerado pelo Bayeux: não edite. Padrões extras em .bayeux/adaptadores/claude-code/claudeignore.',
+const cabecalhoIgnore = (pasta: string) => [
+  `# Gerado pelo Bayeux: não edite. Padrões extras em ${pasta}/adaptadores/claude-code/claudeignore.`,
   '# O Claude Code não lê este arquivo; quem bloqueia a leitura são as regras permissions.deny',
   '# geradas da mesma lista em .claude/settings.json. Ele fica para ferramentas que leem .claudeignore.',
 ];
@@ -285,8 +298,8 @@ function listaIgnore(extras: string | null): string[] {
   return [...new Set([...IGNORAR_PADRAO, ...linhasIgnore(extras)])];
 }
 
-export function paraClaudeIgnore(extras: string | null): string {
-  return `${[...CABECALHO_IGNORE, '', ...listaIgnore(extras)].join('\n')}\n`;
+export function paraClaudeIgnore(extras: string | null, pasta: string = PASTA_BAYEUX): string {
+  return `${[...cabecalhoIgnore(pasta), '', ...listaIgnore(extras)].join('\n')}\n`;
 }
 
 /** `.claudeignore` → linhas extras (as que não são padrão). */

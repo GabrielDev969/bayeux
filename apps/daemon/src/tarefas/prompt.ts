@@ -7,6 +7,7 @@ import {
   type Complexidade,
   type DetalhesTarefa,
 } from '@bayeux/core';
+import { paraPasta } from '../instrucoes/texto';
 
 /** Tudo que o prompt cita já foi conferido no disco ou no grafo (anti-alucinação). */
 export interface DadosPrompt {
@@ -22,6 +23,8 @@ export interface DadosPrompt {
   docs: string[];
   /** Pasta de entregáveis da tarefa. */
   pasta: string;
+  /** Pasta de dados do Bayeux (`.bayeux`; `.bayeux-workspace` num workspace). */
+  pastaDados?: string;
 }
 
 export const REGRAS =
@@ -95,7 +98,7 @@ export function montarPrompt(p: DadosPrompt): string {
     `Tipo: ${tipo.toLowerCase()} · Complexidade: ${ROTULO_COMPLEXIDADE[p.complexidade]}`,
     p.notas.length > 0
       ? `Contexto: leia ${lista(p.notas)}`
-      : 'Contexto: nenhum lugar do grafo foi escolhido; comece pelo mapa em .bayeux/grafo/',
+      : `Contexto: nenhum lugar do grafo foi escolhido; comece pelo mapa em ${paraPasta('.bayeux/grafo/', p.pastaDados ?? '.bayeux')}`,
     p.arquivos.length > 0 ? `Arquivos prováveis: ${p.arquivos.join(', ')}` : null,
     p.docs.length > 0 ? `Docs da stack: ${p.docs.join(', ')}` : null,
     ...campos(p.detalhes).map(([rotulo, valor]) => campo(rotulo, valor)),
@@ -108,9 +111,9 @@ export function montarPrompt(p: DadosPrompt): string {
 }
 
 /** Troca o código no título do prompt (quando outra tarefa pegou o número da prévia). */
-export function trocarCodigo(prompt: string, de: string, para: string): string {
+export function trocarCodigo(prompt: string, de: string, para: string, tarefas: string): string {
   if (de === para) return prompt;
   return prompt
     .replace(new RegExp(`^# Tarefa ${de}\\b`, 'm'), `# Tarefa ${para}`)
-    .replace(new RegExp(`\\.bayeux/tarefas/${de}(?=[-/])`, 'g'), `.bayeux/tarefas/${para}`);
+    .replace(new RegExp(`${tarefas.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/${de}(?=[-/])`, 'g'), `${tarefas}/${para}`);
 }

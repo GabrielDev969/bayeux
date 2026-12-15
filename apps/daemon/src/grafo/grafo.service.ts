@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Inject,
   Injectable,
   Logger,
@@ -9,6 +10,7 @@ import {
 import {
   ArquivoNo,
   ESTADO_INDEXACAO_INICIAL,
+  PapelRepositorio,
   Simbolo,
   StatusIndexacao,
   TipoAresta,
@@ -19,20 +21,25 @@ import {
   type Grafo,
   type No,
   type NoDetalhe,
+  type ArvoreLocalWorkspace,
   type NoResumo,
+  type NoResumoWorkspace,
   type RamoLocal,
 } from '@bayeux/core';
 import { caminhoDaNota, ehCandidato, indexar, lerNota, lerNotaDoProjeto, type CacheIndexacao, type EntradaCache } from '@bayeux/indexer';
 import { and, eq, inArray } from 'drizzle-orm';
+import { existsSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { arestas, arquivosIndexados, estadoGrafo, nos, projetos } from '../banco/schema';
-import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, type LinhaProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { Observador } from './observador';
 import { ResumosService } from './resumos.service';
+
+export const MENSAGEM_GRAFO_WORKSPACE = 'O grafo do workspace é o de cada repositório.';
 
 /** Intervalo mínimo entre eventos de progresso. */
 const INTERVALO_PROGRESSO_MS = 250;
@@ -167,10 +174,13 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
     if (!linha) throw new NotFoundException({ mensagem: 'Nó não encontrado.' });
     const no = paraNo(linha);
 
-    const relativo = `.bayeux/grafo/${caminhoDaNota(no)}`;
+    const dados = dadosDe(this.banco, projeto);
+    const relativo = `${dados.relativa}/grafo/${caminhoDaNota(no)}`;
     let nota: NoDetalhe['nota'] = null;
-    // Sem seguir links simbólicos: a nota precisa estar mesmo dentro do projeto.
-    const texto = await lerNotaDoProjeto(projeto.caminho, relativo);
+    // Sem seguir links simbólicos: a nota precisa estar mesmo dentro do projeto (num repositório de workspace,
+    // dentro do workspace, a raiz a que `relativa` se refere).
+    const base = dados.pasta.slice(0, dados.pasta.length - dados.relativa.length - 1);
+    const texto = await lerNotaDoProjeto(base, relativo);
     if (texto !== null) {
       const lida = lerNota(texto);
       nota = { caminho: relativo, frontmatter: lida.frontmatter, corpo: lida.corpo };
@@ -189,8 +199,24 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
    * Árvore do seletor "Onde" das tarefas: cada tela com os componentes dela (símbolos) e as
    * rotas de API alcançadas por arestas de saída (até `PROFUNDIDADE_ROTAS` saltos).
    */
-  arvoreLocal(projetoId: string): RamoLocal[] {
-    this.projeto(projetoId);
+  arvoreLocal(projetoId: string): RamoLocal[];
+  /** No workspace (v0.12): a árvore de cada repositório, na ordem por papel. */
+  arvoreLocal(projetoId: string, comoWorkspace: true): RamoLocal[] | ArvoreLocalWorkspace;
+  arvoreLocal(projetoId: string, _comoWorkspace?: true): RamoLocal[] | ArvoreLocalWorkspace {
+    if (this.projeto(projetoId).tipo === 'workspace') {
+      return {
+        repositorios: this.filhosDoWorkspace(projetoId).map((f) => {
+          const disponivel = existsSync(f.caminho);
+          return {
+            repoId: f.repoId ?? '',
+            projetoId: f.id,
+            papel: PapelRepositorio.catch('outro').parse(f.papel),
+            disponivel,
+            arvore: disponivel ? this.arvoreLocal(f.id) : [],
+          };
+        }),
+      };
+    }
     const linhas = this.banco.select().from(nos).where(eq(nos.projetoId, projetoId)).all();
     const porId = new Map(linhas.map((l) => [l.id, l]));
     const saidas = new Map<string, string[]>();
@@ -232,8 +258,48 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
   }
 
   /** Busca por nome ou id, sem diferenciar maiúsculas nem acentos. Começos de palavra vêm primeiro. */
-  buscar(projetoId: string, termo: string): NoResumo[] {
-    this.projeto(projetoId);
+  buscar(projetoId: string, termo: string): NoResumo[];
+  /** No workspace (v0.12): procura em todos os repositórios (os sem pasta no disco ficam de fora). */
+  buscar(projetoId: string, termo: string, comoWorkspace: true): NoResumo[] | NoResumoWorkspace[];
+  buscar(projetoId: string, termo: string, _comoWorkspace?: true): NoResumo[] | NoResumoWorkspace[] {
+    if (this.projeto(projetoId).tipo === 'workspace') {
+      const todos = this.filhosDoWorkspace(projetoId)
+        .filter((f) => existsSync(f.caminho))
+        .flatMap((f) =>
+          this.pesar(f.id, termo).map((e) => ({ ...e, no: { ...e.no, projetoId: f.id, repoId: f.repoId ?? '' } })),
+        );
+      return this.ordenar(todos);
+    }
+    return this.ordenar(this.pesar(projetoId, termo));
+  }
+
+  /** Repositórios do workspace por papel (infra → backend → frontend → outro), depois `ordem`. */
+  private filhosDoWorkspace(wsId: string): LinhaProjeto[] {
+    const posicao = (p: string | null) => {
+      const i = PapelRepositorio.options.indexOf((p ?? 'outro') as PapelRepositorio);
+      return i < 0 ? PapelRepositorio.options.length : i;
+    };
+    return this.banco
+      .select()
+      .from(projetos)
+      .where(and(eq(projetos.workspaceId, wsId), eq(projetos.tipo, 'repositorio')))
+      .all()
+      .sort(
+        (a, b) =>
+          posicao(a.papel) - posicao(b.papel) ||
+          (a.ordem ?? 0) - (b.ordem ?? 0) ||
+          (a.repoId ?? '').localeCompare(b.repoId ?? ''),
+      );
+  }
+
+  private ordenar<T extends NoResumo>(encontrados: { no: T; peso: number }[]): T[] {
+    return encontrados
+      .sort((a, b) => a.peso - b.peso || a.no.nome.length - b.no.nome.length || a.no.nome.localeCompare(b.no.nome))
+      .slice(0, LIMITE_BUSCA)
+      .map((e) => e.no);
+  }
+
+  private pesar(projetoId: string, termo: string): { no: NoResumo; peso: number }[] {
     const q = normalizar(termo);
     const encontrados: { no: NoResumo; peso: number }[] = [];
     for (const linha of this.banco
@@ -246,15 +312,12 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
       const peso = nome === q ? 0 : nome.startsWith(q) ? 1 : nome.includes(q) ? 2 : id.includes(q) ? 3 : -1;
       if (peso >= 0) encontrados.push({ no: paraResumo(linha), peso });
     }
-    return encontrados
-      .sort((a, b) => a.peso - b.peso || a.no.nome.length - b.no.nome.length || a.no.nome.localeCompare(b.no.nome))
-      .slice(0, LIMITE_BUSCA)
-      .map((e) => e.no);
+    return encontrados;
   }
 
   /** Coloca a indexação na fila. Devolve o estado já como `indexando`. */
   indexar(projetoId: string, completo = false): EstadoIndexacao {
-    this.projeto(projetoId);
+    if (this.projeto(projetoId).tipo === 'workspace') throw new BadRequestException({ mensagem: MENSAGEM_GRAFO_WORKSPACE });
     const fila = this.filas.get(projetoId) ?? { rodando: null, pendente: null };
     this.filas.set(projetoId, fila);
     if (fila.rodando) {
@@ -285,15 +348,19 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
 
   private async executar(projetoId: string, completo: boolean): Promise<void> {
     const projeto = this.banco.select().from(projetos).where(eq(projetos.id, projetoId)).get();
-    if (!projeto) return;
+    // A raiz do workspace nunca é indexada nem observada: cada repositório tem o seu grafo.
+    if (!projeto || projeto.tipo === 'workspace') return;
     const iniciadoEm = new Date().toISOString();
     this.salvarEstado(projetoId, { ...this.estado(projetoId), status: 'indexando', iniciadoEm, erro: null });
     this.eventos.emitir({ tipo: 'grafo.indexacao.iniciada', projetoId, completo });
 
     try {
+      // Pasta fora do ar (disco desligado): falha sem tocar nos nós, que voltam a valer quando a pasta voltar.
+      if (!existsSync(projeto.caminho)) throw new Error('A pasta não foi encontrada; ligue o disco ou ajuste o caminho.');
       const cache = this.carregarCache(projetoId, completo);
       let ultimo = 0;
       const resultado = await indexar(projeto.caminho, {
+        destinoNotas: join(dadosDe(this.banco, projeto).pasta, 'grafo'),
         cache,
         // As notas regravadas mantêm o resumo escrito por IA se o código do nó não mudou.
         resumos: this.resumos.resumosPorNo(projetoId),
@@ -436,8 +503,8 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
       }),
     );
     let avisados = 0;
-    for (const projeto of this.banco.select({ id: projetos.id, caminho: projetos.caminho }).from(projetos).all()) {
-      if (this.estado(projeto.id).status === 'nunca') continue;
+    for (const projeto of this.banco.select({ id: projetos.id, caminho: projetos.caminho, tipo: projetos.tipo }).from(projetos).all()) {
+      if (projeto.tipo === 'workspace' || this.estado(projeto.id).status === 'nunca') continue;
       const relativos = reais
         .filter((c) => c.startsWith(projeto.caminho + sep))
         .map((c) => relative(projeto.caminho, c).split(sep).join('/'))
@@ -503,7 +570,8 @@ export class GrafoService implements OnModuleInit, BeforeApplicationShutdown {
     if (this.encerrando) return;
     if (evento.tipo === 'projeto.aberto' || evento.tipo === 'projeto.atualizado') {
       // Só projetos já indexados: pega as mudanças feitas com o app fechado e volta a observar.
-      if (this.estado(evento.projeto.id).status !== 'nunca') this.indexar(evento.projeto.id);
+      const linha = this.banco.select({ tipo: projetos.tipo }).from(projetos).where(eq(projetos.id, evento.projeto.id)).get();
+      if (linha && linha.tipo !== 'workspace' && this.estado(evento.projeto.id).status !== 'nunca') this.indexar(evento.projeto.id);
     } else if (evento.tipo === 'projeto.removido') {
       this.observador.desligar(evento.id);
       const fila = this.filas.get(evento.id);

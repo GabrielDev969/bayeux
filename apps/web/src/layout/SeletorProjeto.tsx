@@ -1,6 +1,6 @@
 'use client';
 
-import { AppWindow, Check, ChevronsUpDown, FolderClosed, LayoutGrid } from 'lucide-react';
+import { AppWindow, Check, ChevronsUpDown, FolderClosed, LayoutGrid, Layers } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Dica } from '@/componentes/ui/dica';
 import { useApp } from '@/estado/AppContexto';
@@ -66,8 +66,12 @@ export function SeletorProjeto({ recolhida }: { recolhida: boolean }) {
           <DropdownMenu.Label className={titulo}>Projetos</DropdownMenu.Label>
           {projetos.length === 0 && <p className="px-2 py-1.5 text-texto-2">Nenhum projeto aberto ainda.</p>}
           {projetos.slice(0, MAX_PROJETOS).map((p) => (
-            <DropdownMenu.Item key={p.id} onSelect={() => focarProjeto(p.id)} className={item}>
-              <FolderClosed size={14} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+            <DropdownMenu.Item key={p.id} onSelect={() => focarProjeto(p.id, p.tipo === 'workspace' ? { tipo: 'workspace' } : undefined)} className={item}>
+              {p.tipo === 'workspace' ? (
+                <Layers aria-label="Workspace" size={14} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+              ) : (
+                <FolderClosed size={14} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+              )}
               <span className="min-w-0 flex-1 truncate">{p.nome}</span>
               {p.id === projetoAtivo?.id && <Check size={14} strokeWidth={1.5} aria-label="em foco" />}
             </DropdownMenu.Item>

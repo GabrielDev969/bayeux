@@ -1,7 +1,7 @@
 'use client';
 
 import type { ProjetoDetalhe } from '@bayeux/core';
-import { BookText, ListTodo, Waypoints } from 'lucide-react';
+import { BookText, FolderGit2, ListTodo, Waypoints } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -13,9 +13,10 @@ import { formatarData } from '@/lib/utils';
 import { McpsPadrao } from './McpsPadrao';
 import { GitDoProjeto } from '@/git/GitDoProjeto';
 import { EquipeEVerificacao } from './EquipeEVerificacao';
+import { Carregando } from '@/componentes/Carregando';
 
 export function TelaProjeto({ id }: { id: string }) {
-  const { cliente, projetos, despacharAbas, ir, contas } = useApp();
+  const { cliente, projetos, despacharAbas, ir, contas, focarProjeto } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -38,6 +39,15 @@ export function TelaProjeto({ id }: { id: string }) {
     };
   }, [cliente, id, resumo?.ultimaAbertura, resumo?.nome]);
 
+  async function mudarVizinhos(ligado: boolean) {
+    if (!cliente) return;
+    try {
+      setDetalhe(await cliente.mudarProjeto(id, { vizinhosLeitura: ligado }));
+    } catch (e) {
+      setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível mudar os vizinhos.');
+    }
+  }
+
   async function remover() {
     if (!cliente) return;
     try {
@@ -58,7 +68,7 @@ export function TelaProjeto({ id }: { id: string }) {
       </div>
     );
   }
-  if (!detalhe) return <div className="px-8 py-10 text-texto-2">Carregando…</div>;
+  if (!detalhe) return <Carregando />;
 
   const { projeto, manifesto } = detalhe;
   const stack = Object.entries(projeto.stack);
@@ -92,6 +102,40 @@ export function TelaProjeto({ id }: { id: string }) {
       </header>
 
       {erro && <Aviso>{erro}</Aviso>}
+
+      {detalhe.tipo === 'projeto' && detalhe.workspace && (
+        <section aria-label="Workspace" className="flex flex-col gap-2 rounded-lg border border-borda bg-superficie-2 px-3 py-2.5">
+          <p className="flex items-start gap-2 text-[13px] text-texto">
+            <FolderGit2 size={16} strokeWidth={1.5} className="mt-px shrink-0 text-texto-2" />
+            <span>
+              Este repositório faz parte do workspace {detalhe.workspace.nome}. Ele foi aberto sozinho porque já tinha a pasta .bayeux de antes; as tarefas
+              daqui não veem os outros repositórios.
+            </span>
+          </p>
+          <div className="flex flex-wrap items-center gap-3 pl-6">
+            <Botao tamanho="pequeno" variante="primaria" onClick={() => focarProjeto(detalhe.workspace!.id, { tipo: 'workspace' })}>
+              Abrir o workspace
+            </Botao>
+            <label className="flex items-center gap-2 text-[13px] text-texto">
+              <input
+                type="checkbox"
+                checked={!!detalhe.vizinhosLeitura}
+                onChange={(e) => void mudarVizinhos(e.target.checked)}
+                className="size-3.5 accent-primaria"
+              />
+              Carregar os vizinhos só para leitura
+            </label>
+          </div>
+          {detalhe.vizinhosLeitura && (
+            <p className="pl-6 text-[12px] text-texto-2">
+              Nas conversas novas, o agente lê os outros repositórios do workspace com Read, Grep e Glob e não edita arquivos neles. Os comandos
+              rodam no isolamento do sistema, que bloqueia qualquer escrita nos vizinhos; se o isolamento não estiver disponível nesta máquina, a
+              conversa não começa. Comandos que citam um vizinho são negados, e os que poderiam chegar a eles de forma indireta perguntam a você
+              antes.
+            </p>
+          )}
+        </section>
+      )}
 
       {contas && (
         <section className="flex flex-col gap-1">

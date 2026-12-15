@@ -22,11 +22,12 @@ import { BANCO, type Banco } from '../banco/banco';
 import { conversasAssistente } from '../banco/schema';
 import { apagar, gravar, lerTexto } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, projetoQueGrava } from '../comum/projeto';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { ContasService } from '../contas/contas.service';
 import { lerAgenteNeutro } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
+import type { DadosDoProjeto } from '../projetos/dados';
 import { UsoService } from '../uso/uso.service';
 import { conversarComIa, ErroMotor, type RespostaMotor } from './motor';
 
@@ -210,7 +211,7 @@ Como trabalhar:
 
 ${alvo}
 
-${formatoEquipeEAgente()}
+${formatoEquipeEAgente(linha.projetoId ? dadosDe(this.banco, buscarProjeto(this.banco, linha.projetoId)).relativa : undefined)}
 
 ## Catálogo do projeto (dado)
 ${catalogo}`;
@@ -286,7 +287,7 @@ ${catalogo}`;
         if (r.equipe.nome !== id) erros.push(`O nome da equipe ("${r.equipe.nome}") precisa ser igual ao id da proposta ("${id}").`);
         if (projetoId) {
           const projeto = buscarProjeto(this.banco, projetoId);
-          const faltando = await this.equipes.agentesFaltando(projeto.caminho, r.equipe);
+          const faltando = await this.equipes.agentesFaltando(projeto.caminho, dadosDe(this.banco, projeto), r.equipe);
           erros.push(...faltando.filter((x) => ![...novosAgentes].some((novo) => x.includes(`"${novo}"`))));
         }
       }
@@ -296,8 +297,8 @@ ${catalogo}`;
 
   /** Grava a equipe ou o agente no projeto e devolve o que havia (`null` = não existia), para desfazer. */
   async gravarProposta(projetoId: string, tipo: TipoProposta, id: string, texto: string): Promise<string | null> {
-    const projeto = buscarProjeto(this.banco, projetoId);
-    const anterior = await lerTexto(projeto.caminho, this.caminho(tipo, id));
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const anterior = await lerTexto(projeto.caminho, this.caminho(tipo, id, dadosDe(this.banco, projeto)));
     if (tipo === 'agente') await this.equipes.salvarAgente(projetoId, id, texto);
     else await this.equipes.salvar(projetoId, id, { yaml: texto });
     return anterior;
@@ -305,16 +306,17 @@ ${catalogo}`;
 
   /** Volta o arquivo ao que havia antes de gravar a proposta. */
   async voltarProposta(projetoId: string, tipo: TipoProposta, id: string, anterior: string | null): Promise<void> {
-    const caminho = this.caminho(tipo, id);
-    await this.instrucoes.aplicarFontes(projetoId, async (raiz) => {
-      if (anterior === null) await apagar(raiz, caminho, '.bayeux');
+    const caminho = this.caminho(tipo, id, dadosDe(this.banco, projetoQueGrava(this.banco, projetoId)));
+    await this.instrucoes.aplicarFontes(projetoId, async (raiz, dados) => {
+      if (anterior === null) await apagar(raiz, caminho, dados.relativa);
       else await gravar(raiz, caminho, anterior);
       return [caminho];
     });
   }
 
-  private caminho(tipo: TipoProposta, id: string): string {
-    return tipo === 'agente' ? `.bayeux/agentes/${id}.md` : `.bayeux/equipes/${id}.yaml`;
+  private caminho(tipo: TipoProposta, id: string, dados: DadosDoProjeto): string {
+    const pasta = dados.relativa;
+    return tipo === 'agente' ? `${pasta}/agentes/${id}.md` : `${pasta}/equipes/${id}.yaml`;
   }
 
   // ── Banco ───────────────────────────────────────────────────────────────────
@@ -355,7 +357,7 @@ ${catalogo}`;
 }
 
 /** Formato da equipe e do agente para a IA ("Montar com IA" e Bay). */
-export function formatoEquipeEAgente(): string {
+export function formatoEquipeEAgente(pastaDados = '.bayeux'): string {
   return `## Formato da equipe (equipe.yaml)
 nome: <id da equipe>
 etapas:                         # em ordem; cada item tem UMA etapa
@@ -379,7 +381,7 @@ orcamento_por_tarefa_usd: 2.00
 max_retornos: 3
 Regras: etapas embutidas: estudo (leitura), execucao (escrita), revisao (julgamento), seguranca (julgamento), testes (teste); o tipo e o entregável delas não mudam. Pelo menos uma etapa de escrita. Etapa que recebe retornos não pode ter "quando".
 
-## Formato do agente (.bayeux/agentes/<id>.md)
+## Formato do agente (${pastaDados}/agentes/<id>.md)
 ---
 papel: frase curta com o que o agente faz
 nivel_modelo: pequeno | medio | grande

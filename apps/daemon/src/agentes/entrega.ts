@@ -39,7 +39,8 @@ function situacao(xy: string): SituacaoArquivo {
  * os commitados desde o merge-base com ela (worktree da tarefa depois do primeiro PR, v0.9). Ficam de
  * fora os da pasta `.bayeux/` (entregáveis e notas do próprio Bayeux). Sem git, `semGit`.
  */
-export async function arquivosAlterados(raiz: string, base?: string): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
+export async function arquivosAlterados(raiz: string, pastaDados: string, base?: string): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
+  const prefixoDados = `${pastaDados}/`;
   const dentro = await git(raiz, ['rev-parse', '--is-inside-work-tree']);
   if (dentro.codigo !== 0 || dentro.saida.trim() !== 'true') return { arquivos: [], semGit: true };
   const { codigo, saida } = await git(raiz, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
@@ -52,7 +53,7 @@ export async function arquivosAlterados(raiz: string, base?: string): Promise<{ 
     for (let i = 0; i + 1 < partes.length; i += 2) {
       const letra = partes[i]!;
       const caminho = partes[i + 1]!;
-      if (!caminho || caminho.startsWith('.bayeux/')) continue;
+      if (!caminho || caminho.startsWith(prefixoDados)) continue;
       porCaminho.set(caminho, { caminho, situacao: letra === 'A' ? 'novo' : letra === 'D' ? 'removido' : 'modificado' });
     }
   }
@@ -64,12 +65,31 @@ export async function arquivosAlterados(raiz: string, base?: string): Promise<{ 
     const caminho = linha.slice(3);
     // Renomeado: o caminho antigo vem no campo seguinte.
     if (xy.includes('R') || xy.includes('C')) i++;
-    if (caminho.startsWith('.bayeux/')) continue;
+    if (caminho.startsWith(prefixoDados)) continue;
     // Arquivo criado desde a base continua "novo" mesmo com mudanças depois do commit.
     if (porCaminho.get(caminho)?.situacao !== 'novo' || situacao(xy) === 'removido') porCaminho.set(caminho, { caminho, situacao: situacao(xy) });
   }
   const arquivos = [...porCaminho.values()].sort((a, b) => a.caminho.localeCompare(b.caminho)).slice(0, MAX_ARQUIVOS);
   return { arquivos, semGit: false };
+}
+
+/**
+ * Tarefa de workspace (v0.12): os arquivos alterados em cada worktree, com o repositório na frente do caminho
+ * (`api/src/x.ts`), na ordem dos repositórios. `semGit` só se nenhum deles é git.
+ */
+export async function alteradosDosRepositorios(
+  repos: { repoId: string; worktree: string | null; base: string }[],
+  pastaDados: string,
+): Promise<{ arquivos: ArquivoAlterado[]; semGit: boolean }> {
+  const arquivos: ArquivoAlterado[] = [];
+  let semGit = true;
+  for (const r of repos) {
+    if (!r.worktree) continue;
+    const doRepo = await arquivosAlterados(r.worktree, pastaDados, r.base);
+    semGit &&= doRepo.semGit;
+    arquivos.push(...doRepo.arquivos.map((a) => ({ ...a, caminho: `${r.repoId}/${a.caminho}` })));
+  }
+  return { arquivos: arquivos.slice(0, MAX_ARQUIVOS), semGit };
 }
 
 /** Commit em comum entre HEAD e a base (`null` se a base não existir). */
@@ -106,8 +126,8 @@ export const LIMITE_DIFF_REVISOR = 40_000;
  * Diff da tarefa inteira para o revisor (v0.10), arquivo por arquivo e cortado em `limite`: com ele na
  * primeira mensagem, o revisor não gasta voltas lendo cada arquivo. `null` sem git ou sem mudança.
  */
-export async function diffDaTarefa(raiz: string, base?: string, limite = LIMITE_DIFF_REVISOR): Promise<string | null> {
-  const { arquivos, semGit } = await arquivosAlterados(raiz, base);
+export async function diffDaTarefa(raiz: string, pastaDados: string, base?: string, limite = LIMITE_DIFF_REVISOR): Promise<string | null> {
+  const { arquivos, semGit } = await arquivosAlterados(raiz, pastaDados, base);
   if (semGit || arquivos.length === 0) return null;
   const partes: string[] = [];
   let total = 0;
@@ -170,6 +190,7 @@ export function textoDaEntrega(
   entrega: EntradaEntrega,
   alterados: { arquivos: ArquivoAlterado[]; semGit: boolean },
   data: string,
+  pastaDados = '.bayeux',
 ): string {
   const linhas = [`# Entrega ${codigo} — ${data}`, '', entrega.resumo, ''];
   if (entrega.criterios.length) {
@@ -184,7 +205,7 @@ export function textoDaEntrega(
   }
   linhas.push('## Arquivos alterados', '');
   if (alterados.semGit) linhas.push('O projeto não usa git: sem lista de arquivos.');
-  else if (alterados.arquivos.length === 0) linhas.push('Nenhum arquivo alterado fora de `.bayeux/`.');
+  else if (alterados.arquivos.length === 0) linhas.push(`Nenhum arquivo alterado fora de \`${pastaDados}/\`.`);
   else for (const a of alterados.arquivos) linhas.push(`- ${a.caminho} (${a.situacao})`);
   linhas.push('');
   if (entrega.provas.length) {

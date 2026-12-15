@@ -35,7 +35,7 @@ type EstadoBay = 'parado' | 'ouvindo' | 'pensando' | 'falando';
  * como cartões e só rodam em "Confirmar".
  */
 export function Bay({ recolhida }: { recolhida: boolean }) {
-  const { cliente, ouvirEventos, abrirAgente, ir, focarProjeto, configuracoes, atualizarConfiguracoes } = useApp();
+  const { cliente, ouvirEventos, abrirAgente, ir, focarProjeto, configuracoes, atualizarConfiguracoes, projetos } = useApp();
   const [aberto, setAberto] = useState(false);
   const [conversa, setConversa] = useState<ConversaBay | null>(null);
   const [voz, setVoz] = useState<EstadoVoz | null>(null);
@@ -150,10 +150,17 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
       const destino = a.dados['destino'] as DestinoBay | undefined;
       if (!destino) return;
       if (destino === 'tarefa' && a.projetoId && a.tarefaId) return focarProjeto(a.projetoId, { tipo: 'tarefa', tarefaId: a.tarefaId });
-      if ((destino === 'projeto' || destino === 'tarefas' || destino === 'grafo' || destino === 'instrucoes') && a.projetoId) return focarProjeto(a.projetoId, { tipo: destino });
+      if (a.projetoId) {
+        const ehWorkspace = projetos.find((p) => p.id === a.projetoId)?.tipo === 'workspace';
+        if (destino === 'projeto' || destino === 'workspace')
+          return focarProjeto(a.projetoId, { tipo: ehWorkspace ? 'workspace' : 'projeto' });
+        if (destino === 'importar_issues') return focarProjeto(a.projetoId, { tipo: 'tarefas', importar: true });
+        if (destino === 'importar_skills') return focarProjeto(a.projetoId, { tipo: 'importacao' });
+        if (destino === 'tarefas' || destino === 'grafo' || destino === 'instrucoes') return focarProjeto(a.projetoId, { tipo: destino });
+      }
       if (destino === 'projetos' || destino === 'biblioteca' || destino === 'limites' || destino === 'configuracoes') ir({ tipo: destino });
     },
-    [focarProjeto, ir],
+    [focarProjeto, ir, projetos],
   );
 
   // Estado da voz (e o modelo já começa a carregar no daemon) e a última conversa.

@@ -23,7 +23,7 @@ const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.me
  * A biblioteca dentro do projeto (v0.7): o que ela sugere pela stack, o que já foi adicionado (com aviso
  * de versão nova e diff) e os itens que o projeto tem por conta própria. Fica na tela de instruções.
  */
-export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; gerado: boolean }) {
+export function BibliotecaNoProjeto({ projetoId, gerado, pastaDados }: { projetoId: string; gerado: boolean; pastaDados: string }) {
   const { cliente, ouvirEventos, ir } = useApp();
   const [estado, setEstado] = useState<BibliotecaDoProjeto | null>(null);
   const [aberto, setAberto] = useState(false);
@@ -129,7 +129,7 @@ export function BibliotecaNoProjeto({ projetoId, gerado }: { projetoId: string; 
             </p>
             {!gerado && (
               <p className="text-texto-2">
-                As instruções ainda não foram geradas: o item vai para .bayeux/ e entra no .claude/
+                As instruções ainda não foram geradas: o item vai para {pastaDados}/ e entra no .claude/
                 quando você gerar.
               </p>
             )}

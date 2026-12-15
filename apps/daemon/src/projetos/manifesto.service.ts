@@ -2,26 +2,26 @@ import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import {
   ARQUIVO_MANIFESTO,
   ManifestoBayeux,
-  PASTA_BAYEUX,
   criarManifestoInicial,
   type Stack,
 } from '@bayeux/core';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { coletarContexto } from '../instrucoes/contexto';
+import type { DadosDoProjeto } from './dados';
 
 /** Lê e grava `.bayeux/bayeux.json` dentro da pasta do projeto. */
 @Injectable()
 export class ManifestoService {
-  caminhoManifesto(pasta: string): string {
-    return join(pasta, PASTA_BAYEUX, ARQUIVO_MANIFESTO);
+  caminhoManifesto(dados: DadosDoProjeto): string {
+    return join(dados.pasta, ARQUIVO_MANIFESTO);
   }
 
   /** Lê o manifesto. Devolve `null` se não existir; lança 422 se existir e for inválido. */
-  async ler(pasta: string): Promise<ManifestoBayeux | null> {
+  async ler(dados: DadosDoProjeto): Promise<ManifestoBayeux | null> {
     let texto: string;
     try {
-      texto = await readFile(this.caminhoManifesto(pasta), 'utf8');
+      texto = await readFile(this.caminhoManifesto(dados), 'utf8');
     } catch (erro) {
       if ((erro as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw erro;
@@ -31,13 +31,13 @@ export class ManifestoService {
       json = JSON.parse(texto);
     } catch {
       throw new UnprocessableEntityException({
-        mensagem: `O arquivo ${PASTA_BAYEUX}/${ARQUIVO_MANIFESTO} não é um JSON válido.`,
+        mensagem: `O arquivo ${dados.relativa}/${ARQUIVO_MANIFESTO} não é um JSON válido.`,
       });
     }
     const resultado = ManifestoBayeux.safeParse(json);
     if (!resultado.success) {
       throw new UnprocessableEntityException({
-        mensagem: `O arquivo ${PASTA_BAYEUX}/${ARQUIVO_MANIFESTO} não segue o formato esperado.`,
+        mensagem: `O arquivo ${dados.relativa}/${ARQUIVO_MANIFESTO} não segue o formato esperado.`,
         detalhes: resultado.error.issues,
       });
     }
@@ -45,26 +45,26 @@ export class ManifestoService {
   }
 
   /** Lê sem lançar erro: manifesto ausente ou inválido viram `null`. */
-  async lerSeValido(pasta: string): Promise<ManifestoBayeux | null> {
+  async lerSeValido(dados: DadosDoProjeto): Promise<ManifestoBayeux | null> {
     try {
-      return await this.ler(pasta);
+      return await this.ler(dados);
     } catch {
       return null;
     }
   }
 
   /** Garante que a pasta tem `.bayeux/bayeux.json`; cria só se faltar, nunca sobrescreve. */
-  async garantir(pasta: string, stack: Stack): Promise<ManifestoBayeux> {
-    const existente = await this.ler(pasta);
+  async garantir(dados: DadosDoProjeto, nome: string, stack: Stack): Promise<ManifestoBayeux> {
+    const existente = await this.ler(dados);
     if (existente) return existente;
-    const manifesto = criarManifestoInicial(basename(pasta), stack);
-    await this.gravar(pasta, manifesto);
+    const manifesto = criarManifestoInicial(nome, stack);
+    await this.gravar(dados, manifesto);
     return manifesto;
   }
 
-  async gravar(pasta: string, manifesto: ManifestoBayeux): Promise<void> {
-    await mkdir(join(pasta, PASTA_BAYEUX), { recursive: true });
-    const destino = this.caminhoManifesto(pasta);
+  async gravar(dados: DadosDoProjeto, manifesto: ManifestoBayeux): Promise<void> {
+    await mkdir(dados.pasta, { recursive: true });
+    const destino = this.caminhoManifesto(dados);
     const temporario = `${destino}.${process.pid}.tmp`;
     await writeFile(temporario, `${JSON.stringify(manifesto, null, 2)}\n`, 'utf8');
     await rename(temporario, destino);

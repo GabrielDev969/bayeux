@@ -21,7 +21,8 @@ import {
   type GitDaTarefa,
   type GitDoProjeto,
   type GitTarefa,
-  type PreviaPublicacao,
+  type PreviaDaTarefa,
+  type RepositorioGithub,
   type PrDetalhe,
   ResponderComentarioPr,
   type ListaPreviaIssues,
@@ -48,6 +49,14 @@ export class GithubController {
   })
   estado(): ConexaoGithub {
     return this.github.estado();
+  }
+
+  @Get('repositorios')
+  @ApiOperation({
+    summary: 'Repositórios da conta do GitHub conectada (próprios, de colaboração e de organizações)',
+  })
+  repositorios(): Promise<RepositorioGithub[]> {
+    return this.github.repositorios();
   }
 
   @Put('config')
@@ -129,21 +138,21 @@ export class GitProjetoController {
     summary: 'Branch, worktree, PR e CI da tarefa (null antes do primeiro agente ou sem git)',
   })
   daTarefa(@Param('id') id: string, @Param('tarefaId') tarefaId: string): GitDaTarefa {
-    this.tarefas.obter(id, tarefaId);
-    return { git: this.git.obter(tarefaId) };
+    const { tarefa } = this.tarefas.obter(id, tarefaId);
+    return { git: this.git.obter(tarefaId), repositorios: this.git.dosRepositorios(tarefa) };
   }
 
   @Get('tarefas/:tarefaId/git/previa')
   @ApiOperation({
     summary:
-      'O que "Aprovar" faz: commit, branch, título e corpo do PR (previa: null sem worktree)',
+      'O que "Aprovar" faz: commit, branch, título e corpo do PR (previa: null sem worktree; na tarefa de workspace, uma por repositório em `repositorios`)',
   })
-  async previaPublicacao(
+  previaPublicacao(
     @Param('id') id: string,
     @Param('tarefaId') tarefaId: string,
-  ): Promise<{ previa: PreviaPublicacao | null }> {
+  ): Promise<PreviaDaTarefa> {
     const { tarefa } = this.tarefas.obter(id, tarefaId);
-    return { previa: await this.git.previa(tarefa) };
+    return this.git.previa(tarefa);
   }
 
   @Get('tarefas/:tarefaId/git/pr')
@@ -151,8 +160,12 @@ export class GitProjetoController {
     summary:
       'O PR da tarefa como está no GitHub: commits, arquivos, descrição, revisões, comentários e prints a anexar',
   })
-  pr(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<PrDetalhe> {
-    return this.prs.detalhe(id, tarefaId);
+  pr(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Query('repo') repo?: string,
+  ): Promise<PrDetalhe> {
+    return this.prs.detalhe(id, tarefaId, repo || undefined);
   }
 
   @Post('tarefas/:tarefaId/git/pr/responder')
@@ -172,13 +185,16 @@ export class GitProjetoController {
 
   @Post('tarefas/:tarefaId/git/publicar')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Tenta de novo o commit, o push e o PR da entrega aprovada' })
+  @ApiOperation({
+    summary:
+      'Tenta de novo o commit, o push e o PR da entrega aprovada (na tarefa de workspace, em cada repositório; devolve o git do primeiro)',
+  })
   async publicar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<GitTarefa> {
     const { tarefa } = this.tarefas.obter(id, tarefaId);
-    const git = await this.git.publicar(tarefa);
+    const gits = await this.git.publicar(tarefa);
     if (tarefa.status === 'para-revisar')
-      await this.tarefas.mudarStatus(id, tarefaId, 'pronto', 'usuario', 'PR aberto.');
-    return git;
+      await this.tarefas.mudarStatus(id, tarefaId, 'pronto', 'usuario', gits.length > 1 ? 'PRs abertos.' : 'PR aberto.');
+    return gits.find((g) => g.pr) ?? gits[0]!;
   }
 
   @Post('tarefas/:tarefaId/git/ci')
@@ -188,9 +204,9 @@ export class GitProjetoController {
     @Param('id') id: string,
     @Param('tarefaId') tarefaId: string,
   ): Promise<GitDaTarefa> {
-    this.tarefas.obter(id, tarefaId);
+    const { tarefa } = this.tarefas.obter(id, tarefaId);
     await this.ci.verificar();
-    return { git: this.git.obter(tarefaId) };
+    return { git: this.git.obter(tarefaId), repositorios: this.git.dosRepositorios(tarefa) };
   }
 
   @Delete('tarefas/:tarefaId/git/worktree')

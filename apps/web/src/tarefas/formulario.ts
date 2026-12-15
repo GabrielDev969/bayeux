@@ -76,8 +76,10 @@ export const RASCUNHO_INICIAL: Rascunho = {
   complexidade: null,
 };
 
-export function chaveLocal(local: Pick<LocalTarefa, 'noId' | 'componente'>): string {
-  return local.componente ? `${local.noId}#${local.componente}` : local.noId;
+/** Chave do lugar; no workspace, o repositório entra nela (o mesmo caminho pode existir em dois repositórios). */
+export function chaveLocal(local: Pick<LocalTarefa, 'noId' | 'componente' | 'projetoId'>): string {
+  const no = local.componente ? `${local.noId}#${local.componente}` : local.noId;
+  return local.projetoId ? `${local.projetoId}:${no}` : no;
 }
 
 /** Marca ou desmarca um lugar no seletor "Onde". */

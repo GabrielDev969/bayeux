@@ -234,7 +234,8 @@ function Responder({
  * anexar, a descrição em markdown, os commits, os arquivos e a conversa. Comentários podem ser
  * respondidos pelo app ou mandados ao agente para corrigir.
  */
-export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
+/** `repoId`: o PR de um repositório da tarefa de workspace (v0.12). */
+export function AbaPr({ projetoId, tarefaId, repoId }: { projetoId: string; tarefaId: string; repoId?: string }) {
   const { cliente, ouvirEventos } = useApp();
   const [pr, setPr] = useState<PrDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -249,14 +250,14 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
     if (!cliente) return;
     setCarregando(true);
     try {
-      setPr(await cliente.prDaTarefa(projetoId, tarefaId));
+      setPr(await cliente.prDaTarefa(projetoId, tarefaId, repoId));
       setErro(null);
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível ler o PR no GitHub.'));
     } finally {
       setCarregando(false);
     }
-  }, [cliente, projetoId, tarefaId]);
+  }, [cliente, projetoId, tarefaId, repoId]);
 
   useEffect(() => {
     void carregar();
@@ -288,7 +289,7 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
 
   const responder = (tipo: 'conversa' | 'linha' | 'revisao', id: number) => (texto: string) =>
     acao(async () => {
-      await cliente!.responderNoPr(projetoId, tarefaId, { tipo, id, texto });
+      await cliente!.responderNoPr(projetoId, tarefaId, { tipo, id, texto, ...(repoId ? { repoId } : {}) });
       await carregar();
     }, 'Não foi possível responder no GitHub.');
 
@@ -320,6 +321,7 @@ export function AbaPr({ projetoId, tarefaId }: { projetoId: string; tarefaId: st
           ...(instrucao.trim() ? { instrucao: instrucao.trim() } : {}),
           responderAoEnviar: true,
           confirmarAchados: confirmado,
+          ...(repoId ? { repoId } : {}),
         });
       } catch (e) {
         if (e instanceof ErroDaemon && e.statusCode === 409) void carregar();

@@ -5,6 +5,7 @@ import {
   ARQUIVO_VERIFICACAO,
   STATUS_DO_TIPO,
   ehEtapaEmbutida,
+  etapaBase,
   type EtapaEmbutida,
   type NomeEtapa,
   type TipoEtapa,
@@ -41,8 +42,12 @@ function secaoPadroes(p: PadroesGit | null): string {
 /** Resumo da conversa gravado ao pausar (v0.6), na pasta da tarefa. */
 export const ARQUIVO_RESUMO_SESSAO = 'resumo-sessao.md';
 
-/** Seção de git do prompt (v0.9): worktree, branch e padrões do projeto. */
-function secaoGit(git: GitTarefa | null, padroes: PadroesGit | null): string {
+/**
+ * Seção de git do prompt (v0.9): worktree, branch e padrões do projeto. Na tarefa de workspace (v0.12), `git`
+ * é a lista dos repositórios, cada um com o worktree relativo à raiz do workspace.
+ */
+function secaoGit(git: GitTarefa | GitTarefa[] | null, padroes: PadroesGit | null): string {
+  if (Array.isArray(git)) return secaoGitDoWorkspace(git, padroes);
   return git?.worktree
     ? `
 
@@ -54,17 +59,33 @@ Você está num git worktree só desta tarefa, na branch \`${git.branch}\` (saiu
     : '';
 }
 
+function secaoGitDoWorkspace(repos: GitTarefa[], padroes: PadroesGit | null): string {
+  const comWorktree = repos.filter((g) => g.worktree);
+  if (!comWorktree.length) return '';
+  const lista = comWorktree.map((g) => `- \`${g.repoId}\`: \`${g.worktree}\` (saiu de \`${g.base}\`)`).join('\n');
+  return `
+
+## Git
+Cada repositório desta tarefa está num git worktree só dela, todos na branch \`${comWorktree[0]!.branch}\`:
+${lista}
+Mude o código só nesses worktrees: os repositórios originais ficam como estão.
+- Não faça commit, push, merge nem troque de branch: quando o usuário aprovar a entrega, o Bayeux faz o commit e abre um PR em cada repositório que mudou (o que ficou igual não ganha PR), e os PRs citam uns aos outros.
+- Não crie arquivos do Bayeux (\`.bayeux/\`, entregáveis) dentro dos worktrees: eles ficam na pasta da tarefa.
+- Os worktrees não trazem \`node_modules\` nem arquivos ignorados pelo git (\`.env\`): instale as dependências se precisar rodar algo (pede permissão pelo app).
+- Se o CI de um PR falhar, o usuário pede a correção por aqui; corrija no worktree daquele repositório e entregue de novo.${secaoPadroes(padroes)}`;
+}
+
 /**
  * Instruções do fluxo da tarefa, acrescentadas ao prompt de sistema do Claude Code.
  * Na v0.5 um agente só passa pelas quatro etapas (equipes de agentes ficam para a v0.10).
  */
 export function promptDoFluxo(
-  tarefa: Pick<Tarefa, 'codigo' | 'titulo' | 'pasta'>,
-  git: GitTarefa | null = null,
+  tarefa: Pick<Tarefa, 'codigo' | 'titulo' | 'pasta'> & Partial<Pick<Tarefa, 'repositorios'>>,
+  git: GitTarefa | GitTarefa[] | null = null,
   padroes: PadroesGit | null = null,
 ): string {
   const p = tarefa.pasta;
-  const secaoGitTexto = secaoGit(git, padroes);
+  const secaoGitTexto = secaoGit(git, padroes) + secaoRepositorios(tarefa.repositorios ?? []);
   return `# Bayeux — tarefa ${tarefa.codigo}
 
 Você está trabalhando na tarefa ${tarefa.codigo} ("${tarefa.titulo}") pelo app Bayeux. O usuário acompanha pelo quadro e pelo chat do app.
@@ -87,6 +108,16 @@ Regras:
 - O usuário pode pôr a conversa em modo plano. Nele você só lê: chame \`atualizar_status\` com \`estudando\`, apresente o plano pela ferramenta de sair do modo plano e espere a aprovação. Aprovado, grave o plano em \`${p}/${ARQUIVO_DA_ETAPA.estudo}\`, conclua o estudo e siga as etapas.
 - Se existir \`${p}/${ARQUIVO_RESUMO_SESSAO}\` (resumo salvo quando o usuário pausou a conversa), leia-o antes de continuar.
 - Escreva para o usuário em português, com frases curtas.${secaoGitTexto}`;
+}
+
+/** Tarefa com vários repositórios (v0.12), no agente único: começa no primeiro e vê os outros. */
+function secaoRepositorios(repositorios: string[]): string {
+  if (repositorios.length < 2) return '';
+  const [primeiro, ...outros] = repositorios;
+  return `
+
+## Repositórios
+A tarefa atravessa os repositórios ${repositorios.map((r) => `\`${r}\``).join(', ')}, nesta ordem. O diretório de trabalho é o worktree de \`${primeiro}\`; ${outros.map((r) => `\`${r}\``).join(', ')} ${outros.length > 1 ? 'estão' : 'está'} nos diretórios adicionais, cada um no seu worktree, na mesma branch. Faça a mudança em cada repositório, nesta ordem.`;
 }
 
 /** Primeira mensagem da sessão: o prompt da tarefa (o mesmo do `pedido.md`). */
@@ -116,6 +147,10 @@ export interface EtapaDoPrompt {
   escreve: boolean;
   /** Última por que os testes já passaram na verificação do Bayeux (o testador foi pulado). */
   testesVerificados?: boolean;
+  /** Repositório da cópia da etapa (v0.12): ela cuida só dele. */
+  repo?: string;
+  /** Repositórios da tarefa, na ordem (v0.12); com mais de um, o prompt diz onde cada um está. */
+  repositorios?: string[];
 }
 
 /**
@@ -162,7 +197,23 @@ const O_QUE_FAZER_DO_TIPO: Record<TipoEtapa, (p: string, nome: string) => string
 };
 
 function oQueFazer(e: EtapaDoPrompt, p: string): string {
-  return ehEtapaEmbutida(e.etapa) ? O_QUE_FAZER[e.etapa](p) : O_QUE_FAZER_DO_TIPO[e.tipo](p, e.nome);
+  const base = etapaBase(e.etapa);
+  return ehEtapaEmbutida(base) ? O_QUE_FAZER[base](p) : O_QUE_FAZER_DO_TIPO[e.tipo](p, e.nome);
+}
+
+/** Onde a etapa trabalha numa tarefa com vários repositórios (v0.12). */
+function secaoRepositoriosDaEtapa(e: EtapaDoPrompt): string {
+  const repos = e.repositorios ?? [];
+  if (repos.length < 2) return '';
+  const lista = (rs: string[]) => rs.map((r) => `\`${r}\``).join(', ');
+  if (e.repo) {
+    const outros = repos.filter((r) => r !== e.repo);
+    return `\n## Repositório\nEsta etapa cuida só do repositório \`${e.repo}\` (o diretório de trabalho, o worktree dele). ${lista(outros)} ${outros.length > 1 ? 'estão' : 'está'} nos diretórios adicionais só como contexto: não ${outros.length > 1 ? 'os' : 'o'} altere aqui, cada repositório tem a sua etapa.\n`;
+  }
+  const julga = e.julga
+    ? ' Ao reprovar, diga em `repositorios` quais precisam de correção: a tarefa volta só para a implementação deles.'
+    : '';
+  return `\n## Repositórios\nA tarefa atravessa ${lista(repos)}, nesta ordem, cada um no seu worktree e na mesma branch. O diretório de trabalho é o de \`${repos[0]}\`; os outros estão nos diretórios adicionais.${julga}\n`;
 }
 
 /**
@@ -172,7 +223,7 @@ function oQueFazer(e: EtapaDoPrompt, p: string): string {
 export function promptDaEtapa(
   tarefa: Pick<Tarefa, 'codigo' | 'titulo' | 'pasta'>,
   e: EtapaDoPrompt,
-  git: GitTarefa | null = null,
+  git: GitTarefa | GitTarefa[] | null = null,
   padroes: PadroesGit | null = null,
 ): string {
   const p = tarefa.pasta;
@@ -203,7 +254,7 @@ ${anteriores}
 3. ${entregavel}${julgamento}
 ${final}${testes}
 Se existir \`${p}/${ARQUIVO_RESUMO_SESSAO}\`, leia-o antes de continuar.
-${recursos(e)}${e.instrucoesEtapa ? `\n## Instruções da etapa\n${e.instrucoesEtapa}\n` : ''}${e.agente.instrucoes ? `\n## Instruções do agente\n${e.agente.instrucoes}\n` : ''}${secaoGit(git, padroes)}`;
+${secaoRepositoriosDaEtapa(e)}${recursos(e)}${e.instrucoesEtapa ? `\n## Instruções da etapa\n${e.instrucoesEtapa}\n` : ''}${e.agente.instrucoes ? `\n## Instruções do agente\n${e.agente.instrucoes}\n` : ''}${secaoGit(git, padroes)}`;
 }
 
 /** Skills e pacotes de docs que o agente declara (ajuste da v0.10). */
@@ -222,9 +273,12 @@ export function mensagemDaEtapa(
   tarefa: Pick<Tarefa, 'prompt' | 'codigo'>,
   nomeEtapa: string,
   rodada: number,
-  extras: { motivoRetorno?: string | null; alterados?: string[]; diff?: string | null; verificacao?: string | null },
+  extras: { motivoRetorno?: string | null; alterados?: string[]; diff?: string | null; verificacao?: string | null; repo?: string },
 ): string {
   const partes = [tarefa.prompt];
+  if (extras.repo) {
+    partes.push(`## Repositório desta etapa: \`${extras.repo}\`\n\nTrabalhe só neste repositório (o diretório de trabalho); os outros da tarefa são contexto.`);
+  }
   if (extras.motivoRetorno) {
     partes.push(
       `## Retorno (rodada ${rodada} da etapa ${nomeEtapa})\n\nA tarefa voltou para esta etapa. Motivo:\n\n<retorno>\n${extras.motivoRetorno}\n</retorno>\n\nResolva cada ponto antes de concluir.`,

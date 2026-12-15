@@ -7,6 +7,7 @@ import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { formatarData } from '@/lib/utils';
 import { converterWikilinks, noDoLink, semSecoes, semTituloPrincipal } from './wikilinks';
+import { Carregando } from '@/componentes/Carregando';
 
 /** Seções da nota que o painel já mostra de forma estruturada. */
 const SECOES_NO_PAINEL = ['Arquivos', 'Depende de'];
@@ -93,7 +94,7 @@ export function NotaGrafo({
   const corpo = useMemo(() => (detalhe?.nota ? converterWikilinks(semSecoes(semTituloPrincipal(detalhe.nota.corpo), SECOES_NO_PAINEL)) : ''), [detalhe]);
 
   if (!detalhe) {
-    return <p className="p-4 text-[13px] text-texto-2">{carregando ? 'Carregando…' : 'Não foi possível carregar o nó.'}</p>;
+    return carregando ? <Carregando tamanho="bloco" /> : <p className="p-4 text-[13px] text-texto-2">Não foi possível carregar o nó.</p>;
   }
   const { no, nota, saida, entrada } = detalhe;
 

@@ -1,13 +1,14 @@
+import { dadosDoProjeto } from '../src/projetos/dados';
 import { CabecalhoAgenteClaude, CabecalhoSkill, RegistroGerados } from '@bayeux/core';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { deAgenteClaude, paraAgenteClaude } from '../src/instrucoes/claude-code';
-import { GeradorInstrucoes } from '../src/instrucoes/gerador';
+import { GeradorInstrucoes, mesmoArquivo } from '../src/instrucoes/gerador';
 import { AGENTES_INICIAIS, type DadosModelos } from '../src/instrucoes/modelos';
 import { separarFrontmatter } from '../src/instrucoes/texto';
 
@@ -30,7 +31,7 @@ beforeEach(async () => {
     comandos: [{ pasta: 'backend', script: 'test', linha: 'cd backend && pnpm test' }],
     nosPorTipo: { tela: 3, 'rota-api': 2 },
   };
-  gerador = new GeradorInstrucoes(raiz, async () => dados);
+  gerador = new GeradorInstrucoes(raiz, dadosDoProjeto({ caminho: raiz }), async () => dados);
 });
 afterEach(async () => {
   await rm(raiz, { recursive: true, force: true });
@@ -236,45 +237,206 @@ describe('salvar', () => {
 });
 
 describe('arquivos de fora do Bayeux', () => {
-  it('importa CLAUDE.md, agentes, skills e settings existentes', async () => {
-    await escrever('CLAUDE.md', '# Regras\n\n@AGENTS.md\n\nUse pnpm.\n');
-    await escrever('.claude/agents/Code Reviewer.md', '---\nname: code-reviewer\ndescription: Revisa\ntools: Read, Grep, Glob, mcp__github\nmodel: claude-opus-5-5\npermissionMode: plan\n---\nRevise.\n');
-    await escrever('.claude/agents/revisor.md', '---\nname: revisor\ndescription: Meu revisor\nmodel: haiku\n---\nMeu.\n');
-    await escrever('.claude/skills/deploy/SKILL.md', '---\ndescription: Faz deploy\n---\nPassos.\n');
-    await escrever('.claude/skills/deploy/script.sh', 'echo oi\n');
-    await escrever('.claude/settings.json', JSON.stringify({ permissions: { allow: ['Bash(pnpm test)'] }, model: 'sonnet' }));
+  const existe = (c: string) => lerArq(c).then(() => true, () => false);
+  const REVISOR = '---\nname: code-reviewer\ndescription: Revisa\ntools: Read, Grep\n---\nRevise.\n';
 
-    const relatorio = await gerador.gerar();
-    expect(relatorio.erros).toEqual([]);
-    expect(relatorio.importados.map((i) => i.de).sort()).toEqual(
-      ['.claude/agents/Code Reviewer.md', '.claude/agents/revisor.md', '.claude/settings.json', '.claude/skills/deploy/', 'CLAUDE.md'].sort(),
-    );
-
-    expect(await lerArq('.bayeux/adaptadores/claude-code/CLAUDE.md')).toContain('Use pnpm.');
-    expect(await lerArq('CLAUDE.md')).toContain('Use pnpm.');
-
-    // O revisor do usuário vale; o inicial não o sobrescreve.
-    expect(separarFrontmatter(await lerArq('.bayeux/agentes/revisor.md')).dados).toMatchObject({ papel: 'Meu revisor', nivel_modelo: 'pequeno' });
-    expect(separarFrontmatter(await lerArq('.claude/agents/revisor.md')).dados).toMatchObject({ model: 'haiku', description: 'Meu revisor' });
-
-    const reviewer = separarFrontmatter(await lerArq('.claude/agents/code-reviewer.md')).dados;
-    expect(reviewer).toMatchObject({ name: 'code-reviewer', tools: 'Read, Grep, Glob, mcp__github', model: 'claude-opus-5-5', permissionMode: 'plan' });
-    await expect(lerArq('.claude/agents/Code Reviewer.md')).rejects.toThrow();
-
-    expect(await lerArq('.bayeux/skills/deploy/script.sh')).toBe('echo oi\n');
-    expect(separarFrontmatter(await lerArq('.claude/skills/deploy/SKILL.md')).dados).toEqual({ description: 'Faz deploy', name: 'deploy' });
-
-    const settings = JSON.parse(await lerArq('.claude/settings.json'));
-    expect(settings).toMatchObject({ model: 'sonnet', permissions: { allow: ['Bash(pnpm test)'] } });
-    expect(settings.permissions.deny).toContain('Read(node_modules/**)');
-
-    expect((await gerador.listar()).arquivos.filter((a) => a.papel === 'gerado' && a.estado !== 'ok')).toEqual([]);
+  it('mantém CLAUDE.md de fora e acrescenta só o trecho do Bayeux', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n\nNunca use any.\n');
+    const r = await gerador.gerar();
+    const texto = await lerArq('CLAUDE.md');
+    expect(texto.startsWith('# Minhas regras\n\nNunca use any.\n')).toBe(true);
+    expect(texto).toContain('<!-- bayeux:inicio claude-code -->');
+    expect(texto).toContain('@AGENTS.md');
+    expect(texto).toContain('<!-- bayeux:fim claude-code -->');
+    expect(r.importados).toEqual([]);
+    expect(await lerArq('.bayeux/adaptadores/claude-code/CLAUDE.md')).not.toContain('Nunca use any');
+    expect(RegistroGerados.parse(JSON.parse(await lerArq('.bayeux/gerados.json'))).arquivos['CLAUDE.md']).toMatchObject({ trecho: true });
+    expect(await estadoDe('CLAUDE.md')).toBe('ok');
   });
 
-  it('settings.json inválido não é importado nem sobrescrito', async () => {
+  it('editar fora do trecho não bloqueia a atualização do trecho', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n');
+    await gerador.gerar();
+    await escrever('CLAUDE.md', `# Outro topo\n\n${(await lerArq('CLAUDE.md')).split('\n\n').slice(1).join('\n\n')}`);
+    expect(await estadoDe('CLAUDE.md')).toBe('ok');
+    await escrever('.bayeux/adaptadores/claude-code/CLAUDE.md', 'Use pnpm sempre.\n');
+    const r = await gerador.gerar();
+    expect(r.pulados).toEqual([]);
+    const texto = await lerArq('CLAUDE.md');
+    expect(texto.startsWith('# Outro topo')).toBe(true);
+    expect(texto).toContain('Use pnpm sempre.');
+  });
+
+  it('editar o trecho à mão é protegido como qualquer gerado', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n');
+    await gerador.gerar();
+    await escrever('CLAUDE.md', (await lerArq('CLAUDE.md')).replace('@AGENTS.md', '@AGENTS.md\nmeu extra'));
+    expect(await estadoDe('CLAUDE.md')).toBe('editado-a-mao');
+    expect((await gerador.gerar()).pulados).toContain('CLAUDE.md');
+  });
+
+  it('agentes, regras e skills de fora ficam intocados e vão para preservados', async () => {
+    const skill = '---\ndescription: Minha\n---\nPassos.\n';
+    await escrever('.claude/agents/Code Reviewer.md', REVISOR);
+    await escrever('.claude/rules/estilo.md', '# Estilo\n');
+    await escrever('.claude/skills/minha/SKILL.md', skill);
+    const r = await gerador.gerar();
+    expect(await lerArq('.claude/agents/Code Reviewer.md')).toBe(REVISOR);
+    expect(await lerArq('.claude/rules/estilo.md')).toBe('# Estilo\n');
+    expect(await lerArq('.claude/skills/minha/SKILL.md')).toBe(skill);
+    expect(r.preservados).toEqual(
+      expect.arrayContaining(['.claude/agents/Code Reviewer.md', '.claude/rules/estilo.md', '.claude/skills/minha/SKILL.md']),
+    );
+    expect(r.removidos).toEqual([]);
+    expect(r.importados).toEqual([]);
+    expect(await existe('.bayeux/agentes/code-reviewer.md')).toBe(false);
+  });
+
+  it('.claudeignore e settings.json de fora ficam como estão', async () => {
+    await escrever('.claudeignore', 'segredo/\n');
+    await escrever('.claude/settings.json', JSON.stringify({ model: 'sonnet' }));
+    const r = await gerador.gerar();
+    expect(await lerArq('.claudeignore')).toBe('segredo/\n');
+    expect(JSON.parse(await lerArq('.claude/settings.json'))).toEqual({ model: 'sonnet' });
+    expect(r.preservados).toEqual(expect.arrayContaining(['.claudeignore', '.claude/settings.json']));
+    expect(r.importados).toEqual([]);
+  });
+
+  it('gerado com o mesmo caminho de um arquivo de fora não sobrescreve', async () => {
+    await gerador.gerar();
+    await escrever('.bayeux/skills/minha/SKILL.md', '---\nname: minha\ndescription: Do Bayeux\n---\nA.\n');
+    await escrever('.claude/skills/minha/SKILL.md', '---\ndescription: De fora\n---\nB.\n');
+    const r = await gerador.gerar();
+    expect(await lerArq('.claude/skills/minha/SKILL.md')).toContain('De fora');
+    expect(r.preservados).toContain('.claude/skills/minha/SKILL.md');
+    expect(r.criados).not.toContain('.claude/skills/minha/SKILL.md');
+  });
+
+  it('listar mostra os itens de fora com estado de-fora e o AGENTS.md os cita', async () => {
+    await escrever('.claude/agents/Code Reviewer.md', REVISOR);
+    await escrever('.claude/rules/estilo.md', '# Estilo\n');
+    await gerador.gerar();
+    expect(await estadoDe('.claude/agents/Code Reviewer.md')).toBe('de-fora');
+    expect(await estadoDe('.claude/rules/estilo.md')).toBe('de-fora');
+    expect(await estadoDe('.claude/agents/explore.md')).toBe('ok');
+    expect(await lerArq('AGENTS.md')).toContain('Code Reviewer');
+  });
+
+  it('assumir importa o item para a fonte e passa a gerá-lo', async () => {
+    await escrever('.claude/rules/estilo.md', '# Estilo\n');
+    await gerador.gerar();
+    const r = await gerador.assumir('.claude/rules/estilo.md');
+    expect(await existe('.bayeux/regras/estilo.md')).toBe(true);
+    expect(r.importados.map((i) => i.de)).toContain('.claude/rules/estilo.md');
+    expect(await estadoDe('.claude/rules/estilo.md')).toBe('ok');
+    expect(await lerArq('.claude/rules/estilo.md')).toContain('Gerado pelo Bayeux');
+  });
+
+  it('assumir o CLAUDE.md leva o texto do usuário para os extras e passa a gerá-lo inteiro', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n\nNunca use any.\n');
+    await gerador.gerar();
+    await gerador.assumir('CLAUDE.md');
+    expect(await lerArq('.bayeux/adaptadores/claude-code/CLAUDE.md')).toContain('Nunca use any.');
+    expect(await lerArq('CLAUDE.md')).toContain('Gerado pelo Bayeux');
+    expect(RegistroGerados.parse(JSON.parse(await lerArq('.bayeux/gerados.json'))).arquivos['CLAUDE.md']?.trecho).toBeUndefined();
+  });
+
+  it('assumir item renomeado: o original sai, vira o gerado, e assumir de novo é recusado', async () => {
+    await escrever('.claude/agents/Code Reviewer.md', REVISOR);
+    await gerador.gerar();
+    const previa = await gerador.previaAssumir('.claude/agents/Code Reviewer.md');
+    expect(previa).toMatchObject({ atual: REVISOR, caminhoGerado: '.claude/agents/code-reviewer.md' });
+    expect(previa.gerado).toContain('Gerado pelo Bayeux');
+    expect(await existe('.bayeux/agentes/code-reviewer.md')).toBe(false);
+    const r = await gerador.assumir('.claude/agents/Code Reviewer.md');
+    expect(r.removidos).toContain('.claude/agents/Code Reviewer.md');
+    expect(await existe('.claude/agents/Code Reviewer.md')).toBe(false);
+    expect(await estadoDe('.claude/agents/code-reviewer.md')).toBe('ok');
+    await expect(gerador.assumir('.claude/agents/Code Reviewer.md')).rejects.toMatchObject({ status: 400 });
+  });
+
+  // Disco sem diferença de caixa (APFS padrão do macOS): `Wave/` e `wave/` são a mesma pasta.
+  it('assumir item que só muda de caixa num disco sem diferença de caixa não apaga o arquivo', async (ctx) => {
+    await escrever('.claude/skills/Wave/SKILL.md', '---\ndescription: Onda\n---\nCorpo.\n');
+    await escrever('.claude/skills/Wave/x.sh', 'echo oi\n');
+    await escrever('.claude/agents/Auditor.md', '---\nname: Auditor\ndescription: Audita\n---\nAudite.\n');
+    if (!(await existe('.claude/skills/wave/x.sh'))) {
+      ctx.skip('o disco do teste diferencia maiúsculas: o caso só acontece em disco sem diferença de caixa');
+      return;
+    }
+    await gerador.gerar();
+    const skill = await gerador.assumir('.claude/skills/Wave/SKILL.md');
+    expect(skill.removidos).toEqual([]);
+    expect(await lerArq('.claude/skills/wave/x.sh')).toBe('echo oi\n');
+    expect(await lerArq('.claude/skills/wave/SKILL.md')).toContain('Gerado pelo Bayeux');
+    expect(await readdir(join(raiz, '.claude/skills'))).toContain('wave');
+    expect(await estadoDe('.claude/skills/wave/x.sh')).toBe('ok');
+
+    const agente = await gerador.assumir('.claude/agents/Auditor.md');
+    expect(agente.removidos).toEqual([]);
+    expect(await lerArq('.claude/agents/auditor.md')).toContain('Gerado pelo Bayeux');
+    expect(await readdir(join(raiz, '.claude/agents'))).toContain('auditor.md');
+    expect(await estadoDe('.claude/agents/auditor.md')).toBe('ok');
+    expect((await gerador.listar()).arquivos.filter((a) => a.estado === 'de-fora')).toEqual([]);
+    // Gerar de novo não apaga nem pula nada.
+    const r = await gerador.gerar();
+    expect(r.removidos).toEqual([]);
+    expect(await lerArq('.claude/agents/auditor.md')).toContain('Gerado pelo Bayeux');
+    expect(await lerArq('.claude/skills/wave/x.sh')).toBe('echo oi\n');
+  });
+
+  it('assumir com nome já usado na fonte é recusado sem criar cópia -N', async () => {
+    await escrever('.claude/agents/revisor.md', '---\nname: revisor\ndescription: Meu\n---\nMeu.\n');
+    await gerador.gerar();
+    await expect(gerador.assumir('.claude/agents/revisor.md')).rejects.toMatchObject({ status: 409 });
+    await expect(gerador.previaAssumir('.claude/agents/revisor.md')).rejects.toMatchObject({ status: 409 });
+    expect(await existe('.bayeux/agentes/revisor-2.md')).toBe(false);
+    expect(await estadoDe('.claude/agents/revisor.md')).toBe('de-fora');
+  });
+
+  it('CLAUDE.md em modo trecho é sinalizado e a prévia mostra o arquivo inteiro que seria gerado', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n\nNunca use any.\n');
+    await gerador.gerar();
+    expect((await gerador.listar()).arquivos.find((a) => a.caminho === 'CLAUDE.md')?.emTrecho).toBe(true);
+    expect((await gerador.ler('CLAUDE.md')).emTrecho).toBe(true);
+    const previa = await gerador.previaAssumir('CLAUDE.md');
+    expect(previa.gerado).toContain('Gerado pelo Bayeux');
+    expect(previa.gerado).toContain('Nunca use any.');
+    expect(await lerArq('CLAUDE.md')).toBe(previa.atual);
+  });
+
+  it('arquivo de fora igual ao que o Bayeux geraria continua de fora (não é registrado)', async () => {
+    await gerador.gerar();
+    await escrever('.bayeux/skills/x/SKILL.md', '---\nname: x\ndescription: X\n---\nCorpo.\n');
+    await escrever('.bayeux/skills/x/script.sh', 'echo oi\n');
+    await escrever('.claude/skills/x/script.sh', 'echo oi\n');
+    const r = await gerador.gerar();
+    expect(r.preservados).toContain('.claude/skills/x/script.sh');
+    expect(JSON.parse(await lerArq('.bayeux/gerados.json')).arquivos['.claude/skills/x/script.sh']).toBeUndefined();
+    expect(await estadoDe('.claude/skills/x/script.sh')).toBe('de-fora');
+  });
+
+  it('trazer para a fonte sem os marcadores no CLAUDE.md não copia o arquivo inteiro para os extras', async () => {
+    await escrever('CLAUDE.md', '# Minhas regras\n');
+    await gerador.gerar();
+    await escrever('CLAUDE.md', 'Só texto meu, sem marcadores.\n');
+    await gerador.trazerParaFonte('CLAUDE.md');
+    expect(await lerArq('.bayeux/adaptadores/claude-code/CLAUDE.md')).not.toContain('Só texto meu');
+    expect(await lerArq('CLAUDE.md')).toContain('Só texto meu');
+    expect(await lerArq('CLAUDE.md')).toContain('<!-- bayeux:inicio claude-code -->');
+  });
+
+  it('assumir recusa o que não é de fora', async () => {
+    await gerador.gerar();
+    await expect(gerador.assumir('.claude/agents/explore.md')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('settings.json inválido de fora não é sobrescrito nem assumido', async () => {
     await escrever('.claude/settings.json', '{ quebrado');
     const relatorio = await gerador.gerar();
-    expect(relatorio.erros[0]?.caminho).toBe('.claude/settings.json');
+    expect(relatorio.preservados).toContain('.claude/settings.json');
+    expect(await lerArq('.claude/settings.json')).toBe('{ quebrado');
+    await expect(gerador.assumir('.claude/settings.json')).rejects.toMatchObject({ status: 422 });
     expect(await lerArq('.claude/settings.json')).toBe('{ quebrado');
   });
 
@@ -410,9 +572,13 @@ describe('economia (v0.6)', () => {
       response: { mensagem: expect.stringMatching(/cabeçalho/) },
     });
 
-    // Regra de fora do Bayeux é importada para a fonte.
+    // Regra de fora do Bayeux fica como está; só vai para a fonte quando o usuário a assume.
     await escrever('.claude/rules/api.md', '---\npaths:\n  - apps/daemon/**\n---\n\nRotas em português.\n');
-    const importada = await gerador.gerar();
+    const fora = await gerador.gerar();
+    expect(fora.importados).toEqual([]);
+    expect(fora.preservados).toContain('.claude/rules/api.md');
+    expect(await lerArq('AGENTS.md')).toContain('`api` (`apps/daemon/**`)');
+    const importada = await gerador.assumir('.claude/rules/api.md');
     expect(importada.importados).toContainEqual({ de: '.claude/rules/api.md', para: '.bayeux/regras/api.md' });
     expect(separarFrontmatter(await lerArq('.bayeux/regras/api.md')).dados).toEqual({ caminhos: ['apps/daemon/**'] });
   });
@@ -448,5 +614,22 @@ describe('economia (v0.6)', () => {
     expect(await rodarFiltro({ tool_name: 'Bash', tool_response: { stdout: 'ok\n', stderr: '' } })).toEqual({ codigo: 0, saida: '' });
     expect(await rodarFiltro({ tool_name: 'Read', tool_response: linhas.join('\n') })).toEqual({ codigo: 0, saida: '' });
     expect(await rodarFiltro('lixo')).toEqual({ codigo: 0, saida: '' });
+  });
+});
+
+describe('mesmoArquivo (assumir em disco sem diferença de caixa)', () => {
+  const a = { dev: 1, ino: 10 };
+  it('mesmo caminho é o mesmo arquivo', () => {
+    expect(mesmoArquivo('.claude/agents/x.md', '.claude/agents/x.md', null, null)).toBe(true);
+  });
+  it('só a caixa muda e o inode é o mesmo: mesmo arquivo', () => {
+    expect(mesmoArquivo('.claude/skills/Wave', '.claude/skills/wave', a, { ...a })).toBe(true);
+  });
+  it('só a caixa muda mas são arquivos diferentes (disco que diferencia caixa): não é', () => {
+    expect(mesmoArquivo('.claude/skills/Wave', '.claude/skills/wave', a, { dev: 1, ino: 11 })).toBe(false);
+    expect(mesmoArquivo('.claude/skills/Wave', '.claude/skills/wave', a, null)).toBe(false);
+  });
+  it('nomes diferentes nunca são o mesmo arquivo, mesmo com o mesmo inode', () => {
+    expect(mesmoArquivo('.claude/agents/Code Reviewer.md', '.claude/agents/code-reviewer.md', a, { ...a })).toBe(false);
   });
 });

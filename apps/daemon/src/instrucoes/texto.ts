@@ -56,7 +56,33 @@ export function atualizarTrecho(texto: string, id: string, conteudo: string, cab
   return `${base}${base === '' ? '' : '\n\n'}${bloco}\n`;
 }
 
+/** Conteúdo do trecho `id` (entre os marcadores), ou `null` se o texto não o tem. */
+export function lerTrecho(texto: string, id: string): string | null {
+  const a = texto.indexOf(inicio(id));
+  const b = a < 0 ? -1 : texto.indexOf(fim(id), a);
+  if (a < 0 || b < 0) return null;
+  return texto.slice(a + inicio(id).length, b).trim();
+}
+
+/** O texto sem o trecho `id` (marcadores incluídos). */
+export function removerTrecho(texto: string, id: string): string {
+  const a = texto.indexOf(inicio(id));
+  const b = a < 0 ? -1 : texto.indexOf(fim(id), a);
+  if (a < 0 || b < 0) return texto;
+  return `${texto.slice(0, a)}${texto.slice(b + fim(id).length)}`.replace(/\n{3,}/g, '\n\n');
+}
+
 /** Texto em LF, sem espaços no fim e com uma quebra de linha final. */
 export function normalizarFim(texto: string): string {
   return `${texto.replace(/\r\n/g, '\n').replace(/\s*$/, '')}\n`;
+}
+
+/**
+ * Troca a pasta de dados `.bayeux/` do texto pela do projeto. Num workspace, o grafo não fica numa pasta só:
+ * cada repositório tem o seu em `<pasta>/repos/<id>/grafo/`, e o texto aponta para todos (`repos/*`).
+ */
+export function paraPasta(texto: string, pasta: string): string {
+  if (pasta === '.bayeux') return texto;
+  const grafo = pasta.endsWith('-workspace') ? `${pasta}/repos/*/grafo/` : `${pasta}/grafo/`;
+  return texto.replaceAll('.bayeux/grafo/', grafo).replaceAll('.bayeux/', `${pasta}/`);
 }

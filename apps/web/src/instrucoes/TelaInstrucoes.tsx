@@ -1,7 +1,7 @@
 'use client';
 
-import type { ArquivoInstrucao, Comparacao, ConteudoArquivo, Evento, ListaInstrucoes, PreviaSemArquivos, RelatorioGeracao } from '@bayeux/core';
-import { BookText, Plus, RefreshCw, X } from 'lucide-react';
+import type { ArquivoInstrucao, Comparacao, ConteudoArquivo, Evento, ListaInstrucoes, PreviaAssumir, PreviaSemArquivos, RelatorioGeracao } from '@bayeux/core';
+import { BookText, Import, Plus, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -28,8 +28,8 @@ import {
   resumirRelatorio,
   statusDoArquivo,
 } from './modelos';
+import { Carregando } from '@/componentes/Carregando';
 
-const PROJETO_MD = '.bayeux/projeto.md';
 
 const NOVO_DO_GRUPO = {
   agentes: { tipo: 'agente', rotulo: 'Novo agente' },
@@ -40,8 +40,19 @@ const NOVO_DO_GRUPO = {
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
 export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
-  const { cliente, projetos, ouvirEventos } = useApp();
+  const { cliente, projetos, ouvirEventos, ir } = useApp();
   const projeto = projetos.find((p) => p.id === projetoId);
+  /** Pasta de dados do Bayeux no projeto (vem da API; `.bayeux` num projeto comum). */
+  const [pastaDados, setPastaDados] = useState('.bayeux');
+  const PROJETO_MD = `${pastaDados}/projeto.md`;
+  useEffect(() => {
+    if (!cliente) return;
+    let vivo = true;
+    cliente.obterProjeto(projetoId).then((d) => vivo && setPastaDados(d.pastaDados), () => undefined);
+    return () => {
+      vivo = false;
+    };
+  }, [cliente, projetoId]);
   const [lista, setLista] = useState<ListaInstrucoes | null>(null);
   const [selecionado, setSelecionado] = useState<string | null>(null);
   const [arquivo, setArquivo] = useState<ConteudoArquivo | null>(null);
@@ -49,6 +60,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
   const [comparacao, setComparacao] = useState<Comparacao | null>(null);
   const [rascunhos, setRascunhos] = useState<Record<string, string>>({});
   const [relatorio, setRelatorio] = useState<RelatorioGeracao | null>(null);
+  const [previaAssumir, setPreviaAssumir] = useState<PreviaAssumir | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [novoItem, setNovoItem] = useState<TipoItem | null>(null);
@@ -181,10 +193,26 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
     await carregarArquivo(caminho);
   }
 
+  async function pedirAssumir(caminho: string) {
+    if (!cliente) return;
+    const p = await executar(() => cliente.previaAssumir(projetoId, caminho), 'Não foi possível montar a prévia.');
+    if (p) setPreviaAssumir(p);
+  }
+
+  async function assumir(caminho: string) {
+    if (!cliente) return;
+    setPreviaAssumir(null);
+    const r = await executar(() => cliente.assumirArquivo(projetoId, caminho), 'Não foi possível assumir o arquivo.');
+    if (!r) return;
+    setRelatorio(r);
+    await carregarLista();
+    await carregarArquivo(caminho);
+  }
+
   async function criarItem(tipo: TipoItem, nome: string) {
     if (!cliente) return;
     const caminho =
-      tipo === 'agente' ? `.bayeux/agentes/${nome}.md` : tipo === 'regra' ? `.bayeux/regras/${nome}.md` : `.bayeux/skills/${nome}/SKILL.md`;
+      tipo === 'agente' ? `${pastaDados}/agentes/${nome}.md` : tipo === 'regra' ? `${pastaDados}/regras/${nome}.md` : `${pastaDados}/skills/${nome}/SKILL.md`;
     const conteudo = tipo === 'agente' ? modeloNovoAgente() : tipo === 'regra' ? modeloNovaRegra() : modeloNovaSkill(nome);
     const r = await cliente.salvarArquivoInstrucao(projetoId, caminho, conteudo);
     if (r.relatorio) setRelatorio(r.relatorio);
@@ -194,7 +222,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
 
   const titulo = `Instruções para IA${projeto ? ` · ${projeto.nome}` : ''}`;
   const pendentes = lista?.arquivos.filter((a) => a.estado === 'editado-a-mao' || a.estado === 'fonte-mudou' || a.erro).length ?? 0;
-  const existentes = (tipo: 'agentes' | 'skills' | 'regras') => lista?.arquivos.filter((a) => a.grupo === tipo).map(nomeNaLista) ?? [];
+  const existentes = (tipo: 'agentes' | 'skills' | 'regras') => lista?.arquivos.filter((a) => a.grupo === tipo).map((a) => nomeNaLista(a, pastaDados)) ?? [];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -223,6 +251,10 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
             Regenerar
           </Botao>
         )}
+        <Botao tamanho="pequeno" onClick={() => ir({ tipo: 'importacao' })}>
+          <Import strokeWidth={1.5} />
+          Importar skills e regras
+        </Botao>
       </div>
 
       {erro && (
@@ -231,7 +263,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
         </div>
       )}
 
-      {lista && <BibliotecaNoProjeto projetoId={projetoId} gerado={lista.gerado} />}
+      {lista && <BibliotecaNoProjeto projetoId={projetoId} gerado={lista.gerado} pastaDados={pastaDados} />}
       {lista && <DocsNoProjeto projetoId={projetoId} />}
 
       {lista && !lista.gerarArquivos && (
@@ -244,7 +276,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
       <Dialogo open={!!previaSem} onOpenChange={(v) => !v && setPreviaSem(null)}>
         <ConteudoDialogo
           titulo="Parar de gerar arquivos do Claude Code?"
-          descricao="No projeto ficam só o AGENTS.md e o CLAUDE.md que o importa. Agentes e skills continuam em .bayeux/ e vão às conversas do app na hora."
+          descricao={`No projeto ficam só o AGENTS.md e o CLAUDE.md que o importa. Agentes e skills continuam em ${pastaDados}/ e vão às conversas do app na hora.`}
           className="w-[min(560px,calc(100vw-2rem))]"
         >
           {previaSem && (
@@ -280,6 +312,40 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
         </ConteudoDialogo>
       </Dialogo>
 
+      <Dialogo open={!!previaAssumir} onOpenChange={(v) => !v && setPreviaAssumir(null)}>
+        <ConteudoDialogo
+          titulo="Deixar o Bayeux cuidar deste arquivo?"
+          descricao={`O conteúdo vai para a fonte em ${pastaDados}/ e o Bayeux passa a gerar o arquivo. À esquerda do diff, o que está no disco; à direita, o que o Bayeux vai gerar.`}
+          className="w-[min(860px,calc(100vw-2rem))]"
+        >
+          {previaAssumir && (
+            <div className="flex flex-col gap-3 text-[13px]">
+              <p className="font-mono text-xs text-texto-2">
+                {previaAssumir.caminho}
+                {previaAssumir.caminhoGerado !== previaAssumir.caminho && ` → ${previaAssumir.caminhoGerado} (o original sai)`}
+              </p>
+              <div className="h-80 overflow-hidden rounded-lg border border-borda">
+                <Editor
+                  valor={previaAssumir.gerado}
+                  original={previaAssumir.atual}
+                  linguagem={linguagemDe(previaAssumir.caminhoGerado)}
+                  rotulo={`Diferença de ${previaAssumir.caminho}`}
+                  somenteLeitura
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <FecharDialogo asChild>
+                  <Botao tamanho="pequeno">Cancelar</Botao>
+                </FecharDialogo>
+                <Botao variante="primaria" tamanho="pequeno" onClick={() => void assumir(previaAssumir.caminho)} disabled={ocupado}>
+                  Deixar o Bayeux cuidar
+                </Botao>
+              </div>
+            </div>
+          )}
+        </ConteudoDialogo>
+      </Dialogo>
+
       {relatorio && (
         <div role="status" aria-label="Resultado da geração" className="mx-4 mt-3 flex items-start gap-3 rounded-lg border border-borda bg-superficie-2 px-3 py-2 text-[13px] text-texto">
           <div className="min-w-0 flex-1">
@@ -292,6 +358,18 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
                   </li>
                 ))}
               </ul>
+            )}
+            {relatorio.preservados.length > 0 && (
+              <div className="mt-1 text-texto-2">
+                <p className="text-xs">Mantidos como você deixou:</p>
+                <ul aria-label="Mantidos como você deixou">
+                  {relatorio.preservados.map((c) => (
+                    <li key={c} className="truncate font-mono text-xs">
+                      {c}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {relatorio.erros.length > 0 && (
               <ul className="mt-1">
@@ -310,7 +388,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
       )}
 
       {!lista ? (
-        <div className="px-6 py-6 text-texto-2">Carregando…</div>
+        <Carregando />
       ) : !lista.gerado ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <BookText size={28} strokeWidth={1.5} className="text-texto-2" />
@@ -347,6 +425,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
                     <ItemLista
                       key={a.caminho}
                       arquivo={a}
+                      pastaDados={pastaDados}
                       ativo={a.caminho === selecionado}
                       sujo={rascunhos[a.caminho] !== undefined}
                       aoEscolher={() => setSelecionado(a.caminho)}
@@ -359,11 +438,12 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
 
           <section className="flex min-w-0 flex-1 flex-col" aria-label="Arquivo aberto">
             {selecionado === PROJETO_MD ? (
-              <FormularioProjeto key={projetoId} projetoId={projetoId} />
+              <FormularioProjeto key={projetoId} projetoId={projetoId} pastaDados={pastaDados} />
             ) : arquivo && arquivo.caminho === selecionado ? (
               <PainelArquivo
                 key={`${arquivo.caminho}:${versao}`}
                 arquivo={arquivo}
+                pastaDados={pastaDados}
                 comparacao={comparacao}
                 rascunho={rascunhos[arquivo.caminho]}
                 ocupado={ocupado}
@@ -371,6 +451,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
                 aoSalvar={() => void salvar()}
                 aoTrazer={() => void trazerParaFonte(arquivo.caminho)}
                 aoDescartar={() => void gerar([arquivo.caminho])}
+                aoAssumir={() => void pedirAssumir(arquivo.caminho)}
                 aoGerar={() => void gerar()}
               />
             ) : (
@@ -383,6 +464,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
       <DialogoNovoItem
         tipo={novoItem}
         existentes={existentes(novoItem === 'skill' ? 'skills' : novoItem === 'regra' ? 'regras' : 'agentes')}
+        pastaDados={pastaDados}
         aoFechar={() => setNovoItem(null)}
         aoCriar={criarItem}
       />
@@ -390,7 +472,7 @@ export function TelaInstrucoes({ projetoId }: { projetoId: string }) {
   );
 }
 
-function ItemLista({ arquivo, ativo, sujo, aoEscolher }: { arquivo: ArquivoInstrucao; ativo: boolean; sujo: boolean; aoEscolher: () => void }) {
+function ItemLista({ arquivo, ativo, sujo, pastaDados, aoEscolher }: { arquivo: ArquivoInstrucao; ativo: boolean; sujo: boolean; pastaDados: string; aoEscolher: () => void }) {
   const status = statusDoArquivo(arquivo);
   return (
     <li>
@@ -405,7 +487,7 @@ function ItemLista({ arquivo, ativo, sujo, aoEscolher }: { arquivo: ArquivoInstr
           arquivo.grupo === 'gerados' && 'font-mono text-xs',
         )}
       >
-        <span className="min-w-0 flex-1 truncate">{nomeNaLista(arquivo)}</span>
+        <span className="min-w-0 flex-1 truncate">{nomeNaLista(arquivo, pastaDados)}</span>
         {sujo && <span className="text-texto-2" aria-label="Não salvo" title="Não salvo">•</span>}
         {status && <PontoStatus status={status} className="ml-auto" />}
         {status && <span className="sr-only">{arquivo.erro ? `Erro: ${arquivo.erro}` : ROTULO_ESTADO[arquivo.estado]}</span>}
@@ -416,6 +498,7 @@ function ItemLista({ arquivo, ativo, sujo, aoEscolher }: { arquivo: ArquivoInstr
 
 interface PropsPainel {
   arquivo: ConteudoArquivo;
+  pastaDados: string;
   comparacao: Comparacao | null;
   rascunho: string | undefined;
   ocupado: boolean;
@@ -424,11 +507,13 @@ interface PropsPainel {
   aoTrazer: () => void;
   aoDescartar: () => void;
   aoGerar: () => void;
+  aoAssumir: () => void;
 }
 
-function PainelArquivo({ arquivo, comparacao, rascunho, ocupado, aoMudar, aoSalvar, aoTrazer, aoDescartar, aoGerar }: PropsPainel) {
+function PainelArquivo({ arquivo, pastaDados, comparacao, rascunho, ocupado, aoMudar, aoSalvar, aoTrazer, aoDescartar, aoGerar, aoAssumir }: PropsPainel) {
   const fonte = arquivo.papel === 'fonte';
   const editadoAMao = arquivo.papel === 'gerado' && arquivo.estado === 'editado-a-mao';
+  const deFora = arquivo.papel === 'gerado' && (arquivo.estado === 'de-fora' || arquivo.emTrecho === true);
   const mostrarDiff = editadoAMao && comparacao !== null && comparacao.esperado !== null && comparacao.atual !== null;
 
   return (
@@ -453,7 +538,7 @@ function PainelArquivo({ arquivo, comparacao, rascunho, ocupado, aoMudar, aoSalv
         </div>
       )}
 
-      {!fonte && !editadoAMao && (
+      {!fonte && !editadoAMao && !deFora && (
         <p className="px-4 pt-3 text-[13px] text-texto-2">
           Gerado pelo Bayeux a partir da fonte. Para mudar, edite a fonte; edições feitas aqui fora são detectadas.
           {arquivo.estado === 'fonte-mudou' && (
@@ -462,6 +547,23 @@ function PainelArquivo({ arquivo, comparacao, rascunho, ocupado, aoMudar, aoSalv
             </Botao>
           )}
         </p>
+      )}
+
+      {deFora && (
+        <section aria-label="Arquivo seu" className="mx-4 mt-3 flex flex-col gap-2 rounded-lg border border-borda bg-superficie-2 px-3 py-2 text-[13px] text-texto">
+          <p>
+            {arquivo.emTrecho
+              ? 'Este arquivo já existia antes do Bayeux: o texto é seu e o Bayeux só mantém o trecho entre os marcadores no fim. '
+              : 'Este arquivo já existia antes do Bayeux e fica exatamente como está: o Bayeux não o reescreve nem o apaga. '}
+            O Claude Code continua lendo-o do projeto. Se quiser que o Bayeux o mantenha, ele copia o conteúdo para a fonte em {pastaDados}/ e
+            passa a gerá-lo; você vê a diferença antes de confirmar.
+          </p>
+          <div className="flex gap-2">
+            <Botao variante="primaria" tamanho="pequeno" onClick={aoAssumir} disabled={ocupado}>
+              Deixar o Bayeux cuidar deste arquivo
+            </Botao>
+          </div>
+        </section>
       )}
 
       {editadoAMao && (

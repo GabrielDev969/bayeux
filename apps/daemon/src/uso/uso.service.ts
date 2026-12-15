@@ -531,6 +531,7 @@ const ROTULO_ETAPA: Record<string, string> = {
   ci: 'Resumo de falhas do CI',
   seguranca: 'Segurança',
   'item-biblioteca': 'Itens da biblioteca com IA',
+  importacao: 'Importação de skills e regras',
   assistente: 'Montar com IA',
   bay: 'Bay',
 };

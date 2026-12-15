@@ -86,16 +86,28 @@ export class BayContextoService {
 
   montar(agora = new Date()): string {
     const partes: string[] = [`Agora: ${dataHora(agora)} (${agora.toLocaleDateString('pt-BR', { weekday: 'long' })})`];
-    const lista = this.banco.select().from(projetos).orderBy(asc(projetos.nome)).all();
+    const todos = this.banco.select().from(projetos).orderBy(asc(projetos.nome)).all();
+    // Repositórios de um workspace entram dentro dele: as tarefas são do workspace.
+    const lista = todos.filter((p) => p.tipo !== 'repositorio');
     if (!lista.length) partes.push('', 'Nenhum projeto aberto no Bayeux ainda.');
-    for (const p of lista) partes.push('', this.projeto(p.id, p.nome, agora));
+    for (const p of lista) {
+      const filhos = todos
+        .filter((f) => f.tipo === 'repositorio' && f.workspaceId === p.id)
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+        .map((f) => `${f.repoId ?? f.nome}${f.papel ? ` (${f.papel})` : ''}`);
+      partes.push('', this.projeto(p.id, p.nome, agora, p.tipo === 'workspace' ? filhos : null));
+    }
     partes.push('', this.contas());
     const texto = partes.join('\n');
     return texto.length > MAX_RESUMO ? `${texto.slice(0, MAX_RESUMO)}\n[resumo cortado: projetos demais]` : texto;
   }
 
-  private projeto(id: string, nome: string, agora: Date): string {
-    const linhas = [`## Projeto ${nome} (projeto: ${id})`];
+  private projeto(id: string, nome: string, agora: Date, repositorios: string[] | null = null): string {
+    const linhas = [
+      repositorios
+        ? `## Workspace ${nome} (projeto: ${id}) · repositórios: ${repositorios.join(', ') || 'nenhum ainda'}`
+        : `## Projeto ${nome} (projeto: ${id})`,
+    ];
     const doProjeto = this.banco.select().from(tarefas).where(eq(tarefas.projetoId, id)).orderBy(asc(tarefas.numero)).all();
     if (!doProjeto.length) {
       linhas.push('Sem tarefas.');

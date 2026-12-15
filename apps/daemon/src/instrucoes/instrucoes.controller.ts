@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
+  AssumirArquivo,
   FormularioProjeto,
   GerarInstrucoes,
   LerArquivo,
@@ -11,6 +12,7 @@ import {
   type ConteudoArquivo,
   type DadosProjetoMd,
   type ListaInstrucoes,
+  type PreviaAssumir,
   type PreviaSemArquivos,
   type RelatorioGeracao,
   type ResultadoSalvar,
@@ -27,7 +29,7 @@ export class InstrucoesController {
 
   @Post('gerar')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Gera ou atualiza AGENTS.md, .bayeux/ e o adaptador do Claude Code; não sobrescreve gerados editados à mão' })
+  @ApiOperation({ summary: 'Gera ou atualiza AGENTS.md, .bayeux/ e o adaptador do Claude Code; não sobrescreve gerados editados à mão nem arquivos de fora' })
   @ApiBody({ schema: esquemaOpenApi(GerarInstrucoes), required: false })
   gerar(@Param('id') id: string, @Body(new ZodPipe(GerarInstrucoes.default({}))) corpo: z.infer<typeof GerarInstrucoes>): Promise<RelatorioGeracao> {
     return this.instrucoes.gerar(id, corpo.sobrescrever);
@@ -66,6 +68,21 @@ export class InstrucoesController {
   @ApiBody({ schema: esquemaOpenApi(TrazerParaFonte) })
   trazerParaFonte(@Param('id') id: string, @Body(new ZodPipe(TrazerParaFonte)) corpo: z.infer<typeof TrazerParaFonte>): Promise<RelatorioGeracao> {
     return this.instrucoes.trazerParaFonte(id, corpo.caminho);
+  }
+
+  @Get('assumir/previa')
+  @ApiOperation({ summary: 'Prévia de assumir um arquivo de fora: o arquivo de hoje e o que o Bayeux passaria a gerar (nada é gravado)' })
+  @ApiQuery({ name: 'caminho', required: true })
+  previaAssumir(@Param('id') id: string, @Query(new ZodPipe(LerArquivo)) q: z.infer<typeof LerArquivo>): Promise<PreviaAssumir> {
+    return this.instrucoes.previaAssumir(id, q.caminho);
+  }
+
+  @Post('assumir')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Deixa o Bayeux cuidar de um arquivo de fora: importa para a fonte, passa a gerá-lo e regenera' })
+  @ApiBody({ schema: esquemaOpenApi(AssumirArquivo) })
+  assumir(@Param('id') id: string, @Body(new ZodPipe(AssumirArquivo)) corpo: z.infer<typeof AssumirArquivo>): Promise<RelatorioGeracao> {
+    return this.instrucoes.assumir(id, corpo.caminho);
   }
 
   @Put('gerar-arquivos')

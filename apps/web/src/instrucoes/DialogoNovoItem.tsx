@@ -9,25 +9,27 @@ import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialog
 
 export type TipoItem = 'agente' | 'skill' | 'regra';
 
-const TEXTOS: Record<TipoItem, { titulo: string; descricao: string; exemplo: string; artigo: string }> = {
-  agente: { titulo: 'Novo agente', descricao: 'Cria .bayeux/agentes/<nome>.md no formato neutro.', exemplo: 'revisor-de-api', artigo: 'um agente' },
-  skill: { titulo: 'Nova skill', descricao: 'Cria .bayeux/skills/<nome>/SKILL.md a partir de um modelo.', exemplo: 'deploy', artigo: 'uma skill' },
+const TEXTOS = (pasta: string): Record<TipoItem, { titulo: string; descricao: string; exemplo: string; artigo: string }> => ({
+  agente: { titulo: 'Novo agente', descricao: `Cria ${pasta}/agentes/<nome>.md no formato neutro.`, exemplo: 'revisor-de-api', artigo: 'um agente' },
+  skill: { titulo: 'Nova skill', descricao: `Cria ${pasta}/skills/<nome>/SKILL.md a partir de um modelo.`, exemplo: 'deploy', artigo: 'uma skill' },
   regra: {
     titulo: 'Nova regra',
-    descricao: 'Cria .bayeux/regras/<nome>.md: instruções que só carregam quando a IA mexe nos arquivos que você indicar.',
+    descricao: `Cria ${pasta}/regras/<nome>.md: instruções que só carregam quando a IA mexe nos arquivos que você indicar.`,
     exemplo: 'frontend',
     artigo: 'uma regra',
   },
-};
+});
 
 interface Props {
   tipo: TipoItem | null;
   existentes: string[];
+  /** Pasta de dados do Bayeux no projeto (`.bayeux` ou `.bayeux-workspace`). */
+  pastaDados: string;
   aoFechar: () => void;
   aoCriar: (tipo: TipoItem, nome: string) => Promise<void>;
 }
 
-export function DialogoNovoItem({ tipo, existentes, aoFechar, aoCriar }: Props) {
+export function DialogoNovoItem({ tipo, existentes, pastaDados, aoFechar, aoCriar }: Props) {
   const [nome, setNome] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -43,7 +45,7 @@ export function DialogoNovoItem({ tipo, existentes, aoFechar, aoCriar }: Props) 
     if (!tipo) return;
     const limpo = nome.trim();
     if (!NOME_ITEM.test(limpo)) return setErro('Use só letras minúsculas, números e hífens (ex.: revisor-de-api).');
-    if (existentes.includes(limpo)) return setErro(`Já existe ${TEXTOS[tipo].artigo} com esse nome.`);
+    if (existentes.includes(limpo)) return setErro(`Já existe ${TEXTOS(pastaDados)[tipo].artigo} com esse nome.`);
     setEnviando(true);
     setErro(null);
     try {
@@ -56,7 +58,7 @@ export function DialogoNovoItem({ tipo, existentes, aoFechar, aoCriar }: Props) 
     }
   }
 
-  const textos = TEXTOS[tipo ?? 'agente'];
+  const textos = TEXTOS(pastaDados)[tipo ?? 'agente'];
   return (
     <Dialogo open={tipo !== null} onOpenChange={(v) => !v && fechar()}>
       <ConteudoDialogo

@@ -26,6 +26,7 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   origem: null,
   equipe: null,
   urgente: false,
+  repositorios: [],
   criadaEm: '2026-12-13T10:00:00.000Z',
   atualizadaEm: '2026-12-13T10:00:00.000Z',
 });

@@ -78,6 +78,16 @@ describe('ferramentas MCP do Bayeux', () => {
     expect((await executarFerramenta(f, { arquivo: 'testes.md', resultado: 'talvez' })).erro).toBe(true);
   });
 
+  it('concluir_etapa leva os repositórios reprovados (tarefa com vários repositórios)', async () => {
+    const ctx = contexto();
+    const f = achar(ctx, 'concluir_etapa');
+    const args = { arquivo: 'revisao.md', resultado: 'reprovado', motivo: 'O front não trata o erro.', repositorios: ['wave-front'] };
+    expect((await executarFerramenta(f, args)).erro).toBe(false);
+    expect(ctx.concluirEtapa).toHaveBeenCalledWith('revisao.md', { resultado: 'reprovado', motivo: 'O front não trata o erro.', repositorios: ['wave-front'] });
+    // Só ao reprovar.
+    expect((await executarFerramenta(f, { arquivo: 'revisao.md', resultado: 'aprovado', repositorios: ['wave-front'] })).erro).toBe(true);
+  });
+
   it('ver_quadro e enviar_mensagem chegam ao daemon', async () => {
     const ctx = contexto();
     expect(await executarFerramenta(achar(ctx, 'ver_quadro'), {})).toEqual({ texto: 'ok-quadro', erro: false });

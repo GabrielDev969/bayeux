@@ -10,7 +10,7 @@ import { versaoConcreta } from './faixa.js';
  */
 
 const PASTAS_DE_MONOREPO = ['apps', 'packages', 'services'];
-const IGNORAR = new Set(['node_modules', '.git', '.bayeux', '.claude', 'dist', 'build', 'out', '.next', 'target', 'venv', '.venv']);
+const IGNORAR = new Set(['node_modules', '.git', '.bayeux', '.bayeux-workspace', '.claude', 'dist', 'build', 'out', '.next', 'target', 'venv', '.venv']);
 
 async function lerTexto(caminho: string): Promise<string | null> {
   try {

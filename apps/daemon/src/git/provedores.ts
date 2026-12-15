@@ -5,6 +5,7 @@ import type {
   CabecalhoPrGithub,
   ClienteGithub,
   ComentarioGithub,
+  FiltroDoProject,
   IssueGithub,
   RevisaoGithub,
 } from './github/cliente';
@@ -29,6 +30,8 @@ export interface GitProvider {
     dados: { titulo: string; corpo: string; head: string; base: string },
   ): Promise<PrRemoto>;
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null>;
+  /** Troca a descrição do PR. */
+  atualizarPr(repo: string, numero: number, corpo: string): Promise<void>;
   lerPr(repo: string, numero: number): Promise<PrRemoto>;
   cabecalhoPr(repo: string, numero: number): Promise<CabecalhoPrGithub>;
   commitsDoPr(repo: string, numero: number): Promise<CommitPr[]>;
@@ -64,7 +67,10 @@ export interface TaskSourceProvider {
     repo: string,
     filtro: { label?: string; milestone?: string; responsavel?: string },
   ): Promise<IssueRemota[]>;
-  issuesDoProject(project: string): Promise<IssueRemota[]>;
+  issuesDoProject(
+    project: string,
+    filtro?: FiltroDoProject,
+  ): Promise<{ issues: IssueRemota[]; cortado: boolean }>;
   issue(repo: string, numero: number): Promise<IssueRemota>;
   /** Mostra o status do Bayeux na issue (label `bayeux:<status>` ou comentário). */
   marcarStatus(
@@ -99,6 +105,10 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
 
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null> {
     return this.cliente.prDaBranch(repo, branch);
+  }
+
+  atualizarPr(repo: string, numero: number, corpo: string): Promise<void> {
+    return this.cliente.atualizarPr(repo, numero, corpo);
   }
 
   lerPr(repo: string, numero: number): Promise<PrRemoto> {
@@ -151,8 +161,11 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
     return this.cliente.issues(repo, filtro);
   }
 
-  issuesDoProject(project: string): Promise<IssueRemota[]> {
-    return this.cliente.issuesDoProject(project);
+  issuesDoProject(
+    project: string,
+    filtro?: FiltroDoProject,
+  ): Promise<{ issues: IssueRemota[]; cortado: boolean }> {
+    return this.cliente.issuesDoProject(project, filtro);
   }
 
   issue(repo: string, numero: number): Promise<IssueRemota> {

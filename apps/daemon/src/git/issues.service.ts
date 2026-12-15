@@ -29,14 +29,39 @@ import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { GrafoService } from '../grafo/grafo.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
+import { MAX_ITENS_PROJECT } from './github/cliente';
 import type { IssueRemota } from './provedores';
 
 export { issueExterna } from './externa';
 import { issueExterna } from './externa';
 const LIMITE_CORPO = 8000;
+
+/** Repositório de um workspace com o `dono/nome` do GitHub dele (`null` sem remoto do GitHub). */
+interface RepoComGithub {
+  repoId: string;
+  projetoId: string;
+  repo: string | null;
+  /** A pasta do repositório não está no disco (volume desligado): nem dá para saber o remoto. */
+  indisponivel?: boolean;
+}
+type IssueDoRepo = IssueRemota & { dono: RepoComGithub };
 const MAX_LOCAIS = 3;
+
+/**
+ * Junta as listas de cada repositório uma de cada vez (1ª de cada, 2ª de cada...) e ordena pela data de
+ * criação, mais nova primeiro (sem data, fica a ordem intercalada).
+ */
+export function intercalarPorData<T extends { criadaEm?: string }>(listas: T[][]): T[] {
+  const saida: T[] = [];
+  for (let i = 0; listas.some((l) => i < l.length); i++) for (const l of listas) if (i < l.length) saida.push(l[i]!);
+  return saida
+    .map((item, ordem) => ({ item, ordem }))
+    .sort((a, b) => (b.item.criadaEm ?? '').localeCompare(a.item.criadaEm ?? '') || a.ordem - b.ordem)
+    .map((x) => x.item);
+}
 
 /** Tipo da tarefa pelos rótulos da issue. */
 export function tipoPelosRotulos(rotulos: string[]): TipoTarefa {
@@ -159,6 +184,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     private readonly gitService: GitService,
     private readonly tarefas: TarefasService,
     private readonly grafo: GrafoService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   onModuleInit(): void {
@@ -210,6 +236,72 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     return chaves;
   }
 
+  /**
+   * Repositórios de um workspace (v0.12) com o `dono/nome` do GitHub de cada um (`null` sem remoto do GitHub).
+   * Projeto de um repositório só: `null`.
+   */
+  private async doWorkspace(projetoId: string): Promise<RepoComGithub[] | null> {
+    if (buscarProjeto(this.banco, projetoId).tipo !== 'workspace') return null;
+    const lista: RepoComGithub[] = [];
+    for (const r of await this.workspaces.repositorios(projetoId)) {
+      const repo = r.disponivel ? (await this.gitService.doProjeto(r.projetoId)).repo : null;
+      lista.push({ repoId: r.id, projetoId: r.projetoId, repo, ...(r.disponivel ? {} : { indisponivel: true }) });
+    }
+    return lista;
+  }
+
+  /**
+   * Issues de todos os repositórios do workspace; os sem GitHub, sem a pasta no disco ou com erro no GitHub
+   * ficam de fora, com um aviso (só falha se nenhum respondeu). As issues dos repositórios vêm intercaladas e
+   * pela data, para o limite da prévia não ficar só com o primeiro.
+   */
+  private async buscarNoWorkspace(
+    repos: RepoComGithub[],
+    filtro: FiltroIssues,
+  ): Promise<{ issues: IssueDoRepo[]; aviso: string | null }> {
+    const avisos: string[] = [];
+    const indisponiveis = repos.filter((r) => r.indisponivel).map((r) => r.repoId);
+    if (indisponiveis.length) avisos.push(`Pasta não encontrada no disco, ficaram de fora: ${indisponiveis.join(', ')}.`);
+    const semGithub = repos.filter((r) => !r.repo && !r.indisponivel).map((r) => r.repoId);
+    if (semGithub.length) avisos.push(`Sem remoto do GitHub, ficaram de fora: ${semGithub.join(', ')}.`);
+    const dosRepos = new Map(repos.filter((r) => r.repo).map((r) => [r.repo!.toLowerCase(), r]));
+    if (filtro.status && !filtro.project)
+      throw new BadRequestException({ mensagem: 'O filtro de status é do board: informe também o GitHub Project.' });
+    if (!dosRepos.size && !filtro.project)
+      throw new BadRequestException({
+        mensagem: `Nenhum repositório do workspace tem remoto do GitHub. Informe um Project (dono/número) ou configure os remotos.${avisos.length ? ` ${avisos.join(' ')}` : ''}`,
+      });
+    const provedor = await this.github.provedor();
+    let lista: IssueRemota[];
+    if (filtro.project) {
+      const { issues, aviso } = await this.buscar('', filtro);
+      if (aviso) avisos.push(aviso);
+      lista = issues;
+    } else {
+      const porRepo: IssueRemota[][] = [];
+      const erros: string[] = [];
+      for (const r of dosRepos.values()) {
+        try {
+          porRepo.push(await provedor.issues(r.repo!, filtro));
+        } catch (erro) {
+          erros.push(`${r.repoId}: ${(erro as Error).message}`);
+        }
+      }
+      if (erros.length && !porRepo.length) throw new BadRequestException({ mensagem: erros.join(' ') });
+      if (erros.length) avisos.push(`Erro no GitHub, ficaram de fora: ${erros.join('; ')}.`);
+      lista = intercalarPorData(porRepo);
+    }
+    const issues: IssueDoRepo[] = [];
+    let foraDoWorkspace = 0;
+    for (const issue of lista) {
+      const dono = dosRepos.get(issue.repo.toLowerCase());
+      if (dono) issues.push({ ...issue, dono });
+      else foraDoWorkspace++;
+    }
+    if (foraDoWorkspace) avisos.push(`${foraDoWorkspace} issue(s) de repositórios que não fazem parte do workspace ficaram de fora.`);
+    return { issues, aviso: avisos.join(' ') || null };
+  }
+
   private async buscar(
     projetoId: string,
     filtro: FiltroIssues,
@@ -217,8 +309,9 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     const provedor = await this.github.provedor();
     if (filtro.project) {
       let lista: IssueRemota[];
+      let cortado: boolean;
       try {
-        lista = await provedor.issuesDoProject(filtro.project);
+        ({ issues: lista, cortado } = await provedor.issuesDoProject(filtro.project, filtro));
       } catch (erro) {
         const aviso = filtro.project.startsWith('@me/')
           ? ' Projects de usuário podem não aceitar o token do GitHub App: use um token clássico com read:project.'
@@ -235,8 +328,13 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
             (!m || i.milestone?.toLowerCase() === m) &&
             (!r || i.responsaveis.some((x) => x.toLowerCase() === r)),
         ),
-        aviso: null,
+        aviso: cortado
+          ? `O board tem muitos itens com esses filtros: li os primeiros ${MAX_ITENS_PROJECT}. Use responsável, label ou status para chegar nas que faltam.`
+          : null,
       };
+    }
+    if (filtro.status) {
+      throw new BadRequestException({ mensagem: 'O filtro de status é do board: informe também o GitHub Project.' });
     }
     const git = await this.gitService.doProjeto(projetoId);
     if (!git.repo)
@@ -265,16 +363,33 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** Locais sugeridos no grafo do projeto (ou do repositório da issue, com o `projetoId` dele). */
+  private locaisSugeridos(projetoId: string, dono: RepoComGithub | undefined, issue: IssueRemota): LocalTarefa[] {
+    const alvo = dono?.projetoId ?? projetoId;
+    const locais = sugerirLocais(this.grafo.obterGrafo(alvo).nos, issue.titulo, issue.corpo);
+    return dono ? locais.map((l) => ({ ...l, projetoId: dono.projetoId })) : locais;
+  }
+
   async previa(projetoId: string, filtro: FiltroIssues): Promise<ListaPreviaIssues> {
     buscarProjeto(this.banco, projetoId);
-    const { issues, aviso } = await this.buscar(projetoId, filtro);
+    const repos = await this.doWorkspace(projetoId);
+    const achadas: { issue: IssueRemota; dono?: RepoComGithub }[] = [];
+    let aviso: string | null;
+    if (repos) {
+      const r = await this.buscarNoWorkspace(repos, filtro);
+      aviso = r.aviso;
+      achadas.push(...r.issues.map((i) => ({ issue: i, dono: i.dono })));
+    } else {
+      const r = await this.buscar(projetoId, filtro);
+      aviso = r.aviso;
+      achadas.push(...r.issues.map((i) => ({ issue: i })));
+    }
     const importadas = this.importadas(projetoId);
-    const nos = this.grafo.obterGrafo(projetoId).nos;
-    const repoDoProjeto = (await this.gitService.doProjeto(projetoId)).repo;
+    const repoDoProjeto = repos ? null : (await this.gitService.doProjeto(projetoId)).repo;
     const previas: PreviaIssue[] = [];
-    for (const issue of issues.slice(0, 100)) {
+    for (const { issue, dono } of achadas.slice(0, 100)) {
       const tipo = tipoPelosRotulos(issue.rotulos);
-      const locais = sugerirLocais(nos, issue.titulo, issue.corpo);
+      const locais = this.locaisSugeridos(projetoId, dono, issue);
       const gerado = await this.tarefas.gerarPrompt(
         projetoId,
         this.formulario(issue, tipo, locais),
@@ -285,7 +400,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         titulo: issue.titulo,
         url: issue.url,
         autor: issue.autor,
-        externa: issueExterna(issue.associacao, issue.repo, repoDoProjeto),
+        externa: issueExterna(issue.associacao, issue.repo, dono ? dono.repo : repoDoProjeto),
         rotulos: issue.rotulos,
         trecho: issue.corpo.replace(/\s+/g, ' ').trim().slice(0, 280),
         tipoSugerido: tipo,
@@ -293,6 +408,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         complexidadeSugerida: gerado.complexidadeSugerida,
         achados: achadosDaIssue(issue),
         jaImportada: importadas.has(`${issue.repo.toLowerCase()}#${issue.numero}`),
+        ...(dono ? { repoId: dono.repoId } : {}),
       });
     }
     return ListaPreviaIssues.parse({ issues: previas, aviso });
@@ -314,22 +430,29 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         });
       }
     }
+    const repos = await this.doWorkspace(projetoId);
+    for (const issue of issues) {
+      if (repos && !repos.some((r) => r.repo?.toLowerCase() === issue.repo.toLowerCase()))
+        throw new BadRequestException({
+          mensagem: `A issue ${issue.repo}#${issue.numero} é de um repositório que não faz parte do workspace.`,
+        });
+    }
     const comAchados = issues.filter((i) => achadosDaIssue(i).length > 0);
     if (comAchados.length && !corpo.confirmarAchados) {
       throw new BadRequestException({
         mensagem: `Trechos suspeitos de prompt injection em ${comAchados.map((i) => `#${i.numero}`).join(', ')}. Leia na prévia e confirme para importar.`,
       });
     }
-    const repoDoProjeto = (await this.gitService.doProjeto(projetoId)).repo;
+    const repoDoProjeto = repos ? null : (await this.gitService.doProjeto(projetoId)).repo;
     const criadas: TarefaDetalhe[] = [];
     for (const issue of issues) {
       const item = corpo.issues.find(
         (i) => i.repo.toLowerCase() === issue.repo.toLowerCase() && i.numero === issue.numero,
       )!;
       const tipo = item.tipo ?? tipoPelosRotulos(issue.rotulos);
-      const locais =
-        item.locais ??
-        sugerirLocais(this.grafo.obterGrafo(projetoId).nos, issue.titulo, issue.corpo);
+      // No workspace, a issue é do repositório cujo GitHub é o dela: a tarefa nasce no workspace, só nele.
+      const dono = repos?.find((r) => r.repo?.toLowerCase() === issue.repo.toLowerCase());
+      const locais = item.locais ?? this.locaisSugeridos(projetoId, dono, issue);
       const form = this.formulario(issue, tipo, locais, item.complexidade);
       const gerado = await this.tarefas.gerarPrompt(projetoId, form);
       const origem: OrigemTarefa = {
@@ -338,12 +461,12 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         numero: issue.numero,
         url: issue.url,
         autor: issue.autor,
-        externa: issueExterna(issue.associacao, issue.repo, repoDoProjeto),
+        externa: issueExterna(issue.associacao, issue.repo, dono ? dono.repo : repoDoProjeto),
         aprovadaEm: null,
       };
       const criada = await this.tarefas.criar(
         projetoId,
-        { ...form, prompt: gerado.prompt },
+        { ...form, prompt: gerado.prompt, ...(dono ? { repositorios: [dono.repoId] } : {}) },
         origem,
       );
       criadas.push(criada);

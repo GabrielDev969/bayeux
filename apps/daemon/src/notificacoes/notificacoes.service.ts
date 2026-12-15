@@ -16,7 +16,7 @@ import { BANCO, type Banco } from '../banco/banco';
 import { configuracoes, tarefas } from '../banco/schema';
 import { COFRE, SEGREDO, type Cofre } from '../contas/cofre';
 import { EventosService } from '../eventos/eventos.service';
-import { linhaGit } from '../git/linha';
+import { linhasGit } from '../git/linha';
 
 const CHAVE = 'notificacoes';
 const TEMPO_LIMITE_MS = 15_000;
@@ -282,7 +282,9 @@ export class NotificacoesService implements OnModuleInit, OnModuleDestroy {
       const t = this.tarefa(e.tarefaId);
       const ci = this.falhasDeCi.get(e.tarefaId);
       this.falhasDeCi.delete(e.tarefaId);
-      const pr = linhaGit(this.banco, e.tarefaId)?.prUrl ?? undefined;
+      // Tarefa de workspace (v0.12): o PR do repositório cujo CI falhou.
+      const linhas = linhasGit(this.banco, e.tarefaId);
+      const pr = (linhas.find((l) => l.prUrl && l.ciEstado === 'falhou') ?? linhas.find((l) => l.prUrl))?.prUrl ?? undefined;
       this.notificar({
         evento: ci !== undefined ? 'ci-falhou' : 'falhou',
         prioridade: 'alta',
@@ -298,7 +300,7 @@ export class NotificacoesService implements OnModuleInit, OnModuleDestroy {
       });
     } else if (e.tipo === 'tarefa.status' && e.para === 'pronto') {
       // Com PR, a notificação é a de "PR aberto" (mandada pela publicação).
-      if (linhaGit(this.banco, e.tarefaId)?.prNumero) return;
+      if (linhasGit(this.banco, e.tarefaId).some((l) => l.prNumero)) return;
       const t = this.tarefa(e.tarefaId);
       this.notificar({
         evento: 'pronto',

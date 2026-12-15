@@ -8,6 +8,8 @@ import type { AddressInfo } from 'node:net';
  */
 
 export interface PrFalso {
+  /** `dono/nome` (v0.12: PRs de vários repositórios); sem ele, o PR vale para qualquer repositório. */
+  repo?: string;
   number: number;
   title: string;
   body: string;
@@ -27,6 +29,12 @@ export interface IssueFalsa {
   associacao: string;
   labels: string[];
   milestone?: string;
+  /** `created_at` da issue. */
+  em?: string;
+  /** Logins dos responsáveis. */
+  responsaveis?: string[];
+  /** Valor do campo Status no board (GitHub Project). */
+  statusNoBoard?: string;
 }
 
 export interface CheckFalso {
@@ -43,9 +51,19 @@ export class GithubFalso {
   private servidor: Server | null = null;
   /** Vezes que o access_token responde "pendente" antes de entregar o token. */
   pendentesNoLogin = 1;
+  /** `expires_in` do token do login pelo navegador (GitHub App com expiração ligada); `null` = não expira. */
+  expiraNoLogin: number | null = null;
+  /** Simula o token expirado ou revogado: toda chamada autenticada responde 401. */
+  tokenRevogado = false;
   prs: PrFalso[] = [];
+  /** Repositórios da conta (`GET /user/repos`); `url` troca o link de clone (um remoto bare local no e2e). */
+  repositoriosDaConta: { repo: string; privado: boolean; url?: string }[] = [];
   issues: IssueFalsa[] = [];
   labels = new Set<string>();
+  /** Variáveis de cada consulta GraphQL de Project (a busca `q` e o cursor `c`). */
+  consultasProject: Record<string, unknown>[] = [];
+  /** Itens por página na busca do Project (o GitHub usa 100; os testes diminuem). */
+  tamanhoPaginaProject = 100;
   comentarios: {
     repo: string;
     numero: number;
@@ -84,9 +102,13 @@ export class GithubFalso {
   logs = new Map<number, string>();
   telegram: { token: string; corpo: Record<string, unknown> }[] = [];
   ntfy: { autorizacao: string | undefined; corpo: Record<string, unknown> }[] = [];
-  /** Sha da branch no remoto (o teste lê do repositório bare). */
-  shaDaBranch: (branch: string) => string = () => '0'.repeat(40);
+  /** Sha da branch no remoto (o teste lê do repositório bare de `repo`). */
+  shaDaBranch: (branch: string, repo?: string) => string = () => '0'.repeat(40);
   pedidos: string[] = [];
+  /** Quantos `PATCH` de PR ainda respondem 500 (falha do GitHub no meio da publicação). */
+  falharPatchDePr = 0;
+  /** Repositórios (`dono/nome`) cuja lista de issues responde 500. */
+  falharIssuesDe = new Set<string>();
 
   async iniciar(): Promise<void> {
     this.servidor = createServer((req, res) => void this.tratar(req, res));
@@ -136,6 +158,7 @@ export class GithubFalso {
       labels: i.labels.map((name) => ({ name })),
       milestone: i.milestone ? { title: i.milestone, number: 1 } : null,
       assignees: [],
+      ...(i.em ? { created_at: i.em } : {}),
     };
   }
 
@@ -172,16 +195,51 @@ export class GithubFalso {
     if (rota === '/login/oauth/access_token') {
       if (this.pendentesNoLogin-- > 0)
         return this.json(res, 200, { error: 'authorization_pending' });
-      return this.json(res, 200, { access_token: this.token, token_type: 'bearer' });
+      return this.json(res, 200, {
+        access_token: this.token,
+        token_type: 'bearer',
+        ...(this.expiraNoLogin ? { expires_in: this.expiraNoLogin } : {}),
+      });
     }
 
-    if (req.headers.authorization !== `Bearer ${this.token}`)
+    if (this.tokenRevogado || req.headers.authorization !== `Bearer ${this.token}`)
       return this.json(res, 401, { message: 'Bad credentials' });
     if (rota === '/user') return this.json(res, 200, { login: this.login });
+    if (rota === '/user/repos')
+      return this.json(
+        res,
+        200,
+        this.repositoriosDaConta.map((r) => ({
+          full_name: r.repo,
+          clone_url: r.url ?? `https://github.com/${r.repo}.git`,
+          private: r.privado,
+        })),
+      );
 
     if (rota === '/graphql') {
       const c = await this.corpo(req);
-      const nos = this.issues.map((i) => ({
+      this.consultasProject.push(c.variables as Record<string, unknown>);
+      // A busca do board: `is:issue is:open assignee:x label:y status:z` (valores com aspas se tiverem espaço).
+      const termos = [...String((c.variables as { q?: string })?.q ?? '').matchAll(/(\w+):("[^"]*"|\S+)/g)].map(
+        (m) => [m[1]!, m[2]!.replace(/"/g, '').toLowerCase()] as const,
+      );
+      const passa = (i: IssueFalsa) =>
+        termos.every(([k, v]) =>
+          k === 'assignee'
+            ? (i.responsaveis ?? []).some((r) => r.toLowerCase() === v)
+            : k === 'label'
+              ? i.labels.some((l) => l.toLowerCase() === v)
+              : k === 'milestone'
+                ? i.milestone?.toLowerCase() === v
+                : k === 'status'
+                  ? i.statusNoBoard?.toLowerCase() === v
+                  : true,
+        );
+      const todos = this.issues.filter(passa);
+      const inicio = Number((c.variables as { c?: string | null })?.c ?? 0);
+      const pagina = todos.slice(inicio, inicio + this.tamanhoPaginaProject);
+      const fim = inicio + pagina.length;
+      const nos = pagina.map((i) => ({
         content: {
           __typename: 'Issue',
           number: i.number,
@@ -194,10 +252,12 @@ export class GithubFalso {
           repository: { nameWithOwner: i.repo },
           labels: { nodes: i.labels.map((name) => ({ name })) },
           milestone: i.milestone ? { title: i.milestone } : null,
-          assignees: { nodes: [] },
+          assignees: { nodes: (i.responsaveis ?? []).map((login) => ({ login })) },
         },
       }));
-      const projeto = { items: { nodes: nos } };
+      const projeto = {
+        items: { pageInfo: { hasNextPage: fim < todos.length, endCursor: String(fim) }, nodes: nos },
+      };
       return this.json(res, 200, {
         data: String(c.query).includes('viewer')
           ? { viewer: { projectV2: projeto } }
@@ -209,16 +269,18 @@ export class GithubFalso {
     if (!m) return this.json(res, 404, { message: 'Not Found' });
     const repo = `${m[1]}/${m[2]}`;
     const resto = m[3]!;
+    const doRepo = (p: PrFalso) => !p.repo || p.repo === repo;
 
     if (resto === '/pulls' && metodo === 'POST') {
       const c = await this.corpo(req);
       const head = String(c.head);
-      if (this.prs.some((p) => p.head === head && p.state === 'open'))
+      if (this.prs.some((p) => doRepo(p) && p.head === head && p.state === 'open'))
         return this.json(res, 422, {
           message: 'Validation Failed',
           errors: [{ message: 'A pull request already exists' }],
         });
       const pr: PrFalso = {
+        repo,
         number: this.prs.length + 100,
         title: String(c.title),
         body: String(c.body),
@@ -226,7 +288,7 @@ export class GithubFalso {
         base: String(c.base),
         state: 'open',
         merged: false,
-        sha: this.shaDaBranch(head),
+        sha: this.shaDaBranch(head, repo),
       };
       this.prs.push(pr);
       return this.json(res, 201, this.paraPr(repo, pr));
@@ -237,29 +299,38 @@ export class GithubFalso {
         res,
         200,
         this.prs
-          .filter((p) => !head || p.head === head)
-          .map((p) => this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) })),
+          .filter((p) => doRepo(p) && (!head || p.head === head))
+          .map((p) => this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head, repo) })),
       );
     }
     const pr = /^\/pulls\/(\d+)$/.exec(resto);
     if (pr) {
-      const p = this.prs.find((x) => x.number === Number(pr[1]));
+      const p = this.prs.find((x) => doRepo(x) && x.number === Number(pr[1]));
+      if (p && metodo === 'PATCH') {
+        if (this.falharPatchDePr > 0) {
+          this.falharPatchDePr--;
+          return this.json(res, 500, { message: 'Server Error' });
+        }
+        const c = await this.corpo(req);
+        if (typeof c.body === 'string') p.body = c.body;
+        if (typeof c.title === 'string') p.title = c.title;
+      }
       return p
-        ? this.json(res, 200, this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head) }))
+        ? this.json(res, 200, this.paraPr(repo, { ...p, sha: this.shaDaBranch(p.head, repo) }))
         : this.json(res, 404, { message: 'Not Found' });
     }
     const subPr = /^\/pulls\/(\d+)\/(commits|files|reviews|comments)$/.exec(resto);
     if (subPr) {
       const numero = Number(subPr[1]);
-      const p = this.prs.find((x) => x.number === numero);
+      const p = this.prs.find((x) => doRepo(x) && x.number === numero);
       if (!p) return this.json(res, 404, { message: 'Not Found' });
       const em = (e?: string) => e ?? '2026-12-14T10:00:00Z';
       switch (subPr[2]) {
         case 'commits':
           return this.json(res, 200, [
             {
-              sha: this.shaDaBranch(p.head),
-              html_url: `https://github.com/${repo}/commit/${this.shaDaBranch(p.head)}`,
+              sha: this.shaDaBranch(p.head, repo),
+              html_url: `https://github.com/${repo}/commit/${this.shaDaBranch(p.head, repo)}`,
               author: { login: this.login },
               commit: { message: p.title, author: { name: 'Gabriel', date: em() } },
             },
@@ -339,6 +410,7 @@ export class GithubFalso {
       return;
     }
     if (resto === '/issues' && metodo === 'GET') {
+      if (this.falharIssuesDe.has(repo)) return this.json(res, 500, { message: 'Server Error' });
       const label = url.searchParams.get('labels');
       return this.json(
         res,

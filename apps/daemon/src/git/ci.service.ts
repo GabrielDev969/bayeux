@@ -22,7 +22,7 @@ import { UsoService } from '../uso/uso.service';
 import { GitService } from './git.service';
 import { PrService } from './pr.service';
 import { GithubService } from './github.service';
-import type { LinhaGit } from './linha';
+import { raizDaTarefa, type LinhaGit } from './linha';
 
 /** Voltas sem nenhum check antes de considerar que o repositório não tem CI (30 s × 10 = 5 min). */
 const VOLTAS_SEM_CHECK = Number(process.env.BAYEUX_CI_VOLTAS_SEM_CHECK ?? 10);
@@ -42,7 +42,9 @@ Responda em português, em Markdown curto, com três seções: "## Causa" (uma o
 /**
  * CI dos PRs por polling (v0.9; webhooks pelo túnel ficam para a v2.0). Lê os checks do último
  * commit enviado de cada tarefa com PR aberto: falhou leva a tarefa para Falhou com notificação alta,
- * passou manda uma baixa. PR mergeado ou fechado remove o worktree.
+ * passou manda uma baixa. PR mergeado ou fechado remove o worktree. Na tarefa de workspace (v0.12), cada
+ * repositório tem a sua linha, o seu PR e o seu CI: o CI que falha em qualquer um leva a tarefa para Falhou
+ * (o motivo diz qual), e os worktrees saem quando todos os PRs fecham.
  */
 @Injectable()
 export class CiService implements OnModuleInit, OnApplicationShutdown {
@@ -116,8 +118,13 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     const repo = l.repo!;
     const pr = await provedor.lerPr(repo, l.prNumero!);
     if (pr.estado !== l.prEstado) {
-      this.gitService.atualizar(l.projetoId, l.tarefaId, { prEstado: pr.estado });
-      if (pr.estado !== 'aberto' && l.worktree) {
+      this.gitService.atualizar(l.projetoId, l.tarefaId, { prEstado: pr.estado }, l.repoId);
+      if (pr.estado !== 'aberto' && l.repoId) {
+        // Workspace: só quando todos os PRs da tarefa fecharam (ou o repositório ficou sem mudanças).
+        await this.gitService
+          .limparWorkspace(l.projetoId, l.tarefaId)
+          .catch((erro: unknown) => this.logger.warn(`Worktrees de ${l.branch}: ${(erro as Error).message}`));
+      } else if (pr.estado !== 'aberto' && l.worktree) {
         await this.gitService
           .removerWorktree(l.projetoId, l.tarefaId)
           .catch((erro: unknown) =>
@@ -142,20 +149,25 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
     const estado = estadoDosChecks(checks);
     if (estado === null) {
       const voltas = l.ciVoltasSemCheck + 1;
-      this.gitService.atualizar(l.projetoId, l.tarefaId, {
-        sha,
-        ciVerificadoEm: agora,
-        ciVoltasSemCheck: voltas,
-        ...(voltas >= VOLTAS_SEM_CHECK ? { ciEstado: 'sem-ci' } : {}),
-      });
+      this.gitService.atualizar(
+        l.projetoId,
+        l.tarefaId,
+        {
+          sha,
+          ciVerificadoEm: agora,
+          ciVoltasSemCheck: voltas,
+          ...(voltas >= VOLTAS_SEM_CHECK ? { ciEstado: 'sem-ci' } : {}),
+        },
+        l.repoId,
+      );
       return;
     }
-    this.gitService.atualizar(l.projetoId, l.tarefaId, {
-      sha,
-      ciEstado: estado,
-      ciChecks: JSON.stringify(checks),
-      ciVerificadoEm: agora,
-    });
+    this.gitService.atualizar(
+      l.projetoId,
+      l.tarefaId,
+      { sha, ciEstado: estado, ciChecks: JSON.stringify(checks), ciVerificadoEm: agora },
+      l.repoId,
+    );
     if (estado === 'pendente') return;
 
     const tarefa = this.tarefas.obter(l.projetoId, l.tarefaId).tarefa;
@@ -163,7 +175,7 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
       this.notificacoes.notificar({
         evento: 'ci-passou',
         prioridade: 'baixa',
-        titulo: `${tarefa.codigo} · CI passou`,
+        titulo: `${tarefa.codigo} · CI passou${l.repoId ? ` (${l.repoId})` : ''}`,
         corpo: `#${l.prNumero} ${tarefa.titulo}`,
         projetoId: l.projetoId,
         tarefaId: l.tarefaId,
@@ -172,13 +184,14 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
       return;
     }
     const nomes = checks.filter((c) => c.estado === 'falhou').map((c) => c.nome);
-    this.notificacoes.marcarFalhaDeCi(l.tarefaId, nomes.join(', '));
+    const onde = l.repoId ? ` em ${l.repoId}` : '';
+    this.notificacoes.marcarFalhaDeCi(l.tarefaId, `${l.repoId ? `${l.repoId}: ` : ''}${nomes.join(', ')}`);
     await this.tarefas.mudarStatus(
       l.projetoId,
       l.tarefaId,
       'falhou',
       'sistema',
-      `CI falhou: ${nomes.join(', ')}`,
+      `CI falhou${onde}: ${nomes.join(', ')}`,
     );
     if (this.notificacoes.resumirFalhaDeCi() && jobsComFalha.length) {
       await this.resumirFalha(provedor, l, tarefa.pasta, tarefa.contaId, jobsComFalha).catch(
@@ -230,9 +243,10 @@ export class CiService implements OnModuleInit, OnApplicationShutdown {
           },
         ];
     this.uso.registrarAvulso({ contaId, projetoId: l.projetoId, tarefaId: l.tarefaId }, 'ci', uso);
-    const texto = `# CI falhou — PR #${l.prNumero}\n\nResumo gerado por um agente a partir do log (pode errar; confira o log).\n\n${r.texto.trim()}\n`;
-    const raiz = l.worktree ?? projeto.caminho;
-    await gravar(raiz, `${pastaTarefa}/ci.md`, texto);
-    this.gitService.atualizar(l.projetoId, l.tarefaId, { ciResumo: r.texto.trim().slice(0, 4000) });
+    const texto = `# CI falhou — PR #${l.prNumero}${l.repoId ? ` (${l.repoId})` : ''}\n\nResumo gerado por um agente a partir do log (pode errar; confira o log).\n\n${r.texto.trim()}\n`;
+    // Na pasta da tarefa: no workspace, a da raiz dele (nunca dentro do worktree de um repositório).
+    const raiz = raizDaTarefa(this.banco, l.tarefaId, projeto.caminho);
+    await gravar(raiz, `${pastaTarefa}/${l.repoId ? `ci-${l.repoId}.md` : 'ci.md'}`, texto);
+    this.gitService.atualizar(l.projetoId, l.tarefaId, { ciResumo: r.texto.trim().slice(0, 4000) }, l.repoId);
   }
 }
