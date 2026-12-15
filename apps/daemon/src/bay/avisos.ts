@@ -85,7 +85,11 @@ export function errosDaResposta(c: ConteudoPergunta, r: RespostaPeloBay): string
     if (r.decisao === 'permitir') return ['Aprovar a entrega é no app, depois de ver o diff: ofereça abrir a tarefa.'];
     return r.motivo ? [] : ['Para devolver a entrega, diga o que ajustar ("motivo").'];
   }
-  if (c.tipo === 'permissao' || c.tipo === 'plano' || c.tipo === 'github') {
+  if (c.tipo === 'github') {
+    if (r.tipo !== 'permissao') return ['Esta pergunta (github) só se recusa pelo Bay: {"tipo": "permissao", "decisao": "negar"}.'];
+    return r.decisao === 'negar' ? [] : ['Aprovar uma escrita no GitHub é no app, depois de ver a prévia: ofereça abrir a tarefa.'];
+  }
+  if (c.tipo === 'permissao' || c.tipo === 'plano') {
     return r.tipo === 'permissao' ? [] : [`Esta pergunta (${c.tipo}) se responde com {"tipo": "permissao", "decisao": "permitir" | "negar"}.`];
   }
   if (c.tipo === 'ajuda') return r.tipo === 'ajuda' ? [] : ['Esta pergunta se responde com {"tipo": "ajuda", "texto": "..."} (o rótulo da opção ou a resposta livre).'];
