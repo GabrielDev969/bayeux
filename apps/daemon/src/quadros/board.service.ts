@@ -1,0 +1,313 @@
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  COR_DO_PAPEL,
+  OrigemTarefa,
+  PAPEIS_COLUNA,
+  PAPEL_DO_STATUS,
+  StatusTarefa,
+  projectDoLink,
+  type ConfigurarBoard,
+  type PapelColuna,
+  type PadraoBoard,
+  type PermissoesBoard,
+  type PropostaBoard,
+  type QuadroBoard,
+  type ResultadoLeituraBoard,
+} from '@bayeux/core';
+import { and, asc, eq, isNotNull, max } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { BANCO, type Banco } from '../banco/banco';
+import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
+import { ErroGithub, type ClienteGithub, type ItemProject, type ProjectLido } from '../git/github/cliente';
+import { GithubService } from '../git/github.service';
+import { WorkspacesService } from '../workspaces/workspaces.service';
+import { propor } from './proposta';
+import { QuadrosService } from './quadros.service';
+import { reposDoProjeto } from './repos';
+
+type LinhaQuadro = typeof quadros.$inferSelect;
+type LinhaColuna = typeof colunas.$inferSelect;
+
+const RECENTES = 30;
+const PREFIXO_TITULO = /^\s*\[[^\]]+\]/;
+
+/** Ligar, configurar e ler de novo os boards do GitHub Projects (v0.13). */
+@Injectable()
+export class BoardService {
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    private readonly github: GithubService,
+    private readonly quadros: QuadrosService,
+    private readonly workspaces: WorkspacesService,
+  ) {}
+
+  /** `escrever` só vale com o board configurado. */
+  podeEscrever(quadro: Pick<QuadroBoard, 'configurado' | 'permissoes'>): boolean {
+    return quadro.configurado && !!quadro.permissoes?.escrever;
+  }
+
+  async ligar(projetoId: string, corpo: { link: string }): Promise<ResultadoLeituraBoard> {
+    const dono = this.quadros.dono(projetoId);
+    const project = projectDoLink(corpo.link);
+    if (!/^[^/\s]+\/\d+$/.test(project)) throw new BadRequestException({ mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.' });
+    await this.quadros.quadros(dono);
+    const existentes = this.banco.select().from(quadros).where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github'))).all();
+    if (existentes.some((q) => q.project?.toLowerCase() === project.toLowerCase())) throw new ConflictException({ mensagem: 'Este board já está ligado.' });
+    const cliente = await this.github.cliente();
+    const lido = await this.chamar(() => cliente.lerProject(project));
+    const nomes = lido.campoStatus?.opcoes ?? [];
+    const proposta = propor(nomes.map((o) => ({ id: o.id, nome: o.nome })), lido.campos);
+    // `propor` recebe o id da opção; as colunas ganham id próprio e a proposta é regravada com eles.
+    const idDaOpcao = new Map(nomes.map((o) => [o.id, randomUUID()]));
+    const papelDe = new Map(proposta.papeis.map((p) => [p.colunaId, p.papel]));
+    const traduz = (id: string | null) => (id === null ? null : (idDaOpcao.get(id) ?? null));
+    const quadroId = randomUUID();
+    const ordem = (this.banco.select({ m: max(quadros.ordem) }).from(quadros).where(eq(quadros.projetoId, dono)).get()?.m ?? 0) + 1;
+    const linhas: LinhaColuna[] = nomes.map((o, i) => ({
+      id: idDaOpcao.get(o.id)!,
+      quadroId,
+      nome: o.nome,
+      cor: COR_DO_PAPEL[papelDe.get(o.id)!],
+      ordem: i,
+      papel: papelDe.get(o.id)!,
+      opcaoId: o.id,
+    }));
+    const { itens } = await this.chamar(() => cliente.itensDoProject(project, {}));
+    const [padrao, permissoes] = await Promise.all([this.lerPadrao(dono, cliente, itens), this.lerPermissoes(cliente, lido)]);
+    const destinos = Object.fromEntries(PAPEIS_COLUNA.map((p) => [p, traduz(proposta.destinos[p])]));
+    const correspondencia = proposta.correspondencia;
+    this.banco.transaction((tx) => {
+      tx.insert(quadros)
+        .values({
+          id: quadroId,
+          projetoId: dono,
+          tipo: 'github',
+          nome: lido.titulo,
+          ordem,
+          project,
+          url: lido.url,
+          projectNodeId: lido.id,
+          campoStatusId: lido.campoStatus?.id ?? null,
+          configurado: false,
+          destinos: JSON.stringify(destinos),
+          reserva: traduz(proposta.reserva),
+          correspondencia: JSON.stringify(correspondencia),
+          campos: JSON.stringify(lido.campos),
+          visoes: JSON.stringify(lido.visoes),
+          padrao: JSON.stringify(padrao),
+          permissoes: JSON.stringify(permissoes),
+          lidoEm: new Date().toISOString(),
+        })
+        .run();
+      if (linhas.length) tx.insert(colunas).values(linhas).run();
+    });
+    await this.ligarTarefas(dono, quadroId, linhas, lido, itens, correspondencia.pontos);
+    return { quadro: this.quadro(dono, quadroId), avisos: [] };
+  }
+
+  async proposta(projetoId: string, quadroId: string): Promise<PropostaBoard> {
+    const q = this.quadro(this.quadros.dono(projetoId), quadroId);
+    const local = (await this.quadros.quadros(projetoId)).find((x) => x.tipo === 'local');
+    return propor(q.colunas, q.campos, local);
+  }
+
+  configurar(projetoId: string, quadroId: string, corpo: ConfigurarBoard): QuadroBoard {
+    const dono = this.quadros.dono(projetoId);
+    const linha = this.linhaGithub(dono, quadroId);
+    const ids = new Set(this.banco.select({ id: colunas.id }).from(colunas).where(eq(colunas.quadroId, linha.id)).all().map((c) => c.id));
+    const alheia = [...corpo.papeis.map((p) => p.colunaId), ...Object.values(corpo.destinos), corpo.reserva].find((id) => id !== null && !ids.has(id));
+    if (alheia) throw new BadRequestException({ mensagem: 'Uma das colunas não é deste board.' });
+    this.banco.transaction((tx) => {
+      for (const p of corpo.papeis) tx.update(colunas).set({ papel: p.papel, cor: COR_DO_PAPEL[p.papel] }).where(eq(colunas.id, p.colunaId)).run();
+      tx.update(quadros)
+        .set({ destinos: JSON.stringify(corpo.destinos), reserva: corpo.reserva, correspondencia: JSON.stringify(corpo.correspondencia), configurado: true })
+        .where(eq(quadros.id, linha.id))
+        .run();
+    });
+    return this.quadro(dono, quadroId);
+  }
+
+  async lerDeNovo(projetoId: string, quadroId: string): Promise<ResultadoLeituraBoard> {
+    const dono = this.quadros.dono(projetoId);
+    const linha = this.linhaGithub(dono, quadroId);
+    const cliente = await this.github.cliente();
+    const lido = await this.chamar(() => cliente.lerProject(linha.project!));
+    const opcoes = lido.campoStatus?.opcoes ?? [];
+    const atuais = this.banco.select().from(colunas).where(eq(colunas.quadroId, linha.id)).orderBy(asc(colunas.ordem)).all();
+    const avisos: string[] = [];
+    const quadroAntes = this.quadro(dono, quadroId);
+    const proposta = propor(opcoes.map((o) => ({ id: o.id, nome: o.nome })), lido.campos);
+    const papelProposto = new Map(proposta.papeis.map((p) => [p.colunaId, p.papel]));
+    const porOpcao = new Map(atuais.filter((c) => c.opcaoId).map((c) => [c.opcaoId!, c]));
+    const sumidas = atuais.filter((c) => c.opcaoId && !opcoes.some((o) => o.id === c.opcaoId));
+    const { itens } = await this.chamar(() => cliente.itensDoProject(linha.project!, {}));
+    const [padrao, permissoes] = await Promise.all([this.lerPadrao(dono, cliente, itens), this.lerPermissoes(cliente, lido)]);
+
+    this.banco.transaction((tx) => {
+      opcoes.forEach((o, i) => {
+        const c = porOpcao.get(o.id);
+        if (c) {
+          tx.update(colunas).set({ nome: o.nome, ordem: i }).where(eq(colunas.id, c.id)).run();
+        } else {
+          const papel = papelProposto.get(o.id)!;
+          tx.insert(colunas).values({ id: randomUUID(), quadroId: linha.id, nome: o.nome, cor: COR_DO_PAPEL[papel], ordem: i, papel, opcaoId: o.id }).run();
+        }
+      });
+    });
+    // Tarefas das colunas sumidas vão ao destino do papel (ou à reserva) antes de a coluna sair.
+    const idsSumidas = new Set(sumidas.map((s) => s.id));
+    const noBoard = this.quadro(dono, quadroId);
+    const depois = { ...noBoard, colunas: noBoard.colunas.filter((c) => !idsSumidas.has(c.id)) };
+    for (const s of sumidas) {
+      const papel = s.papel as PapelColuna;
+      const destino = this.destinoDe(depois, quadroAntes, papel, s.id);
+      const ocupantes = this.banco.select().from(tarefasColunas).where(and(eq(tarefasColunas.quadroId, linha.id), eq(tarefasColunas.colunaId, s.id))).all();
+      for (const o of ocupantes) {
+        if (destino) this.quadros.mover(dono, o.tarefaId, { quadroId: linha.id, colunaId: destino }, 'board');
+        else this.banco.delete(tarefasColunas).where(and(eq(tarefasColunas.tarefaId, o.tarefaId), eq(tarefasColunas.quadroId, linha.id))).run();
+      }
+      if (ocupantes.length) avisos.push(`${ocupantes.length} tarefa(s) saíram de ${s.nome}, que não existe mais no board`);
+    }
+    this.banco.transaction((tx) => {
+      const destinos = { ...quadroAntes.destinos } as Record<PapelColuna, string | null>;
+      for (const s of sumidas) tx.update(tarefasIssues).set({ colunaId: null }).where(and(eq(tarefasIssues.quadroId, linha.id), eq(tarefasIssues.colunaId, s.id))).run();
+      for (const p of PAPEIS_COLUNA) {
+        if (destinos[p] !== null && idsSumidas.has(destinos[p]!)) destinos[p] = this.destinoDe(depois, quadroAntes, p, destinos[p]!);
+      }
+      const reserva = linha.reserva && idsSumidas.has(linha.reserva) ? null : linha.reserva;
+      for (const s of sumidas) tx.delete(colunas).where(eq(colunas.id, s.id)).run();
+      tx.update(quadros)
+        .set({
+          nome: lido.titulo,
+          url: lido.url,
+          campoStatusId: lido.campoStatus?.id ?? null,
+          destinos: JSON.stringify(destinos),
+          reserva,
+          campos: JSON.stringify(lido.campos),
+          visoes: JSON.stringify(lido.visoes),
+          padrao: JSON.stringify(padrao),
+          permissoes: JSON.stringify(permissoes),
+          lidoEm: new Date().toISOString(),
+        })
+        .where(eq(quadros.id, linha.id))
+        .run();
+    });
+    return { quadro: this.quadro(dono, quadroId), avisos };
+  }
+
+  tirar(projetoId: string, quadroId: string): void {
+    const dono = this.quadros.dono(projetoId);
+    const linha = this.linhaGithub(dono, quadroId);
+    this.banco.transaction((tx) => {
+      tx.update(tarefasIssues).set({ quadroId: null, colunaId: null }).where(eq(tarefasIssues.quadroId, linha.id)).run();
+      tx.delete(tarefasColunas).where(eq(tarefasColunas.quadroId, linha.id)).run();
+      tx.delete(colunas).where(eq(colunas.quadroId, linha.id)).run();
+      tx.delete(quadros).where(eq(quadros.id, linha.id)).run();
+    });
+  }
+
+  // ── Internos ────────────────────────────────────────────────────────────────
+
+  /**
+   * Coluna para onde vão as tarefas de uma coluna que saiu: o destino do papel (se ele não é a própria coluna
+   * sumida), outra coluna do papel, a reserva. `null` quando nada serve.
+   */
+  private destinoDe(depois: Pick<QuadroBoard, 'colunas'>, antes: QuadroBoard, papel: PapelColuna, sumida: string): string | null {
+    const existe = (id: string | null) => (id !== null && depois.colunas.some((c) => c.id === id) ? id : null);
+    const doPapel = existe(antes.destinos[papel] === sumida ? null : antes.destinos[papel]) ?? depois.colunas.find((c) => c.papel === papel)?.id ?? null;
+    if (doPapel) return doPapel;
+    return existe(antes.reserva);
+  }
+
+  private quadro(dono: string, quadroId: string): QuadroBoard {
+    const q = this.banco.select({ id: quadros.id }).from(quadros).where(and(eq(quadros.id, quadroId), eq(quadros.projetoId, dono))).get();
+    if (!q) throw new NotFoundException({ mensagem: 'Quadro não encontrado.' });
+    return this.quadros.obterQuadro(dono, quadroId);
+  }
+
+  private linhaGithub(dono: string, quadroId: string): LinhaQuadro {
+    const linha = this.banco.select().from(quadros).where(and(eq(quadros.id, quadroId), eq(quadros.projetoId, dono))).get();
+    if (!linha) throw new NotFoundException({ mensagem: 'Quadro não encontrado.' });
+    if (linha.tipo !== 'github' || !linha.project) throw new BadRequestException({ mensagem: 'Este quadro é local, não um board do GitHub.' });
+    return linha;
+  }
+
+  private async chamar<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (erro) {
+      if (erro instanceof ErroGithub) throw new BadRequestException({ mensagem: erro.message });
+      throw erro;
+    }
+  }
+
+  private async lerPermissoes(cliente: ClienteGithub, lido: ProjectLido): Promise<PermissoesBoard> {
+    const escopos = await cliente.escopos().catch(() => null);
+    const comProject = escopos === null || escopos.includes('project');
+    const escrever = lido.podeEscrever && comProject;
+    let falta: string | null = null;
+    if (!comProject) falta = `O token precisa da permissão project (hoje tem ${escopos!.filter((e) => /project/.test(e)).join(', ') || 'nenhuma de project'}).`;
+    else if (!lido.podeEscrever) falta = escopos === null ? 'O GitHub App precisa de Organization projects: read & write, instalado na organização.' : 'Este usuário não pode editar o Project.';
+    return { ler: true, escrever, falta };
+  }
+
+  private async lerPadrao(dono: string, cliente: ClienteGithub, itens: ItemProject[]): Promise<PadraoBoard> {
+    const padrao: PadraoBoard = { labels: [], milestones: [], modelos: [], padraoTitulo: null };
+    const repos = (await reposDoProjeto(this.banco, this.workspaces, dono)).filter((r) => r.repo);
+    for (const r of repos) {
+      const repo = r.repo!;
+      const [labels, milestones, modelos] = await Promise.all([
+        cliente.labelsDoRepo(repo).catch(() => []),
+        cliente.milestonesDoRepo(repo).catch(() => []),
+        cliente.modelosDeIssue(repo).catch(() => []),
+      ]);
+      padrao.labels.push(...labels.map((l) => ({ repo, ...l })));
+      padrao.milestones.push(...milestones.map((m) => ({ repo, ...m })));
+      padrao.modelos.push(...modelos.map((m) => ({ repo, ...m })));
+    }
+    const recentes = [...itens].sort((a, b) => (b.issue.criadaEm ?? '').localeCompare(a.issue.criadaEm ?? '')).slice(0, RECENTES);
+    if (recentes.length && recentes.filter((i) => PREFIXO_TITULO.test(i.issue.titulo)).length * 2 >= recentes.length) padrao.padraoTitulo = '[Tema] …';
+    return padrao;
+  }
+
+  /** Tarefas já importadas cuja issue está no board entram nele, na coluna do Status lido. */
+  private async ligarTarefas(dono: string, quadroId: string, cols: LinhaColuna[], lido: ProjectLido, itens: ItemProject[], campoPontos: string | undefined): Promise<void> {
+    const repos = await reposDoProjeto(this.banco, this.workspaces, dono);
+    const idDoStatus = lido.campoStatus?.id;
+    const porItem = new Map(itens.map((i) => [`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i]));
+    const linhas = this.banco.select({ id: tarefas.id, origem: tarefas.origem, status: tarefas.status }).from(tarefas).where(and(eq(tarefas.projetoId, dono), isNotNull(tarefas.origem))).all();
+    const em = new Date().toISOString();
+    for (const l of linhas) {
+      const o = OrigemTarefa.safeParse(JSON.parse(l.origem!));
+      const item = o.success ? porItem.get(`${o.data.repo.toLowerCase()}#${o.data.numero}`) : undefined;
+      if (!o.success || !item) continue;
+      const status = idDoStatus ? item.valores[idDoStatus]?.valor : null;
+      const coluna = (status ? cols.find((c) => c.nome === status) : undefined) ?? cols.find((c) => c.papel === PAPEL_DO_STATUS[StatusTarefa.catch('na-fila').parse(l.status)]);
+      const repoDoProjeto = repos.find((r) => r.repo?.toLowerCase() === o.data.repo.toLowerCase()) ?? (repos.length === 1 && repos[0]!.repoId === '' ? repos[0] : undefined);
+      if (!repoDoProjeto) continue;
+      const pontos = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
+      this.banco.transaction((tx) => {
+        tx.insert(tarefasIssues)
+          .values({
+            tarefaId: l.id,
+            projetoId: dono,
+            repo: item.issue.repo,
+            numero: item.issue.numero,
+            repoId: repoDoProjeto.repoId,
+            url: item.issue.url,
+            issueId: item.issue.issueId,
+            itemId: item.itemId,
+            quadroId,
+            pontos: Number.isFinite(pontos) ? pontos : null,
+            papel: 'filha',
+            colunaId: coluna?.id ?? null,
+            valores: JSON.stringify(item.valores),
+            sincronizadaEm: em,
+          })
+          .onConflictDoNothing()
+          .run();
+        if (coluna) tx.insert(tarefasColunas).values({ tarefaId: l.id, quadroId, colunaId: coluna.id, mudadaEm: em, origem: 'board' }).onConflictDoNothing().run();
+      });
+    }
+  }
+}

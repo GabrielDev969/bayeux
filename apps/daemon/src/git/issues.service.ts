@@ -29,6 +29,7 @@ import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { GrafoService } from '../grafo/grafo.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { reposDoProjeto, temBoardGithub } from '../quadros/repos';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
@@ -213,6 +214,8 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       .where(eq(tarefas.id, tarefaId))
       .get();
     if (!linha?.origem) return;
+    // Com board ligado, a coluna é o status na issue (v0.13): nada de label bayeux:*.
+    if (temBoardGithub(this.banco, projetoId)) return;
     const origem = OrigemTarefa.parse(JSON.parse(linha.origem));
     if (!(await this.github.token())) return;
     const modo = (await this.gitService.doProjeto(projetoId)).statusNaIssue;
@@ -242,12 +245,12 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
    */
   private async doWorkspace(projetoId: string): Promise<RepoComGithub[] | null> {
     if (buscarProjeto(this.banco, projetoId).tipo !== 'workspace') return null;
-    const lista: RepoComGithub[] = [];
-    for (const r of await this.workspaces.repositorios(projetoId)) {
-      const repo = r.disponivel ? (await this.gitService.doProjeto(r.projetoId)).repo : null;
-      lista.push({ repoId: r.id, projetoId: r.projetoId, repo, ...(r.disponivel ? {} : { indisponivel: true }) });
-    }
-    return lista;
+    return (await reposDoProjeto(this.banco, this.workspaces, projetoId)).map(({ repoId, projetoId: id, repo, indisponivel }) => ({
+      repoId,
+      projetoId: id,
+      repo,
+      ...(indisponivel ? { indisponivel: true } : {}),
+    }));
   }
 
   /**

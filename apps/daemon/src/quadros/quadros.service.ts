@@ -260,9 +260,16 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
   // ── Internos ────────────────────────────────────────────────────────────────
 
   /** Projeto dono dos quadros: o próprio ou, num repositório de workspace, o workspace. */
-  private dono(projetoId: string): string {
+  dono(projetoId: string): string {
     const p = buscarProjeto(this.banco, projetoId);
     return p.tipo === 'repositorio' && p.workspaceId ? p.workspaceId : p.id;
+  }
+
+  /** Um quadro do projeto dono, com as colunas. */
+  obterQuadro(dono: string, quadroId: string): QuadroBoard {
+    const q = this.carregar(dono).find((x) => x.id === quadroId);
+    if (!q) throw new NotFoundException({ mensagem: 'Quadro não encontrado.' });
+    return q;
   }
 
   private carregar(dono: string): QuadroBoard[] {

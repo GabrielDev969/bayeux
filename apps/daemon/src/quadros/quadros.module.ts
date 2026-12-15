@@ -1,15 +1,17 @@
 import { Module } from '@nestjs/common';
 import { EventosModule } from '../eventos/eventos.module';
+import { GithubModule } from '../git/github.module';
 import { TarefasModule } from '../tarefas/tarefas.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
+import { BoardService } from './board.service';
 import { QuadrosController } from './quadros.controller';
 import { QuadrosService } from './quadros.service';
 
 /** Quadros e colunas (v0.13). O GitHubModule entra com os boards do GitHub. */
 @Module({
-  imports: [EventosModule, TarefasModule, WorkspacesModule],
+  imports: [EventosModule, TarefasModule, WorkspacesModule, GithubModule],
   controllers: [QuadrosController],
-  providers: [QuadrosService],
-  exports: [QuadrosService],
+  providers: [QuadrosService, BoardService],
+  exports: [QuadrosService, BoardService],
 })
 export class QuadrosModule {}

@@ -1,14 +1,15 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
-import { CriarColuna, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
+import { ConfigurarBoard, CriarColuna, LigarBoard, type PropostaBoard, type ResultadoLeituraBoard, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
+import { BoardService } from './board.service';
 import { QuadrosService } from './quadros.service';
 
 @ApiBearerAuth()
 @Controller('projetos/:id')
 export class QuadrosController {
-  constructor(private readonly quadros: QuadrosService) {}
+  constructor(private readonly quadros: QuadrosService, private readonly board: BoardService) {}
 
   @Get('quadros')
   @ApiOperation({ summary: 'Quadros do projeto (o local "Só no Bayeux" e os do GitHub) com as colunas; o repositório de um workspace usa os do workspace' })
@@ -42,5 +43,37 @@ export class QuadrosController {
   @ApiBody({ schema: esquemaOpenApi(MoverColuna) })
   arrastar(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Body(new ZodPipe(MoverColuna)) corpo: z.infer<typeof MoverColuna>): Promise<TarefaDetalhe> {
     return this.quadros.arrastar(id, tarefaId, corpo);
+  }
+
+  @Post('board')
+  @ApiOperation({ summary: 'Liga um GitHub Project como quadro (sem configurar): lê colunas, campos, padrão e permissões e leva as tarefas já importadas; 409 se já está ligado' })
+  @ApiBody({ schema: esquemaOpenApi(LigarBoard) })
+  ligar(@Param('id') id: string, @Body(new ZodPipe(LigarBoard)) corpo: z.infer<typeof LigarBoard>): Promise<ResultadoLeituraBoard> {
+    return this.board.ligar(id, corpo);
+  }
+
+  @Get('board/:quadroId/proposta')
+  @ApiOperation({ summary: 'Proposta de configuração do board: papel de cada coluna, destinos, reserva e correspondência dos campos' })
+  proposta(@Param('id') id: string, @Param('quadroId') quadroId: string): Promise<PropostaBoard> {
+    return this.board.proposta(id, quadroId);
+  }
+
+  @Put('board/:quadroId/configuracao')
+  @ApiOperation({ summary: 'Confirma a configuração do board (papéis, destinos, reserva, campos)' })
+  @ApiBody({ schema: esquemaOpenApi(ConfigurarBoard) })
+  configurar(@Param('id') id: string, @Param('quadroId') quadroId: string, @Body(new ZodPipe(ConfigurarBoard)) corpo: z.infer<typeof ConfigurarBoard>): QuadroBoard {
+    return this.board.configurar(id, quadroId, corpo);
+  }
+
+  @Post('board/:quadroId/ler')
+  @ApiOperation({ summary: 'Ler de novo: atualiza colunas, campos, visões, padrão e permissões do board' })
+  lerDeNovo(@Param('id') id: string, @Param('quadroId') quadroId: string): Promise<ResultadoLeituraBoard> {
+    return this.board.lerDeNovo(id, quadroId);
+  }
+
+  @Delete('board/:quadroId')
+  @ApiOperation({ summary: 'Tira o board do projeto; as tarefas e as issues ficam' })
+  tirar(@Param('id') id: string, @Param('quadroId') quadroId: string): void {
+    this.board.tirar(id, quadroId);
   }
 }

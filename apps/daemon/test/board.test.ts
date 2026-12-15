@@ -1,0 +1,216 @@
+import { ListaQuadros, ResultadoLeituraBoard, TarefaDetalhe, type QuadroBoard } from '@bayeux/core';
+import { FakeProvider } from '@bayeux/providers';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import request from 'supertest';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BANCO, type Banco } from '../src/banco/banco';
+import { tarefas } from '../src/banco/schema';
+import { propor } from '../src/quadros/proposta';
+import { QuadrosService } from '../src/quadros/quadros.service';
+import { TarefasService } from '../src/tarefas/tarefas.service';
+import { IssuesService } from '../src/git/issues.service';
+import { criarAmbiente, type Ambiente } from './ajudantes';
+import { boardDoPainel, GithubFalso, type ProjectFalso } from './github-falso';
+import { criarTarefa } from './workspace-ajudantes';
+
+const github = new GithubFalso();
+let amb: Ambiente;
+let http: ReturnType<typeof request>;
+let projetoId: string;
+let board: ProjectFalso;
+const REPO = 'GroupWave-Painel-3-0/painel';
+const LINK = 'https://github.com/orgs/GroupWave-Painel-3-0/projects/1';
+
+beforeAll(async () => {
+  await github.iniciar();
+  process.env.BAYEUX_GITHUB_API = github.url;
+});
+afterAll(async () => {
+  await github.parar();
+  delete process.env.BAYEUX_GITHUB_API;
+});
+beforeEach(async () => {
+  github.issues = [];
+  github.projects = [];
+  github.mutacoes = [];
+  github.escopos = null;
+  github.milestones = [];
+  github.modelos = [];
+  board = boardDoPainel(github);
+  amb = await criarAmbiente({ provedor: new FakeProvider() });
+  http = request(amb.app.getHttpServer());
+  const dir = join(amb.dirProjetos, 'painel');
+  await mkdir(dir);
+  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200)).body.projeto.id;
+  await http.post('/github/token').set(amb.auth).send({ token: github.token }).expect(200);
+});
+afterEach(async () => {
+  await amb.fechar();
+});
+
+const banco = (): Banco => amb.app.get(BANCO);
+const quadrosSvc = (): QuadrosService => amb.app.get(QuadrosService);
+const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!;
+
+function issueNoBoard(numero: number, status: string, titulo = `Issue ${numero}`) {
+  github.issues.push({ repo: REPO, number: numero, title: titulo, body: 'corpo', autor: 'ana', associacao: 'MEMBER', labels: [] });
+  board.itens.push({ itemId: `it-${numero}`, repo: REPO, numero, valores: { [campo('Status').id]: { valor: status, atualizadoEm: '2026-12-10T10:00:00Z' } }, atualizadoPor: null });
+}
+
+async function ligar(link = LINK) {
+  const r = await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link }).expect(201);
+  return ResultadoLeituraBoard.parse(r.body);
+}
+async function listar(): Promise<QuadroBoard[]> {
+  await quadrosSvc().aguardar();
+  return ListaQuadros.parse((await http.get(`/projetos/${projetoId}/quadros`).set(amb.auth).expect(200)).body).quadros;
+}
+const nomeDe = (q: QuadroBoard, id: string) => q.colunas.find((c) => c.id === id)!.nome;
+const colunaNomeada = (q: QuadroBoard, nome: string) => q.colunas.find((c) => c.nome === nome)!;
+
+async function tarefaDaIssue(numero: number) {
+  const t = await criarTarefa(http, amb, projetoId);
+  const origem = { tipo: 'github-issue', repo: REPO, numero, url: `https://github.com/${REPO}/issues/${numero}`, autor: 'ana', externa: false, aprovadaEm: null };
+  banco().update(tarefas).set({ origem: JSON.stringify(origem) }).where(eq(tarefas.id, t.id)).run();
+  await quadrosSvc().aguardar();
+  return t;
+}
+
+describe('proposta', () => {
+  it('proposta do PainelWave', async () => {
+    const { quadro } = await ligar();
+    const { body } = await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200);
+    const papelDe = (nome: string) => body.papeis.find((p: { colunaId: string }) => p.colunaId === colunaNomeada(quadro, nome).id).papel;
+    for (const n of ['Triage', 'Backlog', 'Refinement', 'Ready']) expect(papelDe(n)).toBe('esperando');
+    expect(papelDe('In progress')).toBe('trabalhando');
+    expect(papelDe('In review')).toBe('revisao');
+    expect(papelDe('Done')).toBe('pronto');
+    expect(papelDe('Blocked')).toBe('bloqueado');
+    expect(body.destinos.esperando).toBeNull();
+    expect(body.destinos.trabalhando).toBe(colunaNomeada(quadro, 'In progress').id);
+    expect(body.reserva).toBe(colunaNomeada(quadro, 'In progress').id);
+    expect(body.destinos.aguardando).toBeNull();
+    expect(body.correspondencia).toEqual({
+      prioridade: campo('Priority').id,
+      tamanho: campo('Size').id,
+      pontos: campo('Story points').id,
+      inicio: campo('Start date').id,
+      entrega: campo('Target date').id,
+      tipoNoBoard: campo('Item Type').id,
+    });
+  });
+  it('propor é pura e reconhece nomes sem caixa nem acento', () => {
+    const r = propor([{ id: 'a', nome: 'TO DO' }, { id: 'b', nome: 'Doing' }, { id: 'c', nome: 'Revisão' }], []);
+    expect(r.papeis.map((p) => p.papel)).toEqual(['esperando', 'trabalhando', 'esperando']);
+    const r2 = propor([{ id: 'c', nome: 'Revisão' }], [], { colunas: [{ nome: 'revisao', papel: 'revisao' }] });
+    expect(r2.papeis[0]!.papel).toBe('revisao');
+  });
+});
+
+describe('ligar', () => {
+  it('board sem configurar não escreve', async () => {
+    issueNoBoard(7, 'Ready');
+    const t = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    expect(quadro.configurado).toBe(false);
+    expect(quadro.nome).toBe(board.titulo);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'In progress').id }).expect(200);
+    expect(github.mutacoes).toEqual([]);
+    await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK }).expect(409);
+  });
+
+  it('ligar leva as tarefas importadas antes', async () => {
+    issueNoBoard(7, 'In review');
+    const t = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    expect(quadro.colunas.map((c) => c.nome)).toEqual(['Triage', 'Backlog', 'Refinement', 'Ready', 'In progress', 'In review', 'Done', 'Blocked']);
+    expect(quadro.colunas.every((c) => c.opcaoId)).toBe(true);
+    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    expect(det.tarefa.issues[0]).toMatchObject({ numero: 7, quadroId: quadro.id, itemId: 'it-7' });
+    const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
+    expect(nomeDe(quadro, col.colunaId)).toBe('In review');
+    expect(quadro.permissoes).toEqual({ ler: true, escrever: true, falta: null });
+  });
+
+  it('token sem project: lê, diz o que falta e não escreve', async () => {
+    github.escopos = 'repo, read:org, read:project';
+    issueNoBoard(7, 'Ready');
+    const t = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    expect(quadro.permissoes).toMatchObject({ ler: true, escrever: false });
+    expect(quadro.permissoes!.falta).toMatch(/project/);
+    const p = await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200);
+    await http.put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`).set(amb.auth).send(p.body).expect(200);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id }).expect(200);
+    expect(github.mutacoes).toEqual([]);
+    const q = (await listar()).find((x) => x.id === quadro.id)!;
+    expect(q.configurado).toBe(true);
+    expect(q.permissoes).toMatchObject({ escrever: false });
+  });
+
+  it('configurar grava papéis, destinos e correspondência', async () => {
+    const { quadro } = await ligar();
+    const p = (await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200)).body;
+    p.papeis = p.papeis.map((x: { colunaId: string; papel: string }) => (x.colunaId === colunaNomeada(quadro, 'Blocked').id ? { ...x, papel: 'falhou' } : x));
+    p.destinos.falhou = colunaNomeada(quadro, 'Blocked').id;
+    const { body } = await http.put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`).set(amb.auth).send(p).expect(200);
+    expect(body.configurado).toBe(true);
+    expect(colunaNomeada(body, 'Blocked').papel).toBe('falhou');
+    expect(body.destinos.falhou).toBe(colunaNomeada(quadro, 'Blocked').id);
+  });
+
+  it('coluna removida no GitHub', async () => {
+    issueNoBoard(7, 'Blocked');
+    const t = await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    const status = campo('Status');
+    status.opcoes = status.opcoes.filter((o) => o.nome !== 'Blocked');
+    const r = ResultadoLeituraBoard.parse((await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201)).body);
+    expect(r.avisos[0]).toMatch(/Blocked/);
+    expect(r.quadro.colunas.map((c) => c.nome)).not.toContain('Blocked');
+    const det = TarefaDetalhe.parse((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body);
+    const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
+    expect(nomeDe(r.quadro, col.colunaId)).toBe('In progress');
+  });
+
+  it('ler de novo traz coluna nova com papel proposto e mantém o id na renomeada', async () => {
+    const { quadro } = await ligar();
+    const status = campo('Status');
+    status.opcoes.find((o) => o.nome === 'Ready')!.nome = 'Pronto para fazer';
+    status.opcoes.push({ id: 'st-qa', nome: 'Done QA' });
+    const r = ResultadoLeituraBoard.parse((await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201)).body);
+    expect(colunaNomeada(r.quadro, 'Pronto para fazer').id).toBe(colunaNomeada(quadro, 'Ready').id);
+    expect(colunaNomeada(r.quadro, 'Done QA').papel).toBe('esperando');
+  });
+
+  it('com board, statusNaIssue não marca', async () => {
+    issueNoBoard(7, 'Ready');
+    const t = await tarefaDaIssue(7);
+    await ligar();
+    await amb.app.get(IssuesService).aguardar();
+    amb.app.get(TarefasService).mudarStatus(projetoId, t.id, 'trabalhando', 'usuario');
+    await amb.app.get(IssuesService).aguardar();
+    expect([...github.labels].filter((l) => l.startsWith('bayeux:'))).toEqual([]);
+  });
+
+  it('dois boards no mesmo projeto', async () => {
+    const outro = boardDoPainel(github);
+    outro.numero = 2;
+    outro.id = 'PVT_outro';
+    outro.titulo = 'Backend';
+    await ligar();
+    await ligar('https://github.com/orgs/GroupWave-Painel-3-0/projects/2');
+    const qs = await listar();
+    expect(qs.map((q) => q.tipo)).toEqual(['local', 'github', 'github']);
+  });
+
+  it('tirar apaga o quadro e solta as issues', async () => {
+    issueNoBoard(7, 'Ready');
+    await tarefaDaIssue(7);
+    const { quadro } = await ligar();
+    await http.delete(`/projetos/${projetoId}/board/${quadro.id}`).set(amb.auth).expect(200);
+    expect((await listar()).map((q) => q.tipo)).toEqual(['local']);
+  });
+});
