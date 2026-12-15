@@ -135,6 +135,7 @@ import {
   type CanalNotificacao,
   type ConfigGitProjetoPatch,
   type FiltroIssues,
+  FiltrosDoBoard,
   type ImportarIssues,
   type SalvarNotificacoes,
 } from '@bayeux/core';
@@ -1475,11 +1476,26 @@ export class ClienteDaemon {
       milestone: filtro.milestone || undefined,
       responsavel: filtro.responsavel || undefined,
       project: filtro.project || undefined,
+      status: filtro.status || undefined,
+      visao: filtro.visao === undefined ? undefined : String(filtro.visao),
+      consulta: filtro.consulta || undefined,
+      prioridade: filtro.prioridade || undefined,
+      itemType: filtro.itemType || undefined,
+      tamanho: filtro.tamanho || undefined,
     });
     return this.req(
       'GET',
       `/projetos/${encodeURIComponent(projetoId)}/github/issues/previa${q}`,
       ListaPreviaIssues,
+    );
+  }
+
+  /** Listas para filtrar a importação pelo board (o ligado ao projeto ou o do `link` colado). */
+  filtrosDoBoard(projetoId: string, link?: string): Promise<FiltrosDoBoard> {
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/board/filtros${consulta({ link: link || undefined })}`,
+      FiltrosDoBoard,
     );
   }
 

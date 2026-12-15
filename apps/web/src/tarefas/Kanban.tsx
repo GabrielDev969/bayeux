@@ -329,6 +329,9 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
 
   const quadro = quadros ? quadroInicial(quadros, quadroId) : null;
   const temBoard = !!quadros?.some((q) => q.tipo === 'github');
+  const boardLink =
+    (quadro?.tipo === 'github' ? quadro : quadros?.find((q) => q.tipo === 'github'))?.project ??
+    null;
 
   const escolherQuadro = (id: string) => {
     setQuadroId(id);
@@ -494,6 +497,8 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
           aberto={importando}
           mudarAberto={setImportando}
           aoImportar={() => void carregar()}
+          board={temBoard}
+          boardLink={boardLink}
         />
         <Botao tamanho="pequeno" variante="primaria" onClick={novaTarefa}>
           <Plus strokeWidth={1.5} />

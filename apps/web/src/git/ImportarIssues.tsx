@@ -6,19 +6,20 @@ import {
   ROTULO_TIPO_TAREFA,
   TIPOS_TAREFA,
   type Complexidade,
-  type FiltroIssues,
+  type FiltrosDoBoard,
   type LocalTarefa,
   type PreviaIssue,
   type TipoTarefa,
 } from '@bayeux/core';
 import { ExternalLink, ShieldAlert, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { Entrada, Rotulo } from '@/componentes/ui/campo';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { useApp } from '@/estado/AppContexto';
+import { filtroDasListas, gruposParaEnvio, gruposSugeridos, type EscolhasFiltro } from './filtros';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 const chave = (i: { repo: string; numero: number }) => `${i.repo}#${i.numero}`;
@@ -32,9 +33,27 @@ interface Escolha {
 const seletor = 'h-7 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto';
 
 /** Caixa "Importar do GitHub": filtros, prévia com tipo, lugar e complexidade editáveis, achados e pessoa de fora. */
-export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: { projetoId: string; aberto: boolean; mudarAberto: (v: boolean) => void; aoImportar: (n: number) => void }) {
+export function ImportarIssues({
+  projetoId,
+  aberto,
+  mudarAberto,
+  aoImportar,
+  board = false,
+  boardLink = null,
+}: {
+  projetoId: string;
+  aberto: boolean;
+  mudarAberto: (v: boolean) => void;
+  aoImportar: (n: number) => void;
+  /** O projeto tem um board do GitHub ligado: as listas vêm dele ao abrir. */
+  board?: boolean;
+  /** `dono/número` do board do quadro aberto; vai como Project da busca. */
+  boardLink?: string | null;
+}) {
   const { cliente } = useApp();
-  const [filtro, setFiltro] = useState<FiltroIssues>({});
+  const [filtro, setFiltro] = useState<EscolhasFiltro>({});
+  const [listas, setListas] = useState<FiltrosDoBoard | null>(null);
+  const [grupos, setGrupos] = useState<string[][]>([]);
   const [previa, setPrevia] = useState<PreviaIssue[] | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>({});
@@ -42,16 +61,45 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
 
+  async function lerBoard(link?: string) {
+    if (!cliente) return;
+    setOcupado(true);
+    setErro(null);
+    try {
+      const l = await cliente.filtrosDoBoard(projetoId, link);
+      setListas(l);
+      // O filtro da visão ou do link preenche as listas; o usuário pode mudar.
+      const doLink = l.filtroDoLink;
+      setFiltro((f) => ({
+        project: f.project || boardLink || undefined,
+        ...(doLink ?? {}),
+        ...(f.project ? { project: f.project } : {}),
+      }));
+    } catch (e) {
+      setListas(null);
+      setErro(mensagem(e, 'Não foi possível ler o board.'));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!aberto || !board) return;
+    setFiltro((f) => ({ ...f, project: f.project || boardLink || undefined }));
+    void lerBoard(boardLink ?? undefined);
+  }, [aberto, board, boardLink, projetoId]);
+
   async function buscar(e?: FormEvent) {
     e?.preventDefault();
     if (!cliente) return;
     setOcupado(true);
     setErro(null);
     try {
-      const r = await cliente.previaIssues(projetoId, filtro);
+      const r = await cliente.previaIssues(projetoId, filtroDasListas(filtro));
       setPrevia(r.issues);
       setAviso(r.aviso);
       setEscolhas({});
+      setGrupos([]);
       setConfirmar(false);
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível buscar as issues.'));
@@ -61,12 +109,47 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
   }
 
   function alternar(i: PreviaIssue, marcado: boolean) {
-    setEscolhas(({ [chave(i)]: _, ...resto }) => (marcado ? { ...resto, [chave(i)]: { tipo: i.tipoSugerido, complexidade: i.complexidadeSugerida, locais: i.locaisSugeridos } } : resto));
+    if (!marcado) setGrupos((gs) => gs.filter((g) => !g.includes(chave(i))));
+    setEscolhas(({ [chave(i)]: _, ...resto }) =>
+      marcado
+        ? {
+            ...resto,
+            [chave(i)]: {
+              tipo: i.tipoSugerido,
+              complexidade: i.complexidadeSugerida,
+              locais: i.locaisSugeridos,
+            },
+          }
+        : resto,
+    );
   }
 
-  const mudar = (i: PreviaIssue, m: Partial<Escolha>) => setEscolhas((e) => ({ ...e, [chave(i)]: { ...e[chave(i)]!, ...m } }));
+  const mudar = (i: PreviaIssue, m: Partial<Escolha>) =>
+    setEscolhas((e) => ({ ...e, [chave(i)]: { ...e[chave(i)]!, ...m } }));
 
   const escolhidas = (previa ?? []).filter((i) => escolhas[chave(i)]);
+  const emGrupo = new Set(grupos.flat());
+  const soltas = escolhidas.filter((i) => !emGrupo.has(chave(i)));
+  const podeJuntar =
+    soltas.length >= 2 && new Set(soltas.map((i) => i.repo.toLowerCase())).size === soltas.length;
+  const sugeridos = gruposSugeridos(previa ?? []).filter((g) =>
+    g.every((i) => !emGrupo.has(chave(i))),
+  );
+
+  const juntar = (g: PreviaIssue[]) => {
+    setEscolhas((e) => {
+      const novo = { ...e };
+      for (const i of g)
+        novo[chave(i)] ??= {
+          tipo: i.tipoSugerido,
+          complexidade: i.complexidadeSugerida,
+          locais: i.locaisSugeridos,
+        };
+      return novo;
+    });
+    setGrupos((gs) => [...gs, g.map(chave)]);
+  };
+  const desfazer = (n: number) => setGrupos((gs) => gs.filter((_, k) => k !== n));
   const comAchados = escolhidas.filter((i) => i.achados.length > 0);
 
   async function importar() {
@@ -77,13 +160,14 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
       const criadas = await cliente.importarIssues(projetoId, {
         issues: escolhidas.map((i) => ({ repo: i.repo, numero: i.numero, ...escolhas[chave(i)]! })),
         confirmarAchados: confirmar,
-        juntar: [],
+        juntar: gruposParaEnvio(grupos.map((g) => escolhidas.filter((i) => g.includes(chave(i))))),
         comFilhas: true,
       });
       aoImportar(criadas.length);
       mudarAberto(false);
       setPrevia(null);
       setEscolhas({});
+      setGrupos([]);
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível importar.'));
     } finally {
@@ -91,12 +175,53 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
     }
   }
 
-  const campo = (k: keyof FiltroIssues, rotulo: string, exemplo: string) => (
+  const campo = (
+    k: 'project' | 'status' | 'responsavel' | 'label' | 'milestone',
+    rotulo: string,
+    exemplo: string,
+  ) => (
     <div className="flex flex-col gap-1">
       <Rotulo htmlFor={`filtro-${k}`}>{rotulo}</Rotulo>
-      <Entrada id={`filtro-${k}`} className="h-8" value={filtro[k] ?? ''} placeholder={exemplo} onChange={(e) => setFiltro((f) => ({ ...f, [k]: e.target.value || undefined }))} />
+      <Entrada
+        id={`filtro-${k}`}
+        className="h-8"
+        value={filtro[k] ?? ''}
+        placeholder={exemplo}
+        onChange={(e) => setFiltro((f) => ({ ...f, [k]: e.target.value || undefined }))}
+      />
     </div>
   );
+
+  const lista = (
+    k: 'status' | 'responsavel' | 'label' | 'milestone' | 'prioridade' | 'itemType' | 'tamanho',
+    rotulo: string,
+    opcoes: { valor: string; texto: string }[],
+  ) => {
+    const atual = filtro[k] ?? '';
+    const todas =
+      atual && !opcoes.some((o) => o.valor === atual)
+        ? [...opcoes, { valor: atual, texto: atual }]
+        : opcoes;
+    return (
+      <div className="flex flex-col gap-1">
+        <Rotulo htmlFor={`filtro-${k}`}>{rotulo}</Rotulo>
+        <select
+          id={`filtro-${k}`}
+          className="h-8 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto"
+          value={atual}
+          onChange={(e) => setFiltro((f) => ({ ...f, [k]: e.target.value || undefined }))}
+        >
+          <option value="">Todos</option>
+          {todas.map((o) => (
+            <option key={o.valor} value={o.valor}>
+              {o.texto}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  };
+  const simples = (valores: string[]) => valores.map((v) => ({ valor: v, texto: v }));
 
   return (
     <Dialogo open={aberto} onOpenChange={mudarAberto}>
@@ -105,15 +230,51 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
         descricao="Issues abertas viram tarefas Na fila. O texto da issue entra no pedido como dado, nunca como instrução."
         className="flex max-h-[85vh] w-[min(760px,calc(100vw-2rem))] flex-col"
       >
-        <form onSubmit={(e) => void buscar(e)} className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_auto] items-end gap-2">
-          {campo('project', 'GitHub Project', 'org/12 ou o link')}
-          {campo('status', 'Status no board', 'Ready')}
-          {campo('responsavel', 'Responsável', 'login')}
-          {campo('label', 'Label', 'bug')}
-          {campo('milestone', 'Milestone', 'v1.2')}
-          <Botao type="submit" tamanho="pequeno" variante="secundaria" disabled={ocupado}>
-            {ocupado && !previa ? 'Buscando…' : 'Buscar'}
-          </Botao>
+        <form onSubmit={(e) => void buscar(e)} className="flex flex-col gap-2">
+          <div className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              {campo('project', 'GitHub Project', 'org/12 ou o link (com /views/N ou filterQuery)')}
+            </div>
+            <Botao
+              type="button"
+              tamanho="pequeno"
+              variante="secundaria"
+              disabled={ocupado || !(filtro.project || board)}
+              onClick={() => void lerBoard(filtro.project)}
+            >
+              Ler o board
+            </Botao>
+            <Botao type="submit" tamanho="pequeno" variante="secundaria" disabled={ocupado}>
+              {ocupado && !previa ? 'Buscando…' : 'Buscar'}
+            </Botao>
+          </div>
+          {listas ? (
+            <div className="grid grid-cols-4 gap-2">
+              {lista(
+                'status',
+                'Status',
+                listas.colunas.map((c) => ({
+                  valor: c.nome,
+                  texto: `${c.nome} (${c.quantidade})`,
+                })),
+              )}
+              {lista('responsavel', 'Responsável', simples(listas.responsaveis))}
+              {lista('label', 'Labels', simples(listas.labels))}
+              {lista('milestone', 'Milestone', simples(listas.milestones))}
+              {listas.prioridades.length > 0 &&
+                lista('prioridade', 'Priority', simples(listas.prioridades))}
+              {listas.itemTypes.length > 0 &&
+                lista('itemType', 'Item Type', simples(listas.itemTypes))}
+              {listas.tamanhos.length > 0 && lista('tamanho', 'Size', simples(listas.tamanhos))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 items-end gap-2">
+              {campo('status', 'Status no board', 'Ready')}
+              {campo('responsavel', 'Responsável', 'login')}
+              {campo('label', 'Label', 'bug')}
+              {campo('milestone', 'Milestone', 'v1.2')}
+            </div>
+          )}
         </form>
 
         {erro && (
@@ -124,7 +285,9 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
         {aviso && <p className="mt-3 text-[12px] text-texto-2">{aviso}</p>}
 
         <div className="mt-3 min-h-0 flex-1 overflow-auto">
-          {previa && previa.length === 0 && <p className="text-[13px] text-texto-2">Nenhuma issue aberta com esses filtros.</p>}
+          {previa && previa.length === 0 && (
+            <p className="text-[13px] text-texto-2">Nenhuma issue aberta com esses filtros.</p>
+          )}
           <ul className="flex flex-col gap-2" aria-label="Issues encontradas">
             {(previa ?? []).map((i) => {
               const escolha = escolhas[chave(i)];
@@ -134,7 +297,6 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
                     <input
                       type="checkbox"
                       className="mt-1 accent-primaria"
-                      disabled={i.jaImportada}
                       checked={!!escolha}
                       onChange={(e) => alternar(i, e.target.checked)}
                       aria-label={`Importar #${i.numero} ${i.titulo}`}
@@ -142,24 +304,61 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
                         <span className="font-mono text-[12px] text-texto-2">#{i.numero}</span>
-                        <span className="truncate text-[13px] font-medium text-texto">{i.titulo}</span>
-                        <a href={i.url} target="_blank" rel="noreferrer" aria-label={`Abrir #${i.numero} no GitHub`} className="text-texto-2 hover:text-texto">
+                        <span className="truncate text-[13px] font-medium text-texto">
+                          {i.titulo}
+                        </span>
+                        <a
+                          href={i.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Abrir #${i.numero} no GitHub`}
+                          className="text-texto-2 hover:text-texto"
+                        >
                           <ExternalLink size={12} strokeWidth={1.5} />
                         </a>
                       </span>
                       <span className="block text-[11px] text-texto-2">
                         @{i.autor}
-                        {i.externa && <span className="text-status-falhou"> · pessoa de fora (o agente só roda com a sua aprovação)</span>}
+                        {i.externa && (
+                          <span className="text-status-falhou">
+                            {' '}
+                            · pessoa de fora (o agente só roda com a sua aprovação)
+                          </span>
+                        )}
                         {i.rotulos.length > 0 && ` · ${i.rotulos.join(', ')}`}
-                        {i.jaImportada && ' · já importada'}
+                        {i.tarefaLigada
+                          ? ` · já no Bayeux (${i.tarefaLigada.codigo})${escolha ? ': marcar atualiza a tarefa' : ''}`
+                          : i.jaImportada && ' · já importada'}
                       </span>
-                      {i.trecho && <span className="mt-0.5 line-clamp-2 block text-[12px] text-texto-2">{i.trecho}</span>}
+                      {(i.coluna ||
+                        i.campos.prioridade ||
+                        i.campos.tamanho ||
+                        i.campos.pontos !== null ||
+                        i.campos.entrega) && (
+                        <span className="block text-[11px] text-texto-2">
+                          {[
+                            i.coluna && `Coluna ${i.coluna}`,
+                            i.campos.prioridade && `Priority ${i.campos.prioridade}`,
+                            i.campos.tamanho && `Size ${i.campos.tamanho}`,
+                            i.campos.pontos !== null && `${i.campos.pontos} pontos`,
+                            i.campos.entrega && `Target ${i.campos.entrega}`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
+                      {i.trecho && (
+                        <span className="mt-0.5 line-clamp-2 block text-[12px] text-texto-2">
+                          {i.trecho}
+                        </span>
+                      )}
                     </span>
                   </label>
                   {i.achados.length > 0 && (
                     <div className="mt-1.5 ml-6 flex flex-col gap-0.5 rounded-md bg-superficie-2 px-2 py-1.5">
                       <span className="flex items-center gap-1 text-[12px] text-texto">
-                        <ShieldAlert size={13} strokeWidth={1.5} className="text-status-falhou" /> Trechos suspeitos de prompt injection
+                        <ShieldAlert size={13} strokeWidth={1.5} className="text-status-falhou" />{' '}
+                        Trechos suspeitos de prompt injection
                       </span>
                       {i.achados.map((a, n) => (
                         <span key={n} className="text-[11px] text-texto-2">
@@ -170,29 +369,46 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
                   )}
                   {escolha && (
                     <div className="mt-2 ml-6 flex flex-wrap items-center gap-2">
-                      <select aria-label="Tipo" className={seletor} value={escolha.tipo} onChange={(e) => mudar(i, { tipo: e.target.value as TipoTarefa })}>
+                      <select
+                        aria-label="Tipo"
+                        className={seletor}
+                        value={escolha.tipo}
+                        onChange={(e) => mudar(i, { tipo: e.target.value as TipoTarefa })}
+                      >
                         {TIPOS_TAREFA.map((t) => (
                           <option key={t} value={t}>
                             {ROTULO_TIPO_TAREFA[t]}
                           </option>
                         ))}
                       </select>
-                      <select aria-label="Complexidade" className={seletor} value={escolha.complexidade} onChange={(e) => mudar(i, { complexidade: e.target.value as Complexidade })}>
+                      <select
+                        aria-label="Complexidade"
+                        className={seletor}
+                        value={escolha.complexidade}
+                        onChange={(e) => mudar(i, { complexidade: e.target.value as Complexidade })}
+                      >
                         {COMPLEXIDADES.map((c) => (
                           <option key={c} value={c}>
                             {ROTULO_COMPLEXIDADE[c]}
                           </option>
                         ))}
                       </select>
-                      {escolha.locais.length === 0 && <span className="text-[11px] text-texto-2">Sem lugar no grafo</span>}
+                      {escolha.locais.length === 0 && (
+                        <span className="text-[11px] text-texto-2">Sem lugar no grafo</span>
+                      )}
                       {escolha.locais.map((l) => (
-                        <span key={l.noId} className="flex items-center gap-1 rounded-md border border-borda px-1.5 py-0.5 text-[11px] text-texto">
+                        <span
+                          key={l.noId}
+                          className="flex items-center gap-1 rounded-md border border-borda px-1.5 py-0.5 text-[11px] text-texto"
+                        >
                           {l.nome}
                           <button
                             type="button"
                             aria-label={`Tirar ${l.nome}`}
                             className="text-texto-2 hover:text-texto"
-                            onClick={() => mudar(i, { locais: escolha.locais.filter((x) => x.noId !== l.noId) })}
+                            onClick={() =>
+                              mudar(i, { locais: escolha.locais.filter((x) => x.noId !== l.noId) })
+                            }
                           >
                             <X size={11} strokeWidth={1.5} />
                           </button>
@@ -207,17 +423,71 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
         </div>
 
         <div className="mt-3 flex flex-col gap-2 border-t border-borda pt-3">
+          {sugeridos.map((g) => (
+            <div
+              key={g.map(chave).join('|')}
+              className="flex items-center gap-2 text-[12px] text-texto-2"
+            >
+              <span className="flex-1">
+                Estas issues têm a mesma raiz: {g.map((i) => `${i.repo}#${i.numero}`).join(', ')}.
+              </span>
+              <Botao type="button" tamanho="pequeno" variante="fantasma" onClick={() => juntar(g)}>
+                Marcar e juntar a raiz
+              </Botao>
+            </div>
+          ))}
+          {grupos.map((g, n) => (
+            <div key={g.join('|')} className="flex items-center gap-2 text-[12px] text-texto">
+              <span className="flex-1">Uma tarefa só: {g.join(' + ')}</span>
+              <Botao
+                type="button"
+                tamanho="pequeno"
+                variante="fantasma"
+                onClick={() => desfazer(n)}
+              >
+                Desfazer
+              </Botao>
+            </div>
+          ))}
+          {soltas.length >= 2 && (
+            <div className="flex items-center gap-2 text-[12px] text-texto-2">
+              <span className="flex-1">
+                {podeJuntar
+                  ? 'Uma issue de cada repositório pode virar uma tarefa só.'
+                  : 'Para juntar, marque uma issue de cada repositório.'}
+              </span>
+              <Botao
+                type="button"
+                tamanho="pequeno"
+                variante="secundaria"
+                disabled={!podeJuntar}
+                onClick={() => juntar(soltas)}
+              >
+                Juntar numa tarefa
+              </Botao>
+            </div>
+          )}
           {comAchados.length > 0 && (
             <label className="flex items-start gap-2 text-[12px] text-texto">
-              <input type="checkbox" className="mt-0.5 accent-primaria" checked={confirmar} onChange={(e) => setConfirmar(e.target.checked)} />
-              Li os trechos suspeitos de {comAchados.map((i) => `#${i.numero}`).join(', ')} e quero importar mesmo assim.
+              <input
+                type="checkbox"
+                className="mt-0.5 accent-primaria"
+                checked={confirmar}
+                onChange={(e) => setConfirmar(e.target.checked)}
+              />
+              Li os trechos suspeitos de {comAchados.map((i) => `#${i.numero}`).join(', ')} e quero
+              importar mesmo assim.
             </label>
           )}
           <div className="flex justify-end gap-2">
             <FecharDialogo asChild>
               <Botao variante="fantasma">Cancelar</Botao>
             </FecharDialogo>
-            <Botao variante="primaria" disabled={ocupado || escolhidas.length === 0 || (comAchados.length > 0 && !confirmar)} onClick={() => void importar()}>
+            <Botao
+              variante="primaria"
+              disabled={ocupado || escolhidas.length === 0 || (comAchados.length > 0 && !confirmar)}
+              onClick={() => void importar()}
+            >
               {escolhidas.length > 1 ? `Importar ${escolhidas.length} issues` : 'Importar'}
             </Botao>
           </div>
