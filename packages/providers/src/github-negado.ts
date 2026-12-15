@@ -36,11 +36,19 @@ const MAX_SUBSTITUICOES = 64;
 /**
  * Lê `comando` a partir de `inicio` até o fim, ou até o `)` ou a crase que fecha a substituição (`fecho`). Trechos
  * separados por `;`, `&`, `|`, nova linha, `(` e `)`, em palavras, com aspas simples, duplas, `$'...'`, `${...}`, `\`,
- * comentários (`#` no começo de uma palavra) e heredocs (o corpo é pulado; sem aspas no delimitador, as substituições
- * do corpo são conferidas) tratados. Uma substituição vira uma palavra opaca só (ou parte de uma palavra) no trecho de
- * fora, que continua depois dela; o texto de dentro fica em `internos`.
+ * comentários (`#` no começo de uma palavra), heredocs (o corpo é pulado; sem aspas no delimitador, as substituições
+ * do corpo são conferidas; sem a linha do delimitador, nega), contas (`((...))`, `$((...))`, `$[...]`: não abrem
+ * heredoc nem comentário) e padrões do `case` (pulados até o `)`) tratados. Uma substituição vira uma palavra opaca só
+ * (ou parte de uma palavra) no trecho de fora, que continua depois dela; o texto de dentro fica em `internos`.
+ * Erro (lançado) quando a leitura não consegue seguir: quem chama nega.
  */
-function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0): { trechos: Palavra[][]; fim: number } {
+function ler(
+  comando: string,
+  inicio: number,
+  fecho: ')' | '`' | null,
+  nivel = 0,
+  aritmetica = false,
+): { trechos: Palavra[][]; fim: number } {
   if (nivel > MAX_ANINHAMENTO) throw new Error('aninhamento demais');
   const todos: Palavra[][] = [];
   let atual: Palavra[] = [];
@@ -55,12 +63,16 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
   let parenteses = 0;
   /** Dentro de `${...}`: `)`, `;` e espaço são texto. */
   let chavesParam = 0;
+  /** `case` abertos; com `esperandoPadrao`, o próximo texto é um padrão (até o `)`) ou o `esac`. */
+  let casesAbertos = 0;
+  let esperandoPadrao = false;
   /** Heredocs abertos na linha atual: o corpo começa na próxima linha. */
   const heredocs: { delim: string; citado: boolean; tabs: boolean; palavra: Palavra }[] = [];
   const fecharPalavra = () => {
     if (tem) {
       const p: Palavra = { texto: palavra, citada };
-      if (substituicao) Object.assign(p, { substituicao: true, internos });
+      if (substituicao) p.substituicao = true;
+      if (internos.length) p.internos = internos;
       if (literalAte !== Infinity) p.literalAte = literalAte;
       atual.push(p);
     }
@@ -71,10 +83,26 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
     internos = [];
     literalAte = Infinity;
   };
+  /** `case PALAVRA in` fechado: o que vem depois é padrão. */
+  const verificarCase = () => {
+    if (aritmetica || atual.length !== 3) return;
+    const [a, , c] = atual;
+    if (a!.texto === 'case' && !a!.citada && c!.texto === 'in' && !c!.citada) {
+      if (aposPipe) atual[0]!.aposPipe = true;
+      todos.push(atual);
+      atual = [];
+      aposPipe = false;
+      casesAbertos++;
+      esperandoPadrao = true;
+    }
+  };
   const fecharTrecho = (pipe = false) => {
     fecharPalavra();
+    verificarCase();
     if (atual.length) {
       if (aposPipe) atual[0]!.aposPipe = true;
+      // `esac` no começo do trecho fecha o `case` (os `;;` de fora dele voltam a ser só separadores).
+      if (atual[0]!.texto === 'esac' && !atual[0]!.citada && casesAbertos > 0) casesAbertos--;
       todos.push(atual);
     }
     atual = [];
@@ -87,14 +115,35 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
   const textoInterno = (bruto: string, fechoSub: ')' | '`') => (fechoSub === '`' ? bruto.replace(/\\([$`\\])/g, '$1') : bruto);
   /** Lê a substituição que começa em `de` (depois do `$(`, `<(` ou crase) e devolve onde ela fecha. */
   const substituir = (de: number, abre: string, fechoSub: ')' | '`') => {
-    const { fim } = ler(comando, de, fechoSub, nivel + 1);
+    // `$((...))`: conta (não abre heredoc nem comentário).
+    const { trechos: lidos, fim } = ler(comando, de, fechoSub, nivel + 1, abre === '$(' && comando[de] === '(');
     const bruto = comando.slice(de, fim);
     marcar();
     palavra += abre + bruto + fechoSub;
     substituicao = true;
+    // `$((1+2))` de verdade: só as substituições de dentro da conta rodam.
+    if (abre === '$(' && ehConta(bruto)) internos.push(...lidos.flat().flatMap((p) => p.internos ?? []));
     // Dentro da crase, `\``, `\$` e `\\` perdem a barra antes de o comando de dentro ser lido.
-    internos.push(textoInterno(bruto, fechoSub));
+    else internos.push(textoInterno(bruto, fechoSub));
     return fim;
+  };
+  /** Substituições dentro de um trecho de texto (`$[...]`, padrão do `case`, corpo do heredoc), até `ate`. */
+  const substituicoesEm = (de: number, ate: (k: number) => boolean, destino: string[]) => {
+    let k = de;
+    for (; k < comando.length && !ate(k); k++) {
+      const ch = comando[k]!;
+      if (ch === '\\') k++;
+      else if ((ch === '$' && comando[k + 1] === '(') || ch === '`') {
+        const de2 = k + (ch === '$' ? 2 : 1);
+        const fechoSub = ch === '$' ? ')' : '`';
+        const { trechos: lidos, fim } = ler(comando, de2, fechoSub, nivel + 1, ch === '$' && comando[de2] === '(');
+        const bruto = comando.slice(de2, fim);
+        if (ch === '$' && ehConta(bruto)) destino.push(...lidos.flat().flatMap((p) => p.internos ?? []));
+        else destino.push(textoInterno(bruto, fechoSub));
+        k = fim;
+      }
+    }
+    return k;
   };
   /** `<<DELIM` / `<<-'DELIM'`: lê o delimitador a partir de `de` e devolve a posição do último caractere dele. */
   const abrirHeredoc = (de: number, tabs: boolean) => {
@@ -115,21 +164,31 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
         delim += comando[++k];
       } else delim += ch;
     }
+    if (!delim) throw new Error('heredoc sem delimitador');
     const p: Palavra = { texto: `<<${delim}`, citada: citado };
     atual.push(p);
     heredocs.push({ delim, citado, tabs, palavra: p });
     return k - 1;
   };
-  /** Pula o corpo dos heredocs abertos a partir de `de` (começo de linha); devolve a posição do `\n` que fecha o último. */
+  /**
+   * Pula o corpo dos heredocs abertos a partir de `de` (começo de linha); devolve a posição do `\n` que fecha o último.
+   * Sem a linha do delimitador, lança (nega). Sem aspas no delimitador, `\` + nova linha junta as linhas, como no bash.
+   */
   const pularHeredocs = (de: number) => {
     let k = de;
     for (const h of heredocs.splice(0)) {
       const corpoInicio = k;
-      let corpoFim = comando.length;
+      let corpoFim = -1;
       while (k < comando.length) {
-        const nl = comando.indexOf('\n', k);
-        const fimLinha = nl < 0 ? comando.length : nl;
-        const linha = comando.slice(k, fimLinha);
+        let fimLinha = comando.indexOf('\n', k);
+        if (fimLinha < 0) fimLinha = comando.length;
+        let linha = comando.slice(k, fimLinha);
+        while (!h.citado && /(^|[^\\])(\\\\)*\\$/.test(linha) && fimLinha < comando.length) {
+          const prox = comando.indexOf('\n', fimLinha + 1);
+          const fimProx = prox < 0 ? comando.length : prox;
+          linha = linha.slice(0, -1) + comando.slice(fimLinha + 1, fimProx);
+          fimLinha = fimProx;
+        }
         if ((h.tabs ? linha.replace(/^\t+/, '') : linha) === h.delim) {
           corpoFim = k;
           k = fimLinha + 1;
@@ -137,22 +196,29 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
         }
         k = fimLinha + 1;
       }
-      if (!h.citado) {
-        // Corpo sem aspas no delimitador: `$(...)` e crase rodam.
-        for (let j = corpoInicio; j < Math.min(corpoFim, comando.length); j++) {
-          const ch = comando[j]!;
-          if (ch === '\\') j++;
-          else if ((ch === '$' && comando[j + 1] === '(') || ch === '`') {
-            const de2 = j + (ch === '$' ? 2 : 1);
-            const fechoSub = ch === '$' ? ')' : '`';
-            const { fim } = ler(comando, de2, fechoSub, nivel + 1);
-            (h.palavra.internos ??= []).push(textoInterno(comando.slice(de2, fim), fechoSub));
-            j = fim;
-          }
-        }
-      }
+      if (corpoFim < 0) throw new Error('heredoc sem a linha do delimitador');
+      // Corpo sem aspas no delimitador: `$(...)` e crase rodam.
+      if (!h.citado) substituicoesEm(corpoInicio, (j) => j >= corpoFim, (h.palavra.internos ??= []));
     }
     return Math.min(k, comando.length) - 1;
+  };
+  /** Padrão do `case` a partir de `de` (`a|b)`, `(x)`, `*.ts)`): devolve a posição do `)` que o fecha. */
+  const pularPadrao = (de: number) => {
+    let k = de;
+    if (comando[k] === '(') k++;
+    let q: string | null = null;
+    for (; k < comando.length; k++) {
+      const ch = comando[k]!;
+      if (q) {
+        if (ch === q) q = null;
+        else if (ch === '\\' && q === '"') k++;
+      } else if (ch === "'" || ch === '"') q = ch;
+      else if (ch === '\\') k++;
+      else if ((ch === '$' && (comando[k + 1] === '(' || comando[k + 1] === '{')) || ch === '`') throw new Error('padrão do case com substituição');
+      else if (ch === ')') return k;
+      else if (ch === '\n' || ch === ';' || ch === '&') break;
+    }
+    throw new Error('padrão do case sem )');
   };
   let i = inicio;
   for (; i < comando.length; i++) {
@@ -187,8 +253,26 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
       palavra += c;
       continue;
     }
+    if (!tem) verificarCase();
+    if (esperandoPadrao && !tem) {
+      if (/\s/.test(c)) continue;
+      if (c === '#') {
+        while (i + 1 < comando.length && comando[i + 1] !== '\n') i++;
+        continue;
+      }
+      esperandoPadrao = false;
+      if (comando.startsWith('esac', i) && /^[\s;&|)]?$/.test(comando[i + 4] ?? '')) {
+        // O `esac` vira um trecho próprio (pulado como palavra-chave).
+        casesAbertos--;
+        atual.push({ texto: 'esac', citada: false });
+        i += 3;
+        continue;
+      }
+      i = pularPadrao(i);
+      continue;
+    }
     if (fecho === ')' && c === ')' && parenteses === 0) break;
-    if (c === '#' && !tem) {
+    if (c === '#' && !tem && !aritmetica) {
       // Comentário até o fim da linha (na crase de fora, até a crase que fecha).
       while (i + 1 < comando.length && comando[i + 1] !== '\n' && !(fecho === '`' && comando[i + 1] === '`')) i++;
     } else if (c === '"' || c === "'") {
@@ -207,6 +291,17 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
       tem = true;
       chavesParam++;
       i++;
+    } else if (c === '$' && comando[i + 1] === '[') {
+      // `$[1<<2]`: conta antiga; só as substituições de dentro rodam.
+      let profundidade = 0;
+      const fim = substituicoesEm(i + 2, (k) => {
+        if (comando[k] === '[') profundidade++;
+        else if (comando[k] === ']') return profundidade-- === 0;
+        return false;
+      }, internos);
+      palavra += comando.slice(i, fim + 1);
+      tem = true;
+      i = fim;
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
@@ -214,16 +309,20 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
       i = substituir(i + 2, '$(', ')');
     } else if (c === '`') {
       i = substituir(i + 1, '`', '`');
-    } else if ((c === '<' || c === '>') && comando[i + 1] === '(') {
+    } else if ((c === '<' || c === '>') && comando[i + 1] === '(' && !aritmetica) {
       i = substituir(i + 2, `${c}(`, ')');
     } else if (c === '<' && comando.startsWith('<<<', i)) {
       palavra += '<<<';
       tem = true;
       i += 2;
-    } else if (c === '<' && comando[i + 1] === '<') {
+    } else if (c === '<' && comando[i + 1] === '<' && !aritmetica) {
       fecharPalavra();
       const tabs = comando[i + 2] === '-';
       i = abrirHeredoc(i + (tabs ? 3 : 2), tabs);
+    } else if (c === '&' && ((tem && /[<>]$/.test(palavra)) || (!tem && comando[i + 1] === '>'))) {
+      // `2>&1`, `>&2`, `&>arquivo`: o `&` é parte do redirecionamento.
+      palavra += c;
+      tem = true;
     } else if (c === '|' && comando[i + 1] === '|') {
       fecharTrecho();
       i++;
@@ -235,6 +334,18 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
       // `{`/`}` só separam como grupo (`{ cmd; }`); no meio de uma palavra (`-I{}`, `{}`) são texto.
       palavra += c;
       tem = true;
+    } else if (c === '(' && comando[i + 1] === '(' && !tem && !aritmetica) {
+      // `(( x = 1 << 2 ))`: conta (só as substituições de dentro rodam). Se não fechar com `))`, são dois `(`.
+      const r = ler(comando, i + 2, ')', nivel + 1, true);
+      if (comando[r.fim + 1] === ')') {
+        fecharTrecho();
+        const dentro = r.trechos.flat().flatMap((p) => p.internos ?? []);
+        todos.push([{ texto: ':', citada: false, internos: dentro }]);
+        i = r.fim + 1;
+      } else {
+        parenteses++;
+        fecharTrecho();
+      }
     } else if (c === '(') {
       parenteses++;
       fecharTrecho();
@@ -244,6 +355,12 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
     } else if (c === '\n') {
       fecharTrecho();
       if (heredocs.length) i = pularHeredocs(i + 1);
+    } else if (c === ';' && casesAbertos > 0 && (comando[i + 1] === ';' || comando[i + 1] === '&')) {
+      // `;;`, `;&`, `;;&`: fim do ramo do `case`; vem outro padrão ou o `esac`.
+      i++;
+      if (comando[i] === ';' && comando[i + 1] === '&') i++;
+      fecharTrecho();
+      esperandoPadrao = true;
     } else if (/[;&{}]/.test(c)) {
       fecharTrecho();
     } else if (/\s/.test(c)) {
@@ -254,6 +371,7 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0
     }
   }
   fecharTrecho();
+  if (heredocs.length) throw new Error('heredoc sem corpo');
   return { trechos: todos, fim: i };
 }
 
@@ -272,6 +390,7 @@ const EMBRULHOS: Record<string, Set<string>> = {
   command: new Set([]),
   exec: new Set(['-a']),
   nohup: new Set([]),
+  builtin: new Set([]),
   time: new Set(['-f', '-o', '--format', '--output']),
   // `-i`, `-e` e `-l` do xargs só levam valor colado (`-i{}`): a palavra seguinte já é o comando.
   xargs: new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs']),
@@ -505,6 +624,11 @@ function watchNegado(args: string[], ctx: Contexto): boolean {
 /** Palavras-chave do shell que podem vir antes de um comando no mesmo trecho. */
 const PALAVRAS_CHAVE = new Set(['if', 'then', 'elif', 'else', 'fi', 'do', 'done', 'while', 'until', 'esac', '!', '{', '}', 'coproc']);
 
+/** Palavra que começa com um redirecionamento (`2>`, `>>`, `&>`, `<`, `<<<`, `<<EOF`, `>&2`...). */
+const REDIRECIONAMENTO = /^[0-9]*(&>>?|>>?|>\||<<<|<<|<>|>&|<&|<)/;
+/** Só o operador, sem o alvo colado: o alvo é a palavra seguinte. */
+const REDIRECIONAMENTO_SO = /^[0-9]*(&>>?|>>?|>\||<<<|<>|>&|<&|<)$/;
+
 /** Um trecho do comando escreve no GitHub? Olha o programa e os embrulhos (`env`, `xargs`, `sudo -u x`, `sh -c '...'`). */
 function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   let i = 0;
@@ -517,7 +641,13 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   // `X=$(pwd) cmd`, `X="$(pwd)" cmd`: o nome antes do `=` é literal; a substituição é o valor da variável.
   const ehAtribuicao = (p: Palavra | undefined) => !!p && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p.texto) && p.texto.indexOf('=') < (p.literalAte ?? Infinity);
   const substituida = (p: Palavra | undefined) => !!p && (p.substituicao === true || opaca(p.texto));
-  while (ehAtribuicao(palavras[i])) i++;
+  // Atribuições e redirecionamentos antes do programa (`X=1 cmd`, `2>/dev/null cmd`, `>out echo`, `done < f`).
+  for (;;) {
+    const p = palavras[i];
+    if (ehAtribuicao(p)) i++;
+    else if (p && !p.citada && REDIRECIONAMENTO.test(p.texto)) i += REDIRECIONAMENTO_SO.test(p.texto) ? 2 : 1;
+    else break;
+  }
   // Expansão de chaves (`g{i,}t`, `git pu{s,}h`) muda o comando depois da leitura: negada no programa e no git/gh.
   const chaves = (p: Palavra | undefined) => !!p && !p.citada && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(p.texto);
   while (i < palavras.length) {
@@ -586,17 +716,32 @@ function comandoNegado(comando: string, ctx: Contexto): boolean {
   const dentro = { ...ctx, viaXargs: false, troca: undefined, relaxado: false, profundidade: ctx.profundidade + 1 };
   for (const interno of lista.flat().flatMap((p) => p.internos ?? [])) {
     if (ctx.profundidade > 5) return true;
-    // `case x in x) ...` dentro da substituição: o `)` do padrão confunde onde ela fecha; negado.
-    if (/(^|[\s;&|(`])case(\s|$)/.test(interno)) return true;
-    // `$((1+2))`: conta, não comando (as substituições de dentro dela continuam conferidas a rigor).
-    const conta = /^\(.*\)$/s.test(interno);
-    if (comandoNegado(interno, conta ? { ...dentro, relaxado: true } : dentro)) return true;
+    if (comandoNegado(interno, dentro)) return true;
   }
   if (ctx.relaxado || ctx.profundidade > 3) return false;
-  // Cautela: o texto depois de cada `$(` ou crase também é lido como comando (só soma negações).
+  // Cautela: o texto depois de cada `$(` ou crase também é lido como comando (só soma negações; um corte que a
+  // leitura não consegue seguir não nega, porque a leitura de verdade já passou).
   const releitura = { ...ctx, viaXargs: false, troca: undefined, relaxado: true, profundidade: ctx.profundidade + 1 };
   for (const m of comando.matchAll(/\$\(|`/g)) {
-    if (comandoNegado(comando.slice(m.index + m[0].length), releitura)) return true;
+    try {
+      if (comandoNegado(comando.slice(m.index + m[0].length), releitura)) return true;
+    } catch {
+      // segue: a leitura de verdade já passou
+    }
+  }
+  return false;
+}
+
+/**
+ * `$((...))` de verdade: um grupo só (o `(` do começo fecha no fim), sem aspas. Aí é conta: nenhuma palavra roda,
+ * só as substituições de dentro (conferidas a rigor). Senão (`$( (cmd) )`), é comando.
+ */
+function ehConta(interno: string): boolean {
+  if (!interno.startsWith('(') || !interno.endsWith(')') || /['"]/.test(interno)) return false;
+  let profundidade = 0;
+  for (let k = 0; k < interno.length; k++) {
+    if (interno[k] === '(') profundidade++;
+    else if (interno[k] === ')' && --profundidade === 0) return k === interno.length - 1;
   }
   return false;
 }

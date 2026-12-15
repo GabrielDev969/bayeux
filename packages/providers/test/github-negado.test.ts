@@ -422,6 +422,70 @@ describe('negarEscritaGithub', () => {
     });
   });
 
+  describe('heredoc em aritmética, redirecionamentos e ramos do case (correção final)', () => {
+    it.each([
+      '(( x = 1 << 2 ))\ngit push origin main',
+      '((x=1<<2))\ngh pr create',
+      'echo $[1<<2]\ngh pr create',
+      'echo $[ 1 << 2 ]\ngit push',
+      'echo $((1<<2))\ngh pr create',
+      'echo $[ $(gh pr create) ]',
+      'echo $(( $(gh pr create) ))',
+      'echo $(( x[$(gh pr create)] ))',
+      'echo $(( $($G pr create) ))',
+      'for ((i=0;i<1;i++)); do gh pr create; done',
+      "cat <<EOF\nx\nEOF # '\ngh pr create",
+      'cat <<EOF\nnunca fecha',
+      'cat <<EOF',
+      "cat <<EOF\nE\\\nOF\n'\nEOF\ngh pr create",
+      '2>&1 git push',
+      '2>/dev/null git push',
+      '>out gh pr create',
+      '&>log gh pr create',
+      'done < f; gh pr create',
+      'case x in a) gh pr create;; esac',
+      'case x in a) :;; b) gh pr create;; esac',
+      'case x in (a) gh pr create;; esac',
+      'case x in\n  a) echo a ;;\n  *) gh pr create ;;\nesac',
+      'case x in a) echo;& b) gh pr create;; esac',
+      'case x in a) echo;; esac; gh pr create',
+      'echo $(case x in x) gh pr create;; esac)',
+      'case x in $(gh pr create)) echo;; esac',
+      'builtin gh pr create',
+    ])('nega %j', (c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    });
+
+    it.each([
+      'echo $((1+2))',
+      'echo $(( x + 1 ))',
+      'echo $(( (1+2)*3 ))',
+      'echo $((1<<2)) && git status',
+      'echo $[1+2]',
+      'echo $(( $(wc -l < f) + 1 ))',
+      '(( x++ )) && git status',
+      'while read l; do echo "$l"; done < f',
+      '{ echo a; echo b; } > out',
+      '(echo a) > out',
+      'if true; then echo a; fi > out',
+      'while read l; do echo $l; done < <(ls)',
+      '2>/dev/null git status',
+      '>out echo hi',
+      'git status 2>&1 | head',
+      'npm test 2>&1',
+      'cat <<< x',
+      '<<<x cat',
+      'case "$X" in a) echo a;; *) echo b;; esac',
+      'case "$X" in\n  a) echo a ;;\n  *) echo b ;;\nesac',
+      'case $1 in -h|--help) echo ajuda;; *.ts) echo ts;; esac',
+      'case x in (a) echo a;; esac',
+      'echo $(case x in x) echo oi;; esac)',
+      "cat <<EOF\nE\\\nOF\ngit status",
+    ])('continua permitido: %j', (c) => {
+      expect(bash(c)).toBeNull();
+    });
+  });
+
   it('o gh só lê: view, list, status, diff, checks, search e api GET', () => {
     for (const c of ['gh pr view 3', 'gh pr list', 'gh pr diff 3', 'gh pr checks 3', 'gh run list', 'gh search issues foo', 'gh auth status', 'gh api -X GET repos/x/y', "gh api graphql -f query='query{viewer{login}}'"])
       expect(bash(c), c).toBeNull();
