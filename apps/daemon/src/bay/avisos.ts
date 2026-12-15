@@ -117,7 +117,7 @@ export function perguntaPorExtenso(c: ConteudoPergunta): string {
     case 'entrega':
       return `entrega para revisão: ${curto(c.resumo, 400)}. Aprovar é no app; pelo Bay só dá para devolver com ajustes (negar com motivo).`;
     case 'github':
-      return `escrita no GitHub para aprovar (${c.acao} em ${c.alvo}): ${curto(c.previa, 400)}. Responde-se permitir ou negar.`;
+      return `escrita no GitHub para aprovar (${c.acao} em ${c.alvo}): ${curto(c.previa, 400)}. Aprovar é no app; pelo Bay só dá para negar.`;
     case 'ajuda':
       return `pergunta: ${curto(c.texto, 400)}${c.opcoes.length ? `\n${opcoes(c.opcoes)}` : ''} (responde-se com texto: o rótulo da opção ou a resposta livre)`;
     case 'escolha':

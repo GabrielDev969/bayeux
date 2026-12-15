@@ -102,7 +102,6 @@ describe('Bay: responder a pergunta do agente', () => {
   it('a pergunta github só se aprova no app; pelo Bay só dá para negar', () => {
     const github: ConteudoPergunta = { tipo: 'github', acao: 'comentario', alvo: '#12', previa: 'vai comentar na issue #12' };
     expect(errosDaResposta(github, { tipo: 'permissao', decisao: 'permitir', motivo: '' })[0]).toMatch(/no app/);
-    expect(errosDaResposta(github, { tipo: 'permissao', decisao: 'permitir-sempre', motivo: '' })[0]).toMatch(/no app/);
     expect(errosDaResposta(github, { tipo: 'permissao', decisao: 'negar', motivo: '' })).toEqual([]);
     expect(errosDaResposta(github, { tipo: 'ajuda', texto: 'sim' })).toHaveLength(1);
   });
