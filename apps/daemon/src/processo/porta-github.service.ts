@@ -97,7 +97,9 @@ export class PortaGithubService implements OnModuleInit {
         conferir: async () => {
           const aprovacao = this.processo.aprovacao(tarefa.id);
           if (!aprovacao) throw new ConflictException({ mensagem: SEM_APROVACAO });
-          if ((await this.git.assinaturaDoWorktree(tarefa)) !== aprovacao.assinatura) {
+          // O conteúdo (árvore e texto do PR) e o histórico (`HEAD` da prévia, ou um commit do Bayeux em cima) têm de bater.
+          const historico = aprovacao.cabecas ? await this.git.historicoConfere(tarefa, aprovacao.cabecas) : false;
+          if (!historico || (await this.git.assinaturaDoWorktree(tarefa)) !== aprovacao.assinatura) {
             this.processo.gravarAprovacao(tarefa.id, null);
             await this.reabrirAprovacao(tarefa, this.processo.andamento(tarefa.id) ?? a, passo);
             throw new EntregaMudou();

@@ -297,14 +297,26 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     this.alvoDaAprovacao(tarefaId);
   }
 
+  /** Foto do worktree antes de ler a lista de arquivos da prévia (`null` sem andamento). */
+  async fotoDaPrevia(tarefaId: string): Promise<{ arvores: string } | null> {
+    if (!this.processo.andamento(tarefaId)) return null;
+    const { tarefa } = this.tarefas.obter(this.projetoDe(tarefaId), tarefaId);
+    return this.git.estadoDaEntrega(tarefa);
+  }
+
   /**
-   * A pergunta da entrega vai abrir (v0.14): grava a assinatura do que ela mostra (árvore de conteúdo e texto do PR).
-   * O sim vale para essa assinatura. Sem andamento (tarefa de antes da v0.14), nada.
+   * A pergunta da entrega vai abrir (v0.14): grava a assinatura do que ela mostra (árvore de conteúdo e texto do PR)
+   * e o `HEAD` de cada worktree. O sim vale para isso. Com `antes` (foto tirada antes de ler a lista de arquivos), o
+   * worktree tem de ser o mesmo da foto: a lista e a assinatura são do mesmo instante. Sem andamento, nada.
    */
-  async registrarPrevia(tarefaId: string): Promise<void> {
+  async registrarPrevia(tarefaId: string, antes?: { arvores: string } | null): Promise<void> {
     if (!this.processo.andamento(tarefaId)) return;
     const { tarefa } = this.tarefas.obter(this.projetoDe(tarefaId), tarefaId);
-    this.processo.gravarPrevia(tarefaId, await this.git.assinaturaDoWorktree(tarefa));
+    const agora = await this.git.estadoDaEntrega(tarefa);
+    if (antes && antes.arvores !== agora.arvores) {
+      throw new ConflictException({ mensagem: 'O worktree mudou enquanto a entrega era preparada. Entregue de novo.' });
+    }
+    this.processo.gravarPrevia(tarefaId, agora.assinatura, agora.cabecas);
   }
 
   /**
@@ -316,7 +328,9 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     if (previa === null) return;
     const projetoId = this.projetoDe(tarefaId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
-    if ((await this.git.assinaturaDoWorktree(tarefa)) === previa) return;
+    const cabecas = this.processo.cabecasDaPrevia(tarefaId);
+    const historico = cabecas ? await this.git.historicoConfere(tarefa, cabecas) : true;
+    if (historico && (await this.git.assinaturaDoWorktree(tarefa)) === previa) return;
     await this.sessoes.abrirEntrega(projetoId, tarefaId);
     throw new EntregaMudou('A entrega mudou depois da prévia.');
   }
@@ -336,8 +350,12 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     // A aprovação vale para o que a prévia mostrou (a porta confere antes de publicar, na vez da fila do commit).
     // Sem prévia gravada (pergunta de antes desta versão), vale o worktree de agora.
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
-    const assinatura = this.processo.previa(tarefaId) ?? (await this.git.assinaturaDoWorktree(tarefa));
-    this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura });
+    const previa = this.processo.previa(tarefaId);
+    if (previa !== null) this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura: previa });
+    else {
+      const estado = await this.git.estadoDaEntrega(tarefa);
+      this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura: estado.assinatura, cabecas: estado.cabecas });
+    }
     if (r.comEquipe) {
       const a = this.processo.andamento(tarefaId)!;
       this.processo.marcarEntregaGravada(tarefaId, false);

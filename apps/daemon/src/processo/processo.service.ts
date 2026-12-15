@@ -172,9 +172,9 @@ export class ProcessoService {
     return l?.entrega ? EntradaEntrega.parse(JSON.parse(l.entrega)) : null;
   }
 
-  private lerAprovacao(tarefaId: string): { previa?: unknown; em?: unknown; assinatura?: unknown } {
+  private lerAprovacao(tarefaId: string): { previa?: unknown; cabecas?: unknown; em?: unknown; assinatura?: unknown } {
     const l = this.banco.select({ aprovacao: tarefasProcesso.aprovacao }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
-    return l?.aprovacao ? (JSON.parse(l.aprovacao) as { previa?: unknown; em?: unknown; assinatura?: unknown }) : {};
+    return l?.aprovacao ? (JSON.parse(l.aprovacao) as { previa?: unknown; cabecas?: unknown; em?: unknown; assinatura?: unknown }) : {};
   }
 
   private escreverAprovacao(tarefaId: string, valor: object | null): void {
@@ -185,17 +185,37 @@ export class ProcessoService {
       .run();
   }
 
-  /** A aprovação do usuário guardada (`{ em, assinatura }` do que a prévia mostrou); `null` sem aprovação. */
-  aprovacao(tarefaId: string): { em: string; assinatura: string } | null {
-    const a = this.lerAprovacao(tarefaId);
-    return typeof a.em === 'string' && typeof a.assinatura === 'string' ? { em: a.em, assinatura: a.assinatura } : null;
+  private static cabecasDe(v: unknown): Record<string, string> | null {
+    if (!v || typeof v !== 'object') return null;
+    const r: Record<string, string> = {};
+    for (const [k, x] of Object.entries(v)) if (typeof x === 'string') r[k] = x;
+    return r;
   }
 
-  /** Guarda a aprovação (mantém a assinatura da prévia) ou a consome, com `null` (a prévia sai junto). */
-  gravarAprovacao(tarefaId: string, aprovacao: { em: string; assinatura: string } | null): void {
+  /**
+   * A aprovação do usuário guardada: a `assinatura` do que a prévia mostrou e o `HEAD` de cada worktree na prévia
+   * (`cabecas`); `null` sem aprovação.
+   */
+  aprovacao(tarefaId: string): { em: string; assinatura: string; cabecas: Record<string, string> | null } | null {
+    const a = this.lerAprovacao(tarefaId);
+    return typeof a.em === 'string' && typeof a.assinatura === 'string' ? { em: a.em, assinatura: a.assinatura, cabecas: ProcessoService.cabecasDe(a.cabecas) } : null;
+  }
+
+  /** Guarda a aprovação (com as cabeças dadas ou as da prévia) ou a consome, com `null` (a prévia sai junto). */
+  gravarAprovacao(tarefaId: string, aprovacao: { em: string; assinatura: string; cabecas?: Record<string, string> } | null): void {
     if (!aprovacao) return this.escreverAprovacao(tarefaId, null);
-    const { previa } = this.lerAprovacao(tarefaId);
-    this.escreverAprovacao(tarefaId, { ...(typeof previa === 'string' ? { previa } : {}), ...aprovacao });
+    const { previa, cabecas } = this.lerAprovacao(tarefaId);
+    this.escreverAprovacao(tarefaId, {
+      ...(typeof previa === 'string' ? { previa } : {}),
+      cabecas: aprovacao.cabecas ?? ProcessoService.cabecasDe(cabecas) ?? {},
+      em: aprovacao.em,
+      assinatura: aprovacao.assinatura,
+    });
+  }
+
+  /** `HEAD` de cada worktree gravado com a prévia; `null` se não há. */
+  cabecasDaPrevia(tarefaId: string): Record<string, string> | null {
+    return ProcessoService.cabecasDe(this.lerAprovacao(tarefaId).cabecas);
   }
 
   /** Assinatura do que a pergunta da entrega mostrou (gravada ao abrir a pergunta); `null` se não há. */
@@ -204,9 +224,9 @@ export class ProcessoService {
     return typeof previa === 'string' ? previa : null;
   }
 
-  /** Uma prévia nova (pergunta da entrega aberta): grava a assinatura dela e descarta a aprovação anterior. */
-  gravarPrevia(tarefaId: string, assinatura: string): void {
-    this.escreverAprovacao(tarefaId, { previa: assinatura });
+  /** Uma prévia nova (pergunta da entrega aberta): grava a assinatura e o `HEAD` de cada worktree e descarta a aprovação. */
+  gravarPrevia(tarefaId: string, assinatura: string, cabecas: Record<string, string>): void {
+    this.escreverAprovacao(tarefaId, { previa: assinatura, cabecas });
   }
 
   /** Marca (ou limpa) que a equipe entregou sem pergunta e o fim da vez ainda vai fechar o passo. */

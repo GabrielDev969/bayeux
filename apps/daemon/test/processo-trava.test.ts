@@ -11,6 +11,7 @@ import { tarefasProcesso } from '../src/banco/schema';
 import { GitService } from '../src/git/git.service';
 import { IssuesService } from '../src/git/issues.service';
 import { PortaGithubService } from '../src/processo/porta-github.service';
+import { ExecucaoService } from '../src/processo/execucao.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { GithubFalso } from './github-falso';
 
@@ -429,5 +430,54 @@ passos:
     expect(await coluna()).toEqual(['Trabalhando']);
     await aprovar(c, pergunta);
     expect(await coluna()).toEqual(['Pronto']);
+  });
+});
+
+describe('revisão da v0.14: o histórico também conta', () => {
+  const worktreeDe = async (c: Cenario) => {
+    const pasta = (await tarefa(c)).pasta;
+    return join(c.amb.dirBase, 'worktrees', c.projetoId, pasta.split('/').pop()!);
+  };
+
+  it('commit feito no worktree depois da prévia (mesmo conteúdo): o sim dá 409 e a prévia volta', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_RASCUNHO });
+    await iniciar(c);
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    const g = gitEm(await worktreeDe(c));
+    g('add', 'src');
+    g('commit', '-qm', 'por fora');
+    const r = await aprovar(c, entrega, 409);
+    expect(r.body.mensagem).toBe('A entrega mudou depois da prévia.');
+    expect(github.prs).toEqual([]);
+    const devolta = await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(devolta.id).not.toBe(entrega.id);
+  });
+
+  it('commit feito depois do sim: a publicação dá 409, nada sai e a aprovação volta', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_CONFERIR_DEPOIS });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    const conferir = await esperar(() => perguntaPendente(c, 'ajuda'));
+    const g = gitEm(await worktreeDe(c));
+    g('add', 'src');
+    g('commit', '-qm', 'por fora');
+    const r = await responder(c, conferir.id, { tipo: 'ajuda', texto: 'Feito' }, 409);
+    expect(r.body.mensagem).toBe('A entrega mudou depois da aprovação.');
+    expect(github.prs).toEqual([]);
+    expect(branchesNoRemoto(c)).toEqual(['main']);
+    expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'aprovacao:aguardando-usuario', 'conferir:pendente', 'publicar:pendente']);
+  });
+
+  it('a prévia só é gravada se o worktree é o da foto tirada antes de ler a lista', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_RASCUNHO });
+    await iniciar(c);
+    await esperar(() => perguntaPendente(c, 'entrega'));
+    const execucao = c.amb.app.get(ExecucaoService);
+    const foto = await execucao.fotoDaPrevia(c.tarefaId);
+    await writeFile(join(await worktreeDe(c), 'src', 'durante.ts'), 'export const x = 1;\n');
+    const erro = (await execucao.registrarPrevia(c.tarefaId, foto).catch((e: unknown) => e)) as { getResponse(): { mensagem: string } };
+    expect(erro.getResponse().mensagem).toMatch(/mudou enquanto a entrega era preparada/);
+    // A prévia gravada (a da pergunta) continua a de antes.
+    expect(JSON.parse(aprovacaoNoBanco(c)!).previa).toMatch(/\S/);
   });
 });

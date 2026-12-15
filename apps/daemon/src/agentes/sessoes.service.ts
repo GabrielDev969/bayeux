@@ -1480,6 +1480,8 @@ ${r.resumo}
           throw new ErroFerramenta('Só a última etapa da equipe entrega para revisão. Conclua a sua etapa com `concluir_etapa`.');
         }
         await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
+        // Foto do worktree antes de ler a lista: a prévia só vale se a lista e a assinatura são do mesmo instante.
+        const foto = await this.execucao.fotoDaPrevia(tarefaId);
         // Tarefa de workspace (v0.12): as mudanças de todos os repositórios, cada caminho com o repositório na frente.
         const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
         const alterados = repos.length
@@ -1495,11 +1497,11 @@ ${r.resumo}
         // gravada (sem pergunta) e o processo segue.
         const decisao = this.execucao.aoEntregar(tarefaId, entrega);
         if (!decisao.vaiAoUsuario) return this.traduzir(sessaoId, decisao.texto);
+        // O sim vale para o que esta prévia mostra (o worktree da foto e o texto do PR de agora).
+        await this.execucao.registrarPrevia(tarefaId, foto).catch(comoErroDaFerramenta);
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
-        // O sim vale para o que esta prévia mostra (worktree e texto do PR de agora).
-        await this.execucao.registrarPrevia(tarefaId);
         await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
         const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
         return this.traduzir(
