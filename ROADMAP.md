@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.13 — Tarefas e board** · status: em andamento
+**v0.14 — Processo de entrega por projeto** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -32,7 +32,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
-| [v0.13](#v013--tarefas-e-board) | Tarefas e board | em andamento |
+| [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
 | [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
 | [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
@@ -870,7 +870,7 @@ O projeto real do usuário, o PainelWave, tem três repositórios de um time, e 
 
 **Objetivo:** a tarefa do Bayeux e a issue do board serem a mesma coisa em dois lugares: status do jeito de cada projeto, os campos do board na tarefa e ida e volta com o GitHub, nos dois sentidos.
 
-**Status:** em andamento (desenho em `docs/superpowers/specs/2026-12-15-tarefas-e-board-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.13-tarefas-e-board.md`). Primeira das três versões em que a antiga v0.13 foi dividida (decisão do usuário em 2026-12-15). Absorve a ideia "Status e fluxo configuráveis por projeto".
+**Status:** concluída em 2026-12-15 e validada pelo usuário no app com o board Wave Painel do PainelWave (desenho em `docs/superpowers/specs/2026-12-15-tarefas-e-board-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.13-tarefas-e-board.md`). Primeira das três versões em que a antiga v0.13 foi dividida (decisão do usuário em 2026-12-15). Absorve a ideia "Status e fluxo configuráveis por projeto".
 
 Pedidos do usuário (2026-12-15) que entram aqui:
 
@@ -906,7 +906,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 - [x] Telas: Kanban, cartão, formulário, detalhe e envio
 - [x] Tela: importar com o board
 - [x] Ponta a ponta do "Pronto quando" da v0.13 e `CHANGELOG.md`
-- [ ] Verificação manual do usuário no app e tag `v0.13.0`
+- [x] Verificação manual do usuário no app e tag `v0.13.0`
 
 ### Fora de escopo
 
@@ -927,7 +927,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 - [x] Enviar tarefa de um e de dois repositórios ao Project com os campos; falha no meio retomável (integração)
 - [x] Coluna e campos nos dois sentidos, sem eco, conflito pela mais recente, mudança de fora sem iniciar nada (integração)
 - [x] Fluxo completo no Electron (e2e)
-- [ ] Com o board real do PainelWave (verificação do usuário)
+- [x] Com o board real do PainelWave (verificação do usuário)
 
 ---
 
