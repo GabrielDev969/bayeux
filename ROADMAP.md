@@ -935,7 +935,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 **Objetivo:** cada projeto ter o seu processo de entrega, montado pelo Bay a partir das skills e regras do projeto, com a aprovação antes do push ligada por padrão.
 
-**Status:** a planejar. Ganha seções completas quando chegar a vez. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente" e "Conversar com a IA sobre a tarefa antes de rodar" (decisão do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+**Status:** a planejar. Ganha seções completas quando chegar a vez. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente" e "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
 
 ---
 
@@ -945,7 +945,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 **Status:** a planejar (pedido do usuário em 2026-12-15, na validação da v0.12). Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam.
 
-- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), enviar tarefa ao GitHub, criar workspace e clonar repositórios, importar skills e regras, montar o processo de entrega e as demais telas.
+- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), enviar tarefa ao GitHub (adiantado para a v0.14), criar workspace e clonar repositórios, importar skills e regras, montar o processo de entrega e as demais telas.
 - O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
 - Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
 
@@ -1045,3 +1045,6 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-15 (v0.12) — Migrar a pasta antiga do PainelWave (pastas de tarefa soltas).** A pasta atual tem ~190 pastas de tarefa soltas na raiz (planos, prints, corpos de PR) e 78 worktrees no backend. A v0.12 começa numa pasta nova; uma importação que leve essas tarefas para `tarefas/T-xxx/` fica para depois, se o usuário quiser.
 - **2026-12-15 (v0.13) — Issue em mais de um board ligado.** Na v0.13 uma issue fica num board só: o primeiro em que foi ligada (os outros boards avisam ao ligar e o envio diz "já está no board X"). Uma issue que é item de dois Projects ligados (ex.: o board do time e o de um épico) poderia sincronizar com os dois, cada um com a sua coluna e os seus campos.
 - **2026-12-15 (v0.13) — Conversar com a IA sobre a tarefa antes de rodar.** _(Entra na v0.14)_ Na tela da tarefa (criada no formulário ou importada), uma conversa com a IA sobre o pedido: ela lê o pedido, o grafo e o código citado, aponta o que está ambíguo ou faltando, pergunta o que não dá para deduzir e propõe o que vai fazer (arquivos, passos, o que fica de fora). A cada resposta, ela reescreve o `pedido.md` (cada versão no histórico de prompts, com o diff) e o usuário aceita ou desfaz. A tarefa só inicia com o pedido aceito. Objetivo: evitar que o agente alucine ou faça o que o usuário não quis quando a explicação veio ruim. Não muda código nem inicia agente; a etapa de estudo do fluxo continua existindo.
+- **2026-12-15 (v0.13) — Issues novas para mim.** _(Entra na v0.14)_ Hoje a sincronização com o board acompanha só as issues já ligadas a uma tarefa; issue nova ou em que o usuário vira responsável só chega importando. Junto da sincronização, ver as issues do board em que o usuário conectado é responsável e que ainda não estão no Bayeux, avisar ("3 issues novas para você no Wave Painel") e importar com um clique (ou sozinho, se o usuário ligar essa opção por projeto). O texto continua sendo dado; issue de pessoa de fora continua pedindo aprovação antes do agente.
+- **2026-12-15 (v0.13) — Cartões do Kanban com tamanho padrão.** _(Entra na v0.14)_ No board do PainelWave, um cartão com labels e campos fica bem mais alto que outro sem eles. Altura padrão para todos (título em até duas linhas, uma linha de metadados, campos e labels numa linha só com "+N"), com os detalhes completos na tarefa.
+- **2026-12-15 (v0.13) — Bay envia a tarefa ao GitHub.** _(Entra na v0.14, adiantado da v0.15)_ Ao criar uma tarefa conversando, o Bay oferece "enviar ao GitHub" e, com a confirmação do usuário no cartão, cria a issue no repositório certo e no board, com os campos (o mesmo envio do botão "Enviar ao GitHub").
