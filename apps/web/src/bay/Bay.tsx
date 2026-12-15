@@ -150,10 +150,13 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
       const destino = a.dados['destino'] as DestinoBay | undefined;
       if (!destino) return;
       if (destino === 'tarefa' && a.projetoId && a.tarefaId) return focarProjeto(a.projetoId, { tipo: 'tarefa', tarefaId: a.tarefaId });
+      if (destino === 'enviar_tarefa' && a.projetoId && a.tarefaId)
+        return focarProjeto(a.projetoId, { tipo: 'tarefa', tarefaId: a.tarefaId, enviar: true });
       if (a.projetoId) {
         const ehWorkspace = projetos.find((p) => p.id === a.projetoId)?.tipo === 'workspace';
         if (destino === 'projeto' || destino === 'workspace')
           return focarProjeto(a.projetoId, { tipo: ehWorkspace ? 'workspace' : 'projeto' });
+        if (destino === 'board') return focarProjeto(a.projetoId, { tipo: ehWorkspace ? 'workspace' : 'projeto', secao: 'board' });
         if (destino === 'importar_issues') return focarProjeto(a.projetoId, { tipo: 'tarefas', importar: true });
         if (destino === 'importar_skills') return focarProjeto(a.projetoId, { tipo: 'importacao' });
         if (destino === 'tarefas' || destino === 'grafo' || destino === 'instrucoes') return focarProjeto(a.projetoId, { tipo: destino });

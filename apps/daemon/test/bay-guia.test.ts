@@ -30,8 +30,17 @@ describe('guia do Bay', () => {
       'Importar skills e regras',
       'Aprovar e abrir PR',
       'nunca é apagado',
+      'destino "board"',
+      'destino "enviar_tarefa"',
+      'Enviar ao GitHub',
+      'Juntar numa tarefa',
+      'Configurar agora',
+      'Ler de novo',
+      'permissão project',
+      'Só no Bayeux',
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
+    expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
   });
 });
 
