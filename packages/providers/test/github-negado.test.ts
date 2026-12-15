@@ -346,6 +346,82 @@ describe('negarEscritaGithub', () => {
     expect(bash(c)).toBeNull();
   });
 
+  describe('palavras-chave do shell, comentários, heredoc e falha fechada (revisão 5)', () => {
+    it.each([
+      ['echo $(case x in x) gh pr create;; esac)', false],
+      ['echo "$(case x in x) gh pr create;; esac)"', false],
+      ['X=$(case x in x) gh pr create;; esac)', false],
+      ['echo $(case x in x) git push;; esac)', false],
+      ['if true; then gh pr create; fi', false],
+      ['while true; do gh pr create; done', false],
+      ['until false; do gh pr create; done', false],
+      ['for x in a; do gh pr create; done', false],
+      ['! gh pr create', false],
+      ['if gh pr create; then :; fi', false],
+      ['if true; then :; elif gh pr create; then :; else git push; fi', false],
+      ['echo $(if true; then gh pr create; fi)', false],
+      ['{ gh pr create; }', false],
+      ['( gh pr create )', false],
+      ['time gh pr create', false],
+      ['coproc gh pr create', false],
+      ['case x in x) gh pr create;; esac', false],
+      ["# it's\ngh pr create", false],
+      ["echo x #'\ngh pr create", false],
+      ["cat <<EOF\n'\nEOF\ngh pr create", false],
+      ["cat <<'EOF'\n\"\nEOF\ngh pr create", false],
+      ["cat <<-EOF\n\t'\n\tEOF\ngh pr create", false],
+      ['cat <<EOF\n$(gh pr create)\nEOF', false],
+      ['echo $(echo # )\ngh pr create)', false],
+      ['echo ${X:-)} ; gh pr create', false],
+      ['echo ${X:-$(gh pr create)}', false],
+      ['gh* pr create', false],
+      ['g?h pr create', false],
+      ['~/bin/gh pr create', false],
+      ['[gh] pr create', false],
+      ['"" pr create', false],
+      ['g@h pr create', false],
+      ['echo $(( $($G pr create) ))', false],
+      ['echo $(( $(gh pr create) ))', false],
+      ['. $X', false],
+      ['source "$X"', false],
+      ['bash $X', false],
+      ['source', false],
+    ])('nega %j (processo: %s)', (c, comProcesso) => {
+      expect(bash(c, comProcesso)).toBe(MSG_GITHUB_NEGADO);
+    });
+
+    it.each([
+      ['20 substituições aninhadas', `echo ${'$('.repeat(20)}x${')'.repeat(20)}`],
+      ['70 substituições', `echo ${'$(echo '.repeat(70)}`],
+      ['mais de 20.000 caracteres', `echo ${'a'.repeat(20_001)}`],
+    ])('falha fechada: %s é negado', (_nome, c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    });
+
+    it.each([
+      'X="$(pwd)" npm test',
+      'echo $((1+2))',
+      'echo $(( (1+2)*3 ))',
+      'for f in $(ls); do echo $f; done',
+      'if [ -n "$(git status --porcelain)" ]; then echo x; fi',
+      'if [[ -n "$X" ]]; then git status; fi',
+      'git commit -m "$(cat msg)"',
+      "echo ')' && git status",
+      'echo `date`',
+      "cat <<'EOF'\nhi )\nEOF",
+      "cat <<EOF\n$(date)\nEOF\ngit status",
+      "git commit -m \"$(cat <<'EOF'\nmsg )\nEOF\n)\"",
+      '# só um comentário com gh pr create',
+      'echo "$(date)" # gh pr create',
+      'echo ${HOME}/x',
+      'node_modules/.bin/vitest run',
+      ': noop',
+      '\\git status',
+    ])('continua permitido: %j', (c) => {
+      expect(bash(c)).toBeNull();
+    });
+  });
+
   it('o gh só lê: view, list, status, diff, checks, search e api GET', () => {
     for (const c of ['gh pr view 3', 'gh pr list', 'gh pr diff 3', 'gh pr checks 3', 'gh run list', 'gh search issues foo', 'gh auth status', 'gh api -X GET repos/x/y', "gh api graphql -f query='query{viewer{login}}'"])
       expect(bash(c), c).toBeNull();

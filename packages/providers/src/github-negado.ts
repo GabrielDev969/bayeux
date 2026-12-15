@@ -28,13 +28,20 @@ interface Palavra {
   literalAte?: number;
 }
 
+/** Leitura que passa destes limites (aninhamento, tamanho) é negada: falha fechada. */
+const MAX_ANINHAMENTO = 8;
+const MAX_TAMANHO = 20_000;
+const MAX_SUBSTITUICOES = 64;
+
 /**
  * Lê `comando` a partir de `inicio` até o fim, ou até o `)` ou a crase que fecha a substituição (`fecho`). Trechos
- * separados por `;`, `&`, `|`, nova linha, `(` e `)`, em palavras, com aspas simples, duplas, `$'...'` e `\`
- * tratados. Uma substituição vira uma palavra opaca só (ou parte de uma palavra) no trecho de fora, que continua
- * depois dela; o texto de dentro fica em `internos`.
+ * separados por `;`, `&`, `|`, nova linha, `(` e `)`, em palavras, com aspas simples, duplas, `$'...'`, `${...}`, `\`,
+ * comentários (`#` no começo de uma palavra) e heredocs (o corpo é pulado; sem aspas no delimitador, as substituições
+ * do corpo são conferidas) tratados. Uma substituição vira uma palavra opaca só (ou parte de uma palavra) no trecho de
+ * fora, que continua depois dela; o texto de dentro fica em `internos`.
  */
-function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trechos: Palavra[][]; fim: number } {
+function ler(comando: string, inicio: number, fecho: ')' | '`' | null, nivel = 0): { trechos: Palavra[][]; fim: number } {
+  if (nivel > MAX_ANINHAMENTO) throw new Error('aninhamento demais');
   const todos: Palavra[][] = [];
   let atual: Palavra[] = [];
   let palavra = '';
@@ -46,6 +53,10 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
   let aspas: '"' | "'" | "$'" | null = null;
   let aposPipe = false;
   let parenteses = 0;
+  /** Dentro de `${...}`: `)`, `;` e espaço são texto. */
+  let chavesParam = 0;
+  /** Heredocs abertos na linha atual: o corpo começa na próxima linha. */
+  const heredocs: { delim: string; citado: boolean; tabs: boolean; palavra: Palavra }[] = [];
   const fecharPalavra = () => {
     if (tem) {
       const p: Palavra = { texto: palavra, citada };
@@ -73,16 +84,75 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
     if (literalAte === Infinity) literalAte = palavra.length;
     tem = true;
   };
+  const textoInterno = (bruto: string, fechoSub: ')' | '`') => (fechoSub === '`' ? bruto.replace(/\\([$`\\])/g, '$1') : bruto);
   /** Lê a substituição que começa em `de` (depois do `$(`, `<(` ou crase) e devolve onde ela fecha. */
   const substituir = (de: number, abre: string, fechoSub: ')' | '`') => {
-    const { fim } = ler(comando, de, fechoSub);
+    const { fim } = ler(comando, de, fechoSub, nivel + 1);
     const bruto = comando.slice(de, fim);
     marcar();
     palavra += abre + bruto + fechoSub;
     substituicao = true;
     // Dentro da crase, `\``, `\$` e `\\` perdem a barra antes de o comando de dentro ser lido.
-    internos.push(fechoSub === '`' ? bruto.replace(/\\([$`\\])/g, '$1') : bruto);
+    internos.push(textoInterno(bruto, fechoSub));
     return fim;
+  };
+  /** `<<DELIM` / `<<-'DELIM'`: lê o delimitador a partir de `de` e devolve a posição do último caractere dele. */
+  const abrirHeredoc = (de: number, tabs: boolean) => {
+    let k = de;
+    while (comando[k] === ' ' || comando[k] === '\t') k++;
+    let delim = '';
+    let citado = false;
+    for (; k < comando.length && !/[\s;&|<>()]/.test(comando[k]!); k++) {
+      const ch = comando[k]!;
+      if (ch === "'" || ch === '"') {
+        citado = true;
+        const f = comando.indexOf(ch, k + 1);
+        const ate = f < 0 ? comando.length : f;
+        delim += comando.slice(k + 1, ate);
+        k = ate;
+      } else if (ch === '\\' && k + 1 < comando.length) {
+        citado = true;
+        delim += comando[++k];
+      } else delim += ch;
+    }
+    const p: Palavra = { texto: `<<${delim}`, citada: citado };
+    atual.push(p);
+    heredocs.push({ delim, citado, tabs, palavra: p });
+    return k - 1;
+  };
+  /** Pula o corpo dos heredocs abertos a partir de `de` (começo de linha); devolve a posição do `\n` que fecha o último. */
+  const pularHeredocs = (de: number) => {
+    let k = de;
+    for (const h of heredocs.splice(0)) {
+      const corpoInicio = k;
+      let corpoFim = comando.length;
+      while (k < comando.length) {
+        const nl = comando.indexOf('\n', k);
+        const fimLinha = nl < 0 ? comando.length : nl;
+        const linha = comando.slice(k, fimLinha);
+        if ((h.tabs ? linha.replace(/^\t+/, '') : linha) === h.delim) {
+          corpoFim = k;
+          k = fimLinha + 1;
+          break;
+        }
+        k = fimLinha + 1;
+      }
+      if (!h.citado) {
+        // Corpo sem aspas no delimitador: `$(...)` e crase rodam.
+        for (let j = corpoInicio; j < Math.min(corpoFim, comando.length); j++) {
+          const ch = comando[j]!;
+          if (ch === '\\') j++;
+          else if ((ch === '$' && comando[j + 1] === '(') || ch === '`') {
+            const de2 = j + (ch === '$' ? 2 : 1);
+            const fechoSub = ch === '$' ? ')' : '`';
+            const { fim } = ler(comando, de2, fechoSub, nivel + 1);
+            (h.palavra.internos ??= []).push(textoInterno(comando.slice(de2, fim), fechoSub));
+            j = fim;
+          }
+        }
+      }
+    }
+    return Math.min(k, comando.length) - 1;
   };
   let i = inicio;
   for (; i < comando.length; i++) {
@@ -108,8 +178,20 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
       else palavra += c;
       continue;
     }
+    if (chavesParam > 0 && c === '}') {
+      chavesParam--;
+      palavra += c;
+      continue;
+    }
+    if (chavesParam > 0 && /[\s;&|()<>]/.test(c) && c !== '\n') {
+      palavra += c;
+      continue;
+    }
     if (fecho === ')' && c === ')' && parenteses === 0) break;
-    if (c === '"' || c === "'") {
+    if (c === '#' && !tem) {
+      // Comentário até o fim da linha (na crase de fora, até a crase que fecha).
+      while (i + 1 < comando.length && comando[i + 1] !== '\n' && !(fecho === '`' && comando[i + 1] === '`')) i++;
+    } else if (c === '"' || c === "'") {
       marcar();
       aspas = c;
       citada = true;
@@ -120,6 +202,11 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
       aspas = "$'";
       citada = true;
       i++;
+    } else if (c === '$' && comando[i + 1] === '{') {
+      palavra += '${';
+      tem = true;
+      chavesParam++;
+      i++;
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
@@ -129,6 +216,14 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
       i = substituir(i + 1, '`', '`');
     } else if ((c === '<' || c === '>') && comando[i + 1] === '(') {
       i = substituir(i + 2, `${c}(`, ')');
+    } else if (c === '<' && comando.startsWith('<<<', i)) {
+      palavra += '<<<';
+      tem = true;
+      i += 2;
+    } else if (c === '<' && comando[i + 1] === '<') {
+      fecharPalavra();
+      const tabs = comando[i + 2] === '-';
+      i = abrirHeredoc(i + (tabs ? 3 : 2), tabs);
     } else if (c === '|' && comando[i + 1] === '|') {
       fecharTrecho();
       i++;
@@ -137,7 +232,7 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
       if (comando[i + 1] === '&') i++;
       fecharTrecho(true);
     } else if (/[{}]/.test(c) && (tem || !/[\s;&|)]/.test(comando[i + 1] ?? ' '))) {
-      // `{`/`}` só separam como grupo (`{ cmd; }`); no meio de uma palavra (`-I{}`, `{}`, `${G}`) são texto.
+      // `{`/`}` só separam como grupo (`{ cmd; }`); no meio de uma palavra (`-I{}`, `{}`) são texto.
       palavra += c;
       tem = true;
     } else if (c === '(') {
@@ -146,7 +241,10 @@ function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trecho
     } else if (c === ')') {
       if (parenteses > 0) parenteses--;
       fecharTrecho();
-    } else if (/[;&\n{}]/.test(c)) {
+    } else if (c === '\n') {
+      fecharTrecho();
+      if (heredocs.length) i = pularHeredocs(i + 1);
+    } else if (/[;&{}]/.test(c)) {
       fecharTrecho();
     } else if (/\s/.test(c)) {
       fecharPalavra();
@@ -227,6 +325,11 @@ interface Contexto {
   viaXargs: boolean;
   /** Texto que o `xargs -I` troca pela entrada (`{}` no `find -exec`). */
   troca?: string;
+  /**
+   * Releitura de cautela (o texto depois de cada `$(` ou crase, lido como comando): só soma negações dos programas
+   * conhecidos; palavra estranha no lugar do programa não nega, porque o corte cai no meio de aspas e substituições.
+   */
+  relaxado?: boolean;
   /** O comando inteiro (o graphql só passa com a consulta escrita por extenso nele). */
   bruto: string;
 }
@@ -375,7 +478,8 @@ function shellPelaEntrada(trecho: Palavra[], args: Palavra[]): boolean {
     break;
   }
   if (!script) return trecho[0]!.aposPipe === true;
-  return script.substituicao === true || /^(\/dev\/(stdin|fd\/)|\/proc\/self\/fd\/|-$)/.test(script.texto) || /\$\(|`/.test(script.texto);
+  // Script de variável (`bash $X`, `. "$X"`): não dá para saber o que roda.
+  return script.substituicao === true || script.texto.startsWith('$') || /^(\/dev\/(stdin|fd\/)|\/proc\/self\/fd\/|-$)/.test(script.texto) || /\$\(|`/.test(script.texto);
 }
 
 /** `find ... -exec|-execdir|-ok|-okdir <comando> {} ;|+`: o comando é conferido (com `{}` vindo de fora, como no xargs). */
@@ -398,11 +502,18 @@ function watchNegado(args: string[], ctx: Contexto): boolean {
   return ctx.profundidade > 3 || comandoNegado(args.slice(k).join(' '), { ...ctx, profundidade: ctx.profundidade + 1 });
 }
 
+/** Palavras-chave do shell que podem vir antes de um comando no mesmo trecho. */
+const PALAVRAS_CHAVE = new Set(['if', 'then', 'elif', 'else', 'fi', 'do', 'done', 'while', 'until', 'esac', '!', '{', '}', 'coproc']);
+
 /** Um trecho do comando escreve no GitHub? Olha o programa e os embrulhos (`env`, `xargs`, `sudo -u x`, `sh -c '...'`). */
 function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   let i = 0;
   let viaXargs = ctx.viaXargs;
   let troca = ctx.troca;
+  // Palavras-chave do shell no começo do trecho (`if gh ...`, `then gh ...`, `! gh ...`): o comando vem depois.
+  while (palavras[i] && !palavras[i]!.citada && PALAVRAS_CHAVE.has(palavras[i]!.texto)) i++;
+  // `for x in ...`, `case x in`, `function f`: não rodam nada (as substituições delas são conferidas à parte).
+  if (palavras[i] && !palavras[i]!.citada && ['for', 'select', 'case', 'function'].includes(palavras[i]!.texto)) return false;
   // `X=$(pwd) cmd`, `X="$(pwd)" cmd`: o nome antes do `=` é literal; a substituição é o valor da variável.
   const ehAtribuicao = (p: Palavra | undefined) => !!p && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p.texto) && p.texto.indexOf('=') < (p.literalAte ?? Infinity);
   const substituida = (p: Palavra | undefined) => !!p && (p.substituicao === true || opaca(p.texto));
@@ -411,9 +522,11 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   const chaves = (p: Palavra | undefined) => !!p && !p.citada && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(p.texto);
   while (i < palavras.length) {
     // Programa vindo de uma substituição (`$(echo git) push`, `` `echo gh` ``): não dá para saber o que roda.
-    if (chaves(palavras[i]) || substituida(palavras[i])) return true;
-    // Programa de variável (`$G`, `${G}`, `"$G"`) ou de texto `$'\x67h'`.
-    if (palavras[i]!.texto.startsWith('$')) return true;
+    if (chaves(palavras[i])) return true;
+    // Programa de substituição, de variável (`$G`, `${G}`, `"$G"`), de texto `$'\x67h'`, com glob ou `~`: só nome
+    // literal (`[`, `[[` e `:` também).
+    const nome = palavras[i]!.texto;
+    if (!ctx.relaxado && (substituida(palavras[i]) || (!/^[A-Za-z0-9._/+-]+$/.test(nome) && !['[', '[[', ':'].includes(nome)))) return true;
     // `find -exec {} ...`, `xargs -I X X ...`: o programa vem da entrada.
     if (viaXargs && vemDeFora(palavras[i]!.texto, { ...ctx, troca })) return true;
     const prog = basename(palavras[i]!.texto);
@@ -449,7 +562,7 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
     }
     const resto = palavras.slice(i + 1).map((x) => x.texto);
     // `source arquivo` e `. arquivo` rodam o arquivo no shell atual: como `bash arquivo`.
-    if (prog === 'source' || prog === '.') return ctx.profundidade > 3 || shellPelaEntrada(palavras, palavras.slice(i + 1));
+    if (prog === 'source' || prog === '.') return ctx.profundidade > 3 || i + 1 >= palavras.length || shellPelaEntrada(palavras, palavras.slice(i + 1));
     if (SHELLS.has(prog) || prog === 'eval') {
       if (ctx.profundidade > 3) return true;
       if (prog === 'eval') return comandoNegado(resto.join(' '), { ...ctx, viaXargs, profundidade: ctx.profundidade + 1 });
@@ -470,9 +583,20 @@ function comandoNegado(comando: string, ctx: Contexto): boolean {
   const lista = trechos(comando);
   if (lista.some((t) => trechoNegado(t, ctx))) return true;
   // O comando de dentro de cada substituição é conferido como uma lista de comandos própria.
-  const dentro = { ...ctx, viaXargs: false, troca: undefined, profundidade: ctx.profundidade + 1 };
+  const dentro = { ...ctx, viaXargs: false, troca: undefined, relaxado: false, profundidade: ctx.profundidade + 1 };
   for (const interno of lista.flat().flatMap((p) => p.internos ?? [])) {
-    if (ctx.profundidade > 5 || comandoNegado(interno, dentro)) return true;
+    if (ctx.profundidade > 5) return true;
+    // `case x in x) ...` dentro da substituição: o `)` do padrão confunde onde ela fecha; negado.
+    if (/(^|[\s;&|(`])case(\s|$)/.test(interno)) return true;
+    // `$((1+2))`: conta, não comando (as substituições de dentro dela continuam conferidas a rigor).
+    const conta = /^\(.*\)$/s.test(interno);
+    if (comandoNegado(interno, conta ? { ...dentro, relaxado: true } : dentro)) return true;
+  }
+  if (ctx.relaxado || ctx.profundidade > 3) return false;
+  // Cautela: o texto depois de cada `$(` ou crase também é lido como comando (só soma negações).
+  const releitura = { ...ctx, viaXargs: false, troca: undefined, relaxado: true, profundidade: ctx.profundidade + 1 };
+  for (const m of comando.matchAll(/\$\(|`/g)) {
+    if (comandoNegado(comando.slice(m.index + m[0].length), releitura)) return true;
   }
   return false;
 }
@@ -486,7 +610,13 @@ export function negarEscritaGithub(ferramenta: string, input: Record<string, unk
   const comando = input.command;
   // Mexer nas variáveis da barreira do push (`GIT_CONFIG_*`) é negado de saída.
   if (/GIT_CONFIG/.test(comando)) return MSG_GITHUB_NEGADO;
-  return comandoNegado(comando, { comProcesso: opts.comProcesso, profundidade: 0, viaXargs: false, bruto: comando }) ? MSG_GITHUB_NEGADO : null;
+  // Falha fechada: comando grande demais, com substituições demais ou que a leitura não consegue seguir é negado.
+  if (comando.length > MAX_TAMANHO || (comando.match(/\$\(|`|[<>]\(/g) ?? []).length > MAX_SUBSTITUICOES) return MSG_GITHUB_NEGADO;
+  try {
+    return comandoNegado(comando, { comProcesso: opts.comProcesso, profundidade: 0, viaXargs: false, bruto: comando }) ? MSG_GITHUB_NEGADO : null;
+  } catch {
+    return MSG_GITHUB_NEGADO;
+  }
 }
 
 /** Gancho `PreToolUse` com a negação (vale em todo modo, inclusive "auto" e regras "permitir" das configurações). */
