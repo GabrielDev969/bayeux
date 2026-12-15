@@ -262,19 +262,30 @@ export type PromptGerado = z.infer<typeof PromptGerado>;
 
 // ── Campos, colunas e issues (v0.13) ──────────────────────────────────────────
 
+/** Campos sem padrão: base do `PATCH` (só os enviados mudam). */
+const CamposTarefaBase = z.object({
+  labels: z.array(z.string().trim().min(1).max(100)).max(30),
+  inicio: z.iso.date().nullable(),
+  entrega: z.iso.date().nullable(),
+  prioridade: z.string().trim().max(50).nullable(),
+  tamanho: z.string().trim().max(50).nullable(),
+  pontos: z.number().nonnegative().max(1000).nullable(),
+  tipoNoBoard: z.string().trim().max(50).nullable(),
+});
+
 export const CamposTarefa = z.object({
-  labels: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
-  inicio: z.iso.date().nullable().default(null),
-  entrega: z.iso.date().nullable().default(null),
-  prioridade: z.string().trim().max(50).nullable().default(null),
-  tamanho: z.string().trim().max(50).nullable().default(null),
-  pontos: z.number().nonnegative().max(1000).nullable().default(null),
-  tipoNoBoard: z.string().trim().max(50).nullable().default(null),
+  labels: CamposTarefaBase.shape.labels.default([]),
+  inicio: CamposTarefaBase.shape.inicio.default(null),
+  entrega: CamposTarefaBase.shape.entrega.default(null),
+  prioridade: CamposTarefaBase.shape.prioridade.default(null),
+  tamanho: CamposTarefaBase.shape.tamanho.default(null),
+  pontos: CamposTarefaBase.shape.pontos.default(null),
+  tipoNoBoard: CamposTarefaBase.shape.tipoNoBoard.default(null),
 });
 export type CamposTarefa = z.infer<typeof CamposTarefa>;
 
 /** `PATCH` dos campos: só os enviados mudam. */
-export const EditarCamposTarefa = CamposTarefa.partial().strict();
+export const EditarCamposTarefa = CamposTarefaBase.partial().strict();
 export type EditarCamposTarefa = z.infer<typeof EditarCamposTarefa>;
 
 export const OrigemColuna = z.enum(['usuario', 'agente', 'sistema', 'board']);

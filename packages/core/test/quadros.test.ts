@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   COLUNAS_PADRAO,
+  COR_DO_PAPEL,
   EditarCamposTarefa,
   PAPEIS_COLUNA,
   PAPEL_DO_STATUS,
@@ -34,6 +35,7 @@ describe('papéis de coluna', () => {
     expect(PAPEL_DO_STATUS['para-revisar']).toBe('revisao');
     expect(STATUS_DO_PAPEL.trabalhando).toBeNull();
     expect(STATUS_DO_PAPEL.esperando).toBe('na-fila');
+    for (const p of PAPEIS_COLUNA) expect(STATUS_TAREFA).toContain(COR_DO_PAPEL[p]);
   });
   it('colunas padrão cobrem os sete papéis, na ordem', () => {
     expect(COLUNAS_PADRAO.map((c) => c.papel)).toEqual(['esperando', 'trabalhando', 'aguardando', 'revisao', 'pronto', 'bloqueado', 'falhou']);
@@ -43,6 +45,9 @@ describe('papéis de coluna', () => {
     expect(t.campos).toEqual({ labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null });
     expect(t.colunas).toEqual([]);
     expect(t.avisoBoard).toBeNull();
+  });
+  it('EditarCamposTarefa não aplica padrões', () => {
+    expect(EditarCamposTarefa.parse({ pontos: 3 })).toEqual({ pontos: 3 });
   });
   it('EditarCamposTarefa recusa campo desconhecido', () => {
     expect(() => EditarCamposTarefa.parse({ cor: 'x' })).toThrow();
