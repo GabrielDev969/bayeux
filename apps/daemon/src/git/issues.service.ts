@@ -29,7 +29,7 @@ import {
 import { verificarTexto } from '@bayeux/docs';
 import { eq, and } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
-import { tarefas, tarefasIssues } from '../banco/schema';
+import { orquestracoes, sessoes, tarefas, tarefasIssues } from '../banco/schema';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
@@ -724,13 +724,17 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
    * o board inteiro pode ter milhares de itens e não é percorrido. Devolve também as sub-issues abertas de cada
    * pedida, estejam ou não no board.
    */
-  private async itensDoPedido(quadro: QuadroBoard, corpo: ImportarIssues): Promise<{ itens: ItensPorIssue; filhas: FilhasPorPai }> {
+  private async itensDoPedido(
+    quadro: QuadroBoard,
+    corpo: ImportarIssues,
+    extras: { repo: string; numero: number }[] = [],
+  ): Promise<{ itens: ItensPorIssue; filhas: FilhasPorPai }> {
     const { projectId } = destinoDaEscrita(this.banco, quadro);
     if (!projectId) return { itens: new Map(), filhas: new Map() };
     try {
       const cliente = await this.github.cliente();
       const pedidas = [...corpo.issues, ...corpo.juntar.flat()].map((i) => ({ repo: i.repo, numero: i.numero }));
-      const { itens, filhas } = await cliente.itensDasIssues(projectId, pedidas);
+      const { itens, filhas } = await cliente.itensDasIssues(projectId, [...pedidas, ...extras]);
       const mapa: ItensPorIssue = new Map(itens.map((i) => [chave(i.issue.repo, i.issue.numero), i]));
       if (corpo.comFilhas) {
         const lidas = new Set(pedidas.map((i) => chave(i.repo, i.numero)));
@@ -749,11 +753,20 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     const dono = this.quadros.dono(projetoId);
     const quadro = this.board.quadroGithub(projetoId);
     const ctx = quadro ? this.board.contextoDoQuadro(quadro) : null;
-    const { itens, filhas } = quadro ? await this.itensDoPedido(quadro, corpo) : { itens: new Map() as ItensPorIssue, filhas: new Map() as FilhasPorPai };
+    const ligadas = this.ligadas(dono);
+    const plano = this.planoDeSeparacao(corpo, ligadas);
+    const { itens, filhas } = quadro
+      ? await this.itensDoPedido(quadro, corpo, plano.separar)
+      : { itens: new Map() as ItensPorIssue, filhas: new Map() as FilhasPorPai };
     const repos = await this.doWorkspace(projetoId);
     const donoDe = (repo: string) => repos?.find((r) => r.repo?.toLowerCase() === repo.toLowerCase());
     const unidades = this.unidades(corpo, itens, filhas, (repo) => !!repos && !donoDe(repo));
-    const ligadas = this.ligadas(dono);
+    // As sub-issues que saem da tarefa da raiz entram como novas, cada uma na sua tarefa.
+    for (const f of plano.separar) {
+      ligadas.delete(chave(f.repo, f.numero));
+      if (!unidades.some((u) => u.some((m) => chave(m.repo, m.numero) === chave(f.repo, f.numero))))
+        unidades.push([{ repo: f.repo, numero: f.numero, papel: 'filha', pai: f.raiz }]);
+    }
 
     // Lê as issues novas antes de gravar qualquer coisa.
     const dadosDe = new Map<string, { issue: IssueRemota; item?: ItemProject }>();
@@ -788,6 +801,18 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     }
 
     const repoDoProjeto = repos ? null : (await this.gitService.doProjeto(projetoId)).repo;
+    if (plano.separar.length)
+      this.banco.transaction((tx) => {
+        for (const f of plano.separar)
+          tx.delete(tarefasIssues)
+            .where(and(eq(tarefasIssues.tarefaId, f.tarefaId), eq(tarefasIssues.repo, f.repo), eq(tarefasIssues.numero, f.numero)))
+            .run();
+      });
+    for (const t of plano.comAgente) {
+      const aviso = `${t.codigo} já tem trabalho do agente: as sub-issues continuam nela.`;
+      if (!this.tarefas.obter(projetoId, t.tarefaId).historico.some((h) => h.motivo === aviso))
+        this.tarefas.anotarNoHistorico(projetoId, t.tarefaId, 'sistema', aviso);
+    }
     const resultado: string[] = [];
     const novas = new Set<string>();
     for (const unidade of unidades) {
@@ -815,6 +840,50 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       );
     }
     return resultado.map((id) => this.tarefas.obter(projetoId, id));
+  }
+
+  /**
+   * Formato de antes das sub-issues virarem tarefas: a tarefa da raiz marcada tem as sub-issues ligadas a ela.
+   * Se o agente ainda não trabalhou nela, essas sub-issues saem e viram tarefas próprias; se já trabalhou, ficam.
+   */
+  private planoDeSeparacao(
+    corpo: ImportarIssues,
+    ligadas: Map<string, { tarefaId: string; codigo: string }>,
+  ): {
+    separar: { tarefaId: string; repo: string; numero: number; raiz: { repo: string; numero: number } }[];
+    comAgente: { tarefaId: string; codigo: string }[];
+  } {
+    const separar: { tarefaId: string; repo: string; numero: number; raiz: { repo: string; numero: number } }[] = [];
+    const comAgente: { tarefaId: string; codigo: string }[] = [];
+    if (!corpo.comFilhas) return { separar, comAgente };
+    const emGrupo = new Set(corpo.juntar.flat().map((m) => chave(m.repo, m.numero)));
+    const vistas = new Set<string>();
+    for (const i of corpo.issues) {
+      const k = chave(i.repo, i.numero);
+      const ligada = ligadas.get(k);
+      if (emGrupo.has(k) || !ligada || vistas.has(ligada.tarefaId)) continue;
+      vistas.add(ligada.tarefaId);
+      const linhas = this.banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, ligada.tarefaId)).all();
+      if (!linhas.some((l) => l.papel === 'raiz' && chave(l.repo, l.numero) === k)) continue;
+      const filhas = linhas.filter((l) => l.papel === 'filha' && chave(l.repo, l.numero) !== k);
+      if (!filhas.length) continue;
+      if (this.agenteJaTrabalhou(ligada.tarefaId)) {
+        comAgente.push(ligada);
+        continue;
+      }
+      for (const f of filhas) separar.push({ tarefaId: ligada.tarefaId, repo: f.repo, numero: f.numero, raiz: { repo: i.repo, numero: i.numero } });
+    }
+    return { separar, comAgente };
+  }
+
+  /** O agente já mexeu na tarefa: saiu da fila, tem conversa ou orquestração. */
+  private agenteJaTrabalhou(tarefaId: string): boolean {
+    const status = this.banco.select({ s: tarefas.status }).from(tarefas).where(eq(tarefas.id, tarefaId)).get()?.s;
+    return (
+      status !== 'na-fila' ||
+      !!this.banco.select({ id: sessoes.id }).from(sessoes).where(eq(sessoes.tarefaId, tarefaId)).get() ||
+      !!this.banco.select({ id: orquestracoes.tarefaId }).from(orquestracoes).where(eq(orquestracoes.tarefaId, tarefaId)).get()
+    );
   }
 
   private colunaDoItem(quadro: QuadroBoard, ctx: ContextoBoard, item: ItemProject): string | null {

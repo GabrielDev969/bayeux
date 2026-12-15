@@ -1,5 +1,6 @@
 import { ListaPreviaIssues, ListaQuadros, TarefaDetalhe, type QuadroBoard } from '@bayeux/core';
 import { FakeProvider } from '@bayeux/providers';
+import { eq } from 'drizzle-orm';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -476,6 +477,91 @@ describe('importar no workspace', () => {
     ).tarefa;
     expect(sem.issues.map((i) => [i.numero, i.papel])).toEqual([[90, 'filha']]);
     expect(await tarefasDe(ws.id)).toHaveLength(4);
+  });
+
+  /** Tarefa no formato de antes (raiz e sub-issues juntas), montada direto no banco. */
+  async function combinadaAntiga(q: QuadroBoard, raiz: number, filhas: { repo: string; numero: number; coluna: string }[]) {
+    const t = TarefaDetalhe.parse(
+      (await importar(ws.id, [{ repo: BACK, numero: raiz }], { comFilhas: false }).expect(201)).body[0],
+    ).tarefa;
+    const banco = amb.app.get<Banco>(BANCO);
+    banco.update(tarefasIssues).set({ papel: 'raiz' }).where(eq(tarefasIssues.tarefaId, t.id)).run();
+    const dono = banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, t.id)).get()!.projetoId;
+    for (const f of filhas)
+      banco
+        .insert(tarefasIssues)
+        .values({
+          tarefaId: t.id,
+          projetoId: dono,
+          repo: f.repo,
+          numero: f.numero,
+          repoId: ws.repos[f.repo === BACK ? 0 : 1]!.id,
+          url: `https://github.com/${f.repo}/issues/${f.numero}`,
+          issueId: `I_${f.numero}`,
+          itemId: `it-${f.numero}`,
+          quadroId: q.id,
+          pontos: null,
+          papel: 'filha',
+          colunaId: colunaNomeada(q, f.coluna).id,
+          valores: '{}',
+          sincronizadaEm: null,
+          pai: null,
+        })
+        .run();
+    const lida = TarefaDetalhe.parse((await http.get(`/projetos/${ws.id}/tarefas/${t.id}`).set(amb.auth).expect(200)).body).tarefa;
+    expect(lida.issues).toHaveLength(1 + filhas.length);
+    return lida;
+  }
+
+  it('reimportar uma raiz do formato antigo separa as sub-issues em tarefas próprias', async () => {
+    issueNoBoard(BACK, 110, 'Ready');
+    issueNoBoard(BACK, 111, 'Ready', { pai: { repo: BACK, numero: 110 } });
+    issueNoBoard(FRONT, 112, 'In progress', { pai: { repo: BACK, numero: 110 } });
+    const q = await ligar(ws.id);
+    const antiga = await combinadaAntiga(q, 110, [
+      { repo: BACK, numero: 111, coluna: 'Ready' },
+      { repo: FRONT, numero: 112, coluna: 'In progress' },
+    ]);
+    await importar(ws.id, [{ repo: BACK, numero: 110 }]).expect(201);
+    const ler = async (id: string) =>
+      TarefaDetalhe.parse((await http.get(`/projetos/${ws.id}/tarefas/${id}`).set(amb.auth).expect(200)).body).tarefa;
+    const raiz = await ler(antiga.id);
+    expect(raiz.issues.map((i) => [i.numero, i.papel])).toEqual([[110, 'raiz']]);
+    expect(raiz.filhas).toHaveLength(2);
+    const lista = await tarefasDe(ws.id);
+    expect(lista).toHaveLength(3);
+    const filhas = await Promise.all(raiz.filhas.map((f) => ler(f.tarefaId)));
+    const de = (n: number) => filhas.find((t) => t.issues[0]!.numero === n)!;
+    for (const f of filhas) {
+      expect(f.issues).toHaveLength(1);
+      expect(f.issues[0]!.papel).toBe('filha');
+      expect(f.raiz).toMatchObject({ tarefaId: raiz.id, codigo: raiz.codigo });
+      expect(f.status).toBe('na-fila');
+      expect(f.origem).toMatchObject({ numero: f.issues[0]!.numero });
+    }
+    expect(de(111).colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'Ready').id);
+    expect(de(112).colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    expect(de(112).repositorios).toEqual([ws.repos[1]!.id]);
+
+    // De novo: nada muda.
+    await importar(ws.id, [{ repo: BACK, numero: 110 }]).expect(201);
+    expect(await tarefasDe(ws.id)).toHaveLength(3);
+    expect((await ler(antiga.id)).filhas.map((f) => f.tarefaId).sort()).toEqual(raiz.filhas.map((f) => f.tarefaId).sort());
+  });
+
+  it('formato antigo que já rodou agente não separa e avisa no histórico', async () => {
+    issueNoBoard(BACK, 120, 'Ready');
+    issueNoBoard(BACK, 121, 'Ready', { pai: { repo: BACK, numero: 120 } });
+    const q = await ligar(ws.id);
+    const antiga = await combinadaAntiga(q, 120, [{ repo: BACK, numero: 121, coluna: 'Ready' }]);
+    await http.post(`/projetos/${ws.id}/tarefas/${antiga.id}/iniciar`).set(amb.auth).send({ equipe: 'agente-unico' }).expect(201);
+    await importar(ws.id, [{ repo: BACK, numero: 120 }]).expect(201);
+    await importar(ws.id, [{ repo: BACK, numero: 120 }]).expect(201);
+    expect(await tarefasDe(ws.id)).toHaveLength(1);
+    const d = TarefaDetalhe.parse((await http.get(`/projetos/${ws.id}/tarefas/${antiga.id}`).set(amb.auth).expect(200)).body);
+    expect(d.tarefa.issues.map((i) => i.numero).sort()).toEqual([120, 121]);
+    const aviso = `${antiga.codigo} já tem trabalho do agente: as sub-issues continuam nela.`;
+    expect(d.historico.filter((h) => h.motivo === aviso)).toHaveLength(1);
   });
 
   it('a raiz não roda agente; a filha roda', async () => {
