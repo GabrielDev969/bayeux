@@ -645,7 +645,7 @@ Cada tarefa vira uma branch e termina em um PR; falhas de CI e perguntas dos age
 
 **CI**
 
-- Camada `CIProvider` com GitHub Actions primeiro, depois Jenkins e GitLab CI. O Jenkins é lido pelos status que ele publica no GitHub (v0.14), sem conexão direta: costuma ficar atrás de VPN ou SSO.
+- Camada `CIProvider` com GitHub Actions primeiro, depois Jenkins e GitLab CI. O Jenkins é lido pelos status que ele publica no GitHub (v0.16), sem conexão direta: costuma ficar atrás de VPN ou SSO.
 - Eventos por webhook (recebidos pelo mesmo túnel do acesso remoto) ou por polling quando não houver túnel.
 - CI falhou: tarefa vai para Falhou, notificação é enviada e, se configurado, um agente barato lê o log, resume a causa e propõe a correção.
 
@@ -958,8 +958,10 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 | GitHub, CI e notificações; importar issues | v0.9 |
 | Agentes, equipes e orquestração | v0.10 |
 | Workspaces com vários repositórios (criar, tarefas, preservação, importação) | v0.12 |
-| Processo de entrega por projeto (status do board, aprovação) | v0.13 |
-| Ligações entre repositórios, Jenkins pelo GitHub, Projects da organização | v0.14 |
+| Tarefas e board (status por projeto, campos, ida e volta com o GitHub) | v0.13 |
+| Processo de entrega por projeto (passos, aprovação) | v0.14 |
+| Bay que faz tudo | v0.15 |
+| Ligações entre repositórios, Jenkins pelo GitHub, Projects da organização | v0.16 |
 | Notas e reuniões | v1.1 |
 | Outros provedores (GPT, OpenRouter) | v1.2 |
 | Arquitetura (web, sync, acesso remoto) | v2.0 |
@@ -1048,13 +1050,25 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 - **Entra:** criar workspace (clone pelo link do GitHub e pastas locais), layout com tudo na raiz do workspace (D-022), tarefas que atravessam repositórios (mesma branch, worktrees na pasta da tarefa, equipe por repositório, PRs vinculados e CI por repositório), importação de skills e regras de uma pasta, regra de preservação do que já existia (D-023), vizinhos só leitura e issues no workspace.
 - **Pronto quando:** crio o workspace do PainelWave numa pasta nova a partir dos três links, importo minhas skills e as regras do `CLAUDE.md` antigo, rodo uma tarefa que mexe no backend e no frontend e recebo dois PRs vinculados, sem nenhum arquivo do Bayeux nos PRs nem no `git status` dos repositórios; e o `CLAUDE.md` de um projeto que eu já tinha continua intacto depois de "Gerar instruções".
 
-### v0.13 — Processo de entrega por projeto
+### v0.13 — Tarefas e board
+
+- **Objetivo:** a tarefa do Bayeux e a issue do board serem a mesma coisa em dois lugares.
+- **Entra:** status por projeto (o padrão do Bayeux como ponto de partida; criar, renomear, reordenar e tirar; cada status com um papel que a orquestração entende; as colunas do board como status, com a correspondência proposta pelo Bay e confirmada); campos na tarefa (labels, início, entrega, prioridade, tamanho, pontos, repositório), também nas criadas no Bayeux; importação com os campos do GitHub Project; enviar tarefa como issue no repositório e no Project; status e campos nos dois sentidos, por polling; filtros da importação lidos do board e do link de uma visão.
+- **Pronto quando:** colo o link do board do PainelWave, escolho "Ready" e meu nome nas listas, importo, e as tarefas chegam com status, prioridade, tamanho, pontos e datas do board; mudo uma de status no Bayeux e ela muda de coluna no board, e o contrário; crio uma tarefa no Bayeux com labels e datas, envio, e ela aparece no board como issue do repositório certo, com os campos; importar de novo não duplica nada.
+
+### v0.14 — Processo de entrega por projeto
 
 - **Objetivo:** cada projeto ter o seu processo de entrega, sem o Bayeux virar espectador.
-- **Entra:** processo em passos, cada um feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, montado pelo Bay a partir das skills e regras do projeto; trava de aprovação antes de qualquer coisa visível ao time, ligada por padrão; status das tarefas iguais aos do board (GitHub Project), nos dois sentidos, por polling; tarefas puxadas do projeto; provas da entrega definidas pelo processo; telas do React Router 7 + Vite no indexador.
-- **Pronto quando:** o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR; mover a tarefa de status no Bayeux muda no board e mover no board muda no Bayeux; nada vai para o GitHub sem a minha aprovação.
+- **Entra:** processo em passos, cada um feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, montado pelo Bay a partir das skills e regras do projeto; trava de aprovação antes de qualquer coisa visível ao time, ligada por padrão; o fluxo do agente entre os status do projeto (v0.13); provas da entrega definidas pelo processo; telas do React Router 7 + Vite no indexador.
+- **Pronto quando:** o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR, mudando de coluna no board a cada passo; nada vai para o GitHub sem a minha aprovação.
 
-### v0.14 — Ligações entre repositórios e CI ampliado
+### v0.15 — Bay que faz tudo
+
+- **Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela.
+- **Entra:** toda ação do app como ação do Bay, com cartão de confirmação (importar e enviar issues, criar workspace e clonar, importar skills e regras, montar o processo); campo no chat para o que não se dita (link, pasta, arquivo; nunca segredos); confirmação de palavras estranhas da transcrição.
+- **Pronto quando:** peço por voz "importa minhas tarefas em Ready do board" e o Bay pede o link num campo, mostra a prévia no cartão e importa quando eu confirmo; o mesmo para criar um workspace e enviar uma tarefa ao GitHub, sem eu abrir as telas.
+
+### v0.16 — Ligações entre repositórios e CI ampliado
 
 - **Objetivo:** o grafo do workspace ligar frontend, backend e infra, e o CI do time aparecer na tarefa.
 - **Entra:** contratos de API (chamada do frontend → rota do backend), pacotes compartilhados, infra (Dockerfile, docker-compose, Kubernetes, Jenkinsfile e Terraform), ligação manual no grafo, Jenkins pelos status que ele publica no GitHub (sem conexão direta com o Jenkins) e itens de um GitHub Project da organização caindo no repositório certo.

@@ -603,7 +603,7 @@ O projeto real do usuário, o PainelWave, tem três repositórios de um time, e 
 - O Claude Code no terminal funciona aberto na raiz do workspace. Dentro de um worktree de tarefa, o `CLAUDE.md` da raiz é lido (pasta acima); as skills da raiz chegam pela sessão do app.
 - Um repositório de um workspace aberto sozinho é reconhecido pelo vínculo: o app oferece abrir o workspace ou carregar os vizinhos só para leitura.
 - **Verificação manual pendente (v0.12, Tarefa 6):** falta conferir com o `claude` real, dentro de `<raiz>/tarefas/T-001-x/<repo>/` (worktree), se a skill de `<raiz>/.claude/skills/x/` aparece como `/x` e se o `CLAUDE.md` da raiz é lido. Conferir exige abrir uma sessão do modelo (gasta a conta do usuário), então não foi feito nos testes automáticos. Se as skills não aparecerem, o README dirá: "no terminal, abra o Claude Code na raiz do workspace".
-- O Jenkins do PainelWave fica atrás de VPN ou SSO e o usuário acompanhava os builds pelo GitHub; por isso o Jenkins será lido pelos status de commit que ele publica no GitHub (v0.14), sem conexão direta (divergência da especificação, que falava de Jenkins como provedor de CI).
+- O Jenkins do PainelWave fica atrás de VPN ou SSO e o usuário acompanhava os builds pelo GitHub; por isso o Jenkins será lido pelos status de commit que ele publica no GitHub (v0.16), sem conexão direta (divergência da especificação, que falava de Jenkins como provedor de CI).
 
 ## D-023 — O Bayeux não reescreve o que não criou
 
