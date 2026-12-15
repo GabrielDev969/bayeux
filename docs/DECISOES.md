@@ -628,3 +628,52 @@ A geração de instruções da v0.3 trocava o `CLAUDE.md` existente por um adapt
 - Quem já tinha `CLAUDE.md`, regras e skills não perde o seu formato, mas o Bayeux não mantém sozinho o que ficou de fora até o usuário assumir o arquivo.
 - Um item de fora e um do Bayeux com o mesmo nome convivem sem sobrescrita; o relatório da geração mostra os conflitos para o usuário resolver.
 - O trecho entre marcadores é a única parte do `CLAUDE.md` do usuário que o Bayeux reescreve, e só ela.
+
+## D-024 — Colunas do projeto por cima do estado interno
+
+- **Data:** 2026-12-15
+- **Versão:** v0.13
+- **Status:** aceita
+
+**Contexto**
+
+O estado interno da tarefa (`STATUS_TAREFA`, usado em cerca de 40 arquivos pela orquestração) é o do Bayeux, mas cada projeto trabalha com as suas colunas (no PainelWave: Triage, Backlog, Refinement, Ready, In progress, In review, Done, Blocked). Trocar o estado interno reescreveria a orquestração validada; prender o usuário aos status do Bayeux não serve ao time.
+
+**Decisão** (escolha do usuário, 2026-12-15)
+
+- **O estado interno continua igual e invisível como coluna.** Cada projeto tem colunas com nome livre, cor, ordem e um papel fixo que o Bayeux entende: `esperando`, `trabalhando`, `aguardando`, `revisao`, `pronto`, `bloqueado` e `falhou`. Cada estado interno cai num papel (`na-fila` em `esperando`; `estudando`, `trabalhando`, `revisando` e `testando` em `trabalhando`; `para-revisar` em `revisao`; e assim por diante).
+- **Destino por papel do estado ("momento").** Quando o estado interno muda, a tarefa fica onde está se o papel da coluna atual já corresponde; senão vai para a coluna destino do papel. O destino é configurável por projeto; `null` significa que o momento não mexe no board, e um papel sem coluna usa a coluna de reserva escolhida na configuração.
+- **Com board, as colunas são as opções do campo Status**, na ordem do board; criar, renomear e tirar coluna é no GitHub. Não há colunas só locais, para nunca haver tarefa numa coluna que não existe lá. Sem board, o usuário cria, renomeia, reordena e tira colunas; o padrão é Na fila, Trabalhando, Aguardando você, Para revisar, Pronto, Bloqueado e Falhou.
+- **Mover para uma coluna é mover no GitHub**, seja pelo usuário, pelo Bay ou pelo agente (ferramenta `mover_coluna`, que só move coluna: não aprova, não entrega e não faz push).
+- **Mudança vinda do board só move a coluna e os campos.** O estado interno não muda e nada inicia, aprova, entrega ou faz push; se os papéis divergem, o cartão mostra o estado interno como selo.
+
+**Consequência**
+
+- A orquestração das versões anteriores (equipes, aprovação, PRs) não muda; ela passa a escrever também a coluna, pelo destino do papel.
+- Projetos já existentes recebem as colunas padrão e cada tarefa a coluna pelo papel do estado atual (migração).
+- A correspondência entre colunas e papéis é proposta pelo Bay pelo nome e confirmada pelo usuário antes de ligar o board.
+
+## D-025 — Ida e volta com GitHub Projects por polling
+
+- **Data:** 2026-12-15
+- **Versão:** v0.13
+- **Status:** aceita
+
+**Contexto**
+
+A tarefa do Bayeux e a issue do board precisam ser a mesma coisa nos dois lugares. O daemon roda local, sem endereço público, então não recebe webhooks. O board do PainelWave é medido pelo time (Devlytics), então os campos precisam ir e voltar certos.
+
+**Decisão** (2026-12-15)
+
+- **Sem webhooks: polling.** O daemon relê os boards ligados a cada 60 s e quando a janela ganha foco.
+- **Só issues ligadas.** O Bayeux só escreve em issues ligadas a uma tarefa dele; o resto do board é lido, nunca escrito.
+- **A mais recente vence.** Conflito de coluna ou campo é resolvido pelo `updatedAt`; sem eco (o que o Bayeux acabou de escrever não volta como mudança de fora).
+- **Uma issue por repositório.** Tarefa de vários repositórios vira uma issue em cada um, como o time faz, com status, datas, prioridade e labels iguais, mantidos pelo Bayeux; uma raiz com sub-issues nativas do GitHub é opcional, para tarefa grande. O PR de cada repositório fecha a sua issue (`Closes`).
+- **`statusNaIssue` desligado com board:** o status passa a ser a coluna do board, não labels ou texto na issue.
+- **Credencial:** token clássico com o escopo `project`, ou GitHub App com a permissão "Organization projects: read & write". Sem ela, o Bayeux diz qual permissão falta e não escreve.
+
+**Consequência**
+
+- A mudança aparece no outro lado em até um minuto, ou ao focar o app; não é instantânea.
+- Importar e enviar são o mesmo mapeamento em sentidos opostos: o que sai volta igual e importar de novo não duplica.
+- O limite de requisições do GitHub passa a pesar com vários boards; o polling lê só o que mudou.

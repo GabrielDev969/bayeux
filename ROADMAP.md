@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.13 — Tarefas e board** · status: em planejamento
+**v0.13 — Tarefas e board** · status: em andamento
 
 ## Regras do roadmap
 
@@ -32,7 +32,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
-| [v0.13](#v013--tarefas-e-board) | Tarefas e board | em planejamento |
+| [v0.13](#v013--tarefas-e-board) | Tarefas e board | em andamento |
 | [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
 | [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
@@ -870,7 +870,7 @@ O projeto real do usuário, o PainelWave, tem três repositórios de um time, e 
 
 **Objetivo:** a tarefa do Bayeux e a issue do board serem a mesma coisa em dois lugares: status do jeito de cada projeto, os campos do board na tarefa e ida e volta com o GitHub, nos dois sentidos.
 
-**Status:** em planejamento. Primeira das três versões em que a antiga v0.13 foi dividida (decisão do usuário em 2026-12-15). Absorve a ideia "Status e fluxo configuráveis por projeto".
+**Status:** em andamento (desenho em `docs/superpowers/specs/2026-12-15-tarefas-e-board-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.13-tarefas-e-board.md`). Primeira das três versões em que a antiga v0.13 foi dividida (decisão do usuário em 2026-12-15). Absorve a ideia "Status e fluxo configuráveis por projeto".
 
 Pedidos do usuário (2026-12-15) que entram aqui:
 
@@ -879,6 +879,54 @@ Pedidos do usuário (2026-12-15) que entram aqui:
 - **Enviar ao GitHub:** uma tarefa criada no Bayeux vira issue no repositório dela (ou em cada um, se for de vários), entra no GitHub Project escolhido e leva os campos; daí em diante fica ligada como uma importada. Importar e enviar são o mesmo mapeamento ao contrário: o que sai volta igual, sem duplicar.
 - **Dois sentidos:** mudar status ou campo no Bayeux (pelo usuário ou pelo agente) muda no board, e mudar no board muda no Bayeux.
 - **Busca pelo link do board:** ao colar o link do GitHub Project, o Bayeux lê o board e troca os campos de texto por listas com os valores reais (colunas do Status com a contagem, responsáveis, labels, milestones, Priority, Item Type, Size); o link de uma visão salva (`/views/N`) ou com `filterQuery` já preenche os filtros.
+
+### Contexto
+
+O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no board Wave Painel (GitHub Project da organização, com milhares de itens). Hoje a tarefa do Bayeux e a issue do board são coisas separadas: a importação traz só título, texto, labels, milestone e responsáveis, toda issue vira "Na fila" e nada volta para o board. O board também mede o usuário: issue sem data de entrega, sem pontos ou parada conta contra, então os campos precisam chegar e voltar certos. Esta versão faz a tarefa e a issue serem a mesma coisa em dois lugares: colunas por projeto com papel (por cima do estado interno, que a orquestração continua usando), campos na tarefa, importação e envio com o mapeamento dos campos, ida e volta por polling e filtros lidos do board. Uma mudança vinda do board só move coluna e campos: nunca inicia agente, aprova entrega nem faz push (D-024 e D-025).
+
+### Seções da especificação
+
+- [Roadmap por versões → v0.13](docs/ESPECIFICACAO.md#v013--tarefas-e-board)
+- [GitHub, CI e notificações](docs/ESPECIFICACAO.md#github-ci-e-notificações) (importar issues, PRs e a ligação com o board)
+- [Gerador de prompt e tarefas](docs/ESPECIFICACAO.md#gerador-de-prompt-e-tarefas) (a tarefa, seus status e o Kanban)
+
+### Tarefas
+
+- [x] Documentação da versão: ROADMAP e decisões D-024 e D-025
+- [ ] Core: papéis, colunas, quadros e campos da tarefa
+- [ ] Banco, quadro local, colunas e a regra do papel na orquestração
+- [ ] Cliente GitHub e GitHub falso para Projects v2
+- [ ] Ligar o board: proposta de configuração, "Ler de novo" e permissões que faltam
+- [ ] Importar com o board: coluna, campos e sem duplicar
+- [ ] Enviar ao GitHub: issue por repositório, entrada no Project e campos, retomável
+- [ ] Dois sentidos por polling e `Closes` por issue
+- [ ] Ferramenta `mover_coluna` do agente
+- [ ] Bay: guia e destinos da ação "abrir"
+- [ ] Telas: seção Board e editor de colunas
+- [ ] Telas: Kanban, cartão, formulário, detalhe e envio
+- [ ] Tela: importar com o board
+- [ ] Ponta a ponta do "Pronto quando", verificação do usuário, `CHANGELOG.md` e tag `v0.13.0`
+
+### Fora de escopo
+
+- Processo de entrega em passos, aprovação configurável e provas da entrega (v0.14)
+- O Bay executando estas ações (v0.15): nesta versão ele só conhece as telas novas
+- Jira, Linear, GitLab e boards que não sejam GitHub Projects (v2)
+- Webhooks: o daemon roda local, sem endereço público; a sincronização é por polling
+- Editar no Bayeux campos do board que ele não conhece: aparecem só para leitura
+- Uma mudança vinda do board iniciar agente, aprovar entrega ou fazer push; o Bayeux escrever em issue que não está ligada a uma tarefa dele
+
+### Pronto quando
+
+> colo o link do board do PainelWave, escolho "Ready" e meu nome nas listas, importo, e as tarefas chegam com status, prioridade, tamanho, pontos e datas do board; mudo uma de status no Bayeux e ela muda de coluna no board, e o contrário; crio uma tarefa no Bayeux com labels e datas, envio, e ela aparece no board como issue do repositório certo, com os campos; importar de novo não duplica nada.
+
+- [ ] Colunas locais com papel; a orquestração move pela regra do papel e do destino (integração)
+- [ ] Ligar board com proposta; sem configurar não escreve; permissão que falta dita (integração)
+- [ ] Importar com coluna, prioridade, tamanho, pontos e datas; importar de novo não duplica (integração)
+- [ ] Enviar tarefa de um e de dois repositórios ao Project com os campos; falha no meio retomável (integração)
+- [ ] Coluna e campos nos dois sentidos, sem eco, conflito pela mais recente, mudança de fora sem iniciar nada (integração)
+- [ ] Fluxo completo no Electron (e2e)
+- [ ] Com o board real do PainelWave (verificação do usuário)
 
 ---
 
