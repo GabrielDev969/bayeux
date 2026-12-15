@@ -19,7 +19,14 @@ import { Botao } from '@/componentes/ui/botao';
 import { Entrada, Rotulo } from '@/componentes/ui/campo';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { useApp } from '@/estado/AppContexto';
-import { filtroDasListas, gruposParaEnvio, gruposSugeridos, type EscolhasFiltro } from './filtros';
+import {
+  escolhasDoLink,
+  filtroDasListas,
+  podeJuntar,
+  gruposParaEnvio,
+  gruposSugeridos,
+  type EscolhasFiltro,
+} from './filtros';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 const chave = (i: { repo: string; numero: number }) => `${i.repo}#${i.numero}`;
@@ -69,12 +76,7 @@ export function ImportarIssues({
       const l = await cliente.filtrosDoBoard(projetoId, link);
       setListas(l);
       // O filtro da visão ou do link preenche as listas; o usuário pode mudar.
-      const doLink = l.filtroDoLink;
-      setFiltro((f) => ({
-        project: f.project || boardLink || undefined,
-        ...(doLink ?? {}),
-        ...(f.project ? { project: f.project } : {}),
-      }));
+      setFiltro((f) => escolhasDoLink(f.project || link || boardLink || undefined, l.filtroDoLink));
     } catch (e) {
       setListas(null);
       setErro(mensagem(e, 'Não foi possível ler o board.'));
@@ -84,8 +86,15 @@ export function ImportarIssues({
   }
 
   useEffect(() => {
+    setListas(null);
+    setFiltro({});
+    setPrevia(null);
+    setEscolhas({});
+    setGrupos([]);
+  }, [projetoId]);
+
+  useEffect(() => {
     if (!aberto || !board) return;
-    setFiltro((f) => ({ ...f, project: f.project || boardLink || undefined }));
     void lerBoard(boardLink ?? undefined);
   }, [aberto, board, boardLink, projetoId]);
 
@@ -130,8 +139,7 @@ export function ImportarIssues({
   const escolhidas = (previa ?? []).filter((i) => escolhas[chave(i)]);
   const emGrupo = new Set(grupos.flat());
   const soltas = escolhidas.filter((i) => !emGrupo.has(chave(i)));
-  const podeJuntar =
-    soltas.length >= 2 && new Set(soltas.map((i) => i.repo.toLowerCase())).size === soltas.length;
+  const cabeJuntar = podeJuntar(soltas);
   const sugeridos = gruposSugeridos(previa ?? []).filter((g) =>
     g.every((i) => !emGrupo.has(chave(i))),
   );
@@ -266,6 +274,18 @@ export function ImportarIssues({
               {listas.itemTypes.length > 0 &&
                 lista('itemType', 'Item Type', simples(listas.itemTypes))}
               {listas.tamanhos.length > 0 && lista('tamanho', 'Size', simples(listas.tamanhos))}
+              <div className="col-span-4 flex flex-col gap-1">
+                <Rotulo htmlFor="filtro-consulta">Consulta da visão (o que não virou lista)</Rotulo>
+                <Entrada
+                  id="filtro-consulta"
+                  className="h-8"
+                  value={filtro.consulta ?? ''}
+                  placeholder="vazio: só as listas valem"
+                  onChange={(e) =>
+                    setFiltro((f) => ({ ...f, consulta: e.target.value || undefined }))
+                  }
+                />
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-4 items-end gap-2">
@@ -327,7 +347,7 @@ export function ImportarIssues({
                         )}
                         {i.rotulos.length > 0 && ` · ${i.rotulos.join(', ')}`}
                         {i.tarefaLigada
-                          ? ` · já no Bayeux (${i.tarefaLigada.codigo})${escolha ? ': marcar atualiza a tarefa' : ''}`
+                          ? ` · já no Bayeux (${i.tarefaLigada.codigo})${escolha && listas ? ': marcar atualiza a tarefa' : ''}`
                           : i.jaImportada && ' · já importada'}
                       </span>
                       {(i.coluna ||
@@ -452,7 +472,7 @@ export function ImportarIssues({
           {soltas.length >= 2 && (
             <div className="flex items-center gap-2 text-[12px] text-texto-2">
               <span className="flex-1">
-                {podeJuntar
+                {cabeJuntar
                   ? 'Uma issue de cada repositório pode virar uma tarefa só.'
                   : 'Para juntar, marque uma issue de cada repositório.'}
               </span>
@@ -460,7 +480,7 @@ export function ImportarIssues({
                 type="button"
                 tamanho="pequeno"
                 variante="secundaria"
-                disabled={!podeJuntar}
+                disabled={!cabeJuntar}
                 onClick={() => juntar(soltas)}
               >
                 Juntar numa tarefa
