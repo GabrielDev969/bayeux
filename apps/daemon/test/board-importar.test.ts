@@ -292,7 +292,7 @@ describe('importar com o board', () => {
     // Os filtros leem o board inteiro até o limite e dizem que as contagens são parciais.
     const r = (await http.get(`/projetos/${projetoId}/board/filtros`).set(amb.auth).expect(200))
       .body;
-    expect(r.aviso).toMatch(/^O board tem mais de 2000 issues abertas/);
+    expect(r.aviso).toMatch(/^O board tem mais de 2000 itens: as contagens/);
   });
 
   it('duas importações ao mesmo tempo não duplicam a tarefa', async () => {

@@ -102,7 +102,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
           else this.aoMudarStatus(e.projetoId, e.tarefaId, e.para, e.origem ?? 'usuario');
         })
         .catch((erro: unknown) => this.logger.warn(`Coluna da tarefa: ${(erro as Error).message}`));
-      this.pendentes.push(envio);
+      this.acompanhar(envio);
     });
   }
 
@@ -113,6 +113,15 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
   /** Para os testes esperarem as reações aos eventos. */
   async aguardar(): Promise<void> {
     while (this.pendentes.length) await Promise.allSettled(this.pendentes.splice(0));
+  }
+
+  /** Guarda a operação para `aguardar` e a tira da lista quando ela acaba (a lista não cresce sem fim). */
+  private acompanhar(operacao: Promise<unknown>): void {
+    this.pendentes.push(operacao);
+    void operacao.finally(() => {
+      const i = this.pendentes.indexOf(operacao);
+      if (i >= 0) this.pendentes.splice(i, 1);
+    });
   }
 
   // ── Leitura ─────────────────────────────────────────────────────────────────
@@ -198,7 +207,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     }
     for (const a of achadas)
       this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
-    return achadas[0]!.coluna.nome;
+    return nomeDaColunaNoPrompt(achadas[0]!.coluna.nome);
   }
 
   // ── Colunas ─────────────────────────────────────────────────────────────────

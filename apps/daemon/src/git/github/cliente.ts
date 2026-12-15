@@ -849,12 +849,17 @@ export class ClienteGithub {
   /**
    * Itens das issues no Project `projectId` (node id), lidos pela issue: não percorre o board, então serve para
    * boards de qualquer tamanho. `filhas` traz as sub-issues abertas de cada issue (`repo#numero` em minúsculas).
-   * Issue ou repositório que o GitHub não acha fica sem item.
+   * Issue ou repositório que o GitHub não acha fica sem item; os que ele não mostra por outro motivo (`FORBIDDEN`,
+   * SAML) também, e vêm em `semAcesso`. Itens arquivados não contam.
    */
   async itensDasIssues(
     projectId: string,
     issues: { repo: string; numero: number }[],
-  ): Promise<{ itens: ItemProject[]; filhas: Map<string, { repo: string; numero: number }[]> }> {
+  ): Promise<{
+    itens: ItemProject[];
+    filhas: Map<string, { repo: string; numero: number }[]>;
+    semAcesso: { repo: string; numero: number }[];
+  }> {
     type NoIssue = {
       issue: {
         projectItems: { nodes: (NoDoItemComProject | null)[] };
@@ -869,6 +874,7 @@ export class ClienteGithub {
     } | null;
     const itens: ItemProject[] = [];
     const filhas = new Map<string, { repo: string; numero: number }[]>();
+    const semAcesso: { repo: string; numero: number }[] = [];
     const unicas = [
       ...new Map(issues.map((i) => [`${i.repo.toLowerCase()}#${i.numero}`, i])).values(),
     ];
@@ -883,17 +889,23 @@ export class ClienteGithub {
         variaveis[`n${k}`] = x.numero;
         declaracoes.push(`$o${k}: String!, $r${k}: String!, $n${k}: Int!`);
         return `i${k}: repository(owner: $o${k}, name: $r${k}) { issue(number: $n${k}) {
-          projectItems(first: 20) { nodes { project { id } ${CAMPOS_DO_ITEM} } }
+          projectItems(first: 20, includeArchived: false) { nodes { project { id } ${CAMPOS_DO_ITEM} } }
           subIssues(first: 50) { nodes { number state repository { nameWithOwner } } } } }`;
       });
-      const { data } = await this.graphqlParcial<Record<string, NoIssue>>(
+      const { data, erros } = await this.graphqlParcial<Record<string, NoIssue>>(
         `query ItensDasIssues(${declaracoes.join(', ')}) { ${selecoes.join('\n')} }`,
         variaveis,
-        ['NOT_FOUND'],
+        ['NOT_FOUND', 'FORBIDDEN'],
+      );
+      const bloqueadas = new Set(
+        erros.filter((e) => e.type !== 'NOT_FOUND').map((e) => String(e.path?.[0] ?? '')),
       );
       lote.forEach((x, k) => {
         const issue = data?.[`i${k}`]?.issue;
-        if (!issue) return;
+        if (!issue) {
+          if (bloqueadas.has(`i${k}`) || bloqueadas.has('')) semAcesso.push(x);
+          return;
+        }
         for (const no of issue.projectItems.nodes) {
           if (no?.project?.id !== projectId) continue;
           const item = paraItem(no);
@@ -907,7 +919,7 @@ export class ClienteGithub {
         );
       });
     }
-    return { itens, filhas };
+    return { itens, filhas, semAcesso };
   }
 
   /** Cria a issue (REST) e devolve o número, o link e o id global para as mutações do board. */

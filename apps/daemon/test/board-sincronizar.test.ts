@@ -600,6 +600,44 @@ describe('conflito', () => {
     expect(escritasDeStatus('it-1')).toHaveLength(5);
   });
 
+  it('reconfigurar o board não desfaz um movimento ainda pendente', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    github.falharAtualizarCampo = 4;
+    await arrastar(projetoId, t.id, q, 'In review');
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('Ready');
+    // Salvar a configuração de novo (pela tela) não relê o board por cima da tarefa.
+    const proposta = (
+      await http.get(`/projetos/${projetoId}/board/${q.id}/proposta`).set(amb.auth).expect(200)
+    ).body;
+    await http
+      .put(`/projetos/${projetoId}/board/${q.id}/configuracao`)
+      .set(amb.auth)
+      .send(proposta)
+      .expect(200);
+    await esperar();
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'In review').id);
+    expect(await sincronizar()).toBe(0);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
+    expect((await ler(projetoId, t.id)).avisoBoard).toBeNull();
+  });
+
+  it('as escritas no board saem da lista de pendentes quando acabam', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    await http
+      .patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`)
+      .set(amb.auth)
+      .send({ quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id })
+      .expect(200);
+    await vi.waitFor(() => expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress'));
+    await vi.waitFor(() =>
+      expect((sinc() as unknown as { pendentes: unknown[] }).pendentes).toHaveLength(0),
+    );
+  });
+
   it('movimento no Bayeux depois da mudança do board não é desfeito por ela', async () => {
     issueNoBoard(REPO, 1, 'Ready');
     const q = await ligar();

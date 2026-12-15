@@ -49,6 +49,8 @@ export interface ItemFalso {
   /** Valor por id do campo; o `valor` de single_select é o nome da opção. */
   valores: Record<string, { valor: string | null; atualizadoEm: string }>;
   atualizadoPor: string | null;
+  /** Item arquivado no board. */
+  arquivado?: boolean;
 }
 
 /** Project v2 simulado (v0.13): campos, visões e itens do board. */
@@ -196,6 +198,10 @@ export class GithubFalso {
   modelos: { repo: string; arquivo: string; conteudo: string }[] = [];
   /** Itens que `nodes(ids:)` não mostra por falta de acesso (`FORBIDDEN`, como SAML ou repositório privado). */
   itensProibidos = new Set<string>();
+  /** Repositórios cujas issues a consulta `ItensDasIssues` não mostra (`FORBIDDEN`, como SAML). */
+  reposProibidos = new Set<string>();
+  /** Consultas `ItensDasIssues` que ainda respondem 502. */
+  falharItensDasIssues = 0;
   /** Consultas `ItensPorIds` que ainda respondem 502 (lote inteiro falha). */
   falharItensPorIds = 0;
   /** Quantas mutações `AtualizarCampo` ainda respondem 502 (erro passageiro do GitHub). */
@@ -416,6 +422,11 @@ export class GithubFalso {
         for (let k = 0; v[`o${k}`] !== undefined; k++) {
           const repo = `${String(v[`o${k}`])}/${String(v[`r${k}`])}`;
           const numero = Number(v[`n${k}`]);
+          if (this.reposProibidos.has(repo)) {
+            data[`i${k}`] = null;
+            erros.push({ type: 'FORBIDDEN', path: [`i${k}`], message: 'Resource protected by organization SAML enforcement.' });
+            continue;
+          }
           const i = this.issues.find((x) => x.repo.toLowerCase() === repo.toLowerCase() && x.number === numero);
           if (!i) {
             data[`i${k}`] = { issue: null };
@@ -423,7 +434,7 @@ export class GithubFalso {
             continue;
           }
           const itens = this.projects.flatMap((p) =>
-            p.itens.filter((it) => it.repo === i.repo && it.numero === i.number).map((it) => ({ ...this.noDoItem(p, it), project: { id: p.id } })),
+            p.itens.filter((it) => it.repo === i.repo && it.numero === i.number && !(it.arquivado && query.includes('includeArchived: false'))).map((it) => ({ ...this.noDoItem(p, it), project: { id: p.id } })),
           );
           const filhas = this.issues.filter((f) => f.pai && f.pai.repo === i.repo && f.pai.numero === i.number);
           data[`i${k}`] = {
@@ -545,6 +556,10 @@ export class GithubFalso {
       const c = await this.corpo(req);
       this.consultasProject.push(c.variables as Record<string, unknown>);
       const operacao = /^\s*(?:query|mutation)\s+(\w+)/.exec(String(c.query))?.[1];
+      if (operacao === 'ItensDasIssues' && this.falharItensDasIssues > 0) {
+        this.falharItensDasIssues--;
+        return this.json(res, 502, { message: 'Bad Gateway' });
+      }
       if (operacao === 'ItensPorIds' && this.falharItensPorIds > 0) {
         this.falharItensPorIds--;
         return this.json(res, 502, { message: 'Bad Gateway' });

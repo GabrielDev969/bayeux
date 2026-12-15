@@ -124,7 +124,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
             : this.escreverCampos(e.projetoId, e.tarefaId, e.campos, em),
         )
         .catch((erro: unknown) => this.logger.warn(`Board da tarefa: ${(erro as Error).message}`));
-      this.pendentes.push(envio);
+      this.acompanhar(envio);
     });
     const intervalo = Number(process.env.BAYEUX_BOARD_INTERVALO_MS ?? 60_000);
     if (!Number.isFinite(intervalo) || intervalo <= 0) return;
@@ -150,6 +150,15 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   /** Para os testes esperarem as escritas no board. */
   async aguardar(): Promise<void> {
     while (this.pendentes.length) await Promise.allSettled(this.pendentes.splice(0));
+  }
+
+  /** Guarda a operação para `aguardar` e a tira da lista quando ela acaba (a lista não cresce sem fim). */
+  private acompanhar(operacao: Promise<unknown>): void {
+    this.pendentes.push(operacao);
+    void operacao.finally(() => {
+      const i = this.pendentes.indexOf(operacao);
+      if (i >= 0) this.pendentes.splice(i, 1);
+    });
   }
 
   // ── Board → Bayeux ──────────────────────────────────────────────────────────
@@ -255,7 +264,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       if (mudou) mudadas++;
       // Escritas que falharam antes tentam de novo, na fila da tarefa (sem segurar a volta).
       if (this.linhasNoQuadro(tarefaId, q.id).some((l) => this.pendentesDe(l).size))
-        this.pendentes.push(
+        this.acompanhar(
           this.fila
             .rodar(tarefaId, () => this.reenviar(q.projetoId, tarefaId, q.id))
             .catch((erro: unknown) =>

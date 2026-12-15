@@ -39,6 +39,8 @@ beforeEach(async () => {
   github.escopos = null;
   github.milestones = [];
   github.modelos = [];
+  github.reposProibidos = new Set();
+  github.falharItensDasIssues = 0;
   board = boardDoPainel(github);
   amb = await criarAmbiente({ provedor: new FakeProvider() });
   http = request(amb.app.getHttpServer());
@@ -99,13 +101,13 @@ async function listar(): Promise<QuadroBoard[]> {
 const nomeDe = (q: QuadroBoard, id: string) => q.colunas.find((c) => c.id === id)!.nome;
 const colunaNomeada = (q: QuadroBoard, nome: string) => q.colunas.find((c) => c.nome === nome)!;
 
-async function tarefaDaIssue(numero: number) {
+async function tarefaDaIssue(numero: number, repo = REPO) {
   const t = await criarTarefa(http, amb, projetoId);
   const origem = {
     tipo: 'github-issue',
-    repo: REPO,
+    repo,
     numero,
-    url: `https://github.com/${REPO}/issues/${numero}`,
+    url: `https://github.com/${repo}/issues/${numero}`,
     autor: 'ana',
     externa: false,
     aprovadaEm: null,
@@ -418,6 +420,60 @@ describe('ligar', () => {
     expect(det.tarefa.issues[0]).toMatchObject({ numero: 9999, itemId: 'it-9999' });
     const col = det.tarefa.colunas.find((c) => c.quadroId === quadro.id)!;
     expect(nomeDe(quadro, col.colunaId)).toBe('In review');
+  });
+
+  it('repositório sem acesso não impede ligar: avisa e Ler de novo liga depois', async () => {
+    const OUTRO = 'GroupWave-Painel-3-0/privado';
+    issueNoBoard(7, 'In review');
+    github.issues.push({ ...github.issues[0]!, repo: OUTRO, number: 8 });
+    board.itens.push({ ...board.itens[0]!, itemId: 'it-o8', repo: OUTRO, numero: 8 });
+    const t7 = await tarefaDaIssue(7);
+    const t8 = await tarefaDaIssue(8, OUTRO);
+    github.reposProibidos.add(OUTRO);
+    const { quadro, avisos } = await ligar();
+    expect(avisos).toEqual([
+      `Não consegui ler 1 issue(s) (sem acesso: ${OUTRO}); dê acesso e use Ler de novo.`,
+    ]);
+    const issuesDe = async (id: string) =>
+      TarefaDetalhe.parse(
+        (await http.get(`/projetos/${projetoId}/tarefas/${id}`).set(amb.auth).expect(200)).body,
+      ).tarefa.issues;
+    expect((await issuesDe(t7.id))[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
+    expect(await issuesDe(t8.id)).toEqual([]);
+    github.reposProibidos.clear();
+    await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201);
+    expect((await issuesDe(t8.id))[0]).toMatchObject({ itemId: 'it-o8', quadroId: quadro.id });
+  });
+
+  it('GitHub fora do ar ao ler as issues: ligar avisa em vez de falhar', async () => {
+    issueNoBoard(7, 'In review');
+    const t = await tarefaDaIssue(7);
+    github.falharItensDasIssues = 1;
+    const { quadro, avisos } = await ligar();
+    expect(avisos[0]).toMatch(
+      /^Não consegui ler 1 issue\(s\) das tarefas \(.*502.*\); use Ler de novo\.$/,
+    );
+    await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK }).expect(409);
+    const r = ResultadoLeituraBoard.parse(
+      (await http.post(`/projetos/${projetoId}/board/${quadro.id}/ler`).set(amb.auth).expect(201))
+        .body,
+    );
+    expect(r.avisos).toEqual([]);
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
+    expect(det.tarefa.issues[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
+  });
+
+  it('item arquivado no board não liga a tarefa', async () => {
+    issueNoBoard(7, 'In review');
+    board.itens[0]!.arquivado = true;
+    const t = await tarefaDaIssue(7);
+    await ligar();
+    const det = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body,
+    );
+    expect(det.tarefa.issues).toEqual([]);
   });
 
   it('issue de outra tarefa não põe esta tarefa no board', async () => {

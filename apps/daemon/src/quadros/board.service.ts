@@ -191,7 +191,9 @@ export class BoardService {
         .where(eq(quadros.id, linha.id))
         .run();
     });
-    await this.reporColunas(dono, quadroId);
+    // Só na primeira configuração: depois, o Bayeux já escreve no board e a coluna dele (e as escritas
+    // pendentes) vale; reconfigurar não pode desfazer um movimento ainda a caminho do board.
+    if (!linha.configurado) await this.reporColunas(dono, quadroId);
     return this.quadro(dono, quadroId);
   }
 
@@ -677,10 +679,22 @@ export class BoardService {
     // Só os itens destas issues, lidos pela issue: o board pode ter milhares de itens.
     const pedidas = [...porTarefa.values()].flatMap((c) => [...c.values()]);
     const porItem = new Map<string, ItemProject>();
+    const avisos: string[] = [];
+    // O board já está ligado: falhar aqui não pode desfazer isso. O que não deu para ler fica para Ler de novo.
     if (pedidas.length) {
-      const cliente = await this.github.cliente();
-      const { itens } = await this.chamar(() => cliente.itensDasIssues(lido.id, pedidas));
-      for (const i of itens) porItem.set(`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i);
+      try {
+        const cliente = await this.github.cliente();
+        const { itens, semAcesso } = await cliente.itensDasIssues(lido.id, pedidas);
+        for (const i of itens) porItem.set(`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i);
+        if (semAcesso.length)
+          avisos.push(
+            `Não consegui ler ${semAcesso.length} issue(s) (sem acesso: ${[...new Set(semAcesso.map((x) => x.repo))].join(', ')}); dê acesso e use Ler de novo.`,
+          );
+      } catch (erro) {
+        avisos.push(
+          `Não consegui ler ${pedidas.length} issue(s) das tarefas (${erro instanceof Error ? erro.message : String(erro)}); use Ler de novo.`,
+        );
+      }
     }
     for (const l of linhas) {
       const candidatas = porTarefa.get(l.id)!;
@@ -735,8 +749,11 @@ export class BoardService {
         });
       }
     }
-    return [...emOutroBoard].map(
-      ([nome, n]) => `${n} issue(s) já estão ligadas ao board ${nome} e ficam nele.`,
-    );
+    return [
+      ...avisos,
+      ...[...emOutroBoard].map(
+        ([nome, n]) => `${n} issue(s) já estão ligadas ao board ${nome} e ficam nele.`,
+      ),
+    ];
   }
 }

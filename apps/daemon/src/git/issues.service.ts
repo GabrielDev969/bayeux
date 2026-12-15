@@ -586,7 +586,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         tamanhos: opcoesDe(ctx.correspondencia.tamanho),
         filtroDoLink: consulta ? filtroDaConsulta(consulta) : null,
         aviso: cortado
-          ? `O board tem mais de ${MAX_ITENS_PROJECT} issues abertas: as contagens e as listas vêm só das primeiras ${MAX_ITENS_PROJECT}. A busca filtra no GitHub e chega nas outras.`
+          ? `O board tem mais de ${MAX_ITENS_PROJECT} itens: as contagens e as listas vêm só dos primeiros ${MAX_ITENS_PROJECT}. A busca filtra no GitHub e chega nos outros.`
           : null,
       };
     } catch (erro) {
