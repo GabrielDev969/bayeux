@@ -8,6 +8,7 @@ import {
   STATUS_DO_PAPEL,
   STATUS_TAREFA,
   Tarefa,
+  tarefaDeAcompanhamento,
 } from '../src/index.js';
 
 const tarefaDaV012 = {
@@ -61,6 +62,25 @@ describe('papéis de coluna', () => {
     });
     expect(t.colunas).toEqual([]);
     expect(t.avisoBoard).toBeNull();
+    expect(t.raiz).toBeNull();
+    expect(t.filhas).toEqual([]);
+  });
+  it('raiz e filhas (sub-issues como tarefas próprias)', () => {
+    const t = Tarefa.parse({
+      ...tarefaDaV012,
+      raiz: { tarefaId: null, codigo: null, repo: 'dono/repo', numero: 7 },
+      filhas: [{ tarefaId: tarefaDaV012.id, codigo: 'T-002', titulo: 'f', status: 'pronto' }],
+    });
+    expect(t.raiz).toEqual({ tarefaId: null, codigo: null, repo: 'dono/repo', numero: 7 });
+    expect(t.filhas).toHaveLength(1);
+    expect(() => Tarefa.parse({ ...tarefaDaV012, filhas: [{ tarefaId: 'x' }] })).toThrow();
+  });
+  it('tarefa de acompanhamento: issue raiz e filhas', () => {
+    const issue = { repoId: '', repo: 'd/r', numero: 1, url: '', issueId: '', itemId: null, quadroId: null, pontos: null };
+    const filhas = [{ tarefaId: tarefaDaV012.id, codigo: 'T-002', titulo: 'f', status: 'pronto' as const }];
+    expect(tarefaDeAcompanhamento({ issues: [{ ...issue, papel: 'raiz' }], filhas })).toBe(true);
+    expect(tarefaDeAcompanhamento({ issues: [{ ...issue, papel: 'raiz' }], filhas: [] })).toBe(false);
+    expect(tarefaDeAcompanhamento({ issues: [{ ...issue, papel: 'filha' }], filhas })).toBe(false);
   });
   it('EditarCamposTarefa não aplica padrões', () => {
     expect(EditarCamposTarefa.parse({ pontos: 3 })).toEqual({ pontos: 3 });

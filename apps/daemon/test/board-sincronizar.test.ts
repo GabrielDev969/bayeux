@@ -656,16 +656,21 @@ describe('conflito', () => {
   });
 
   it('o aviso de issue que saiu do board não some por escrita de outro campo', async () => {
+    // Duas issues numa tarefa (sub-issues viram tarefas próprias: junta-se uma de outro repositório).
+    const OUTRO = 'GroupWave-Painel-3-0/outro';
     issueNoBoard(REPO, 1, 'Ready');
-    issueNoBoard(REPO, 2, 'Ready');
-    github.issues.find((i) => i.number === 2)!.pai = { repo: REPO, numero: 1 };
+    issueNoBoard(OUTRO, 2, 'Ready');
     await ligar();
-    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const grupo = [
+      { repo: REPO, numero: 1 },
+      { repo: OUTRO, numero: 2 },
+    ];
+    const t = await importar(projetoId, grupo, { juntar: [grupo] });
     expect(t.issues).toHaveLength(2);
     board.itens = board.itens.filter((i) => i.numero !== 2);
     await sincronizar();
     await sincronizar();
-    const aviso = `A issue ${REPO}#2 saiu do board.`;
+    const aviso = `A issue ${OUTRO}#2 saiu do board.`;
     expect((await ler(projetoId, t.id)).avisoBoard).toBe(aviso);
     await http
       .patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`)

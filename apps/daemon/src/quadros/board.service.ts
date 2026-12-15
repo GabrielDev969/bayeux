@@ -418,6 +418,8 @@ export class BoardService {
     numero: number;
     url: string;
     papel: 'filha' | 'raiz';
+    /** Issue pai, `dono/repo#numero`. */
+    pai?: string | null;
   }): void {
     this.banco
       .insert(tarefasIssues)
@@ -436,6 +438,7 @@ export class BoardService {
         colunaId: null,
         valores: '{}',
         sincronizadaEm: null,
+        pai: p.pai ?? null,
       })
       .onConflictDoNothing()
       .run();
@@ -454,6 +457,8 @@ export class BoardService {
     colunaId: string | null;
     pontos: number | null;
     papel: 'filha' | 'raiz';
+    /** Issue pai, `dono/repo#numero`; ausente não muda o que está gravado. */
+    pai?: string | null;
     em?: string;
   }): void {
     const em = p.em ?? new Date().toISOString();
@@ -476,6 +481,7 @@ export class BoardService {
           colunaId: p.colunaId,
           valores,
           sincronizadaEm: em,
+          pai: p.pai ?? null,
         })
         .onConflictDoUpdate({
           target: [tarefasIssues.projetoId, tarefasIssues.repo, tarefasIssues.numero],

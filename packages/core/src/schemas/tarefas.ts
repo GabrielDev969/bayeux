@@ -314,6 +314,32 @@ export const IssueLigada = z.object({
 });
 export type IssueLigada = z.infer<typeof IssueLigada>;
 
+/** Issue pai (raiz) das issues da tarefa, com a tarefa do Bayeux ligada a ela, se houver. */
+export const RaizDaTarefa = z.object({
+  tarefaId: z.string().nullable(),
+  codigo: z.string().nullable(),
+  repo: z.string(),
+  numero: z.number().int().positive(),
+});
+export type RaizDaTarefa = z.infer<typeof RaizDaTarefa>;
+
+/** Tarefa cuja issue é sub-issue de uma issue desta tarefa. */
+export const FilhaDaTarefa = z.object({
+  tarefaId: z.string(),
+  codigo: z.string(),
+  titulo: z.string(),
+  status: StatusTarefa,
+});
+export type FilhaDaTarefa = z.infer<typeof FilhaDaTarefa>;
+
+/**
+ * Tarefa de acompanhamento: a da issue raiz, com sub-issues como tarefas próprias. Não roda agente: os agentes
+ * trabalham nas filhas.
+ */
+export function tarefaDeAcompanhamento(t: { issues: Pick<IssueLigada, 'papel'>[]; filhas: unknown[] }): boolean {
+  return t.filhas.length > 0 && t.issues.some((i) => i.papel === 'raiz');
+}
+
 export const CampoLidoDoBoard = z.object({ nome: z.string(), valor: z.string() });
 export type CampoLidoDoBoard = z.infer<typeof CampoLidoDoBoard>;
 
@@ -401,6 +427,10 @@ export const Tarefa = z.object({
   colunas: z.array(ColunaDaTarefa).default([]),
   /** Issues ligadas (v0.13). */
   issues: z.array(IssueLigada).default([]),
+  /** Issue pai das issues desta tarefa (sub-issue de outra); `null` sem pai (v0.13). */
+  raiz: RaizDaTarefa.nullable().default(null),
+  /** Tarefas das sub-issues das issues desta tarefa (v0.13). */
+  filhas: z.array(FilhaDaTarefa).default([]),
   /** Campos do board sem correspondência, só para exibir (v0.13). */
   camposDoBoard: z.array(CampoLidoDoBoard).default([]),
   /** Aviso da última leitura do board; `null` sem aviso (v0.13). */

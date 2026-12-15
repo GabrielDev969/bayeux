@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BANCO, type Banco } from '../src/banco/banco';
+import { tarefasIssues } from '../src/banco/schema';
 import { QuadrosService } from '../src/quadros/quadros.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { boardDoPainel, GithubFalso, type ProjectFalso } from './github-falso';
@@ -59,6 +61,7 @@ function issueNoBoard(
     labels?: string[];
     pai?: { repo: string; numero: number };
     campos?: Record<string, string>;
+    fechada?: boolean;
   } = {},
 ) {
   github.issues.push({
@@ -71,6 +74,7 @@ function issueNoBoard(
     labels: extra.labels ?? [],
     responsaveis: extra.responsaveis ?? [],
     ...(extra.pai ? { pai: extra.pai } : {}),
+    ...(extra.fechada ? { fechada: true } : {}),
   });
   const valores: Record<string, { valor: string; atualizadoEm: string }> = {
     [campo('Status').id]: v(status),
@@ -194,6 +198,8 @@ describe('importar com o board', () => {
     });
     expect(t.tipo).toBe('bug');
     expect(t.complexidade).toBe('media');
+    expect(t.raiz).toBeNull();
+    expect(t.filhas).toEqual([]);
     expect(t.origem).toMatchObject({ repo: REPO, numero: 1 });
     expect(t.colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'Ready').id);
     expect(t.issues).toHaveLength(1);
@@ -385,34 +391,111 @@ describe('importar no workspace', () => {
     expect(await tarefasDe(ws.id)).toHaveLength(0);
   });
 
-  it('raiz marcada traz as filhas', async () => {
-    issueNoBoard(BACK, 10, 'Ready');
-    issueNoBoard(BACK, 11, 'Ready', { pai: { repo: BACK, numero: 10 } });
-    issueNoBoard(FRONT, 12, 'Ready', { pai: { repo: BACK, numero: 10 } });
-    await ligar(ws.id);
-    const r = await importar(ws.id, [{ repo: BACK, numero: 10 }]).expect(201);
-    expect(r.body).toHaveLength(1);
-    const t = TarefaDetalhe.parse(r.body[0]).tarefa;
-    expect(t.issues.map((i) => [i.numero, i.papel]).sort()).toEqual([
-      [10, 'raiz'],
-      [11, 'filha'],
-      [12, 'filha'],
+  it('raiz marcada: cada sub-issue aberta vira tarefa própria e a raiz acompanha', async () => {
+    issueNoBoard(BACK, 70, 'Ready');
+    issueNoBoard(BACK, 71, 'Ready', { pai: { repo: BACK, numero: 70 } });
+    issueNoBoard(BACK, 72, 'In progress', { pai: { repo: BACK, numero: 70 } });
+    // Fora do board: entra pela issue.
+    github.issues.push({
+      repo: FRONT,
+      number: 73,
+      title: 'Issue 73',
+      body: 'corpo',
+      autor: 'ana',
+      associacao: 'MEMBER',
+      labels: [],
+      pai: { repo: BACK, numero: 70 },
+    });
+    issueNoBoard(BACK, 74, 'Ready', { pai: { repo: BACK, numero: 70 }, fechada: true });
+    const q = await ligar(ws.id);
+    const r = await importar(ws.id, [{ repo: BACK, numero: 70 }]).expect(201);
+    const lidas = (r.body as unknown[]).map((x) => TarefaDetalhe.parse(x).tarefa);
+    expect(lidas).toHaveLength(4);
+    expect(await tarefasDe(ws.id)).toHaveLength(4);
+    const raiz = lidas.find((t) => t.issues.some((i) => i.numero === 70))!;
+    expect(raiz.issues.map((i) => [i.numero, i.papel])).toEqual([[70, 'raiz']]);
+    expect(raiz.raiz).toBeNull();
+    expect(raiz.filhas).toHaveLength(3);
+    const filhas = lidas.filter((t) => t.id !== raiz.id);
+    expect(filhas.map((t) => t.issues.map((i) => [i.numero, i.papel])).sort()).toEqual([
+      [[71, 'filha']],
+      [[72, 'filha']],
+      [[73, 'filha']],
     ]);
-    expect(t.repositorios.slice().sort()).toEqual(ws.repos.map((x) => x.id).sort());
+    for (const f of filhas) {
+      expect(f.raiz).toEqual({ tarefaId: raiz.id, codigo: raiz.codigo, repo: BACK, numero: 70 });
+      expect(f.filhas).toEqual([]);
+      expect(raiz.filhas).toContainEqual({ tarefaId: f.id, codigo: f.codigo, titulo: f.titulo, status: f.status });
+    }
+    const de = (n: number) => filhas.find((t) => t.issues[0]!.numero === n)!;
+    expect(de(72).colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    expect(de(73).issues[0]!.quadroId).toBeNull();
+    expect(de(73).repositorios).toEqual([ws.repos[1]!.id]);
 
-    // Marcar só uma filha importa só ela (a outra já está ligada: não duplica).
-    issueNoBoard(BACK, 20, 'Ready');
-    issueNoBoard(BACK, 21, 'Ready', { pai: { repo: BACK, numero: 20 } });
+    // Importar de novo (a raiz e as filhas) não cria nada.
+    await importar(ws.id, [70, 71, 72].map((numero) => ({ repo: BACK, numero })).concat({ repo: FRONT, numero: 73 })).expect(201);
+    expect(await tarefasDe(ws.id)).toHaveLength(4);
+
+    // A lista também traz a relação.
+    const lista = (await http.get(`/projetos/${ws.id}/tarefas`).set(amb.auth).expect(200)).body as { id: string; filhas: unknown[]; raiz: unknown }[];
+    expect(lista.find((t) => t.id === raiz.id)!.filhas).toHaveLength(3);
+    expect(lista.filter((t) => t.raiz !== null)).toHaveLength(3);
+  });
+
+  it('marcar só uma filha cria só ela, com a raiz registrada', async () => {
+    issueNoBoard(BACK, 80, 'Ready');
+    issueNoBoard(BACK, 81, 'Ready', { pai: { repo: BACK, numero: 80 } });
+    issueNoBoard(BACK, 82, 'Ready', { pai: { repo: BACK, numero: 80 } });
+    await ligar(ws.id);
     const so = TarefaDetalhe.parse(
-      (await importar(ws.id, [{ repo: BACK, numero: 21 }]).expect(201)).body[0],
+      (await importar(ws.id, [{ repo: BACK, numero: 81 }]).expect(201)).body[0],
     ).tarefa;
-    expect(so.issues.map((i) => i.numero)).toEqual([21]);
-    // Sem as filhas.
+    expect(so.issues.map((i) => i.numero)).toEqual([81]);
+    expect(so.raiz).toEqual({ tarefaId: null, codigo: null, repo: BACK, numero: 80 });
+    expect(await tarefasDe(ws.id)).toHaveLength(1);
+    // Ligada antes de o Bayeux guardar o pai: importar a raiz grava o pai que falta.
+    amb.app.get<Banco>(BANCO).update(tarefasIssues).set({ pai: null }).run();
+
+    // A raiz depois: a 81 não duplica, a 82 entra, e a 81 passa a apontar para a tarefa da raiz.
+    const r = await importar(ws.id, [{ repo: BACK, numero: 80 }]).expect(201);
+    expect(await tarefasDe(ws.id)).toHaveLength(3);
+    const raiz = (r.body as unknown[]).map((x) => TarefaDetalhe.parse(x).tarefa).find((t) => t.issues[0]!.numero === 80)!;
+    expect(raiz.issues[0]!.papel).toBe('raiz');
+    expect(raiz.filhas.map((f) => f.tarefaId)).toContain(so.id);
+    const depois = TarefaDetalhe.parse(
+      (await http.get(`/projetos/${ws.id}/tarefas/${so.id}`).set(amb.auth).expect(200)).body,
+    ).tarefa;
+    expect(depois.raiz).toMatchObject({ tarefaId: raiz.id, codigo: raiz.codigo });
+
+    // Sem as filhas: a raiz entra sozinha, como tarefa comum.
+    issueNoBoard(BACK, 90, 'Ready');
+    issueNoBoard(BACK, 91, 'Ready', { pai: { repo: BACK, numero: 90 } });
     const sem = TarefaDetalhe.parse(
-      (await importar(ws.id, [{ repo: BACK, numero: 20 }], { comFilhas: false }).expect(201))
+      (await importar(ws.id, [{ repo: BACK, numero: 90 }], { comFilhas: false }).expect(201))
         .body[0],
     ).tarefa;
-    expect(sem.issues.map((i) => i.numero)).toEqual([20]);
+    expect(sem.issues.map((i) => [i.numero, i.papel])).toEqual([[90, 'filha']]);
+    expect(await tarefasDe(ws.id)).toHaveLength(4);
+  });
+
+  it('a raiz não roda agente; a filha roda', async () => {
+    issueNoBoard(BACK, 100, 'Ready');
+    issueNoBoard(BACK, 101, 'Ready', { pai: { repo: BACK, numero: 100 } });
+    issueNoBoard(FRONT, 102, 'Ready', { pai: { repo: BACK, numero: 100 } });
+    await ligar(ws.id);
+    const lidas = ((await importar(ws.id, [{ repo: BACK, numero: 100 }]).expect(201)).body as unknown[]).map(
+      (x) => TarefaDetalhe.parse(x).tarefa,
+    );
+    const raiz = lidas.find((t) => t.issues[0]!.numero === 100)!;
+    const filha = lidas.find((t) => t.issues[0]!.numero === 101)!;
+    const codigos = raiz.filhas.map((f) => f.codigo).sort().join(', ');
+    const msg = `Esta é a tarefa raiz: os agentes trabalham nas filhas (${codigos}).`;
+    const rota = (id: string) => `/projetos/${ws.id}/tarefas/${id}`;
+    const a = await http.post(`${rota(raiz.id)}/iniciar`).set(amb.auth).send({}).expect(409);
+    expect(a.body.mensagem).toBe(msg);
+    const b = await http.post(`${rota(raiz.id)}/sessao`).set(amb.auth).send({}).expect(409);
+    expect(b.body.mensagem).toBe(msg);
+    await http.post(`${rota(filha.id)}/iniciar`).set(amb.auth).send({ equipe: 'agente-unico' }).expect(201);
   });
 
   it('raiz nova não se junta à tarefa de uma filha que já existe', async () => {
@@ -504,20 +587,20 @@ describe('importar no workspace', () => {
     issueNoBoard(BACK, 41, 'Ready', { pai: { repo: BACK, numero: 40 } });
     issueNoBoard(BACK, 42, 'Ready', { pai: { repo: BACK, numero: 41 } });
     await ligar(ws.id);
-    // 41 e 42 marcadas, 42 antes: 41 é raiz de 42, numa tarefa só.
+    // 41 e 42 marcadas, 42 antes: 41 é raiz de 42; cada uma na sua tarefa, sem duplicar a 42.
     const r = await importar(ws.id, [
       { repo: BACK, numero: 42 },
       { repo: BACK, numero: 41 },
     ]).expect(201);
-    expect(r.body).toHaveLength(1);
-    expect(
-      TarefaDetalhe.parse(r.body[0])
-        .tarefa.issues.map((i) => [i.numero, i.papel])
-        .sort(),
-    ).toEqual([
-      [41, 'raiz'],
-      [42, 'filha'],
+    expect(r.body).toHaveLength(2);
+    const lidas = (r.body as unknown[]).map((x) => TarefaDetalhe.parse(x).tarefa);
+    expect(lidas.map((t) => t.issues.map((i) => [i.numero, i.papel])).sort()).toEqual([
+      [[41, 'raiz']],
+      [[42, 'filha']],
     ]);
+    const t41 = lidas.find((t) => t.issues[0]!.numero === 41)!;
+    expect(t41.raiz).toMatchObject({ tarefaId: null, repo: BACK, numero: 40 });
+    expect(lidas.find((t) => t.issues[0]!.numero === 42)!.raiz).toMatchObject({ tarefaId: t41.id });
 
     issueNoBoard(BACK, 50, 'Ready', { pai: { repo: BACK, numero: 52 } });
     issueNoBoard(FRONT, 51, 'Ready');
@@ -533,6 +616,6 @@ describe('importar no workspace', () => {
       .flatMap((x: unknown) => TarefaDetalhe.parse(x).tarefa.issues.map((i) => i.numero))
       .sort();
     expect(todas).toEqual([50, 51, 52]);
-    expect(await tarefasDe(ws.id)).toHaveLength(3);
+    expect(await tarefasDe(ws.id)).toHaveLength(4);
   });
 });

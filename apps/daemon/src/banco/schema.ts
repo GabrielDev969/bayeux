@@ -721,6 +721,8 @@ export const tarefasIssues = sqliteTable(
     /** JSON: último valor lido de cada campo, `{ [campoId]: { valor, atualizadoEm } }`. */
     valores: text('valores').notNull().default('{}'),
     sincronizadaEm: text('sincronizada_em'),
+    /** Issue pai (sub-issues), `dono/repo#numero`; `null` sem pai ou nas ligadas antes de guardar o pai. */
+    pai: text('pai'),
   },
   (t) => [
     primaryKey({ columns: [t.tarefaId, t.repo, t.numero] }),

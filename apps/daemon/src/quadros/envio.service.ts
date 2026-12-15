@@ -318,6 +318,7 @@ export class EnvioService {
           colunaId: null,
           valores: '{}',
           sincronizadaEm: null,
+          pai: null,
         };
         this.banco.insert(tarefasIssues).values(linha).run();
         p.criadas.push({ repo: item.repo, numero: nova.numero, url: nova.url });

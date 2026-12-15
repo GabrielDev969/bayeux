@@ -54,7 +54,7 @@ import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { GitService } from '../git/git.service';
 import { raizDaTarefa } from '../git/linha';
-import { TarefasService } from '../tarefas/tarefas.service';
+import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
 import { UsoService } from '../uso/uso.service';
 import { ferramentasPermitidas, maxTurnos, resolverAgente } from './agentes-equipe';
 import { arquivosAlterados, diffDaTarefa, LIMITE_DIFF_REVISOR } from './entrega';
@@ -136,6 +136,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
   async iniciar(projetoId: string, tarefaId: string, corpo: IniciarTarefa): Promise<IniciarResposta> {
     const projeto = buscarProjeto(this.banco, projetoId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    recusarAgenteNaRaiz(tarefa);
     if (tarefa.origem?.externa && !tarefa.origem.aprovadaEm) {
       throw new ConflictException({
         mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,

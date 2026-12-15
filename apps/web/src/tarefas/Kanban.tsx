@@ -17,6 +17,7 @@ import {
   PAPEL_DO_STATUS,
   ROTULO_COMPLEXIDADE,
   ROTULO_TIPO_TAREFA,
+  tarefaDeAcompanhamento,
   type Coluna as ColunaQuadro,
   type Evento,
   type QuadroBoard,
@@ -67,6 +68,7 @@ import {
   tarefasDoQuadro,
 } from './quadro';
 import { diaMes, labelsDoCartao } from './campos';
+import { linhaDaRaiz, linhaDasFilhas } from './subissues';
 import { SeletorQuadro } from './SeletorQuadro';
 import { EnviarAoGithub } from './EnviarAoGithub';
 import { useQuadros } from '@/quadros/useQuadros';
@@ -121,6 +123,16 @@ function Cartao({
   const diverge = coluna ? estadoDiverge(tarefa, coluna) : false;
   const etapa = !diverge && PAPEL_DO_STATUS[tarefa.status] === 'trabalhando';
   const porRepo = colunasDiferentes(linhaNoQuadro(tarefa, quadro.id), quadro);
+  const subissues = tarefaDeAcompanhamento(tarefa)
+    ? linhaDasFilhas(tarefa.filhas)
+    : linhaDaRaiz(tarefa.raiz);
+  const linhaTipo = [
+    ROTULO_TIPO_TAREFA[tarefa.tipo],
+    tarefaDeAcompanhamento(tarefa) ? null : ROTULO_COMPLEXIDADE[tarefa.complexidade],
+    subissues,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const temCampos = !!(
     campos.prioridade ||
     campos.tamanho ||
@@ -164,8 +176,9 @@ function Cartao({
           )}
         </span>
         <span className="line-clamp-2 font-medium">{tarefa.titulo}</span>
-        <span className="mt-1 block text-[11px] text-texto-2">
-          {ROTULO_TIPO_TAREFA[tarefa.tipo]} · {ROTULO_COMPLEXIDADE[tarefa.complexidade]}
+        {/* Na mesma linha do tipo, para o cartão não crescer: a raiz não roda agente, então troca a complexidade pelas sub-issues. */}
+        <span className="mt-1 block truncate text-[11px] text-texto-2" title={linhaTipo}>
+          {linhaTipo}
         </span>
         {tarefa.repositorios.length > 0 && (
           <span
@@ -453,7 +466,9 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
             aoEscolher: () => void abrirAgente(alvo, t),
           },
         ]
-      : [
+      : tarefaDeAcompanhamento(t)
+        ? []
+        : [
           {
             rotulo: 'Iniciar com agente',
             icone: <Play strokeWidth={1.5} />,

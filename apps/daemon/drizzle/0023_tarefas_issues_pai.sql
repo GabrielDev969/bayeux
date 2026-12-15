@@ -1,0 +1,1 @@
+ALTER TABLE `tarefas_issues` ADD `pai` text;

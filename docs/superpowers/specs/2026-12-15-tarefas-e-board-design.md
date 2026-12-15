@@ -123,7 +123,7 @@ Tabela nova `tarefas_issues`: tarefa, repositório, número, id do nó da issue,
 - Cada issue chega com a coluna (pelo Status do board), os campos e o repositório.
 - **Já ligada:** issue que já tem tarefa aparece marcada "já no Bayeux (T-012)"; importar atualiza os campos dessa tarefa, não cria outra.
 - **Juntar:** duas ou mais issues marcadas podem virar uma tarefa só (botão "Juntar numa tarefa"), uma por repositório. O Bayeux sugere juntar quando as issues têm a mesma raiz ou se citam.
-- Issue raiz com filhas: a raiz entra como uma tarefa com as filhas ligadas (uma por repositório) se o usuário marcar a raiz; marcar só filhas importa só elas.
+- Issue raiz com filhas: a raiz entra como uma tarefa com as filhas ligadas (uma por repositório) se o usuário marcar a raiz; marcar só filhas importa só elas. **Mudou em 2026-12-15 (decisão do usuário na validação): cada filha vira tarefa própria; a raiz vira tarefa de acompanhamento sem agente.**
 
 ### 5. Enviar ao GitHub
 

@@ -34,6 +34,8 @@ describe('guia do Bay', () => {
       'destino "enviar_tarefa"',
       'Enviar ao GitHub',
       'Juntar numa tarefa',
+      'cada sub-issue aberta vira uma tarefa própria',
+      'tarefa de acompanhamento',
       'Configurar agora',
       'Ler de novo',
       'permissão project',

@@ -44,6 +44,8 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   colunas: [],
   issues: [],
   camposDoBoard: [],
+  raiz: null,
+  filhas: [],
   avisoBoard: null,
   criadaEm: '2026-12-13T10:00:00.000Z',
   atualizadaEm: '2026-12-13T10:00:00.000Z',

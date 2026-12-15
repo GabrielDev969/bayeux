@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ARQUIVO_DA_ETAPA,
   CODIGO_TAREFA,
@@ -23,12 +23,15 @@ import {
   StatusEtapa,
   StatusTarefa,
   codigoDaTarefa,
+  tarefaDeAcompanhamento,
   CamposTarefa,
   CampoLidoDoBoard,
   OrigemColuna,
   type ColunaDaTarefa,
   type EditarCamposTarefa,
+  type FilhaDaTarefa,
   type IssueLigada,
+  type RaizDaTarefa,
   type CriarTarefa,
   type Etapa,
   type FormularioTarefa,
@@ -59,6 +62,48 @@ import { criarEntregaveis, gravarPedido, pastaDaTarefa, registrarPrompt } from '
 import { montarPrompt, trocarCodigo } from './prompt';
 
 type LinhaTarefa = typeof tarefas.$inferSelect;
+
+/** Issue ligada a uma tarefa do projeto, com o pai e a tarefa dela: base de `raiz` e `filhas`. */
+interface Relacao {
+  tarefaId: string;
+  numeroTarefa: number;
+  titulo: string;
+  status: string;
+  repo: string;
+  numero: number;
+  pai: string | null;
+}
+
+const chaveIssue = (repo: string, numero: number): string => `${repo.toLowerCase()}#${numero}`;
+
+/** A tarefa da issue raiz só acompanha as filhas: os agentes trabalham nelas (409). */
+export function recusarAgenteNaRaiz(tarefa: Tarefa): void {
+  if (tarefaDeAcompanhamento(tarefa))
+    throw new ConflictException({ mensagem: `Esta é a tarefa raiz: os agentes trabalham nas filhas (${tarefa.filhas.map((f) => f.codigo).join(', ')}).` });
+}
+
+/** Raiz (pai das issues da tarefa) e filhas (tarefas das sub-issues dela), pelas ligações do projeto. */
+export function relacoesDaTarefa(tarefaId: string, rel: Relacao[]): { raiz: RaizDaTarefa | null; filhas: FilhaDaTarefa[] } {
+  const minhas = rel.filter((r) => r.tarefaId === tarefaId);
+  const chaves = new Set(minhas.map((r) => chaveIssue(r.repo, r.numero)));
+  // O pai que é issue desta mesma tarefa (raiz e filhas juntas, como antes das sub-issues virarem tarefas) não conta.
+  const pai = minhas
+    .map((r) => r.pai && !chaves.has(r.pai.toLowerCase()) && /^(.+)#(\d+)$/.exec(r.pai))
+    .find((m) => !!m);
+  let raiz: RaizDaTarefa | null = null;
+  if (pai) {
+    const repo = pai[1]!;
+    const numero = Number(pai[2]);
+    const dela = rel.find((r) => r.tarefaId !== tarefaId && chaveIssue(r.repo, r.numero) === chaveIssue(repo, numero));
+    raiz = { tarefaId: dela?.tarefaId ?? null, codigo: dela ? codigoDaTarefa(dela.numeroTarefa) : null, repo, numero };
+  }
+  const filhas = new Map<string, FilhaDaTarefa & { n: number }>();
+  for (const r of rel) {
+    if (r.tarefaId === tarefaId || !r.pai || !chaves.has(r.pai.toLowerCase()) || filhas.has(r.tarefaId)) continue;
+    filhas.set(r.tarefaId, { tarefaId: r.tarefaId, codigo: codigoDaTarefa(r.numeroTarefa), titulo: r.titulo, status: StatusTarefa.parse(r.status), n: r.numeroTarefa });
+  }
+  return { raiz, filhas: [...filhas.values()].sort((a, b) => a.n - b.n).map(({ n: _n, ...f }) => f) };
+}
 
 /** Status em que o agente está numa etapa. */
 const ETAPA_DO_STATUS: Partial<Record<StatusTarefa, NomeEtapa>> = {
@@ -102,7 +147,25 @@ export class TarefasService {
     private readonly workspaces: WorkspacesService,
   ) {}
 
-  private paraTarefa(l: LinhaTarefa): Tarefa {
+  /** Issues ligadas às tarefas do projeto, com pai e tarefa: uma consulta por lista. */
+  private relacoes(projetoId: string): Relacao[] {
+    return this.banco
+      .select({
+        tarefaId: tarefasIssues.tarefaId,
+        numeroTarefa: tarefas.numero,
+        titulo: tarefas.titulo,
+        status: tarefas.status,
+        repo: tarefasIssues.repo,
+        numero: tarefasIssues.numero,
+        pai: tarefasIssues.pai,
+      })
+      .from(tarefasIssues)
+      .innerJoin(tarefas, eq(tarefas.id, tarefasIssues.tarefaId))
+      .where(eq(tarefas.projetoId, projetoId))
+      .all();
+  }
+
+  private paraTarefa(l: LinhaTarefa, rel: Relacao[] = this.relacoes(l.projetoId)): Tarefa {
     return {
       id: l.id,
       projetoId: l.projetoId,
@@ -128,6 +191,7 @@ export class TarefasService {
       campos: camposDe(l.campos),
       colunas: this.colunasDe(l.id),
       issues: this.issuesDe(l.id),
+      ...relacoesDaTarefa(l.id, rel),
       camposDoBoard: z.array(CampoLidoDoBoard).catch([]).parse(JSON.parse(l.camposDoBoard)),
       avisoBoard: l.avisoBoard ?? null,
       criadaEm: l.criadaEm,
@@ -315,7 +379,8 @@ export class TarefasService {
     const filtro = status
       ? and(eq(tarefas.projetoId, projetoId), eq(tarefas.status, status))
       : eq(tarefas.projetoId, projetoId);
-    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map((l) => this.paraTarefa(l));
+    const rel = this.relacoes(projetoId);
+    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map((l) => this.paraTarefa(l, rel));
     if (!contaId) return lista;
     return lista.filter((t) => this.contas.resolver(null, t.contaId, projeto.contaId ?? null) === contaId);
   }

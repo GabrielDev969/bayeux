@@ -147,6 +147,61 @@ function IssuesDaTarefa({ tarefa, quadros }: { tarefa: Tarefa; quadros: QuadroBo
   );
 }
 
+/** Na raiz, as sub-issues (cada uma na sua tarefa); na filha, a raiz (no Bayeux ou só no GitHub). */
+function SubissuesDaTarefa({ tarefa, abrir }: { tarefa: Tarefa; abrir: (tarefaId: string) => void }) {
+  const { raiz, filhas } = tarefa;
+  return (
+    <>
+      {filhas.length > 0 && (
+        <>
+          <h2 className={titulo}>Sub-issues</h2>
+          <ul className="flex flex-col gap-1" aria-label="Sub-issues da tarefa">
+            {filhas.map((f) => (
+              <li key={f.tarefaId}>
+                <button
+                  type="button"
+                  onClick={() => abrir(f.tarefaId)}
+                  className="flex w-full min-w-0 items-center gap-1.5 rounded text-left hover:bg-superficie-2"
+                >
+                  <span className="shrink-0 font-mono text-[11px] text-texto-2">{f.codigo}</span>
+                  <span className="truncate text-texto underline underline-offset-2">{f.titulo}</span>
+                  <span className="ml-auto shrink-0">
+                    <EtiquetaStatus status={f.status} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {raiz && (
+        <p className="mt-3 text-[12px] text-texto-2">
+          Raiz:{' '}
+          {raiz.tarefaId && raiz.codigo ? (
+            <button
+              type="button"
+              onClick={() => abrir(raiz.tarefaId!)}
+              className="font-mono text-texto underline underline-offset-2 hover:text-texto-2"
+            >
+              {raiz.codigo}
+            </button>
+          ) : (
+            <a
+              href={`https://github.com/${raiz.repo}/issues/${raiz.numero}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-texto underline underline-offset-2 hover:text-texto-2"
+            >
+              {raiz.repo}#{raiz.numero}
+              <ExternalLink size={12} strokeWidth={1.5} aria-hidden />
+            </a>
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function TelaTarefa({
   projetoId,
   tarefaId,
@@ -453,6 +508,7 @@ export function TelaTarefa({
           {tarefa.avisoBoard && (
             <p className="mt-2 text-[12px] text-texto-2">{tarefa.avisoBoard}</p>
           )}
+          <SubissuesDaTarefa tarefa={tarefa} abrir={(id) => ir({ tipo: 'tarefa', tarefaId: id })} />
           {quadros && <IssuesDaTarefa tarefa={tarefa} quadros={quadros} />}
 
           <OrigemTarefa

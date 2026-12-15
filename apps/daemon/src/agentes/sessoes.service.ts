@@ -60,7 +60,7 @@ import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
 import { linhasGit, raizDaTarefa } from '../git/linha';
 import { tituloDoCommit } from '../git/repositorio';
 import { PrService } from '../git/pr.service';
-import { TarefasService } from '../tarefas/tarefas.service';
+import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
 import { QuadrosService } from '../quadros/quadros.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
@@ -505,6 +505,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
     }
+    recusarAgenteNaRaiz(tarefa);
     if (tarefa.origem?.externa && !tarefa.origem.aprovadaEm) {
       throw new ConflictException({
         mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,
