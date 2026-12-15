@@ -23,6 +23,12 @@ import {
   StatusEtapa,
   StatusTarefa,
   codigoDaTarefa,
+  CamposTarefa,
+  CampoLidoDoBoard,
+  OrigemColuna,
+  type ColunaDaTarefa,
+  type EditarCamposTarefa,
+  type IssueLigada,
   type CriarTarefa,
   type Etapa,
   type FormularioTarefa,
@@ -37,7 +43,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
-import { etapas, projetos, tarefas } from '../banco/schema';
+import { etapas, projetos, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
 import { gravar, lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import type { DadosDoProjeto } from '../projetos/dados';
@@ -77,38 +83,9 @@ interface ContextoLocais {
   vizinhos: number;
 }
 
-function paraTarefa(l: LinhaTarefa): Tarefa {
-  return {
-    id: l.id,
-    projetoId: l.projetoId,
-    numero: l.numero,
-    codigo: codigoDaTarefa(l.numero),
-    titulo: l.titulo,
-    tipo: DetalhesTarefa.parse(JSON.parse(l.detalhes)).tipo,
-    status: StatusTarefa.parse(l.status),
-    complexidade: Complexidade.parse(l.complexidade),
-    complexidadeSugerida: Complexidade.parse(l.complexidadeSugerida),
-    locais: z.array(LocalTarefa).parse(JSON.parse(l.locais)),
-    detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
-    prompt: l.prompt,
-    pasta: l.pasta,
-    contaId: l.contaId ?? null,
-    modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
-    esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
-    mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
-    origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
-    equipe: l.equipe ?? null,
-    urgente: l.urgente,
-    repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
-    // Provisório (v0.13): a Tarefa 3 preenche com os dados reais do banco.
-    campos: { labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null },
-    colunas: [],
-    issues: [],
-    camposDoBoard: [],
-    avisoBoard: null,
-    criadaEm: l.criadaEm,
-    atualizadaEm: l.atualizadaEm,
-  };
+function camposDe(json: string): CamposTarefa {
+  const lido = CamposTarefa.safeParse(JSON.parse(json));
+  return lido.success ? lido.data : CamposTarefa.parse({});
 }
 
 /** Tarefas de cada projeto: prompt com endereço, pasta de entregáveis e status (à mão ou pelo agente). */
@@ -124,6 +101,100 @@ export class TarefasService {
     private readonly contas: ContasService,
     private readonly workspaces: WorkspacesService,
   ) {}
+
+  private paraTarefa(l: LinhaTarefa): Tarefa {
+    return {
+      id: l.id,
+      projetoId: l.projetoId,
+      numero: l.numero,
+      codigo: codigoDaTarefa(l.numero),
+      titulo: l.titulo,
+      tipo: DetalhesTarefa.parse(JSON.parse(l.detalhes)).tipo,
+      status: StatusTarefa.parse(l.status),
+      complexidade: Complexidade.parse(l.complexidade),
+      complexidadeSugerida: Complexidade.parse(l.complexidadeSugerida),
+      locais: z.array(LocalTarefa).parse(JSON.parse(l.locais)),
+      detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
+      prompt: l.prompt,
+      pasta: l.pasta,
+      contaId: l.contaId ?? null,
+      modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
+      esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
+      mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
+      origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
+      equipe: l.equipe ?? null,
+      urgente: l.urgente,
+      repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
+      campos: camposDe(l.campos),
+      colunas: this.colunasDe(l.id),
+      issues: this.issuesDe(l.id),
+      camposDoBoard: z.array(CampoLidoDoBoard).catch([]).parse(JSON.parse(l.camposDoBoard)),
+      avisoBoard: l.avisoBoard ?? null,
+      criadaEm: l.criadaEm,
+      atualizadaEm: l.atualizadaEm,
+    };
+  }
+
+  /** Coluna da tarefa em cada quadro; `porRepositorio` só quando as issues discordam (desenho §1). */
+  private colunasDe(tarefaId: string): ColunaDaTarefa[] {
+    const issues = this.banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, tarefaId)).all();
+    return this.banco
+      .select()
+      .from(tarefasColunas)
+      .where(eq(tarefasColunas.tarefaId, tarefaId))
+      .all()
+      .map((c) => {
+        const dasIssues = issues.filter((i) => i.quadroId === c.quadroId && i.colunaId);
+        const discordam = dasIssues.some((i) => i.colunaId !== c.colunaId);
+        return {
+          quadroId: c.quadroId,
+          colunaId: c.colunaId,
+          mudadaEm: c.mudadaEm,
+          origem: OrigemColuna.parse(c.origem),
+          porRepositorio: discordam ? dasIssues.map((i) => ({ repoId: i.repoId, colunaId: i.colunaId! })) : [],
+        };
+      });
+  }
+
+  private issuesDe(tarefaId: string): IssueLigada[] {
+    return this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(eq(tarefasIssues.tarefaId, tarefaId))
+      .all()
+      .map((i) => ({
+        repoId: i.repoId,
+        repo: i.repo,
+        numero: i.numero,
+        url: i.url,
+        issueId: i.issueId,
+        itemId: i.itemId ?? null,
+        quadroId: i.quadroId ?? null,
+        pontos: i.pontos ?? null,
+        papel: i.papel,
+      }));
+  }
+
+  /**
+   * Muda os campos enviados (os demais ficam). Emite `tarefa.campos` com os que de fato mudaram e
+   * `tarefa.atualizada`; sem mudança, não emite nada.
+   */
+  editarCampos(projetoId: string, tarefaId: string, corpo: EditarCamposTarefa, origem: OrigemColuna): TarefaDetalhe {
+    const linha = this.linha(projetoId, tarefaId);
+    const atuais = camposDe(linha.campos);
+    const novos: CamposTarefa = { ...atuais, ...corpo };
+    const mudados = (Object.keys(corpo) as (keyof CamposTarefa)[]).filter((k) => JSON.stringify(atuais[k]) !== JSON.stringify(novos[k]));
+    if (!mudados.length) return this.obter(projetoId, tarefaId);
+    this.banco
+      .update(tarefas)
+      .set({ campos: JSON.stringify(novos), atualizadaEm: new Date().toISOString() })
+      .where(eq(tarefas.id, tarefaId))
+      .run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.campos', projetoId, tarefaId, campos: mudados, origem });
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
+  }
 
   /** Prévia do prompt; não grava nada. */
   async gerarPrompt(projetoId: string, form: FormularioTarefa): Promise<PromptGerado> {
@@ -199,6 +270,7 @@ export class TarefasService {
             mcps: corpo.mcps ? JSON.stringify(corpo.mcps) : null,
             origem: origem ? JSON.stringify(origem) : null,
             repositorios: JSON.stringify(repositorios),
+            campos: JSON.stringify(corpo.campos ?? CamposTarefa.parse({})),
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -243,7 +315,7 @@ export class TarefasService {
     const filtro = status
       ? and(eq(tarefas.projetoId, projetoId), eq(tarefas.status, status))
       : eq(tarefas.projetoId, projetoId);
-    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map(paraTarefa);
+    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map((l) => this.paraTarefa(l));
     if (!contaId) return lista;
     return lista.filter((t) => this.contas.resolver(null, t.contaId, projeto.contaId ?? null) === contaId);
   }
@@ -300,7 +372,7 @@ export class TarefasService {
       .sort((a, b) => a.ordem - b.ordem)
       .map(({ ordem: _ordem, ...e }) => e);
     return {
-      tarefa: paraTarefa(linha),
+      tarefa: this.paraTarefa(linha),
       etapas: lista,
       historico: z.array(MudancaStatus).parse(JSON.parse(linha.historico)),
     };
