@@ -2,6 +2,27 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.11.0] — 2026-12-14
+
+Bay, o assistente geral: um secretário de projeto que olha todos os projetos, conversa por texto e por voz, monta tarefas perguntando, avisa falando quando um agente termina ou espera você, e só faz o que gasta ou muda algo depois da sua confirmação.
+
+### Adicionado
+
+- **Bay** (D-019): no pé da barra lateral, com o rosto dele e o estado (atento, ouvindo, pensando, falando); um clique abre a conversa ao lado da barra; Cmd/Ctrl+J fala com ele. O daemon monta a cada mensagem um resumo de todos os projetos (pendências, equipes, últimas 24 h, limites) com os ids reais. Motor de conversa extraído do "Montar com IA" (`assistente/motor.ts`).
+- **Ações com cartão de confirmação**: criar, iniciar e continuar tarefas, responder ao agente que espera, pausar, interromper, propor equipe e agente (com **Desfazer**). Cada ação roda uma vez só; a IA sozinha nunca confirma. A ação `abrir` só navega (telas do projeto, grafo, tarefa) e roda direto.
+- **Secretário**: monta a tarefa conversando, uma pergunta por vez, com o rascunho se preenchendo, a prévia do gerador da v0.4 e "muda o título para…". Conhece as telas do Bayeux e o detalhe das tarefas citadas. Respostas curtas, do tamanho da pergunta.
+- **Avisos falados**: o Bay chama pelo nome quando um agente termina, espera você, falha ou mexe no PR (texto montado pelo daemon, sem IA), lê a pergunta do agente com as opções e responde por ele com confirmação; aprovar a entrega continua no app. Interruptor, categorias e horário de silêncio em **Configurações → Bay**; sem resposta, o aviso fica marcado no Bay.
+- **Voz local** (D-017): transcrição com o Whisper small (q8) no daemon, modelo de ~250 MB baixado só com confirmação. **Escuta** (D-021): o microfone vai por WebSocket (`/bay/microfone`, com token) para o daemon, onde o Silero VAD v6.3 (MIT, no instalador) separa a voz de ruído e teclado; com **Atender quando eu chamar**, dizer "Bay" ou "Ei, Bay" abre o pedido, que só termina depois de 1,5 s de silêncio. Uma janela escuta por vez, e ele não se ouve enquanto fala.
+- **Voz do Bay** (D-020): "faber", da Piper, sintetizada no daemon (~0,2 s por frase); o modelo (CC0) e o espeak-ng (GPL-3) são baixados à parte, com confirmação e hashes fixos; a voz do sistema fica como reserva.
+- **Correções de segurança da v0.10** (D-018): verificação com ambiente mínimo e pausa quando o agente mexe em manifestos ou lockfiles (**Rodar verificação mesmo assim**); o modo Planejar não sobe sozinho para equipes com etapas de escrita.
+- **API**: `/bay/conversas` (mensagens, ações `confirmar`/`cancelar`/`desfazer`, `rascunho/descartar`), `/bay/voz` (`baixar`, `transcrever`), `/bay/fala` (`baixar`, síntese) e o WebSocket `/bay/microfone`; eventos `bay.acao`, `bay.aviso`, `bay.voz` e `bay.fala`; configurações `bayNome`, `bayAvisosFalados`, `bayAvisos`, `baySilencio` e `bayVoz`. Migrações `0015_verificacao_segura` e `0016_bay`.
+- **Testes**: integração com o `FakeProvider` (`bay.test.ts`, `bay-avisos.test.ts`, `bay-conversa.test.ts`), voz, fala e escuta com detector e transcritor falsos (`voz.test.ts`, `fala.test.ts`, `escuta.test.ts`), testes reais fora do CI com `BAYEUX_FALA_REAL` e `BAYEUX_ESCUTA_REAL`, e2e `bay.spec.ts`. Roteiro manual em `docs/roteiros/v0.11.md`.
+
+### Observações
+
+- A confirmação por voz ficou desligada depois da revisão de 2026-12-14 (um "sim" inventado pelo Whisper criou uma tarefa); confirme no cartão ou digitando "sim".
+- O Whisper escreve o "Bay" de vários jeitos ("B", "Bei"); a escuta aceita as formas medidas com a voz do usuário. O detector pessoal do nome ficou em "Ideias para depois".
+
 ## [0.10.0] — 2026-12-14
 
 Equipes de agentes: cada etapa da tarefa é um agente numa conversa própria, o bastão passa pelos entregáveis, a revisão reprovada volta para a execução e várias tarefas rodam em paralelo em worktrees separados, com travas por módulo do grafo. Equipes e agentes são configuráveis, pelo formulário, pelo YAML ou conversando com a IA.
