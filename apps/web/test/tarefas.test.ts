@@ -2,8 +2,13 @@ import type { Tarefa } from '@bayeux/core';
 import { describe, expect, it } from 'vitest';
 import { tituloDaTarefa } from '@/estado/tarefas';
 import { filtrarComandos, type Comando } from '@/layout/comandos';
-import { RASCUNHO_INICIAL, alternarLocal, criteriosDe, erroDoPasso, paraFormulario } from '@/tarefas/formulario';
-import { agruparPorStatus, juntarTarefa, moverTarefa } from '@/tarefas/quadro';
+import {
+  RASCUNHO_INICIAL,
+  alternarLocal,
+  criteriosDe,
+  erroDoPasso,
+  paraFormulario,
+} from '@/tarefas/formulario';
 
 const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   id: `00000000-0000-4000-8000-00000000000${n}`,
@@ -27,7 +32,15 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   equipe: null,
   urgente: false,
   repositorios: [],
-  campos: { labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null },
+  campos: {
+    labels: [],
+    inicio: null,
+    entrega: null,
+    prioridade: null,
+    tamanho: null,
+    pontos: null,
+    tipoNoBoard: null,
+  },
   colunas: [],
   issues: [],
   camposDoBoard: [],
@@ -62,7 +75,11 @@ describe('formulário de tarefa', () => {
   });
 
   it('critérios: um por linha, sem marcadores', () => {
-    expect(criteriosDe('- [ ] Total certo\n\n* Teste novo\n[] Sem regressão')).toEqual(['Total certo', 'Teste novo', 'Sem regressão']);
+    expect(criteriosDe('- [ ] Total certo\n\n* Teste novo\n[] Sem regressão')).toEqual([
+      'Total certo',
+      'Teste novo',
+      'Sem regressão',
+    ]);
   });
 
   it('monta o corpo só com os campos do tipo', () => {
@@ -74,27 +91,36 @@ describe('formulário de tarefa', () => {
       criterios: 'Mostra parcelas',
       complexidade: 'complexa',
     });
-    expect(f.detalhes).toEqual({ tipo: 'feature', ondeEntra: '', esperado: 'Parcelar em 12x', regras: '', criterios: ['Mostra parcelas'] });
+    expect(f.detalhes).toEqual({
+      tipo: 'feature',
+      ondeEntra: '',
+      esperado: 'Parcelar em 12x',
+      regras: '',
+      criterios: ['Mostra parcelas'],
+    });
     expect(f.complexidade).toBe('complexa');
-    expect(paraFormulario({ ...RASCUNHO_INICIAL, titulo: 'x', campos: { atual: 'a', esperado: 'b' }, complexidade: 'simples' }, false).complexidade).toBeUndefined();
+    expect(
+      paraFormulario(
+        {
+          ...RASCUNHO_INICIAL,
+          titulo: 'x',
+          campos: { atual: 'a', esperado: 'b' },
+          complexidade: 'simples',
+        },
+        false,
+      ).complexidade,
+    ).toBeUndefined();
   });
-});
 
-describe('quadro', () => {
-  it('agrupa por status em ordem de número', () => {
-    const g = agruparPorStatus([tarefa(3), tarefa(1), tarefa(2, 'pronto')]);
-    expect(g['na-fila'].map((t) => t.numero)).toEqual([1, 3]);
-    expect(g.pronto.map((t) => t.numero)).toEqual([2]);
-    expect(Object.keys(g)).toHaveLength(10);
-  });
-
-  it('move de forma otimista e junta a resposta do daemon', () => {
-    const lista = [tarefa(1), tarefa(2)];
-    expect(moverTarefa(lista, tarefa(1).id, 'na-fila')).toBe(lista);
-    const movida = moverTarefa(lista, tarefa(1).id, 'bloqueado');
-    expect(movida[0]?.status).toBe('bloqueado');
-    expect(juntarTarefa(movida, tarefa(3)).map((t) => t.numero)).toEqual([1, 2, 3]);
-    expect(juntarTarefa(movida, tarefa(1, 'pronto'))[0]?.status).toBe('pronto');
+  it('repassa os campos da tarefa só quando há algum preenchido', () => {
+    const r = { ...RASCUNHO_INICIAL, titulo: 'x', campos: { atual: 'a', esperado: 'b' } };
+    expect(paraFormulario(r)).not.toHaveProperty('campos');
+    const camposTarefa = {
+      ...RASCUNHO_INICIAL.camposTarefa,
+      labels: ['bug'],
+      entrega: '2026-12-20',
+    };
+    expect(paraFormulario({ ...r, camposTarefa }).campos).toEqual(camposTarefa);
   });
 });
 
@@ -103,7 +129,13 @@ describe('paleta de comandos', () => {
   const comandos: Comando[] = [
     { id: 'a', grupo: 'Ações', rotulo: 'Criar tarefa', palavras: 'nova', executar: nada },
     { id: 'b', grupo: 'Ações', rotulo: 'Gerar prompt', executar: nada },
-    { id: 'c', grupo: 'Projetos', rotulo: 'Abrir projeto Loja', detalhe: '/tmp/loja', executar: nada },
+    {
+      id: 'c',
+      grupo: 'Projetos',
+      rotulo: 'Abrir projeto Loja',
+      detalhe: '/tmp/loja',
+      executar: nada,
+    },
     { id: 'd', grupo: 'Abas', rotulo: 'Ir para Grafo · Loja', executar: nada },
   ];
 

@@ -5,11 +5,13 @@ import {
   rotuloPadraoDaEtapa,
   ROTULO_DO_TIPO,
   ROTULO_TIPO_TAREFA,
+  type EditarCamposTarefa,
   type Evento,
-  type StatusTarefa,
+  type QuadroBoard,
+  type Tarefa,
   type TarefaDetalhe,
 } from '@bayeux/core';
-import { Check, ChevronDown, ChevronLeft, Copy, Save } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, Copy, ExternalLink, Save, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -20,7 +22,12 @@ import { tituloDaTarefa } from '@/estado/tarefas';
 import { Editor } from '@/instrucoes/Editor';
 import { formatarData } from '@/lib/utils';
 import { EtiquetaStatus } from './EtiquetaStatus';
-import { MenuStatus } from './MenuStatus';
+import { MenuColuna } from './MenuStatus';
+import { CamposDaTarefa } from './CamposDaTarefa';
+import { opcoesDosCampos } from './campos';
+import { EnviarAoGithub } from './EnviarAoGithub';
+import { lerQuadroGuardado, linhaNoQuadro, quadroDaTarefa } from './quadro';
+import { useQuadros } from '@/quadros/useQuadros';
 import { BotaoAgente } from './BotaoAgente';
 import { SeletorEconomia } from './SeletorEconomia';
 import { SeletorConta } from '@/contas/SeletorConta';
@@ -50,7 +57,15 @@ interface AbaDePr {
 
 type AbaTarefa = 'prompt' | { repoId: string };
 
-function AbasDaTarefa({ aba, aoMudar, prs }: { aba: AbaTarefa; aoMudar: (a: AbaTarefa) => void; prs: AbaDePr[] }) {
+function AbasDaTarefa({
+  aba,
+  aoMudar,
+  prs,
+}: {
+  aba: AbaTarefa;
+  aoMudar: (a: AbaTarefa) => void;
+  prs: AbaDePr[];
+}) {
   const classe = (ativa: boolean) =>
     `rounded-md px-2.5 py-1 text-[13px] ${ativa ? 'bg-item-ativo font-medium text-texto' : 'text-texto-2 hover:bg-superficie-2 hover:text-texto'}`;
   return (
@@ -88,8 +103,65 @@ function AbasDaTarefa({ aba, aoMudar, prs }: { aba: AbaTarefa; aoMudar: (a: AbaT
   );
 }
 
-export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaId: string }) {
+const titulo = 'mt-5 mb-1.5 text-[11px] font-medium tracking-wide text-texto-2 uppercase';
+
+/** Issues ligadas, com a coluna de cada uma no board dela. */
+function IssuesDaTarefa({ tarefa, quadros }: { tarefa: Tarefa; quadros: QuadroBoard[] }) {
+  if (tarefa.issues.length === 0) return null;
+  const colunaDa = (repoId: string, quadroId: string | null) => {
+    const quadro = quadros.find((q) => q.id === quadroId);
+    if (!quadro) return null;
+    const linha = linhaNoQuadro(tarefa, quadro.id);
+    const colunaId =
+      linha?.porRepositorio.find((p) => p.repoId === repoId)?.colunaId ?? linha?.colunaId;
+    return quadro.colunas.find((c) => c.id === colunaId)?.nome ?? null;
+  };
+  return (
+    <>
+      <h2 className={titulo}>Issues</h2>
+      <ul className="flex flex-col gap-1" aria-label="Issues da tarefa">
+        {tarefa.issues.map((i) => {
+          const coluna = colunaDa(i.repoId, i.quadroId);
+          return (
+            <li key={`${i.repo}#${i.numero}`} className="flex min-w-0 items-center gap-1.5">
+              <a
+                href={i.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-w-0 items-center gap-1 text-texto underline underline-offset-2 hover:text-texto-2"
+              >
+                <span className="truncate">
+                  {i.repo}#{i.numero}
+                </span>
+                <ExternalLink size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
+              </a>
+              {i.papel === 'raiz' && <span className="text-[11px] text-texto-2">raiz</span>}
+              {coluna && (
+                <span className="ml-auto shrink-0 text-[11px] text-texto-2">{coluna}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+export function TelaTarefa({
+  projetoId,
+  tarefaId,
+  enviar = false,
+}: {
+  projetoId: string;
+  tarefaId: string;
+  enviar?: boolean;
+}) {
   const { cliente, ouvirEventos, despacharAbas, ir, contas, projetos, sessoes } = useApp();
+  const { quadros } = useQuadros(projetoId);
+  const [enviando, setEnviando] = useState(enviar);
+  useEffect(() => {
+    if (enviar) setEnviando(true);
+  }, [enviar]);
   const [detalhe, setDetalhe] = useState<TarefaDetalhe | null>(null);
   const [rascunho, setRascunho] = useState<string | null>(null);
   const [versao, setVersao] = useState(0);
@@ -139,7 +211,11 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   useEffect(
     () =>
       ouvirEventos((evento: Evento) => {
-        if (evento.tipo === 'tarefa.atualizada' && evento.tarefa.id === tarefaId) void carregar();
+        if (
+          (evento.tipo === 'tarefa.atualizada' || evento.tipo === 'tarefa.board') &&
+          (evento.tipo === 'tarefa.board' ? evento.tarefaId : evento.tarefa.id) === tarefaId
+        )
+          void carregar();
       }),
     [ouvirEventos, tarefaId, carregar],
   );
@@ -161,11 +237,11 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
     }
   }
 
-  const mudarStatus = (status: StatusTarefa) =>
+  const mudarCampos = (campos: EditarCamposTarefa) =>
     cliente &&
     void executar(
-      () => cliente.mudarStatusTarefa(projetoId, tarefaId, status),
-      'Não foi possível mudar o status.',
+      () => cliente.editarCamposTarefa(projetoId, tarefaId, campos),
+      'Não foi possível salvar os campos.',
     );
 
   async function salvarPrompt() {
@@ -178,16 +254,28 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   }
 
   if (!detalhe) {
-    return (
-      <div className="px-6 py-6">
-        {erro ? <Aviso>{erro}</Aviso> : <Carregando />}
-      </div>
-    );
+    return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <Carregando />}</div>;
   }
 
   const { tarefa, etapas, historico } = detalhe;
   const prompt = rascunho ?? tarefa.prompt;
   const projetoDaTarefa = projetos.find((p) => p.id === projetoId);
+  const quadro = quadros ? quadroDaTarefa(tarefa, quadros, lerQuadroGuardado(projetoId)) : null;
+  const colunaAtual = quadro ? (linhaNoQuadro(tarefa, quadro.id)?.colunaId ?? null) : null;
+  const nomeColuna = quadro?.colunas.find((c) => c.id === colunaAtual)?.nome;
+  const boards = (quadros ?? []).filter((q) => q.tipo === 'github');
+  const boardDaTarefa =
+    boards.find((q) => tarefa.colunas.some((c) => c.quadroId === q.id)) ??
+    boards.find((q) => q.id === lerQuadroGuardado(projetoId)) ??
+    boards[0] ??
+    null;
+  const mudarColuna = (colunaId: string) =>
+    cliente &&
+    quadro &&
+    void executar(
+      () => cliente.moverTarefaDeColuna(projetoId, tarefaId, quadro.id, colunaId),
+      'Não foi possível mover a tarefa.',
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -225,7 +313,13 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             />
           )}
         <BotaoAgente projetoId={projetoId} tarefa={tarefa} aoErro={setErro} />
-        <MenuStatus atual={tarefa.status} aoEscolher={mudarStatus}>
+        {boards.length > 0 && tarefa.issues.length === 0 && (
+          <Botao tamanho="pequeno" onClick={() => setEnviando(true)}>
+            <Send strokeWidth={1.5} />
+            Enviar ao GitHub
+          </Botao>
+        )}
+        <MenuColuna quadro={quadro} atual={colunaAtual} aoEscolher={mudarColuna}>
           <button
             type="button"
             aria-label={`Status: ${ROTULO_STATUS[tarefa.status]}. Mudar status`}
@@ -235,7 +329,7 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             <EtiquetaStatus status={tarefa.status} />
             <ChevronDown size={14} strokeWidth={1.5} className="text-texto-2" />
           </button>
-        </MenuStatus>
+        </MenuColuna>
       </div>
 
       {erro && (
@@ -246,9 +340,17 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
       <div className="flex min-h-0 flex-1">
         {prAberto ? (
-          <section aria-label={`PR #${prAberto.numero}${prAberto.repoId ? ` de ${prAberto.repoId}` : ''}`} className="flex min-w-0 flex-1 flex-col">
+          <section
+            aria-label={`PR #${prAberto.numero}${prAberto.repoId ? ` de ${prAberto.repoId}` : ''}`}
+            className="flex min-w-0 flex-1 flex-col"
+          >
             <AbasDaTarefa aba={aba} aoMudar={setAba} prs={prs} />
-            <AbaPr key={prAberto.repoId} projetoId={projetoId} tarefaId={tarefa.id} repoId={prAberto.repoId || undefined} />
+            <AbaPr
+              key={prAberto.repoId}
+              projetoId={projetoId}
+              tarefaId={tarefa.id}
+              repoId={prAberto.repoId || undefined}
+            />
           </section>
         ) : (
           <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
@@ -305,7 +407,46 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
             </dd>
             <dt className="text-texto-2">Criada</dt>
             <dd className="text-texto">{formatarData(tarefa.criadaEm)}</dd>
+            {quadro && nomeColuna && (
+              <>
+                <dt className="text-texto-2">Coluna</dt>
+                <dd className="truncate text-texto" title={quadro.nome}>
+                  {nomeColuna}
+                  {quadros && quadros.length > 1 && (
+                    <span className="text-texto-2"> · {quadro.nome}</span>
+                  )}
+                </dd>
+              </>
+            )}
+            <CamposDaTarefa
+              valor={tarefa.campos}
+              opcoes={opcoesDosCampos(boardDaTarefa)}
+              aoMudar={mudarCampos}
+              modo="detalhe"
+              desativado={ocupado}
+            />
           </dl>
+
+          {tarefa.camposDoBoard.length > 0 && (
+            <>
+              <h2 className={titulo}>Do board</h2>
+              <dl
+                className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5"
+                aria-label="Campos do board"
+              >
+                {tarefa.camposDoBoard.map((c) => (
+                  <div key={c.nome} className="contents">
+                    <dt className="text-texto-2">{c.nome}</dt>
+                    <dd className="min-w-0 break-words text-texto">{c.valor}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+          {tarefa.avisoBoard && (
+            <p className="mt-2 text-[12px] text-texto-2">{tarefa.avisoBoard}</p>
+          )}
+          {quadros && <IssuesDaTarefa tarefa={tarefa} quadros={quadros} />}
 
           <OrigemTarefa
             projetoId={projetoId}
@@ -381,7 +522,11 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
                   title={e.status === 'pulada' ? (e.motivo ?? undefined) : undefined}
                   data-testid={`status-etapa-${e.etapa}`}
                 >
-                  {e.status === 'pendente' ? 'pendente' : e.status === 'pulada' ? 'pulada' : 'concluída'}
+                  {e.status === 'pendente'
+                    ? 'pendente'
+                    : e.status === 'pulada'
+                      ? 'pulada'
+                      : 'concluída'}
                 </span>
               </li>
             ))}
@@ -405,6 +550,16 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
           </ol>
         </aside>
       </div>
+      {enviando && (
+        <EnviarAoGithub
+          projetoId={projetoId}
+          tarefaId={tarefa.id}
+          quadroId={boardDaTarefa?.id ?? null}
+          aberto
+          mudarAberto={setEnviando}
+          aoEnviar={aplicar}
+        />
+      )}
     </div>
   );
 }

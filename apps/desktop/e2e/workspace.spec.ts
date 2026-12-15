@@ -118,7 +118,7 @@ test.describe('v0.12 — workspaces com vários repositórios', () => {
       await conta.getByRole('listitem').filter({ hasText: REPOS[id] }).getByRole('button', { name: 'Clonar' }).click();
       await expect(janela.getByRole('combobox', { name: `Papel de ${id}` })).toHaveValue(id, { timeout: 30_000 });
     }
-    await janela.getByLabel('Link do GitHub').fill(bares.infra!);
+    await janela.getByLabel('Link do GitHub', { exact: true }).fill(bares.infra!);
     await janela.getByRole('button', { name: 'Adicionar', exact: true }).click();
     await expect(janela.getByRole('combobox', { name: 'Papel de infra' })).toHaveValue('infra', { timeout: 30_000 });
     const lista = janela.getByRole('list', { name: 'Repositórios do workspace' });

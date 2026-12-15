@@ -32,16 +32,23 @@ function EscolherProjeto({ pagina }: { pagina: Pagina }) {
   const { abrirPasta } = useAcoesProjeto();
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 px-8 py-10">
-      <h1 className="text-xl font-semibold text-texto">{PERGUNTA[pagina.tipo] ?? 'Escolha um projeto'}</h1>
+      <h1 className="text-xl font-semibold text-texto">
+        {PERGUNTA[pagina.tipo] ?? 'Escolha um projeto'}
+      </h1>
       {projetos.length === 0 ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-texto-2">Nenhum projeto aberto ainda. Abra a pasta de um projeto para começar.</p>
+          <p className="text-texto-2">
+            Nenhum projeto aberto ainda. Abra a pasta de um projeto para começar.
+          </p>
           <Botao variante="primaria" onClick={() => void abrirPasta()}>
             <FolderOpen strokeWidth={1.5} /> Abrir pasta
           </Botao>
         </div>
       ) : (
-        <ul aria-label="Escolher projeto" className="divide-y divide-borda overflow-hidden rounded-lg border border-borda">
+        <ul
+          aria-label="Escolher projeto"
+          className="divide-y divide-borda overflow-hidden rounded-lg border border-borda"
+        >
           {projetos.map((p) => (
             <li key={p.id}>
               <button
@@ -67,7 +74,13 @@ function EscolherProjeto({ pagina }: { pagina: Pagina }) {
  * Centro da janela: a aba de agente ativa ou, sem ela, a página escolhida na barra lateral.
  * As páginas de projeto mostram sempre o projeto em foco desta janela.
  */
-export function Conteudo({ aoCriarProjeto, aoCriarWorkspace }: { aoCriarProjeto: () => void; aoCriarWorkspace: () => void }) {
+export function Conteudo({
+  aoCriarProjeto,
+  aoCriarWorkspace,
+}: {
+  aoCriarProjeto: () => void;
+  aoCriarWorkspace: () => void;
+}) {
   const { abas, navegacao, projetoAtivo } = useApp();
   const aba = abas.abas.find((a) => a.id === abas.ativa);
 
@@ -92,7 +105,13 @@ export function Conteudo({ aoCriarProjeto, aoCriarWorkspace }: { aoCriarProjeto:
     case 'limites':
       return <PainelLimites />;
     case 'biblioteca':
-      return <TelaBiblioteca key={pagina.novoPacote ? `docs:${pagina.novoPacote.id}` : (pagina.aba ?? 'itens')} abaInicial={pagina.aba} novoPacote={pagina.novoPacote} />;
+      return (
+        <TelaBiblioteca
+          key={pagina.novoPacote ? `docs:${pagina.novoPacote.id}` : (pagina.aba ?? 'itens')}
+          abaInicial={pagina.aba}
+          novoPacote={pagina.novoPacote}
+        />
+      );
     case 'projeto':
       return <TelaProjeto key={id} id={id} secao={pagina.secao} />;
     case 'workspace':
@@ -108,6 +127,13 @@ export function Conteudo({ aoCriarProjeto, aoCriarWorkspace }: { aoCriarProjeto:
     case 'nova-tarefa':
       return <NovaTarefa key={id} projetoId={id} />;
     case 'tarefa':
-      return <TelaTarefa key={pagina.tarefaId} projetoId={id} tarefaId={pagina.tarefaId} />;
+      return (
+        <TelaTarefa
+          key={pagina.tarefaId}
+          projetoId={id}
+          tarefaId={pagina.tarefaId}
+          enviar={pagina.enviar}
+        />
+      );
   }
 }

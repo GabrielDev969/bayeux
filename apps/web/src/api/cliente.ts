@@ -119,6 +119,11 @@ import {
   type CriarColuna,
   type EditarColuna,
   type TirarColuna,
+  type EditarCamposTarefa,
+  type EnviarAoGithub,
+  PreviaEnvio,
+  ResultadoEnvio,
+  ResultadoSincronizacaoBoard,
   type PreviaPublicacao,
   PrDetalhe,
   type ResponderComentarioPr,
@@ -227,7 +232,11 @@ export class ClienteDaemon {
     return this.req('POST', rota, z.object({ repoId: z.string() }), corpo);
   }
 
-  mudarRepositorio(workspaceId: string, repoId: string, mudanca: MudarRepositorio): Promise<RepositorioDoWorkspace> {
+  mudarRepositorio(
+    workspaceId: string,
+    repoId: string,
+    mudanca: MudarRepositorio,
+  ): Promise<RepositorioDoWorkspace> {
     return this.req(
       'PATCH',
       `/workspaces/${encodeURIComponent(workspaceId)}/repositorios/${encodeURIComponent(repoId)}`,
@@ -308,7 +317,10 @@ export class ClienteDaemon {
   }
 
   /** No workspace, cada nó vem com o repositório dele (`projetoId`, `repoId`). */
-  buscarNos(projetoId: string, termo: string): Promise<(NoResumo & Partial<Pick<NoResumoWorkspace, 'projetoId' | 'repoId'>>)[]> {
+  buscarNos(
+    projetoId: string,
+    termo: string,
+  ): Promise<(NoResumo & Partial<Pick<NoResumoWorkspace, 'projetoId' | 'repoId'>>)[]> {
     return this.req(
       'GET',
       `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`,
@@ -591,11 +603,22 @@ export class ClienteDaemon {
   }
 
   falarComBay(id: string, texto: string, porVoz = false): Promise<ConversaBay> {
-    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/mensagens`, ConversaBay, { texto, porVoz });
+    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/mensagens`, ConversaBay, {
+      texto,
+      porVoz,
+    });
   }
 
-  decidirAcaoBay(id: string, n: number, decisao: 'confirmar' | 'cancelar' | 'desfazer'): Promise<ConversaBay> {
-    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/acoes/${n}/${decisao}`, ConversaBay);
+  decidirAcaoBay(
+    id: string,
+    n: number,
+    decisao: 'confirmar' | 'cancelar' | 'desfazer',
+  ): Promise<ConversaBay> {
+    return this.req(
+      'POST',
+      `/bay/conversas/${encodeURIComponent(id)}/acoes/${n}/${decisao}`,
+      ConversaBay,
+    );
   }
 
   estadoVoz(): Promise<EstadoVoz> {
@@ -630,7 +653,10 @@ export class ClienteDaemon {
     }
     if (!resposta.ok) {
       const erro = ErroApi.safeParse(await resposta.json().catch(() => null));
-      throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
+      throw new ErroDaemon(
+        erro.success ? erro.data.mensagem : `Erro ${resposta.status}`,
+        resposta.status,
+      );
     }
     return resposta.blob();
   }
@@ -641,10 +667,18 @@ export class ClienteDaemon {
   }
 
   descartarRascunhoBay(id: string): Promise<ConversaBay> {
-    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/rascunho/descartar`, ConversaBay);
+    return this.req(
+      'POST',
+      `/bay/conversas/${encodeURIComponent(id)}/rascunho/descartar`,
+      ConversaBay,
+    );
   }
 
-  private async enviarAudio<T>(rota: string, wav: Blob, schema: { parse: (v: unknown) => T }): Promise<T> {
+  private async enviarAudio<T>(
+    rota: string,
+    wav: Blob,
+    schema: { parse: (v: unknown) => T },
+  ): Promise<T> {
     let resposta: Response;
     try {
       resposta = await fetch(`${this.url}${rota}`, {
@@ -657,11 +691,13 @@ export class ClienteDaemon {
     }
     if (!resposta.ok) {
       const erro = ErroApi.safeParse(await resposta.json().catch(() => null));
-      throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
+      throw new ErroDaemon(
+        erro.success ? erro.data.mensagem : `Erro ${resposta.status}`,
+        resposta.status,
+      );
     }
     return schema.parse(await resposta.json());
   }
-
 
   novaConversaAssistente(corpo: NovaConversaAssistente): Promise<ConversaAssistente> {
     return this.req('POST', '/assistente/conversas', ConversaAssistente, corpo);
@@ -873,12 +909,18 @@ export class ClienteDaemon {
 
   /** O que `assumirArquivo` faria, sem gravar nada (para o diff de confirmação). */
   previaAssumir(projetoId: string, caminho: string): Promise<PreviaAssumir> {
-    return this.req('GET', this.rotaInstrucoes(projetoId, `/assumir/previa?caminho=${encodeURIComponent(caminho)}`), PreviaAssumir);
+    return this.req(
+      'GET',
+      this.rotaInstrucoes(projetoId, `/assumir/previa?caminho=${encodeURIComponent(caminho)}`),
+      PreviaAssumir,
+    );
   }
 
   /** "Deixar o Bayeux cuidar deste arquivo" (D-023): importa o arquivo de fora para a fonte e passa a gerá-lo. */
   assumirArquivo(projetoId: string, caminho: string): Promise<RelatorioGeracao> {
-    return this.req('POST', this.rotaInstrucoes(projetoId, '/assumir'), RelatorioGeracao, { caminho });
+    return this.req('POST', this.rotaInstrucoes(projetoId, '/assumir'), RelatorioGeracao, {
+      caminho,
+    });
   }
 
   lerProjetoMd(projetoId: string): Promise<DadosProjetoMd> {
@@ -1197,31 +1239,129 @@ export class ClienteDaemon {
   }
 
   propostaBoard(projetoId: string, quadroId: string): Promise<PropostaBoard> {
-    return this.req('GET', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/proposta`, PropostaBoard);
+    return this.req(
+      'GET',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/proposta`,
+      PropostaBoard,
+    );
   }
 
-  configurarBoard(projetoId: string, quadroId: string, config: ConfigurarBoard): Promise<QuadroBoard> {
-    return this.req('PUT', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/configuracao`, QuadroBoard, config);
+  configurarBoard(
+    projetoId: string,
+    quadroId: string,
+    config: ConfigurarBoard,
+  ): Promise<QuadroBoard> {
+    return this.req(
+      'PUT',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/configuracao`,
+      QuadroBoard,
+      config,
+    );
   }
 
   lerBoard(projetoId: string, quadroId: string): Promise<ResultadoLeituraBoard> {
-    return this.req('POST', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/ler`, ResultadoLeituraBoard, {});
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/ler`,
+      ResultadoLeituraBoard,
+      {},
+    );
   }
 
   async tirarBoard(projetoId: string, quadroId: string): Promise<void> {
-    await this.req('DELETE', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}`, null);
+    await this.req(
+      'DELETE',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}`,
+      null,
+    );
   }
 
   criarColuna(projetoId: string, quadroId: string, coluna: CriarColuna): Promise<Coluna> {
-    return this.req('POST', `${rotaProjeto(projetoId)}/quadros/${encodeURIComponent(quadroId)}/colunas`, Coluna, coluna);
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/quadros/${encodeURIComponent(quadroId)}/colunas`,
+      Coluna,
+      coluna,
+    );
   }
 
   editarColuna(projetoId: string, colunaId: string, mudanca: EditarColuna): Promise<Coluna> {
-    return this.req('PATCH', `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`, Coluna, mudanca);
+    return this.req(
+      'PATCH',
+      `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`,
+      Coluna,
+      mudanca,
+    );
   }
 
   tirarColuna(projetoId: string, colunaId: string, corpo: TirarColuna = {}): Promise<QuadroBoard> {
-    return this.req('DELETE', `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`, QuadroBoard, corpo);
+    return this.req(
+      'DELETE',
+      `${rotaProjeto(projetoId)}/colunas/${encodeURIComponent(colunaId)}`,
+      QuadroBoard,
+      corpo,
+    );
+  }
+
+  /** O usuário move a tarefa para uma coluna (arrastar ou "Mover para"); com board, move a issue lá também. */
+  moverTarefaDeColuna(
+    projetoId: string,
+    tarefaId: string,
+    quadroId: string,
+    colunaId: string,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/coluna`,
+      TarefaDetalhe,
+      { quadroId, colunaId },
+    );
+  }
+
+  /** Só os campos enviados mudam. */
+  editarCamposTarefa(
+    projetoId: string,
+    tarefaId: string,
+    campos: EditarCamposTarefa,
+  ): Promise<TarefaDetalhe> {
+    return this.req(
+      'PATCH',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/campos`,
+      TarefaDetalhe,
+      campos,
+    );
+  }
+
+  previaEnvio(projetoId: string, tarefaId: string, quadroId?: string): Promise<PreviaEnvio> {
+    const q = quadroId ? `?quadroId=${encodeURIComponent(quadroId)}` : '';
+    return this.req(
+      'GET',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/github${q}`,
+      PreviaEnvio,
+    );
+  }
+
+  enviarAoGithub(
+    projetoId: string,
+    tarefaId: string,
+    envio: EnviarAoGithub,
+  ): Promise<ResultadoEnvio> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/github`,
+      ResultadoEnvio,
+      envio,
+    );
+  }
+
+  /** Traz agora o que mudou no board (a tela chama ao focar a janela). */
+  sincronizarBoard(projetoId: string): Promise<ResultadoSincronizacaoBoard> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/board/sincronizar`,
+      ResultadoSincronizacaoBoard,
+      {},
+    );
   }
 
   configurarGitProjeto(projetoId: string, mudanca: ConfigGitProjetoPatch): Promise<GitDoProjeto> {
