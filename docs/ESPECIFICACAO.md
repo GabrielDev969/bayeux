@@ -1059,7 +1059,7 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 ### v0.14 — Processo de entrega por projeto
 
 - **Objetivo:** cada projeto ter o seu processo de entrega, sem o Bayeux virar espectador.
-- **Entra:** processo em passos, cada um feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, montado pelo Bay a partir das skills e regras do projeto; trava de aprovação antes de qualquer coisa visível ao time, ligada por padrão; o fluxo do agente entre os status do projeto (v0.13); provas da entrega definidas pelo processo; telas do React Router 7 + Vite no indexador.
+- **Entra:** processo em passos, cada um feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, montado pelo Bay a partir das skills e regras do projeto; trava de aprovação antes de qualquer coisa visível ao time, ligada por padrão; o fluxo do agente entre os status do projeto (v0.13); provas da entrega definidas pelo processo; telas do React Router 7 + Vite no indexador; conversar com a IA sobre o pedido antes de rodar; issues novas para mim; cartões do Kanban com altura padrão; o Bay envia a tarefa ao GitHub (decisões do usuário em 2026-12-15).
 - **Pronto quando:** o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR, mudando de coluna no board a cada passo; nada vai para o GitHub sem a minha aprovação.
 
 ### v0.15 — Bay que faz tudo

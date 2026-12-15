@@ -700,7 +700,7 @@ Mecanismo:
 - **Processo em arquivo:** `processo.yaml` nas fontes do projeto ou do workspace, com passos `bayeux`, `agente`, `equipe` e `usuario`. Sem arquivo vale o processo padrão, igual ao fluxo atual (`codigo` pela equipe, `aprovacao`, `publicar`): projeto sem processo não muda nada e os testes das versões anteriores passam sem alteração.
 - **Cópia congelada:** o processo é copiado para a tarefa quando ela começa (como a equipe); editar o arquivo vale para as próximas.
 - **Porta única:** `PortaGithubService` recebe toda escrita visível ao time que vem da orquestração ou do agente (push, PR, tirar de rascunho, comentário, campos da issue). Com a trava ligada, `publicar` e `tirar-rascunho` só rodam depois de um `aprovar-entrega` aprovado na mesma rodada, e comentário ou campo não declarado viram uma pergunta `github` com prévia. O que o usuário faz na tela não passa pela porta. Com a trava desligada (por projeto ou por passo), o passo roda direto, a tela avisa e o histórico registra cada escrita.
-- **Negação dura no agente:** as permissões negam `git push`, `git commit` nos worktrees de tarefa com processo, `gh pr *` e `gh api` que muta. O que o agente precisa vai por ferramentas do Bayeux (`entregar_para_revisao`, `mover_coluna`, `atualizar_campos_issue`), que passam pela porta.
+- **Negação dura no agente:** as permissões negam `git push`, `git commit`, `git worktree add`, `git checkout -b` e `git switch -c` em tarefa com processo, `gh pr *` e `gh api` que muta. O que o agente precisa vai por ferramentas do Bayeux (`entregar_para_revisao`, `mover_coluna`, `atualizar_campos_issue`), que passam pela porta.
 - **PR em rascunho:** `criarPr` com `draft` e `tirar-rascunho` pela mutação `markPullRequestReadyForReview`.
 
 **Consequência**
