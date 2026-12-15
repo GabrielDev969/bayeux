@@ -81,7 +81,7 @@ test.describe('v0.13 — tarefas e board', () => {
     git(pasta, 'commit', '-qm', 'inicial');
     git(pasta, 'remote', 'add', 'origin', `https://github.com/${REPO}.git`);
 
-    // No board: duas issues Ready do usuário com Priority, Story points e Target date, e uma de outra pessoa.
+    // No board: duas issues Ready do usuário com Priority, Size, Story points e Target date, e uma de outra pessoa.
     const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!.id;
     const em = '2026-12-10T10:00:00Z';
     for (const [numero, quem] of [
@@ -106,6 +106,7 @@ test.describe('v0.13 — tarefas e board', () => {
         valores: {
           [campo('Status')]: { valor: 'Ready', atualizadoEm: em },
           [campo('Priority')]: { valor: 'P1', atualizadoEm: em },
+          [campo('Size')]: { valor: 'M', atualizadoEm: em },
           [campo('Story points')]: { valor: '3', atualizadoEm: em },
           [campo('Target date')]: { valor: '2026-12-20', atualizadoEm: em },
         },
@@ -171,6 +172,10 @@ test.describe('v0.13 — tarefas e board', () => {
     await importar.getByRole('button', { name: 'Ler o board' }).click();
     await expect(importar.getByLabel('Status', { exact: true })).toHaveValue('Ready');
     await expect(importar.getByLabel('Responsável')).toHaveValue('@me');
+    // A lista de responsáveis tem o login conectado (do board) e o @me da visão.
+    const responsaveis = importar.getByLabel('Responsável').locator('option');
+    await expect(responsaveis.filter({ hasText: /^gabriel$/ })).toHaveCount(1);
+    await expect(responsaveis.filter({ hasText: /^@me$/ })).toHaveCount(1);
     await expect(importar.getByLabel('GitHub Project')).toHaveValue('org/1');
     await importar.getByRole('button', { name: 'Buscar' }).click();
     const encontradas = importar.getByRole('list', { name: 'Issues encontradas' });
@@ -187,6 +192,7 @@ test.describe('v0.13 — tarefas e board', () => {
         .getByRole('article', { name: new RegExp(`^${codigo} `) })
         .getByTestId('campos-do-cartao');
       await expect(campos).toContainText('P1');
+      await expect(campos.getByTitle('Tamanho')).toHaveText('M');
       await expect(campos).toContainText('3 pts');
       await expect(campos).toContainText('20/12');
     }
