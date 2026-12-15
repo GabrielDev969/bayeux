@@ -606,22 +606,32 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       }
       unidades.push(grupo.map((m) => ({ repo: m.repo, numero: m.numero, papel: 'filha' as const })));
     }
+    // Cada issue fica em uma tarefa só: grupos de `juntar` primeiro, depois raízes marcadas com as filhas e por fim as soltas.
+    const usadas = new Set(emGrupo);
     const filhasDe = (repo: string, numero: number): ItemProject[] =>
-      corpo.comFilhas ? [...itens.values()].filter((i) => i.issue.pai && chave(i.issue.pai.repo, i.issue.pai.numero) === chave(repo, numero)) : [];
-    const filhasMarcadas = new Set<string>();
-    for (const i of pedidas.values()) {
-      if (emGrupo.has(chave(i.repo, i.numero))) continue;
-      for (const f of filhasDe(i.repo, i.numero)) filhasMarcadas.add(chave(f.issue.repo, f.issue.numero));
+      corpo.comFilhas
+        ? [...itens.values()].filter((i) => !i.issue.fechada && i.issue.pai && chave(i.issue.pai.repo, i.issue.pai.numero) === chave(repo, numero))
+        : [];
+    // Quem é filha de outra marcada vem depois, para a raiz de cima levar a unidade.
+    const filhaDeMarcada = (i: { repo: string; numero: number }): number => {
+      const pai = itens.get(chave(i.repo, i.numero))?.issue.pai;
+      return pai && pedidas.has(chave(pai.repo, pai.numero)) ? 1 : 0;
+    };
+    const ordem = [...pedidas.values()].sort((a, b) => filhaDeMarcada(a) - filhaDeMarcada(b));
+    for (const i of ordem) {
+      const k = chave(i.repo, i.numero);
+      if (usadas.has(k)) continue;
+      const filhas = filhasDe(i.repo, i.numero).filter((f) => !usadas.has(chave(f.issue.repo, f.issue.numero)));
+      if (!filhas.length) continue;
+      usadas.add(k);
+      for (const f of filhas) usadas.add(chave(f.issue.repo, f.issue.numero));
+      unidades.push([{ repo: i.repo, numero: i.numero, papel: 'raiz' }, ...filhas.map((f) => ({ repo: f.issue.repo, numero: f.issue.numero, papel: 'filha' as const }))]);
     }
     for (const i of pedidas.values()) {
       const k = chave(i.repo, i.numero);
-      if (emGrupo.has(k)) continue;
-      const filhas = filhasDe(i.repo, i.numero);
-      if (!filhas.length) {
-        if (!filhasMarcadas.has(k)) unidades.push([{ repo: i.repo, numero: i.numero, papel: 'filha' }]);
-        continue;
-      }
-      unidades.push([{ repo: i.repo, numero: i.numero, papel: 'raiz' }, ...filhas.map((f) => ({ repo: f.issue.repo, numero: f.issue.numero, papel: 'filha' as const }))]);
+      if (usadas.has(k)) continue;
+      usadas.add(k);
+      unidades.push([{ repo: i.repo, numero: i.numero, papel: 'filha' }]);
     }
     return unidades;
   }
@@ -685,11 +695,8 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       const ligados = unidade.filter((m) => ligadas.has(chave(m.repo, m.numero)));
       const novos = unidade.filter((m) => !ligadas.has(chave(m.repo, m.numero)));
       const tarefasLigadas = [...new Set(ligados.map((m) => ligadas.get(chave(m.repo, m.numero))!.tarefaId))];
-      if (novos.length && ligados.length) {
-        // Raiz já importada: as filhas novas entram na tarefa dela.
-        const alvo = ligadas.get(chave(ligados[0]!.repo, ligados[0]!.numero))!.tarefaId;
-        if (quadro && ctx) for (const m of novos) this.ligarMembro(dono, quadro, ctx, alvo, m, itens, repos);
-      } else if (novos.length) {
+      // Nunca se junta issue nova a uma tarefa que já existe: as ligadas ficam onde estão.
+      if (novos.length) {
         const criada = await this.criarTarefa(projetoId, dono, quadro, ctx, novos, dadosDe, itens, corpo, repos, repoDoProjeto);
         novas.add(criada);
         resultado.push(criada);
@@ -697,7 +704,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       // Sem board não há o que atualizar: a issue já importada fica como está.
       if (quadro && ctx) {
         for (const id of tarefasLigadas) {
-          this.atualizar(projetoId, dono, quadro, ctx, id, unidade, itens, repos);
+          this.atualizar(projetoId, dono, quadro, ctx, id, unidade, itens, repos, ligadas);
           if (!resultado.includes(id)) resultado.push(id);
         }
       }
@@ -716,13 +723,16 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     return (status ? quadro.colunas.find((c) => c.nome === status)?.id : undefined) ?? quadro.reserva ?? null;
   }
 
-  /** Liga a issue (com o item do board) à tarefa; sem item no board, nada a ligar. */
-  private ligarMembro(dono: string, quadro: QuadroBoard, ctx: ContextoBoard, tarefaId: string, m: Membro, itens: ItensPorIssue, repos: RepoComGithub[] | null): void {
+  /** Liga a issue à tarefa (linha em `tarefas_issues`); com o item do board, também coluna e valores. */
+  private ligarMembro(dono: string, quadro: QuadroBoard | null, ctx: ContextoBoard | null, tarefaId: string, m: Membro, issue: IssueRemota, itens: ItensPorIssue, repos: RepoComGithub[] | null): void {
     const item = itens.get(chave(m.repo, m.numero));
-    if (!item) return;
-    const pontos = camposDoItem(ctx, item, []).campos.pontos;
     const repoId = repos?.find((r) => r.repo?.toLowerCase() === m.repo.toLowerCase())?.repoId ?? '';
-    this.board.ligarItem({ dono, quadroId: quadro.id, tarefaId, repoId, item, colunaId: this.colunaDoItem(quadro, ctx, item), pontos, papel: m.papel });
+    if (item && quadro && ctx) {
+      const pontos = camposDoItem(ctx, item, []).campos.pontos;
+      this.board.ligarItem({ dono, quadroId: quadro.id, tarefaId, repoId, item, colunaId: this.colunaDoItem(quadro, ctx, item), pontos, papel: m.papel });
+    } else {
+      this.board.ligarIssue({ dono, tarefaId, repoId, repo: m.repo, numero: m.numero, url: issue.url, papel: m.papel });
+    }
   }
 
   private async criarTarefa(
@@ -769,10 +779,8 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       origem,
     );
     const id = criada.tarefa.id;
-    if (quadro && ctx) {
-      for (const m of membros) this.ligarMembro(dono, quadro, ctx, id, m, itens, repos);
-      if (lidos) this.board.gravarCamposDoBoard(id, lidos.camposDoBoard);
-    }
+    membros.forEach((m, i) => this.ligarMembro(dono, quadro, ctx, id, m, dados[i]!.issue, itens, repos));
+    if (quadro && ctx && lidos) this.board.gravarCamposDoBoard(id, lidos.camposDoBoard);
     return id;
   }
 
@@ -786,9 +794,14 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     unidade: Membro[],
     itens: ItensPorIssue,
     repos: RepoComGithub[] | null,
+    ligadas: Map<string, { tarefaId: string; codigo: string }>,
   ): void {
     const linhas = this.banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, tarefaId)).all();
-    const daTarefa = [...linhas.map((l) => ({ repo: l.repo, numero: l.numero, papel: l.papel })), ...unidade.filter((m) => !linhas.some((l) => chave(l.repo, l.numero) === chave(m.repo, m.numero)))];
+    // Só as issues desta tarefa: as de outra (ou a raiz dela) não mexem nos campos nem na coluna daqui.
+    const daTarefa = [
+      ...linhas.map((l) => ({ repo: l.repo, numero: l.numero, papel: l.papel })),
+      ...unidade.filter((m) => ligadas.get(chave(m.repo, m.numero))?.tarefaId === tarefaId && !linhas.some((l) => chave(l.repo, l.numero) === chave(m.repo, m.numero))),
+    ];
     // Uma issue só tem um board (v0.13): a que já está noutro fica nele.
     const livres = daTarefa.filter((m) => {
       const l = linhas.find((x) => chave(x.repo, x.numero) === chave(m.repo, m.numero));
@@ -813,7 +826,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
           .set({ itemId: item.itemId, issueId: item.issue.issueId, pontos, colunaId, valores: JSON.stringify(item.valores), sincronizadaEm: new Date().toISOString() })
           .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.repo, existe.repo), eq(tarefasIssues.numero, existe.numero)))
           .run();
-      } else this.ligarMembro(dono, quadro, ctx, tarefaId, m, itens, repos);
+      } else this.ligarMembro(dono, quadro, ctx, tarefaId, m, item.issue, itens, repos);
     }
   }
 }

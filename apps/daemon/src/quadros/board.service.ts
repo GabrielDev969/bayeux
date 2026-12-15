@@ -226,6 +226,15 @@ export class BoardService {
     this.banco.update(tarefas).set({ camposDoBoard: JSON.stringify(lista) }).where(eq(tarefas.id, tarefaId)).run();
   }
 
+  /** Liga uma issue que não é item de board à tarefa: sem item nem quadro, só para saber que ela já foi importada. */
+  ligarIssue(p: { dono: string; tarefaId: string; repoId: string; repo: string; numero: number; url: string; papel: 'filha' | 'raiz' }): void {
+    this.banco
+      .insert(tarefasIssues)
+      .values({ tarefaId: p.tarefaId, projetoId: p.dono, repo: p.repo, numero: p.numero, repoId: p.repoId, url: p.url, issueId: '', itemId: null, quadroId: null, pontos: null, papel: p.papel, colunaId: null, valores: '{}', sincronizadaEm: null })
+      .onConflictDoNothing()
+      .run();
+  }
+
   /**
    * Liga o item do Project à tarefa: linha em `tarefas_issues` (com os valores lidos) e, havendo coluna, a coluna
    * da tarefa no quadro. Uma linha que já existe só muda se for desta tarefa e estiver fora de qualquer quadro.
