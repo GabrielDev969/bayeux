@@ -30,6 +30,7 @@ import { OrigemTarefa, PainelGitTarefa } from '@/git/PainelGitTarefa';
 import { AbaPr } from '@/git/AbaPr';
 import { useGitDaTarefa } from '@/git/useGitDaTarefa';
 import { SecaoEquipe } from './SecaoEquipe';
+import { Carregando } from '@/componentes/Carregando';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
@@ -40,16 +41,16 @@ const ROTULO_ORIGEM = {
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
 /** Página de uma tarefa: status, lugares, prompt editável, entregáveis e histórico. */
-/** Prompt | PR #N: a aba do PR aparece quando a tarefa já abriu um (ajuste da v0.9). */
-function AbasDaTarefa({
-  aba,
-  aoMudar,
-  numeroPr,
-}: {
-  aba: 'prompt' | 'pr';
-  aoMudar: (a: 'prompt' | 'pr') => void;
-  numeroPr: number;
-}) {
+/** Prompt | PR #N: a aba do PR aparece quando a tarefa já abriu um (ajuste da v0.9); no workspace, uma por PR (v0.12). */
+interface AbaDePr {
+  /** `''` na tarefa de um repositório só. */
+  repoId: string;
+  numero: number;
+}
+
+type AbaTarefa = 'prompt' | { repoId: string };
+
+function AbasDaTarefa({ aba, aoMudar, prs }: { aba: AbaTarefa; aoMudar: (a: AbaTarefa) => void; prs: AbaDePr[] }) {
   const classe = (ativa: boolean) =>
     `rounded-md px-2.5 py-1 text-[13px] ${ativa ? 'bg-item-ativo font-medium text-texto' : 'text-texto-2 hover:bg-superficie-2 hover:text-texto'}`;
   return (
@@ -67,15 +68,22 @@ function AbasDaTarefa({
       >
         Prompt
       </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={aba === 'pr'}
-        className={classe(aba === 'pr')}
-        onClick={() => aoMudar('pr')}
-      >
-        PR #{numeroPr}
-      </button>
+      {prs.map((pr) => {
+        const ativa = aba !== 'prompt' && aba.repoId === pr.repoId;
+        return (
+          <button
+            key={pr.repoId}
+            type="button"
+            role="tab"
+            aria-selected={ativa}
+            className={classe(ativa)}
+            onClick={() => aoMudar({ repoId: pr.repoId })}
+          >
+            PR #{pr.numero}
+            {pr.repoId ? ` · ${pr.repoId}` : ''}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -87,8 +95,12 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [aba, setAba] = useState<'prompt' | 'pr'>('prompt');
-  const [git] = useGitDaTarefa(projetoId, tarefaId);
+  const [aba, setAba] = useState<AbaTarefa>('prompt');
+  const { git, repositorios } = useGitDaTarefa(projetoId, tarefaId);
+  const prs: AbaDePr[] = git?.pr
+    ? [{ repoId: '', numero: git.pr.numero }]
+    : repositorios.flatMap((r) => (r.pr ? [{ repoId: r.repoId, numero: r.pr.numero }] : []));
+  const prAberto = aba === 'prompt' ? undefined : prs.find((p) => p.repoId === aba.repoId);
   const { copiado, copiar } = useCopiar();
 
   const promptAtual = useRef<string | null>(null);
@@ -168,7 +180,7 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
   if (!detalhe) {
     return (
       <div className="px-6 py-6">
-        {erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}
+        {erro ? <Aviso>{erro}</Aviso> : <Carregando />}
       </div>
     );
   }
@@ -233,14 +245,14 @@ export function TelaTarefa({ projetoId, tarefaId }: { projetoId: string; tarefaI
       )}
 
       <div className="flex min-h-0 flex-1">
-        {aba === 'pr' && git?.pr ? (
-          <section aria-label={`PR #${git.pr.numero}`} className="flex min-w-0 flex-1 flex-col">
-            <AbasDaTarefa aba={aba} aoMudar={setAba} numeroPr={git.pr.numero} />
-            <AbaPr projetoId={projetoId} tarefaId={tarefa.id} />
+        {prAberto ? (
+          <section aria-label={`PR #${prAberto.numero}${prAberto.repoId ? ` de ${prAberto.repoId}` : ''}`} className="flex min-w-0 flex-1 flex-col">
+            <AbasDaTarefa aba={aba} aoMudar={setAba} prs={prs} />
+            <AbaPr key={prAberto.repoId} projetoId={projetoId} tarefaId={tarefa.id} repoId={prAberto.repoId || undefined} />
           </section>
         ) : (
           <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
-            {git?.pr && <AbasDaTarefa aba="prompt" aoMudar={setAba} numeroPr={git.pr.numero} />}
+            {prs.length > 0 && <AbasDaTarefa aba="prompt" aoMudar={setAba} prs={prs} />}
             <div className="flex items-center gap-2 px-4 py-2">
               <span className="text-[13px] font-medium text-texto">Prompt</span>
               <span className="truncate font-mono text-[11px] text-texto-2">

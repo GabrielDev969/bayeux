@@ -7,14 +7,14 @@ import {
   type Tarefa,
   type VerificacaoDoProjeto,
 } from '@bayeux/core';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { execFile } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { projetos } from '../banco/schema';
 import { gravar } from '../comum/arquivos';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe } from '../comum/projeto';
 import { gerenciadorDe, type Gerenciador } from '../instrucoes/contexto';
 import { arquivosAlterados } from './entrega';
 
@@ -143,6 +143,19 @@ export class VerificacaoService {
     return { config, confirmadaEm: linha?.verificacaoConfirmadaEm ?? null };
   }
 
+  /**
+   * Comandos de um repositório do workspace (v0.12): os confirmados no projeto dele, quando houver (cada
+   * repositório tem os seus scripts); senão, a lista do workspace. Detectados sem confirmação nunca rodam (D-018).
+   */
+  private configDoRepositorio(workspaceId: string, repoId: string): { config: ConfigVerificacao; confirmadaEm: string | null } {
+    const filho = this.banco
+      .select({ id: projetos.id, confirmadaEm: projetos.verificacaoConfirmadaEm })
+      .from(projetos)
+      .where(and(eq(projetos.workspaceId, workspaceId), eq(projetos.repoId, repoId)))
+      .get();
+    return filho?.confirmadaEm ? this.config(filho.id) : this.config(workspaceId);
+  }
+
   /** Comandos sugeridos pelo `package.json` da raiz; nada roda até o usuário confirmar. */
   async detectar(caminho: string): Promise<{ comandos: ComandoVerificacao[]; gerenciador: Gerenciador | null }> {
     type Pkg = { scripts?: Record<string, unknown>; packageManager?: unknown };
@@ -202,9 +215,19 @@ export class VerificacaoService {
   /**
    * Roda a verificação no worktree da tarefa e grava `verificacao.md` na pasta dela. Se o agente mexeu em
    * manifestos, lockfiles ou config do gerenciador, nada roda até o usuário liberar (`liberada`).
+   * Tarefa de workspace (v0.12): `raizTarefa` é onde fica a pasta da tarefa (fora do worktree) e `repoId`
+   * escolhe os comandos do repositório (`configDoRepositorio`).
    */
-  async rodar(tarefa: Tarefa, raiz: string, base?: string, liberada = false): Promise<ResultadoVerificacao> {
-    const { config, confirmadaEm } = this.config(tarefa.projetoId);
+  async rodar(
+    tarefa: Tarefa,
+    raiz: string,
+    base?: string,
+    liberada = false,
+    opcoes: { raizTarefa?: string; repoId?: string } = {},
+  ): Promise<ResultadoVerificacao> {
+    const raizTarefa = opcoes.raizTarefa ?? raiz;
+    const { config, confirmadaEm } = opcoes.repoId ? this.configDoRepositorio(tarefa.projetoId, opcoes.repoId) : this.config(tarefa.projetoId);
+    const pastaDados = dadosDe(this.banco, buscarProjeto(this.banco, tarefa.projetoId)).relativa;
     const resultado: ResultadoVerificacao = {
       rodou: false,
       aConfirmar: [],
@@ -217,7 +240,7 @@ export class VerificacaoService {
     };
     if (!confirmadaEm) return resultado;
     if (!liberada && config.comandos.length) {
-      const sensiveis = (await arquivosAlterados(raiz, base)).arquivos.map((a) => a.caminho).filter(ehArquivoSensivel);
+      const sensiveis = (await arquivosAlterados(raiz, pastaDados, base)).arquivos.map((a) => a.caminho).filter(ehArquivoSensivel);
       if (sensiveis.length) {
         resultado.aConfirmar = sensiveis;
         return resultado;
@@ -241,7 +264,7 @@ export class VerificacaoService {
     }
 
     if (config.gitleaks) {
-      const alterados = (await arquivosAlterados(raiz, base)).arquivos.filter((a) => a.situacao !== 'removido');
+      const alterados = (await arquivosAlterados(raiz, pastaDados, base)).arquivos.filter((a) => a.situacao !== 'removido');
       const teste = await rodar(['gitleaks', 'version'], raiz, 10_000);
       if (teste.naoEncontrado) {
         resultado.gitleaks.aviso = 'gitleaks não está instalado: a busca de segredos não rodou (instale com `brew install gitleaks`).';
@@ -279,7 +302,7 @@ export class VerificacaoService {
       resultado.falha = `A verificação determinística falhou depois da execução:\n\n${partes.join('\n\n')}`;
     }
     resultado.relatorio = relatorio(tarefa.codigo, resultado);
-    await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_VERIFICACAO}`, resultado.relatorio);
+    await gravar(raizTarefa, `${tarefa.pasta}/${ARQUIVO_VERIFICACAO}`, resultado.relatorio);
     return resultado;
   }
 }

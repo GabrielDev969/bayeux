@@ -252,6 +252,45 @@ describe('conexão com o GitHub', () => {
     );
     expect(ok).toMatchObject({ conectado: true, login: 'gabriel', origem: 'token' });
   });
+
+  it('token recusado pelo GitHub (401): deixa de aparecer conectado e explica o que fazer', async () => {
+    const c = await montar();
+    await conectarPorToken(c);
+    github.tokenRevogado = true;
+    try {
+      const r = await c.http.get('/github/repositorios').set(c.amb.auth).expect(400);
+      expect(r.body.mensagem).toMatch(/expirou ou foi revogado/);
+      expect(r.body.mensagem).not.toMatch(/Bad credentials/);
+      const e = ConexaoGithub.parse((await c.http.get('/github').set(c.amb.auth).expect(200)).body);
+      expect(e).toMatchObject({ conectado: false, login: null });
+      expect(e.erro).toMatch(/Conecte de novo/);
+      expect(c.amb.cofre.itens.has('integracao:github')).toBe(false);
+    } finally {
+      github.tokenRevogado = false;
+    }
+  });
+
+  it('GitHub App com tokens que expiram: avisa como desligar a expiração', async () => {
+    const c = await montar();
+    github.expiraNoLogin = 28_800;
+    try {
+      await c.http
+        .put('/github/config')
+        .set(c.amb.auth)
+        .send({ clientId: 'Iv1.teste' })
+        .expect(200);
+      await c.http.post('/github/login').set(c.amb.auth).expect(200);
+      const e = await esperar(async () => {
+        const x = ConexaoGithub.parse(
+          (await c.http.get('/github').set(c.amb.auth).expect(200)).body,
+        );
+        return x.conectado && x.erro ? x : undefined;
+      });
+      expect(e.erro).toMatch(/User-to-server token expiration/);
+    } finally {
+      github.expiraNoLogin = null;
+    }
+  });
 });
 
 describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quando da v0.9)', () => {
@@ -825,7 +864,7 @@ describe('tarefa termina com PR aberto e CI que falha leva a Falhou (Pronto quan
     expect(
       (await http.get(`/projetos/${projetoId}/tarefas/${tarefa.id}/git`).set(amb.auth).expect(200))
         .body,
-    ).toEqual({ git: null });
+    ).toEqual({ git: null, repositorios: [] });
   });
 });
 

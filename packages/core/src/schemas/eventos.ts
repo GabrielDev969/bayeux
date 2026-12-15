@@ -8,6 +8,7 @@ import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
 import { MensagemQuadro, Orquestracao } from './equipes.js';
+import { EventoClone } from './workspace.js';
 import { AcaoBay, EstadoFala, EstadoVoz, MensagemBay } from './bay.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
@@ -122,6 +123,8 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('bay.fala'), fala: EstadoFala }),
   /** O Bay anuncia algo (v0.11); `falar`: interruptor e categoria ligados e fora do horário de silêncio. */
   z.object({ tipo: z.literal('bay.aviso'), conversaId: z.uuid(), mensagem: MensagemBay, falar: z.boolean() }),
+  /** Clone de um repositório para o workspace: andamento, fim e erro (v0.12). */
+  EventoClone,
 ]);
 export type Evento = z.infer<typeof Evento>;
 

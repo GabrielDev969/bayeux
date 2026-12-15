@@ -3,17 +3,18 @@ import { EventosModule } from '../eventos/eventos.module';
 import { GrafoModule } from '../grafo/grafo.module';
 import { NotificacoesModule } from '../notificacoes/notificacoes.module';
 import { TarefasModule } from '../tarefas/tarefas.module';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { CiService } from './ci.service';
 import { GitProjetoController, GithubController } from './git.controller';
 import { GitService } from './git.service';
-import { GithubService } from './github.service';
+import { GithubModule } from './github.module';
 import { IssuesService } from './issues.service';
 import { PrService } from './pr.service';
 
 @Module({
-  imports: [EventosModule, TarefasModule, GrafoModule, NotificacoesModule],
+  imports: [EventosModule, TarefasModule, GrafoModule, NotificacoesModule, GithubModule, WorkspacesModule],
   controllers: [GithubController, GitProjetoController],
-  providers: [GithubService, GitService, CiService, IssuesService, PrService],
-  exports: [GitService, GithubService, PrService],
+  providers: [GitService, CiService, IssuesService, PrService],
+  exports: [GitService, GithubModule, PrService],
 })
 export class GitModule {}

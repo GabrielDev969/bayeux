@@ -1,9 +1,7 @@
-import { PASTA_BAYEUX } from '@bayeux/core';
 import { slug } from '@bayeux/indexer';
 import { gravar, lerTexto } from '../comum/arquivos';
 import { MEMORIAS, memoriaInicial } from '../instrucoes/modelos';
 
-export const PASTA_MEMORIA = `${PASTA_BAYEUX}/memoria`;
 const TAMANHO_TITULO = 70;
 
 /** `Decisões` → `decisoes.md`; o assunto vira o nome do arquivo. */
@@ -40,6 +38,7 @@ export function inserirEntrada(conteudo: string, entrada: string): string {
 /** Acrescenta uma entrada datada em `.bayeux/memoria/<assunto>.md` (cria o arquivo se faltar). Devolve o caminho. */
 export async function registrarMemoria(
   raiz: string,
+  pastaDados: string,
   assunto: string,
   texto: string,
   codigoTarefa: string,
@@ -47,7 +46,7 @@ export async function registrarMemoria(
 ): Promise<string> {
   const arquivo = arquivoDaMemoria(assunto);
   if (!arquivo) throw new Error('O assunto precisa ter letras ou números.');
-  const caminho = `${PASTA_MEMORIA}/${arquivo}`;
+  const caminho = `${pastaDados}/memoria/${arquivo}`;
   const atual = (await lerTexto(raiz, caminho)) ?? cabecalhoNovo(arquivo, assunto);
   const dia = data.toISOString().slice(0, 10);
   const entrada = `### ${dia} — ${titulo(texto)}\n\n${texto.trim()}\n\n_Registrado pelo agente na tarefa ${codigoTarefa}._`;

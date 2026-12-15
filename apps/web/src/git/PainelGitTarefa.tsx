@@ -1,14 +1,15 @@
 'use client';
 
-import { ROTULO_DECISAO_PR, ROTULO_ESTADO_CI, type EstadoCheck, type GitDoProjeto, type GitTarefa, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
-import { Check, CircleAlert, CircleDashed, ExternalLink, GitBranch, GitPullRequest, Minus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
+import { ROTULO_DECISAO_PR, ROTULO_ESTADO_CI, type EstadoCheck, type GitDoProjeto, type GitTarefa, type PreviaPublicacao, type Tarefa, type TarefaDetalhe } from '@bayeux/core';
+import { Check, CircleAlert, CircleDashed, ExternalLink, FolderGit2, GitBranch, GitPullRequest, Minus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
+import { repositoriosComCiFalho, soSemMudancasComWorktree } from './estado';
 import { useGitDaTarefa } from './useGitDaTarefa';
-import { MarkdownDoPr, usePreviaPublicacao } from './PreviaPublicacao';
+import { MarkdownDoPr, usePreviaPublicacao, usePreviasDosRepositorios } from './PreviaPublicacao';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
@@ -109,32 +110,39 @@ function GitSemBranch({ projetoId }: { projetoId: string }) {
   );
 }
 
-export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: string; tarefaId: string; aoErro: (m: string) => void }) {
-  const { cliente } = useApp();
-  const [git, setGit, carregado] = useGitDaTarefa(projetoId, tarefaId);
-  const [ocupado, setOcupado] = useState<'publicar' | 'ci' | 'worktree' | null>(null);
-  const [confirmando, setConfirmando] = useState(false);
-  // Descrição do PR, montada dos entregáveis do worktree (como foi enviada).
-  const previa = usePreviaPublicacao(projetoId, tarefaId, !!git?.pr && !!git.worktree, git?.pr ? `${git.pr.numero}` : undefined);
-  if (!cliente) return null;
-  if (!git) return carregado ? <GitSemBranch projetoId={projetoId} /> : null;
+type Acao = 'publicar' | 'ci' | 'worktree';
 
-  async function executar(qual: 'publicar' | 'ci' | 'worktree', acao: () => Promise<GitTarefa | null>, padrao: string) {
-    setOcupado(qual);
-    try {
-      setGit(await acao());
-    } catch (e) {
-      aoErro(mensagem(e, padrao));
-    } finally {
-      setOcupado(null);
-      setConfirmando(false);
-    }
-  }
+/** Descrição do PR, montada dos entregáveis do worktree (como foi enviada). */
+function DescricaoPr({ previa }: { previa: PreviaPublicacao | null }) {
+  if (!previa) return null;
+  return (
+    <details className="text-[12px]">
+      <summary className="cursor-pointer text-texto-2 hover:text-texto">Descrição do PR</summary>
+      <p className="mt-1 font-mono text-[11px] text-texto-2">{previa.tituloCommit}</p>
+      <div className="mt-1">
+        <MarkdownDoPr texto={previa.corpoPr} />
+      </div>
+    </details>
+  );
+}
 
+/** Branch, worktree, erro de publicação, PR e CI de um git (o da tarefa, ou o de um repositório do workspace). */
+function BlocoGit({
+  git,
+  ocupado,
+  aoPublicar,
+  aoVerificarCi,
+  descricaoPr,
+}: {
+  git: GitTarefa;
+  ocupado: Acao | null;
+  aoPublicar: () => void;
+  aoVerificarCi: () => void;
+  descricaoPr?: React.ReactNode;
+}) {
   const ci = git.ci;
   return (
     <>
-      <Titulo>Git</Titulo>
       <div className="flex flex-col gap-1">
         <span className="flex min-w-0 items-center gap-1.5 text-texto" title={git.branch}>
           <GitBranch size={13} strokeWidth={1.5} className="shrink-0 text-texto-2" />
@@ -149,6 +157,12 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
             {git.worktree}
           </span>
         )}
+        {git.semMudancas && (
+          <p className="text-[12px] text-texto-2">
+            Sem mudanças: o agente não mexeu neste repositório, que ficou sem commit e sem PR.
+            {git.worktree ? ' O worktree fica até você removê-lo.' : ''}
+          </p>
+        )}
       </div>
 
       {git.erroPublicacao && (
@@ -157,7 +171,7 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
             <CircleAlert size={14} strokeWidth={1.5} className="mt-px shrink-0 text-status-falhou" />
             {git.erroPublicacao}
           </p>
-          <Botao tamanho="pequeno" disabled={ocupado !== null} onClick={() => void executar('publicar', () => cliente.publicarTarefa(projetoId, tarefaId), 'Não foi possível abrir o PR.')}>
+          <Botao tamanho="pequeno" disabled={ocupado !== null} onClick={aoPublicar}>
             <RefreshCw size={14} strokeWidth={1.5} /> {ocupado === 'publicar' ? 'Enviando…' : 'Tentar de novo'}
           </Botao>
         </div>
@@ -174,15 +188,7 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
             )}
             <ExternalLink size={12} strokeWidth={1.5} className="text-texto-2" />
           </a>
-          {previa && (
-            <details className="text-[12px]">
-              <summary className="cursor-pointer text-texto-2 hover:text-texto">Descrição do PR</summary>
-              <p className="mt-1 font-mono text-[11px] text-texto-2">{previa.tituloCommit}</p>
-              <div className="mt-1">
-                <MarkdownDoPr texto={previa.corpoPr} />
-              </div>
-            </details>
-          )}
+          {descricaoPr}
           {ci && (
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
@@ -192,17 +198,17 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
                     tamanho="icone"
                     variante="fantasma"
                     className="size-6"
-                    aria-label="Verificar o CI agora"
+                    aria-label={git.repoId ? `Verificar o CI de ${git.repoId} agora` : 'Verificar o CI agora'}
                     title="Verificar o CI agora"
                     disabled={ocupado !== null}
-                    onClick={() => void executar('ci', () => cliente.verificarCi(projetoId, tarefaId), 'Não foi possível ler o CI.')}
+                    onClick={aoVerificarCi}
                   >
                     <RefreshCw size={12} strokeWidth={1.5} className={cn(ocupado === 'ci' && 'animate-spin')} />
                   </Botao>
                 )}
               </div>
               {ci.checks.length > 0 && (
-                <ul className="flex flex-col gap-0.5" aria-label="Checks do CI">
+                <ul className="flex flex-col gap-0.5" aria-label={git.repoId ? `Checks do CI de ${git.repoId}` : 'Checks do CI'}>
                   {ci.checks.map((c) => (
                     <li key={c.nome} className="flex items-start gap-1.5 text-[12px]">
                       <IconeCheck estado={c.estado} />
@@ -227,30 +233,149 @@ export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: st
           )}
         </div>
       )}
+    </>
+  );
+}
 
-      {git.worktree &&
-        (confirmando ? (
-          <div className="mt-2 flex flex-col gap-1.5">
-            <p className="text-[12px] text-texto">Remover o worktree? O que não foi commitado nele se perde; a branch fica.</p>
-            <div className="flex gap-2">
-              <Botao
-                tamanho="pequeno"
-                variante="perigo"
-                disabled={ocupado !== null}
-                onClick={() => void executar('worktree', () => cliente.removerWorktree(projetoId, tarefaId), 'Não foi possível remover o worktree.')}
-              >
-                Remover
-              </Botao>
-              <Botao tamanho="pequeno" variante="fantasma" onClick={() => setConfirmando(false)}>
-                Cancelar
-              </Botao>
-            </div>
-          </div>
-        ) : (
-          <Botao tamanho="pequeno" variante="fantasma" className="mt-2 self-start" onClick={() => setConfirmando(true)}>
-            <Trash2 size={14} strokeWidth={1.5} /> Remover worktree
-          </Botao>
-        ))}
+/** Confirmação do "Remover worktree": num workspace, remove o de todos os repositórios da tarefa. */
+function RemoverWorktree({
+  workspace,
+  ocupado,
+  aoRemover,
+}: {
+  workspace: boolean;
+  ocupado: Acao | null;
+  aoRemover: () => Promise<void>;
+}) {
+  const [confirmando, setConfirmando] = useState(false);
+  if (!confirmando)
+    return (
+      <Botao tamanho="pequeno" variante="fantasma" className="mt-2 self-start" onClick={() => setConfirmando(true)}>
+        <Trash2 size={14} strokeWidth={1.5} /> {workspace ? 'Remover os worktrees' : 'Remover worktree'}
+      </Botao>
+    );
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      <p className="text-[12px] text-texto">
+        {workspace
+          ? 'Remover os worktrees de todos os repositórios desta tarefa? O que não foi commitado em cada um deles se perde; as branches ficam.'
+          : 'Remover o worktree? O que não foi commitado nele se perde; a branch fica.'}
+      </p>
+      <div className="flex gap-2">
+        <Botao tamanho="pequeno" variante="perigo" disabled={ocupado !== null} onClick={() => void aoRemover().finally(() => setConfirmando(false))}>
+          Remover
+        </Botao>
+        <Botao tamanho="pequeno" variante="fantasma" onClick={() => setConfirmando(false)}>
+          Cancelar
+        </Botao>
+      </div>
+    </div>
+  );
+}
+
+export function PainelGitTarefa({ projetoId, tarefaId, aoErro }: { projetoId: string; tarefaId: string; aoErro: (m: string) => void }) {
+  const { cliente } = useApp();
+  const { git, repositorios, carregado, definir, recarregar } = useGitDaTarefa(projetoId, tarefaId);
+  const [ocupado, setOcupado] = useState<Acao | null>(null);
+  // Descrição do PR, montada dos entregáveis do worktree (como foi enviada).
+  const previa = usePreviaPublicacao(projetoId, tarefaId, !!git?.pr && !!git.worktree, git?.pr ? `${git.pr.numero}` : undefined);
+  const comPrs = repositorios.filter((r) => r.pr && r.worktree);
+  const previasDosRepos = usePreviasDosRepositorios(projetoId, tarefaId, comPrs.length > 0, comPrs.map((r) => `${r.repoId}#${r.pr!.numero}`).join(','));
+  if (!cliente) return null;
+  const workspace = repositorios.length > 0;
+  if (!git && !workspace) return carregado ? <GitSemBranch projetoId={projetoId} /> : null;
+
+  async function executar(qual: Acao, acao: () => Promise<unknown>, padrao: string) {
+    setOcupado(qual);
+    try {
+      await acao();
+    } catch (e) {
+      aoErro(mensagem(e, padrao));
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  /** Relê o git da tarefa depois de uma ação que deu certo; se só a releitura falhar, diz isso (a ação valeu). */
+  const reler = async (feito: string) => {
+    try {
+      await recarregar();
+    } catch (e) {
+      aoErro(`${feito}, mas não foi possível atualizar o painel do git: ${mensagem(e, 'erro ao ler o daemon')}. Abra a tarefa de novo.`);
+    }
+  };
+  // Publicar e remover worktree devolvem só um repositório: relê o git da tarefa inteira.
+  const publicar = () =>
+    void executar(
+      'publicar',
+      async () => {
+        await cliente.publicarTarefa(projetoId, tarefaId);
+        await reler(workspace ? 'Os PRs foram enviados' : 'O PR foi enviado');
+      },
+      workspace ? 'Não foi possível abrir os PRs.' : 'Não foi possível abrir o PR.',
+    );
+  const verificarCi = () => void executar('ci', async () => definir(await cliente.verificarCi(projetoId, tarefaId)), 'Não foi possível ler o CI.');
+  const removerWorktree = () =>
+    executar(
+      'worktree',
+      async () => {
+        await cliente.removerWorktree(projetoId, tarefaId);
+        await reler(workspace ? 'Os worktrees foram removidos' : 'O worktree foi removido');
+      },
+      workspace ? 'Não foi possível remover os worktrees.' : 'Não foi possível remover o worktree.',
+    );
+
+  if (workspace) {
+    const ciFalho = repositoriosComCiFalho(repositorios);
+    return (
+      <>
+        <Titulo>Git · repositórios</Titulo>
+        {ciFalho.length > 0 && (
+          <p role="status" className="mb-1 flex items-center gap-1.5 text-[12px] text-texto">
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-status-falhou" />
+            CI falhou em {ciFalho.join(', ')}
+          </p>
+        )}
+        {soSemMudancasComWorktree(repositorios) && (
+          <p className="mb-1 text-[12px] text-texto-2">
+            Nenhum repositório teve mudanças: não houve commit nem PR. Os worktrees ficam até você removê-los.
+          </p>
+        )}
+        <ul className="flex flex-col gap-3" aria-label="Git de cada repositório">
+          {repositorios.map((r) => (
+            <li key={r.repoId} className="flex flex-col rounded-lg border border-borda px-2.5 py-2">
+              <h3 className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-texto">
+                <FolderGit2 size={13} strokeWidth={1.5} className="shrink-0 text-texto-2" />
+                {r.repoId}
+                {r.repo && <span className="truncate font-normal text-texto-2">· {r.repo}</span>}
+              </h3>
+              <BlocoGit
+                git={r}
+                ocupado={ocupado}
+                aoPublicar={publicar}
+                aoVerificarCi={verificarCi}
+                descricaoPr={<DescricaoPr previa={previasDosRepos?.find((p) => p.repoId === r.repoId) ?? null} />}
+              />
+            </li>
+          ))}
+        </ul>
+        {repositorios.some((r) => r.worktree) && <RemoverWorktree workspace ocupado={ocupado} aoRemover={removerWorktree} />}
+      </>
+    );
+  }
+
+  const unico = git!;
+  return (
+    <>
+      <Titulo>Git</Titulo>
+      <BlocoGit
+        git={unico}
+        ocupado={ocupado}
+        aoPublicar={publicar}
+        aoVerificarCi={verificarCi}
+        descricaoPr={<DescricaoPr previa={previa} />}
+      />
+      {unico.worktree && <RemoverWorktree workspace={false} ocupado={ocupado} aoRemover={removerWorktree} />}
     </>
   );
 }

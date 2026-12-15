@@ -9,6 +9,21 @@ export interface DadosModelos {
   comandos: Comando[];
   /** Nós por tipo; `null` se o projeto ainda não foi indexado. */
   nosPorTipo: Partial<Record<TipoNo, number>> | null;
+  /** Pasta de dados do Bayeux, relativa à raiz (`.bayeux`; `.bayeux-workspace` num workspace). */
+  pasta?: string;
+  /** Só num workspace: os repositórios, para o `AGENTS.md` dizer onde cada um fica e do que é feito. */
+  repositorios?: RepositorioContexto[];
+}
+
+/** Um repositório de workspace como o `AGENTS.md` o descreve (compacto). */
+export interface RepositorioContexto {
+  id: string;
+  papel: string;
+  /** Como está no workspace: `./pasta` dentro da raiz ou caminho absoluto. */
+  caminho: string;
+  stack: Stack;
+  /** Comandos úteis, para rodar dentro da pasta do repositório (sem `cd`). */
+  comandos: string[];
 }
 
 // ── AGENTS.md ─────────────────────────────────────────────────────────────────
@@ -18,6 +33,33 @@ function textoComandos(comandos: Comando[]): string {
     return 'Nenhum script encontrado nos `package.json`. Anote aqui, fora deste trecho, como rodar, testar e fazer o build.';
   }
   return ['Rode a partir da raiz do projeto:', '', '```bash', ...comandos.map((c) => c.linha), '```'].join('\n');
+}
+
+/** Linhas de stack de um repositório: `nestjs 11, prisma 6` (as primeiras, para ficar compacto). */
+function stackEmLinha(stack: Stack): string {
+  const itens = Object.entries(stack).slice(0, 8).map(([nome, versao]) => `${nome} ${versao}`);
+  return itens.length ? itens.join(', ') : 'stack não detectada';
+}
+
+function textoRepositorios(repositorios: RepositorioContexto[]): string {
+  if (repositorios.length === 0) return 'Nenhum repositório neste workspace ainda: adicione pela tela do workspace no Bayeux.';
+  const linhas = ['Cada repositório é um projeto git próprio; abra e rode os comandos dentro da pasta dele:', ''];
+  for (const r of repositorios) {
+    linhas.push(`- **${r.id}** (${r.papel}), \`${r.caminho}\`: ${stackEmLinha(r.stack)}.`);
+    if (r.comandos.length) linhas.push('', '  ```bash', ...r.comandos.map((c) => `  ${c}`), '  ```', '');
+  }
+  while (linhas[linhas.length - 1] === '') linhas.pop();
+  return linhas.join('\n');
+}
+
+/** Num workspace, a seção "Comandos" aponta para os repositórios (cada um tem os seus). */
+function textoDeComandos(dados: DadosModelos): string {
+  if (dados.repositorios) return 'Os comandos de cada repositório estão na seção "Repositórios" abaixo.';
+  return textoComandos(dados.comandos);
+}
+
+function textoDeStack(dados: DadosModelos): string {
+  return dados.repositorios ? textoRepositorios(dados.repositorios) : textoStack(dados.stack);
 }
 
 export function textoStack(stack: Stack): string {
@@ -36,10 +78,14 @@ export interface Itens {
   docs?: string[];
 }
 
-function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string {
+function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens, pasta: string, repositorios?: RepositorioContexto[]): string {
   const skill = (nome: string) => (itens.skills.includes(nome) ? ` (skill \`${nome}\`)` : '');
   let grafo: string;
-  if (!nosPorTipo) {
+  if (repositorios) {
+    grafo = repositorios.length
+      ? `- Grafo de cada repositório, com arquivos e linhas: ${repositorios.map((r) => `\`${pasta}/repos/${r.id}/grafo/\``).join(', ')}. Consulte antes de sair procurando no código${skill('mapa-do-projeto')}.`
+      : `- \`${pasta}/repos/<repositório>/grafo/\`: notas de cada repositório, com arquivos e linhas, depois que você adicionar repositórios.`;
+  } else if (!nosPorTipo) {
     grafo = '- `.bayeux/grafo/`: notas do projeto (telas, rotas de API, entidades, módulos...) com arquivos e linhas. Ainda não indexado: abra "Ver grafo" no Bayeux.';
   } else {
     const contagem = TIPOS_NO.filter((t) => (nosPorTipo[t] ?? 0) > 0)
@@ -49,8 +95,8 @@ function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string
   }
   const linhas = [
     grafo,
-    '- `.bayeux/projeto.md`: o que é o projeto, objetivo, público e stack.',
-    `- \`.bayeux/memoria/\`: decisões, convenções, bugs conhecidos e glossário, com data. Registre ali o que aprender${skill('memoria-do-projeto')}.`,
+    `- \`${pasta}/projeto.md\`: o que é ${repositorios ? 'o workspace' : 'o projeto'}, objetivo, público e stack.`,
+    `- \`${pasta}/memoria/\`: decisões, convenções, bugs conhecidos e glossário, com data. Registre ali o que aprender${skill('memoria-do-projeto')}.`,
   ];
   if (itens.agentes.length > 0) {
     const nomes = itens.agentes.map((n) => (n === 'explore' ? '`Explore` (exploração barata, use para buscas)' : `\`${n}\``));
@@ -58,7 +104,7 @@ function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string
   }
   if (itens.regras?.length) {
     const lista = itens.regras.map((r) => `\`${r.nome}\` (${r.caminhos.map((c) => `\`${c}\``).join(', ')})`);
-    linhas.push(`- Regras com escopo em \`.bayeux/regras/\`: ${lista.join('; ')}. Leia a regra antes de mexer nos arquivos que ela cobre.`);
+    linhas.push(`- Regras com escopo em \`${pasta}/regras/\`: ${lista.join('; ')}. Leia a regra antes de mexer nos arquivos que ela cobre.`);
   }
   if (itens.docs?.length) {
     linhas.push(
@@ -71,24 +117,26 @@ function textoMapa(nosPorTipo: DadosModelos['nosPorTipo'], itens: Itens): string
 const CABECALHOS_AGENTS = {
   comandos: '## Comandos',
   stack: '## Stack',
+  repositorios: '## Repositórios',
   mapa: '## Onde está o mapa',
 } as const;
 
 /** `AGENTS.md` inicial. Os trechos `comandos`, `stack` e `mapa` são mantidos pelo Bayeux. */
 export function agentsMdInicial(dados: DadosModelos, itens: Itens): string {
+  const pasta = dados.pasta ?? '.bayeux';
   return `# ${dados.nome}
 
-Instruções para agentes de IA neste repositório. A descrição do projeto está em \`.bayeux/projeto.md\`.
+Instruções para agentes de IA ${dados.repositorios ? 'neste workspace (uma pasta com vários repositórios)' : 'neste repositório'}. A descrição do projeto está em \`${pasta}/projeto.md\`.
 
 <!-- Os trechos entre "bayeux:inicio" e "bayeux:fim" são atualizados pelo Bayeux. O resto é seu: edite à vontade. -->
 
 ${CABECALHOS_AGENTS.comandos}
 
-${trecho('comandos', textoComandos(dados.comandos))}
+${trecho('comandos', textoDeComandos(dados))}
 
-${CABECALHOS_AGENTS.stack}
+${dados.repositorios ? CABECALHOS_AGENTS.repositorios : CABECALHOS_AGENTS.stack}
 
-${trecho('stack', textoStack(dados.stack))}
+${trecho('stack', textoDeStack(dados))}
 
 ## Convenções
 
@@ -97,19 +145,19 @@ ${trecho('stack', textoStack(dados.stack))}
 ## Proibições
 
 - Não ler nem editar \`.env\` e arquivos com segredos.
-- Não editar os arquivos gerados pelo Bayeux (\`CLAUDE.md\`, \`.claude/agents/\`, \`.claude/skills/\`, \`.claude/rules/\`, \`.claude/settings.json\`, \`.claudeignore\`): edite a fonte em \`AGENTS.md\` e \`.bayeux/\`.
+- Não editar os arquivos gerados pelo Bayeux (\`CLAUDE.md\`, \`.claude/agents/\`, \`.claude/skills/\`, \`.claude/rules/\`, \`.claude/settings.json\`, \`.claudeignore\`): edite a fonte em \`AGENTS.md\` e \`${pasta}/\`.
 
 ${CABECALHOS_AGENTS.mapa}
 
-${trecho('mapa', textoMapa(dados.nosPorTipo, itens))}
+${trecho('mapa', textoMapa(dados.nosPorTipo, itens, pasta, dados.repositorios))}
 `;
 }
 
 /** Atualiza só os trechos do Bayeux num `AGENTS.md` existente (criados no fim se faltarem). */
 export function atualizarAgentsMd(texto: string, dados: DadosModelos, itens: Itens): string {
-  let saida = atualizarTrecho(texto, 'comandos', textoComandos(dados.comandos), CABECALHOS_AGENTS.comandos);
-  saida = atualizarTrecho(saida, 'stack', textoStack(dados.stack), CABECALHOS_AGENTS.stack);
-  return atualizarTrecho(saida, 'mapa', textoMapa(dados.nosPorTipo, itens), CABECALHOS_AGENTS.mapa);
+  let saida = atualizarTrecho(texto, 'comandos', textoDeComandos(dados), CABECALHOS_AGENTS.comandos);
+  saida = atualizarTrecho(saida, 'stack', textoDeStack(dados), dados.repositorios ? CABECALHOS_AGENTS.repositorios : CABECALHOS_AGENTS.stack);
+  return atualizarTrecho(saida, 'mapa', textoMapa(dados.nosPorTipo, itens, dados.pasta ?? '.bayeux', dados.repositorios), CABECALHOS_AGENTS.mapa);
 }
 
 // ── projeto.md ────────────────────────────────────────────────────────────────

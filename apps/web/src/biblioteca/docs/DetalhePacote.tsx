@@ -12,6 +12,7 @@ import { Editor } from '@/instrucoes/Editor';
 import { formatarData } from '@/lib/utils';
 import { ArvoreArquivos, ListaAchados, SeloVerificado } from './Comuns';
 import { linguagemArquivoPacote } from './modelos';
+import { Carregando } from '@/componentes/Carregando';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 
@@ -71,7 +72,7 @@ export function DetalhePacote({ refPacote, aoRemover, versaoLista }: { refPacote
     }
   }
 
-  if (!pacote) return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <p className="text-texto-2">Carregando…</p>}</div>;
+  if (!pacote) return <div className="px-6 py-6">{erro ? <Aviso>{erro}</Aviso> : <Carregando />}</div>;
   const arquivo = pacote.conteudo.find((a) => a.caminho === atual) ?? null;
   const v = pacote.verificacao;
   const pendente = pacote.verificacao_pendente;

@@ -27,7 +27,10 @@ export const ENTREGAVEIS = ETAPAS.map((e) => ARQUIVO_DA_ETAPA[e]) as [string, ..
  */
 export interface ContextoFerramentas extends ContextoDocs {
   atualizarStatus(status: StatusDoAgente, motivo: string | undefined): Promise<string>;
-  concluirEtapa(arquivo: string, extra: { conteudo?: string; resultado?: 'aprovado' | 'reprovado'; motivo?: string }): Promise<string>;
+  concluirEtapa(
+    arquivo: string,
+    extra: { conteudo?: string; resultado?: 'aprovado' | 'reprovado'; motivo?: string; repositorios?: string[] },
+  ): Promise<string>;
   /** Tarefas do projeto com etapa, agente, travas e as últimas mensagens entre agentes (v0.10). */
   verQuadro(): Promise<string>;
   /** Pergunta pontual a outro agente; volta com a resposta dele, registrada no quadro (v0.10). */
@@ -79,6 +82,12 @@ const etapaEntrada = {
     .optional()
     .describe('Revisão e testes: aprovado, ou reprovado para devolver a tarefa a quem corrige.'),
   motivo: z.string().max(4000).optional().describe('Ao reprovar: o que precisa mudar, com caminho:linha quando couber.'),
+  repositorios: z
+    .array(z.string().min(1).max(120))
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('Ao reprovar numa tarefa com vários repositórios: os que precisam de correção (ex.: ["wave-front"]). A tarefa volta só para a implementação deles.'),
 };
 const mensagemEntrada = {
   agente: z
@@ -135,7 +144,10 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
         'Numa equipe, revisão e testes mandam `resultado` (e o `motivo` ao reprovar): o Bayeux acorda o próximo agente ou devolve a tarefa.',
       entrada: etapaEntrada,
       executar: (a) => {
-        const { arquivo, ...extra } = z.object(etapaEntrada).parse(a);
+        const { arquivo, ...extra } = z
+          .object(etapaEntrada)
+          .refine((e) => !e.repositorios || e.resultado === 'reprovado', 'Mande `repositorios` só ao reprovar.')
+          .parse(a);
         return ctx.concluirEtapa(arquivo, extra);
       },
     },

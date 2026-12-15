@@ -1,5 +1,13 @@
 import type { AmbienteConta } from './contas.js';
-import type { ConteudoPergunta, JanelaLimite, ModoPermissao, RespostaPergunta } from '@bayeux/core';
+import {
+  entregavelDaCopia,
+  etapaBase,
+  repoDaEtapa,
+  type ConteudoPergunta,
+  type JanelaLimite,
+  type ModoPermissao,
+  type RespostaPergunta,
+} from '@bayeux/core';
 import { executarFerramenta } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -66,7 +74,10 @@ export interface Roteiros {
  * etapa fica com os passos até o seu entregável; a última leva o resto (memória, provas, entrega). As
  * etapas que julgam (revisão, testes, segurança) aprovam.
  */
-export function roteiroDaEtapa(inicial: PassoRoteiro[], etapa: string, ultima: boolean, julgaEtapa = julga(etapa)): PassoRoteiro[] {
+export function roteiroDaEtapa(inicial: PassoRoteiro[], etapaDaSessao: string, ultima: boolean, julgaEtapa = julga(etapaBase(etapaDaSessao))): PassoRoteiro[] {
+  // Cópia da etapa para um repositório (v0.12, `execucao@backend`): o mesmo roteiro, com o entregável dela.
+  if (repoDaEtapa(etapaDaSessao)) return paraCopia(roteiroDaEtapa(inicial, etapaBase(etapaDaSessao), ultima, julgaEtapa), etapaDaSessao);
+  const etapa = etapaDaSessao;
   const arquivo = `${etapa}.md`;
   const fim = inicial.findIndex((p) => p.tipo === 'bayeux' && p.nome === 'concluir_etapa' && p.args.arquivo === arquivo);
   if (fim < 0) return [{ tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo, conteudo: `# ${etapa}\n`, ...(julgaEtapa ? { resultado: 'aprovado' } : {}) } }];
@@ -86,6 +97,22 @@ export function roteiroDaEtapa(inicial: PassoRoteiro[], etapa: string, ultima: b
 }
 
 const julga = (etapa: string) => etapa === 'revisao' || etapa === 'testes' || etapa === 'seguranca';
+
+/**
+ * Roteiro de uma etapa na cópia para um repositório (v0.12): o entregável `<etapa>.md` vira o da cópia
+ * (`execucao.md` → `execucao-backend.md`) ao escrever e ao concluir.
+ */
+export function paraCopia(passos: PassoRoteiro[], etapa: string): PassoRoteiro[] {
+  const repo = repoDaEtapa(etapa);
+  if (!repo) return passos;
+  const de = `${etapaBase(etapa)}.md`;
+  const para = entregavelDaCopia(de, repo);
+  return passos.map((p) => {
+    if (p.tipo === 'escrever' && !p.naRaiz && p.arquivo === de) return { ...p, arquivo: para };
+    if (p.tipo === 'bayeux' && p.nome === 'concluir_etapa' && p.args.arquivo === de) return { ...p, args: { ...p.args, arquivo: para } };
+    return p;
+  });
+}
 
 const entregavel = (etapa: string, arquivo: string): PassoRoteiro[] => [
   { tipo: 'escrever', arquivo, texto: `# ${etapa}\n\nEscrito pelo agente simulado do Bayeux.\n` },
@@ -221,6 +248,47 @@ export const ROTEIRO_EQUIPE: Roteiros = {
             resumo: 'O checkout mostra "Este cupom venceu." quando o cupom está vencido.',
             criterios: [{ criterio: 'O comportamento esperado acontece', atendido: true, como: 'Teste do cupom vencido.' }],
             comandos: [{ comando: 'pnpm test', ok: true, resultado: '12 testes passaram.' }],
+          },
+        },
+        { tipo: 'texto', texto: 'Testes passaram; entreguei para revisão.' },
+      ],
+    ],
+  },
+};
+
+/**
+ * Roteiro de uma tarefa de workspace com vários repositórios (v0.12): o estudo escreve o entregável, cada
+ * `execucao@<repo>` escreve `src/bayeux-teste.txt` no seu `cwd` (o worktree do repositório), a revisão e
+ * os testes aprovam e os testes entregam para revisão.
+ */
+export const ROTEIRO_WORKSPACE: Roteiros = {
+  inicial: ROTEIRO_PADRAO.inicial,
+  seguinte: ROTEIRO_PADRAO.seguinte,
+  porEtapa: {
+    estudo: [
+      [
+        { tipo: 'texto', texto: 'Sou o analista: vou ler o pedido e os repositórios da tarefa.' },
+        ...etapaLeitura('estudando', 'estudo.md', '# Estudo\n\nPlano: mudar cada repositório, na ordem da tarefa.\n'),
+      ],
+    ],
+    execucao: [
+      [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/bayeux-teste.txt', texto: 'Escrito pelo agente simulado do Bayeux.\n' },
+        ...entregavel('Execução', 'execucao.md'),
+      ],
+    ],
+    revisao: [etapaLeitura('revisando', 'revisao.md', '# Revisão\n\nAprovada.\n', { resultado: 'aprovado' })],
+    testes: [
+      [
+        ...etapaLeitura('testando', 'testes.md', '# Testes\n\nTodos passaram.\n', { resultado: 'aprovado' }),
+        {
+          tipo: 'bayeux',
+          nome: 'entregar_para_revisao',
+          args: {
+            resumo: 'Cada repositório da tarefa recebeu a mudança.',
+            criterios: [{ criterio: 'O comportamento esperado acontece', atendido: true, como: 'Testes dos repositórios.' }],
+            comandos: [{ comando: 'pnpm test', ok: true, resultado: 'Todos passaram.' }],
           },
         },
         { tipo: 'texto', texto: 'Testes passaram; entreguei para revisão.' },
@@ -427,6 +495,7 @@ export class FakeProvider implements AIProvider {
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
+    if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
     if (item) {
       // Item simulado: o pedido e o início da primeira página da fonte, no formato do tipo.
@@ -483,7 +552,9 @@ export class FakeProvider implements AIProvider {
       retomada: r.vezes > 0,
       ambiente: { ...(r.opts.ambiente ?? {}) },
     });
-    const daEtapa = r.opts.etapa ? this.roteiros.porEtapa?.[r.opts.etapa] : undefined;
+    // A cópia de uma etapa para um repositório (`execucao@backend`) usa o roteiro dela, ou o da etapa.
+    const porEtapa = r.opts.etapa ? (this.roteiros.porEtapa?.[r.opts.etapa] ?? this.roteiros.porEtapa?.[etapaBase(r.opts.etapa)]) : undefined;
+    const daEtapa = porEtapa && r.opts.etapa ? porEtapa.map((passos) => paraCopia(passos, r.opts.etapa!)) : undefined;
     // Retorno numa conversa retomada (a execução continua com o contexto): é a próxima rodada da etapa.
     const retorno = r.vezes > 0 && !!r.opts.etapa && /<retorno>/.test(mensagem);
     if (retorno) r.rodada += 1;
@@ -502,7 +573,7 @@ export class FakeProvider implements AIProvider {
                 r.opts.etapa,
                 /Você é a última etapa/.test(r.opts.promptSistema ?? ''),
                 // Etapa própria de julgamento ou teste: o prompt pede o `resultado`.
-                julga(r.opts.etapa) || /`resultado: "aprovado"`/.test(r.opts.promptSistema ?? ''),
+                julga(etapaBase(r.opts.etapa)) || /`resultado: "aprovado"`/.test(r.opts.promptSistema ?? ''),
               )
             : this.roteiros.inicial;
     r.vezes += 1;
@@ -892,6 +963,15 @@ function respostaAoAgente(prompt: string, pedido: string): string | null {
   if (tipo === 'pergunta') return acao({ tipo: 'ajuda', texto: opcao }, `"${opcao}"`);
   const pergunta = /^escolha: "(.+)"/.exec(bloco)?.[1];
   return pergunta ? acao({ tipo: 'escolha', respostas: { [pergunta]: opcao } }, `"${opcao}"`) : null;
+}
+
+/** Análise da importação (v0.12): `wave-*` → workspace, `graphify` → biblioteca, o resto → workspace. */
+export function respostaDaImportacao(opts: OpcoesResumo): string {
+  const itens = [...opts.prompt.matchAll(/<item id="([^"]+)" tipo="[^"]+" nome="([^"]*)">/g)].map(([, id, nome]) => {
+    const biblioteca = nome === 'graphify';
+    return { id, sugestao: biblioteca ? 'biblioteca' : 'workspace', motivo: biblioteca ? 'Ferramenta geral, serve para qualquer projeto.' : 'Específico deste workspace.' };
+  });
+  return JSON.stringify({ itens });
 }
 
 export function respostaDoBay(opts: OpcoesResumo): string {

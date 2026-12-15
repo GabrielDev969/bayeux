@@ -1,7 +1,7 @@
 import { AgenteNeutro, type Esforco, type ModeloAgente, type RecebeAgente, type TipoEtapa } from '@bayeux/core';
 import { lerTexto } from '../comum/arquivos';
 import { FERRAMENTAS, lerAgenteNeutro, MODELO } from '../instrucoes/claude-code';
-import { montarFrontmatter } from '../instrucoes/texto';
+import { montarFrontmatter, paraPasta } from '../instrucoes/texto';
 
 /**
  * Agentes das etapas da equipe (v0.10). Vêm de `.bayeux/agentes/<id>.md` do projeto (formato neutro) ou,
@@ -97,11 +97,11 @@ export const AGENTES_EMBUTIDOS: Record<string, AgenteEquipe> = Object.fromEntrie
 );
 
 /** Texto no formato neutro de um agente embutido (para "Personalizar"). */
-export function textoDoEmbutido(id: string): string | null {
+export function textoDoEmbutido(id: string, pastaDados = '.bayeux'): string | null {
   const d = DEFINICOES_EMBUTIDAS[id];
   if (!d) return null;
   const cabecalho = Object.fromEntries(Object.entries(d.cabecalho).filter(([, v]) => v !== undefined));
-  return montarFrontmatter(cabecalho, `\n${d.instrucoes}\n`);
+  return montarFrontmatter(cabecalho, `\n${paraPasta(d.instrucoes, pastaDados)}\n`);
 }
 
 /** Ferramentas embutidas que cada tipo de etapa permite, no máximo (permissão mínima). */
@@ -138,9 +138,9 @@ export function maxTurnos(tipo: TipoEtapa, agente: AgenteEquipe): number | undef
 }
 
 /** Agente do projeto (`.bayeux/agentes/<id>.md`) ou embutido; `null` se não existir. */
-export async function resolverAgente(caminhoProjeto: string, id: string): Promise<AgenteEquipe | null> {
+export async function resolverAgente(caminhoProjeto: string, pastaDados: string, id: string): Promise<AgenteEquipe | null> {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) return null;
-  const texto = await lerTexto(caminhoProjeto, `.bayeux/agentes/${id}.md`);
+  const texto = await lerTexto(caminhoProjeto, `${pastaDados}/agentes/${id}.md`);
   if (texto !== null) {
     try {
       const { cabecalho, corpo } = lerAgenteNeutro(texto);
@@ -149,5 +149,6 @@ export async function resolverAgente(caminhoProjeto: string, id: string): Promis
       // Arquivo inválido: cai no embutido de mesmo nome, se houver.
     }
   }
-  return AGENTES_EMBUTIDOS[id] ?? null;
+  const embutido = AGENTES_EMBUTIDOS[id];
+  return embutido ? { ...embutido, instrucoes: paraPasta(embutido.instrucoes, pastaDados) } : null;
 }

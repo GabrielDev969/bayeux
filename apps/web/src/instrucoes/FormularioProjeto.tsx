@@ -7,6 +7,7 @@ import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { Rotulo } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
+import { Carregando } from '@/componentes/Carregando';
 
 const CAMPOS: { campo: keyof Formulario; rotulo: string; dica: string }[] = [
   { campo: 'oQueE', rotulo: 'O que é', dica: 'Em poucas frases, o que o projeto faz.' },
@@ -14,8 +15,8 @@ const CAMPOS: { campo: keyof Formulario; rotulo: string; dica: string }[] = [
   { campo: 'publico', rotulo: 'Público', dica: 'Quem usa e em que situação.' },
 ];
 
-/** Formulário do `.bayeux/projeto.md`: o que o código não diz. */
-export function FormularioProjeto({ projetoId }: { projetoId: string }) {
+/** Formulário do `<pasta de dados>/projeto.md`: o que o código não diz. */
+export function FormularioProjeto({ projetoId, pastaDados }: { projetoId: string; pastaDados: string }) {
   const { cliente } = useApp();
   const [dados, setDados] = useState<DadosProjetoMd | null>(null);
   const [form, setForm] = useState<Formulario>({ oQueE: '', objetivo: '', publico: '' });
@@ -55,7 +56,7 @@ export function FormularioProjeto({ projetoId }: { projetoId: string }) {
     }
   }
 
-  if (!dados) return <div className="p-6 text-texto-2">{erro ? <Aviso>{erro}</Aviso> : 'Carregando…'}</div>;
+  if (!dados) return <div className="p-6 text-texto-2">{erro ? <Aviso>{erro}</Aviso> : <Carregando tamanho="bloco" />}</div>;
   const stack = Object.entries(dados.stack);
 
   return (
@@ -63,7 +64,7 @@ export function FormularioProjeto({ projetoId }: { projetoId: string }) {
       <div>
         <h2 className="text-sm font-semibold text-texto">Descrição do projeto</h2>
         <p className="mt-1 text-[13px] text-texto-2">
-          O que o código não diz. Fica em <span className="font-mono">.bayeux/projeto.md</span>, que o AGENTS.md cita para a IA.
+          O que o código não diz. Fica em <span className="font-mono">{pastaDados}/projeto.md</span>, que o AGENTS.md cita para a IA.
         </p>
       </div>
       {CAMPOS.map(({ campo, rotulo, dica }) => (

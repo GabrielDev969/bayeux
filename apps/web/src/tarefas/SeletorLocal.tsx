@@ -1,7 +1,7 @@
 'use client';
 
-import { ROTULO_DO_TIPO, type ArvoreLocal, type LocalTarefa, type NoResumo } from '@bayeux/core';
-import { ChevronRight, Component, Monitor, Search, Server, X } from 'lucide-react';
+import { ROTULO_DO_TIPO, type ArvoreLocal, type ArvoreLocalWorkspace, type LocalTarefa, type NoResumo, type NoResumoWorkspace } from '@bayeux/core';
+import { ChevronRight, Component, FolderGit2, Monitor, Search, Server, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
@@ -9,11 +9,15 @@ import { Entrada } from '@/componentes/ui/campo';
 import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { alternarLocal, chaveLocal } from './formulario';
+import { ehArvoreDeWorkspace } from './repositorios';
 
 const icone = { size: 14, strokeWidth: 1.5 };
 
-function localDoNo(no: NoResumo): LocalTarefa {
-  return { noId: no.id, tipo: no.tipo, nome: no.nome };
+type NoAchado = NoResumo & Partial<Pick<NoResumoWorkspace, 'projetoId' | 'repoId'>>;
+
+/** No workspace, o lugar leva o projeto do repositório (`projetoId`). */
+function localDoNo(no: NoResumo, projetoId?: string): LocalTarefa {
+  return { noId: no.id, tipo: no.tipo, nome: no.nome, ...(projetoId ? { projetoId } : {}) };
 }
 
 function Marcavel({
@@ -45,9 +49,77 @@ function Marcavel({
   );
 }
 
+/** Telas → componentes → rotas de uma árvore (a do projeto ou a de um repositório do workspace). */
+function ArvoreDeTelas({
+  arvore,
+  projetoId,
+  rotulo,
+  abertos,
+  alternarAberto,
+  marcados,
+  aoMudar,
+}: {
+  arvore: ArvoreLocal;
+  /** Repositório do workspace: vai em cada lugar marcado. */
+  projetoId?: string;
+  rotulo: string;
+  abertos: Set<string>;
+  alternarAberto: (chave: string) => void;
+  marcados: LocalTarefa[];
+  aoMudar: (locais: LocalTarefa[]) => void;
+}) {
+  return (
+    <ul aria-label={rotulo}>
+      {arvore.map((ramo) => {
+        const chave = `${projetoId ?? ''}:${ramo.tela.id}`;
+        const aberto = abertos.has(chave);
+        const filhos = ramo.componentes.length + ramo.rotas.length;
+        return (
+          <li key={ramo.tela.id}>
+            <div className="flex items-center">
+              <button
+                type="button"
+                aria-label={`${aberto ? 'Recolher' : 'Expandir'} ${ramo.tela.nome}`}
+                aria-expanded={aberto}
+                disabled={filhos === 0}
+                onClick={() => alternarAberto(chave)}
+                className="flex size-6 shrink-0 items-center justify-center rounded text-texto-2 hover:bg-superficie-2 disabled:opacity-0"
+              >
+                <ChevronRight size={14} strokeWidth={1.5} className={cn('transicao transition-transform', aberto && 'rotate-90')} />
+              </button>
+              <Marcavel local={localDoNo(ramo.tela, projetoId)} marcados={marcados} aoMudar={aoMudar} icone={<Monitor {...icone} />} />
+            </div>
+            {aberto && (
+              <ul className="ml-6 border-l border-borda pl-1">
+                {ramo.componentes.map((c) => (
+                  <li key={`${c.arquivo}#${c.nome}`} className="flex">
+                    <Marcavel
+                      local={{ ...localDoNo(ramo.tela, projetoId), componente: c.nome }}
+                      marcados={marcados}
+                      aoMudar={aoMudar}
+                      icone={<Component {...icone} />}
+                      detalhe={c.arquivo}
+                    />
+                  </li>
+                ))}
+                {ramo.rotas.map((r) => (
+                  <li key={r.id} className="flex">
+                    <Marcavel local={localDoNo(r, projetoId)} marcados={marcados} aoMudar={aoMudar} icone={<Server {...icone} />} detalhe="Rota de API" />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /**
  * Seletor "Onde": telas → componentes → rotas de API, alimentado pelo grafo, com seleção múltipla.
- * A busca acha qualquer nó (módulo, entidade, job…).
+ * A busca acha qualquer nó (módulo, entidade, job…). No workspace (v0.12), uma árvore por repositório, na ordem
+ * por papel; cada lugar marcado leva o repositório dele.
  */
 export function SeletorLocal({
   projetoId,
@@ -59,10 +131,10 @@ export function SeletorLocal({
   aoMudar: (locais: LocalTarefa[]) => void;
 }) {
   const { cliente } = useApp();
-  const [arvore, setArvore] = useState<ArvoreLocal | null>(null);
+  const [arvore, setArvore] = useState<ArvoreLocal | ArvoreLocalWorkspace | null>(null);
   const [abertos, setAbertos] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState('');
-  const [resultados, setResultados] = useState<NoResumo[] | null>(null);
+  const [resultados, setResultados] = useState<NoAchado[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,6 +157,8 @@ export function SeletorLocal({
     return () => clearTimeout(espera);
   }, [cliente, projetoId, busca]);
 
+  const repoDoProjeto = new Map(arvore && ehArvoreDeWorkspace(arvore) ? arvore.repositorios.map((r) => [r.projetoId, r.repoId]) : []);
+
   const alternarAberto = (id: string) =>
     setAbertos((a) => {
       const novo = new Set(a);
@@ -99,7 +173,10 @@ export function SeletorLocal({
         <ul aria-label="Lugares escolhidos" className="flex flex-wrap gap-1.5">
           {marcados.map((l) => (
             <li key={chaveLocal(l)} className="flex items-center gap-1 rounded-md border border-borda bg-superficie-2 py-0.5 pr-0.5 pl-2 text-[12px] text-texto">
-              <span className="max-w-64 truncate">{l.componente ? `${l.nome} › ${l.componente}` : l.nome}</span>
+              <span className="max-w-64 truncate">
+                {l.projetoId && repoDoProjeto.get(l.projetoId) && <span className="text-texto-2">{repoDoProjeto.get(l.projetoId)} · </span>}
+                {l.componente ? `${l.nome} › ${l.componente}` : l.nome}
+              </span>
               <button
                 type="button"
                 aria-label={`Remover ${l.componente ?? l.nome}`}
@@ -134,61 +211,56 @@ export function SeletorLocal({
             <ul aria-label="Resultados da busca">
               {resultados.map((no) => (
                 <li key={no.id} className="flex">
-                  <Marcavel local={localDoNo(no)} marcados={marcados} aoMudar={aoMudar} icone={<Search {...icone} />} detalhe={ROTULO_DO_TIPO[no.tipo]} />
+                  <Marcavel
+                    local={localDoNo(no, no.projetoId)}
+                    marcados={marcados}
+                    aoMudar={aoMudar}
+                    icone={<Search {...icone} />}
+                    detalhe={no.repoId ? `${ROTULO_DO_TIPO[no.tipo]} · ${no.repoId}` : ROTULO_DO_TIPO[no.tipo]}
+                  />
                 </li>
               ))}
             </ul>
           )
         ) : !arvore ? (
           <p className="px-2 py-3 text-[13px] text-texto-2">Carregando o grafo…</p>
+        ) : ehArvoreDeWorkspace(arvore) ? (
+          arvore.repositorios.length === 0 ? (
+            <p className="px-2 py-3 text-[13px] text-texto-2">O workspace ainda não tem repositórios. Adicione-os na tela do workspace.</p>
+          ) : (
+            <ul aria-label="Repositórios do workspace" className="flex flex-col gap-2">
+              {arvore.repositorios.map((repo) => (
+                <li key={repo.repoId}>
+                  <h3 className="flex items-center gap-1.5 px-2 py-1 text-[12px] font-medium text-texto">
+                    <FolderGit2 {...icone} className="text-texto-2" />
+                    {repo.repoId}
+                    <span className="font-normal text-texto-2">· {repo.papel}</span>
+                  </h3>
+                  {!repo.disponivel ? (
+                    <p className="px-2 pb-1 text-[12px] text-texto-2">A pasta deste repositório não está no disco agora.</p>
+                  ) : repo.arvore.length === 0 ? (
+                    <p className="px-2 pb-1 text-[12px] text-texto-2">Sem telas no grafo deste repositório. Use a busca para escolher módulos e rotas.</p>
+                  ) : (
+                    <ArvoreDeTelas
+                      arvore={repo.arvore}
+                      projetoId={repo.projetoId}
+                      rotulo={`Telas de ${repo.repoId}`}
+                      abertos={abertos}
+                      alternarAberto={alternarAberto}
+                      marcados={marcados}
+                      aoMudar={aoMudar}
+                    />
+                  )}
+                </li>
+              ))}
+            </ul>
+          )
         ) : arvore.length === 0 ? (
           <p className="px-2 py-3 text-[13px] text-texto-2">
             O grafo não tem telas. Indexe o projeto na aba Grafo ou use a busca para escolher módulos e rotas.
           </p>
         ) : (
-          <ul aria-label="Telas do projeto">
-            {arvore.map((ramo) => {
-              const aberto = abertos.has(ramo.tela.id);
-              const filhos = ramo.componentes.length + ramo.rotas.length;
-              return (
-                <li key={ramo.tela.id}>
-                  <div className="flex items-center">
-                    <button
-                      type="button"
-                      aria-label={`${aberto ? 'Recolher' : 'Expandir'} ${ramo.tela.nome}`}
-                      aria-expanded={aberto}
-                      disabled={filhos === 0}
-                      onClick={() => alternarAberto(ramo.tela.id)}
-                      className="flex size-6 shrink-0 items-center justify-center rounded text-texto-2 hover:bg-superficie-2 disabled:opacity-0"
-                    >
-                      <ChevronRight size={14} strokeWidth={1.5} className={cn('transicao transition-transform', aberto && 'rotate-90')} />
-                    </button>
-                    <Marcavel local={localDoNo(ramo.tela)} marcados={marcados} aoMudar={aoMudar} icone={<Monitor {...icone} />} />
-                  </div>
-                  {aberto && (
-                    <ul className="ml-6 border-l border-borda pl-1">
-                      {ramo.componentes.map((c) => (
-                        <li key={`${c.arquivo}#${c.nome}`} className="flex">
-                          <Marcavel
-                            local={{ ...localDoNo(ramo.tela), componente: c.nome }}
-                            marcados={marcados}
-                            aoMudar={aoMudar}
-                            icone={<Component {...icone} />}
-                            detalhe={c.arquivo}
-                          />
-                        </li>
-                      ))}
-                      {ramo.rotas.map((r) => (
-                        <li key={r.id} className="flex">
-                          <Marcavel local={localDoNo(r)} marcados={marcados} aoMudar={aoMudar} icone={<Server {...icone} />} detalhe="Rota de API" />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          <ArvoreDeTelas arvore={arvore} rotulo="Telas do projeto" abertos={abertos} alternarAberto={alternarAberto} marcados={marcados} aoMudar={aoMudar} />
         )}
       </div>
     </div>

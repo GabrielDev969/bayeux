@@ -20,6 +20,7 @@ import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { AnelUso } from './AnelUso';
 import { CLASSE_FUNDO_USO, CLASSE_TEXTO_USO, formatarUsd, horario, idadeDoDado, resumoDaConta } from './textos';
+import { Carregando } from '@/componentes/Carregando';
 
 /** Ritmo em palavras: 1 = no ritmo da janela. */
 function textoRitmo(ritmo: number | null): string | null {
@@ -156,7 +157,7 @@ function Consumo() {
         </div>
       </div>
       {!dados ? (
-        <p className="text-[13px] text-texto-2">Carregando…</p>
+        <Carregando tamanho="bloco" />
       ) : dados.grupos.length === 0 ? (
         <p className="text-[13px] text-texto-2">Nenhum uso registrado nesse período.</p>
       ) : (
@@ -207,7 +208,7 @@ export function PainelLimites() {
       </div>
       <div className="flex flex-col gap-3">
         {limites === null ? (
-          <p className="text-[13px] text-texto-2">Carregando…</p>
+          <Carregando tamanho="bloco" />
         ) : limites.length === 0 ? (
           <p className="text-[13px] text-texto-2">Nenhuma conta cadastrada.</p>
         ) : (

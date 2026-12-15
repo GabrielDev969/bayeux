@@ -53,6 +53,7 @@ import {
   LIMITE_RECOLHER,
   type Conversa,
 } from './conversa';
+import { Carregando } from '@/componentes/Carregando';
 
 const ROTULO_ESTADO: Record<EstadoSessao, string> = {
   rodando: 'Trabalhando',
@@ -553,7 +554,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
           </div>
         </div>
       ) : !conversa ? (
-        <p className="p-4 text-[13px] text-texto-2">Carregando…</p>
+        <Carregando />
       ) : (
         <>
           <div

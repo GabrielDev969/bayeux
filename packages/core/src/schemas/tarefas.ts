@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { NoResumo, Linhas, TipoNo } from './grafo.js';
 import { Esforco } from './instrucoes.js';
 import { ModeloAgente } from './uso.js';
+import { PapelRepositorio } from './workspace.js';
 
 // ── Tipos, status e complexidade ──────────────────────────────────────────────
 
@@ -66,11 +67,27 @@ export const ETAPAS = ['estudo', 'execucao', 'revisao', 'seguranca', 'testes'] a
 export const EtapaEmbutida = z.enum(ETAPAS);
 export type EtapaEmbutida = z.infer<typeof EtapaEmbutida>;
 
-/** Id de etapa: uma embutida ou uma criada pela equipe (letras minúsculas, números e hífens). */
+/**
+ * Id de etapa: uma embutida ou uma criada pela equipe (letras minúsculas, números e hífens). Numa tarefa com
+ * vários repositórios (v0.12), a cópia de uma etapa de escrita para um repositório ganha `@<repo>`
+ * (`execucao@backend`); o `equipe.yaml` não usa o `@`.
+ */
 export const NomeEtapa = z
   .string()
-  .regex(/^[a-z][a-z0-9-]{0,39}$/, 'Use letras minúsculas, números e hífens (ex.: "ux", "docs").');
+  .regex(/^[a-z][a-z0-9-]{0,39}(@[a-z0-9][a-z0-9._-]{0,99})?$/, 'Use letras minúsculas, números e hífens (ex.: "ux", "docs").');
 export type NomeEtapa = z.infer<typeof NomeEtapa>;
+
+/** Etapa sem o repositório da cópia (`execucao@backend` → `execucao`). */
+export function etapaBase(etapa: string): string {
+  const i = etapa.indexOf('@');
+  return i < 0 ? etapa : etapa.slice(0, i);
+}
+
+/** Repositório da cópia da etapa (`execucao@backend` → `backend`); `null` na etapa sem cópia. */
+export function repoDaEtapa(etapa: string): string | null {
+  const i = etapa.indexOf('@');
+  return i < 0 ? null : etapa.slice(i + 1);
+}
 
 /** Etapas que toda tarefa tem desde a criação; `seguranca` e as próprias só nas equipes que as declaram. */
 export const ETAPAS_BASE = ['estudo', 'execucao', 'revisao', 'testes'] as const satisfies readonly EtapaEmbutida[];
@@ -213,6 +230,8 @@ export const LocalTarefa = z.object({
   tipo: TipoNo,
   nome: z.string().min(1).max(300),
   componente: z.string().min(1).max(300).optional(),
+  /** Repositório do nó, no workspace (id do projeto do repositório); ausente num projeto de um repositório. */
+  projetoId: z.string().min(1).max(100).optional(),
 });
 export type LocalTarefa = z.infer<typeof LocalTarefa>;
 
@@ -248,6 +267,11 @@ export const CriarTarefa = FormularioTarefa.extend({
   modelo: ModeloAgente.nullable().optional(),
   esforco: Esforco.nullable().optional(),
   mcps: z.array(z.string().min(1)).nullable().optional(),
+  /**
+   * Workspace (v0.12): ids dos repositórios, na ordem de execução. Ausente ou vazio: vêm dos `projetoId`
+   * dos `locais`, na ordem por papel (infra → backend → frontend → outro).
+   */
+  repositorios: z.array(z.string().min(1).max(100)).max(50).optional(),
 });
 export type CriarTarefa = z.infer<typeof CriarTarefa>;
 
@@ -310,6 +334,8 @@ export const Tarefa = z.object({
   equipe: z.string().nullable().default(null),
   /** Urgente não é pausada perto do limite da conta (v0.10). */
   urgente: z.boolean().default(false),
+  /** Workspace (v0.12): ids dos repositórios da tarefa, na ordem de execução; `[]` num projeto de um repositório. */
+  repositorios: z.array(z.string()).default([]),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });
@@ -378,3 +404,25 @@ export type RamoLocal = z.infer<typeof RamoLocal>;
 
 export const ArvoreLocal = z.array(RamoLocal);
 export type ArvoreLocal = z.infer<typeof ArvoreLocal>;
+
+/**
+ * Árvore do "Onde" de um workspace (v0.12): a de cada repositório, na ordem por papel. Repositório sem a pasta
+ * no disco (`disponivel: false`) entra com a árvore vazia.
+ */
+export const ArvoreLocalWorkspace = z.object({
+  repositorios: z.array(
+    z.object({
+      repoId: z.string(),
+      /** Id do projeto do repositório: vai em `LocalTarefa.projetoId`. */
+      projetoId: z.string(),
+      papel: PapelRepositorio,
+      disponivel: z.boolean(),
+      arvore: ArvoreLocal,
+    }),
+  ),
+});
+export type ArvoreLocalWorkspace = z.infer<typeof ArvoreLocalWorkspace>;
+
+/** Nó achado na busca do workspace, com o repositório dele. */
+export const NoResumoWorkspace = NoResumo.extend({ projetoId: z.string(), repoId: z.string() });
+export type NoResumoWorkspace = z.infer<typeof NoResumoWorkspace>;

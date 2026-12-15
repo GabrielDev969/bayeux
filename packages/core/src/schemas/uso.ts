@@ -42,6 +42,7 @@ export const ETAPAS_USO = [
   'pacote-docs',
   'ci',
   'item-biblioteca',
+  'importacao',
   'assistente',
   'bay',
 ] as const;

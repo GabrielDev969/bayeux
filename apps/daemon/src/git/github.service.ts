@@ -5,15 +5,29 @@ import {
   Logger,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { ConexaoGithub, OrigemConexaoGithub, type ConfigGithub } from '@bayeux/core';
+import {
+  ConexaoGithub,
+  OrigemConexaoGithub,
+  type ConfigGithub,
+  type RepositorioGithub,
+} from '@bayeux/core';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
 import { configuracoes } from '../banco/schema';
 import { COFRE, SEGREDO, type Cofre } from '../contas/cofre';
 import { EventosService } from '../eventos/eventos.service';
-import { ClienteGithub, enderecosGithub, type EnderecosGithub } from './github/cliente';
+import {
+  ClienteGithub,
+  enderecosGithub,
+  TOKEN_RECUSADO,
+  type EnderecosGithub,
+} from './github/cliente';
 import { ProvedorGithub } from './provedores';
+
+/** Tokens de GitHub App com expiração ligada valem 8 horas, e o Bayeux não tem o client secret para renová-los. */
+const TOKENS_EXPIRAM =
+  'Os tokens do seu GitHub App expiram em 8 horas. Para não precisar reconectar, no GitHub, abra Settings → Developer settings → GitHub Apps → o seu app → Optional features, desative "User-to-server token expiration" e conecte de novo.';
 
 /** O que fica no banco (chave `github` de `configuracoes`); o token fica no cofre. */
 const Guardado = z.object({
@@ -195,6 +209,10 @@ export class GithubService implements OnModuleDestroy {
         this.pendente = null;
         try {
           await this.guardarToken(r.token, 'app');
+          if (r.expiraEmSegundos) {
+            this.erro = TOKENS_EXPIRAM;
+            this.avisar();
+          }
         } catch (erro) {
           this.erro = (erro as Error).message;
           this.avisar();
@@ -244,16 +262,43 @@ export class GithubService implements OnModuleDestroy {
     return this.avisar();
   }
 
+  /**
+   * O GitHub recusou o token guardado (401): a conexão deixa de aparecer como ativa e a tela explica o que
+   * fazer, em vez de seguir "Conectado" com todo pedido falhando.
+   */
+  private recusado(): void {
+    const { login, origem } = this.lerGuardado();
+    if (!login) return;
+    this.gravar({ login: null, origem: null });
+    void this.cofre.apagar(SEGREDO.github).catch(() => undefined);
+    this.erro = origem === 'app' ? `${TOKEN_RECUSADO} ${TOKENS_EXPIRAM}` : TOKEN_RECUSADO;
+    this.logger.warn('O GitHub recusou o token guardado (401); conexão marcada como desconectada.');
+    this.avisar();
+  }
+
   /** Token do cofre (`null` sem conexão). */
   async token(): Promise<string | null> {
     if (!this.lerGuardado().login) return null;
     return this.cofre.ler(SEGREDO.github);
   }
 
+  /** Repositórios da conta conectada (para escolher qual clonar). */
+  async repositorios(): Promise<RepositorioGithub[]> {
+    const token = await this.token();
+    if (!token) throw new BadRequestException({ mensagem: 'Conecte o GitHub nas Configurações.' });
+    try {
+      return await new ClienteGithub(this.enderecos, token, () =>
+        this.recusado(),
+      ).listarRepositorios();
+    } catch (erro) {
+      throw new BadRequestException({ mensagem: (erro as Error).message });
+    }
+  }
+
   /** Provedor do GitHub com o token atual; sem conexão, erro claro para a tela. */
   async provedor(): Promise<ProvedorGithub> {
     const token = await this.token();
     if (!token) throw new BadRequestException({ mensagem: 'Conecte o GitHub nas Configurações.' });
-    return new ProvedorGithub(new ClienteGithub(this.enderecos, token));
+    return new ProvedorGithub(new ClienteGithub(this.enderecos, token, () => this.recusado()));
   }
 }

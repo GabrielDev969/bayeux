@@ -6,15 +6,18 @@ import { useApp } from '@/estado/AppContexto';
 import { exigeProjeto, type Pagina } from '@/estado/navegacao';
 import { TelaBiblioteca } from '@/biblioteca/TelaBiblioteca';
 import { TelaGrafo } from '@/grafo/TelaGrafo';
+import { TelaImportacao } from '@/importacao/TelaImportacao';
 import { TelaInstrucoes } from '@/instrucoes/TelaInstrucoes';
 import { PainelLimites } from '@/limites/PainelLimites';
 import { TelaConfiguracoes } from '@/telas/TelaConfiguracoes';
 import { TelaProjeto } from '@/telas/TelaProjeto';
 import { TelaProjetos } from '@/telas/TelaProjetos';
+import { TelaWorkspace } from '@/workspaces/TelaWorkspace';
 import { Kanban } from '@/tarefas/Kanban';
 import { NovaTarefa } from '@/tarefas/NovaTarefa';
 import { TelaTarefa } from '@/tarefas/TelaTarefa';
 import { useAcoesProjeto } from './useAcoesProjeto';
+import { Carregando } from '@/componentes/Carregando';
 
 const PERGUNTA: Partial<Record<Pagina['tipo'], string>> = {
   'nova-tarefa': 'Para qual projeto é a tarefa?',
@@ -64,7 +67,7 @@ function EscolherProjeto({ pagina }: { pagina: Pagina }) {
  * Centro da janela: a aba de agente ativa ou, sem ela, a página escolhida na barra lateral.
  * As páginas de projeto mostram sempre o projeto em foco desta janela.
  */
-export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
+export function Conteudo({ aoCriarProjeto, aoCriarWorkspace }: { aoCriarProjeto: () => void; aoCriarWorkspace: () => void }) {
   const { abas, navegacao, projetoAtivo } = useApp();
   const aba = abas.abas.find((a) => a.id === abas.ativa);
 
@@ -77,13 +80,13 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
   const { pagina } = navegacao;
   if (exigeProjeto(pagina) && !projetoAtivo) {
     // Com foco vindo do endereço, a lista ainda pode estar carregando.
-    return navegacao.projetoId ? <p className="px-8 py-10 text-texto-2">Carregando…</p> : <EscolherProjeto pagina={pagina} />;
+    return navegacao.projetoId ? <Carregando /> : <EscolherProjeto pagina={pagina} />;
   }
   const id = projetoAtivo?.id ?? '';
 
   switch (pagina.tipo) {
     case 'projetos':
-      return <TelaProjetos aoCriarProjeto={aoCriarProjeto} />;
+      return <TelaProjetos aoCriarProjeto={aoCriarProjeto} aoCriarWorkspace={aoCriarWorkspace} />;
     case 'configuracoes':
       return <TelaConfiguracoes />;
     case 'limites':
@@ -92,12 +95,16 @@ export function Conteudo({ aoCriarProjeto }: { aoCriarProjeto: () => void }) {
       return <TelaBiblioteca key={pagina.novoPacote ? `docs:${pagina.novoPacote.id}` : (pagina.aba ?? 'itens')} abaInicial={pagina.aba} novoPacote={pagina.novoPacote} />;
     case 'projeto':
       return <TelaProjeto key={id} id={id} />;
+    case 'workspace':
+      return <TelaWorkspace key={id} id={id} />;
     case 'grafo':
       return <TelaGrafo key={id} projetoId={id} noInicial={pagina.noId} />;
     case 'instrucoes':
       return <TelaInstrucoes key={id} projetoId={id} />;
+    case 'importacao':
+      return <TelaImportacao key={id} projetoId={id} />;
     case 'tarefas':
-      return <Kanban key={id} projetoId={id} />;
+      return <Kanban key={id} projetoId={id} importar={pagina.importar} />;
     case 'nova-tarefa':
       return <NovaTarefa key={id} projetoId={id} />;
     case 'tarefa':

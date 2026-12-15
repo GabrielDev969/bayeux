@@ -78,7 +78,7 @@ PainelWave/                          ← raiz do workspace (não é repositório
 ├── .claude/                         ← skills, agentes e regras do workspace no formato nativo
 ├── .bayeux-workspace/
 │   ├── repos/<id>/grafo/            ← grafo de cada repositório (o que hoje é o .bayeux/grafo)
-│   ├── grafo/                       ← nós e arestas entre repositórios (v0.13)
+│   ├── grafo/                       ← nós e arestas entre repositórios (v0.14)
 │   ├── memoria/                     ← decisões que valem para todos
 │   ├── skills/ agentes/ regras/     ← fontes das instruções do workspace
 │   └── ...                          ← demais fontes que hoje ficam no .bayeux/ de um projeto
@@ -125,7 +125,7 @@ O Bayeux nunca apaga, move ou reescreve um arquivo que não criou. Muda o compor
 - **Análise pela IA:** o Bayeux lista os itens (skills com seus arquivos e scripts, agentes, regras) e uma sessão barata analisa cada um e sugere o destino: **workspace** (específico deste projeto, ex.: `wave-*`), **biblioteca global** (geral, ex.: `graphify`) ou **não importar**. Ela também aponta caminhos fixos que vão quebrar (`~/.claude/skills/...`, `/Volumes/...`), referências a arquivos que não vêm junto e o que o filtro de injeção (D-013) achou.
 - **Confirmação item a item** antes de copiar. Os scripts e arquivos de apoio vão junto com a skill. Nada roda na importação.
 - **Regras de um `CLAUDE.md` importado** vão para as instruções do workspace (o texto vira parte do `CLAUDE.md` gerado na raiz, pelas fontes do workspace).
-- **Duplicatas:** se um item importado continua em `~/.claude/skills`, o agente veria dois com o mesmo nome. Depois da importação, o Bayeux pergunta se quer tirar a cópia global; só com confirmação, e movendo para a lixeira do sistema, não apagando.
+- **Duplicatas:** se um item importado continua em `~/.claude/skills`, o agente veria dois com o mesmo nome. Depois da importação, o Bayeux pergunta se quer tirar a cópia global; só com confirmação, e movendo para `~/.bayeux/lixeira/`, não apagando (a interface não mexe em arquivos; ver D-023).
 - **Correção de caminhos:** a IA sugere a troca (ex.: `~/.claude/skills/wave-entregar/scripts/x.sh` → caminho relativo à skill); o usuário vê o diff e aceita ou não.
 
 ### Tarefas que atravessam repositórios
@@ -134,7 +134,7 @@ O Bayeux nunca apaga, move ou reescreve um arquivo que não criou. Muda o compor
 - Ao começar, cria a mesma branch em cada repositório tocado, cada uma num worktree dentro da pasta da tarefa.
 - O agente roda com o diretório de trabalho no repositório da etapa atual e recebe os outros como `additionalDirectories`.
 - **Equipe com vários repositórios (decisão do Claude):** a etapa de implementação se repete uma vez por repositório, na ordem abaixo; revisão e testes são uma etapa só, vendo todos. Quando a revisão reprova, ela diz quais repositórios e a tarefa volta para a implementação deles. No modo agente único, a conversa começa no primeiro repositório da ordem, com os outros como diretórios adicionais.
-- **Ordem:** quando a tarefa toca vários repositórios, as etapas de implementação vão por papel: infra → backend → frontend. A ordem fica visível e editável no plano da tarefa. Na v0.13, a mudança de contrato da API detectada no grafo reforça essa ordem.
+- **Ordem:** quando a tarefa toca vários repositórios, as etapas de implementação vão por papel: infra → backend → frontend. A ordem fica visível e editável no plano da tarefa. Na v0.14, a mudança de contrato da API detectada no grafo reforça essa ordem.
 - **Agentes por repositório:** a equipe escolhe o agente de cada etapa conforme a stack do repositório (revisor-js no frontend, etc.), com as equipes da v0.10.
 - **Entrega:** aprovar faz commit, push e PR em cada repositório, como na v0.9; cada PR cita os outros ("Parte de: org/backend#123") e a tarefa mostra todos com o CI de cada um. O commit leva só o código (nada da pasta da tarefa).
 - **Issues:** importar issues de todos os repositórios do workspace; uma issue de um repositório vira tarefa nele.
@@ -162,7 +162,7 @@ O que entra:
 ### v0.14 — ligações e CI
 
 - **Contratos de API:** chamadas do frontend (fetch, axios e clientes em `src/api/`) ligadas à rota Nest correspondente no backend, pelo método e caminho; com OpenAPI disponível, a ligação é exata. Chamadas sem par viram nós "externos".
-- **Telas do React Router 7 + Vite:** o frontend do PainelWave é React 19 + Vite + React Router 7, e o indexador só reconhece telas do Next.js. Sem isso não há "tela → rota". Entra na v0.13 (decisão do Claude: necessário para o objetivo; a ideia de TanStack Router continua em "Ideias para depois").
+- **Telas do React Router 7 + Vite:** o frontend do PainelWave é React 19 + Vite + React Router 7, e o indexador só reconhece telas do Next.js. Sem isso não há "tela → rota". Entra na v0.14 (decisão do Claude: necessário para o objetivo; a ideia de TanStack Router continua em "Ideias para depois").
 - **Pacotes compartilhados:** tipos e bibliotecas internas usados por mais de um repositório.
 - **Infra:** Dockerfile, docker-compose, manifestos Kubernetes e Jenkinsfile ligam cada serviço ao lugar onde é construído e implantado. Terraform, como na especificação. Ansible fica de fora (não está na especificação; anotar em "Ideias para depois").
 - **Ligação manual** no grafo para o que não for detectado.

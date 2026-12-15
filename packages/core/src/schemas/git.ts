@@ -63,6 +63,8 @@ export type CiTarefa = z.infer<typeof CiTarefa>;
 
 /** Branch, worktree, PR e CI de uma tarefa. */
 export const GitTarefa = z.object({
+  /** Repositório do workspace (v0.12); `''` num projeto de um repositório. */
+  repoId: z.string().default(''),
   branch: z.string(),
   /** Branch de onde a tarefa saiu e para onde vai o PR. */
   base: z.string(),
@@ -76,6 +78,8 @@ export const GitTarefa = z.object({
   ci: CiTarefa.nullable(),
   /** Por que o último commit, push ou PR falhou (a tarefa fica em Para revisar). */
   erroPublicacao: z.string().nullable(),
+  /** Tarefa de workspace (v0.12): o agente não mexeu neste repositório, que ficou sem commit e sem PR na aprovação. */
+  semMudancas: z.boolean().default(false),
   criadoEm: z.iso.datetime(),
 });
 export type GitTarefa = z.infer<typeof GitTarefa>;
@@ -155,6 +159,8 @@ export type ProvaPr = z.infer<typeof ProvaPr>;
 
 /** `GET /projetos/:id/tarefas/:tid/git/pr`: o PR como está no GitHub agora. */
 export const PrDetalhe = z.object({
+  /** Repositório do workspace dono do PR (v0.12); `''` num projeto de um repositório. */
+  repoId: z.string().default(''),
   numero: z.number().int(),
   url: z.string(),
   titulo: z.string(),
@@ -175,6 +181,8 @@ export const PrDetalhe = z.object({
 export type PrDetalhe = z.infer<typeof PrDetalhe>;
 
 export const ResponderComentarioPr = z.object({
+  /** Tarefa de workspace (v0.12): o repositório do PR; sem ele, o primeiro PR da tarefa. */
+  repoId: z.string().max(100).optional(),
   tipo: z.enum(['conversa', 'linha', 'revisao']),
   id: z.number().int(),
   texto: z.string().trim().min(1, 'Escreva a resposta.').max(10_000),
@@ -183,6 +191,8 @@ export type ResponderComentarioPr = z.infer<typeof ResponderComentarioPr>;
 
 /** "Mandar para o agente": os comentários (e revisões) que ele deve resolver. */
 export const CorrigirPeloPr = z.object({
+  /** Tarefa de workspace (v0.12): o repositório do PR; sem ele, o primeiro PR da tarefa. */
+  repoId: z.string().max(100).optional(),
   itens: z
     .array(
       z.object({
@@ -214,7 +224,11 @@ export const NovidadePr = z.object({
 export type NovidadePr = z.infer<typeof NovidadePr>;
 
 /** Resposta de `GET /projetos/:id/tarefas/:tid/git` (`git: null` antes do primeiro agente ou sem git). */
-export const GitDaTarefa = z.object({ git: GitTarefa.nullable() });
+export const GitDaTarefa = z.object({
+  git: GitTarefa.nullable(),
+  /** Tarefa de workspace (v0.12): branch e worktree de cada repositório, na ordem da tarefa. */
+  repositorios: z.array(GitTarefa).default([]),
+});
 export type GitDaTarefa = z.infer<typeof GitDaTarefa>;
 
 /**
@@ -222,6 +236,10 @@ export type GitDaTarefa = z.infer<typeof GitDaTarefa>;
  * da publicação (commit, branch, título e corpo do PR em markdown).
  */
 export const PreviaPublicacao = z.object({
+  /** Repositório do workspace (v0.12); `''` num projeto de um repositório. */
+  repoId: z.string().default(''),
+  /** Tarefa de workspace: o agente não mexeu neste repositório, e aprovar não faz commit nem PR nele. */
+  semMudancas: z.boolean().default(false),
   branch: z.string(),
   base: z.string(),
   repo: z.string().nullable(),
@@ -231,9 +249,15 @@ export const PreviaPublicacao = z.object({
   corpoPr: z.string(),
   /** PR aberto da branch: aprovar só faz um commit novo e o push nele. */
   prExistente: z.object({ numero: z.number().int(), url: z.string() }).nullable(),
+  /** Tarefa de workspace: o que o usuário precisa saber antes de aprovar (ex.: mudanças em `.bayeux/` que ficam fora do PR). */
+  avisos: z.array(z.string()).default([]),
 });
 export type PreviaPublicacao = z.infer<typeof PreviaPublicacao>;
-export const PreviaDaTarefa = z.object({ previa: PreviaPublicacao.nullable() });
+export const PreviaDaTarefa = z.object({
+  previa: PreviaPublicacao.nullable(),
+  /** Tarefa de workspace (v0.12): a prévia de cada repositório, na ordem da tarefa (`previa` fica `null`). */
+  repositorios: z.array(PreviaPublicacao).default([]),
+});
 export type PreviaDaTarefa = z.infer<typeof PreviaDaTarefa>;
 
 // ── Git do projeto ──────────────────────────────────────────────────────────
@@ -476,17 +500,37 @@ export type ResultadoTesteNotificacao = z.infer<typeof ResultadoTesteNotificacao
 
 // ── Issues como tarefas ─────────────────────────────────────────────────────
 
+/** `https://github.com/orgs/<org>/projects/<n>[/views/...]` (ou `users/<login>`) vira `<dono>/<n>`; o resto fica igual. */
+export function projectDoLink(valor: string): string {
+  const m =
+    /^https?:\/\/(?:www\.)?github\.com\/(?:orgs|users)\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/projects\/(\d{1,6})(?:[/?#].*)?$/i.exec(
+      valor.trim(),
+    );
+  return m ? `${m[1]}/${m[2]}` : valor;
+}
+
 export const FiltroIssues = z.object({
   label: z.string().trim().max(100).optional(),
   milestone: z.string().trim().max(100).optional(),
   /** Login do responsável (`assignee`). */
   responsavel: z.string().trim().max(100).optional(),
-  /** GitHub Project: `org/12` ou `@me/3` (usuário). Sem ele, as issues do repositório do projeto. */
-  project: z
-    .string()
-    .trim()
-    .regex(/^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/, 'Use dono/número, como org/12.')
-    .optional(),
+  /** Valor do campo Status do board (ex.: Ready); só com o GitHub Project. */
+  status: z.string().trim().max(100).optional(),
+  /**
+   * GitHub Project: `org/12` ou `@me/3` (usuário). Aceita também o link colado do navegador
+   * (`https://github.com/orgs/org/projects/12`, com ou sem `/views/...`). Sem ele, as issues do repositório.
+   */
+  project: z.preprocess(
+    (v) => (typeof v === 'string' ? projectDoLink(v) : v),
+    z
+      .string()
+      .trim()
+      .regex(
+        /^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/,
+        'Use dono/número, como org/12, ou o link do Project.',
+      )
+      .optional(),
+  ),
 });
 export type FiltroIssues = z.infer<typeof FiltroIssues>;
 
@@ -507,6 +551,8 @@ export const PreviaIssue = z.object({
   achados: z.array(AchadoInjecao),
   /** Já existe tarefa para esta issue. */
   jaImportada: z.boolean(),
+  /** No workspace (v0.12): repositório (id no workspace) de onde a issue veio; ausente em projeto de um repositório. */
+  repoId: z.string().optional(),
 });
 export type PreviaIssue = z.infer<typeof PreviaIssue>;
 
@@ -532,3 +578,11 @@ export const ImportarIssues = z.object({
   confirmarAchados: z.boolean().default(false),
 });
 export type ImportarIssues = z.infer<typeof ImportarIssues>;
+
+/** Repositório da conta do GitHub (próprio, de colaboração ou de organização) para clonar num workspace. */
+export const RepositorioGithub = z.object({
+  repo: z.string(),
+  url: z.string(),
+  privado: z.boolean(),
+});
+export type RepositorioGithub = z.infer<typeof RepositorioGithub>;

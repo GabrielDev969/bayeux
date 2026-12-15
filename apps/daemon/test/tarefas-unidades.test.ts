@@ -73,7 +73,7 @@ describe('prompt gerado', () => {
   });
 
   it('troca o código no título e na pasta', () => {
-    const p = trocarCodigo(montarPrompt(base), 'T-012', 'T-013');
+    const p = trocarCodigo(montarPrompt(base), 'T-012', 'T-013', '.bayeux/tarefas');
     expect(p).toContain('# Tarefa T-013 — Bug');
     expect(p).toContain('.bayeux/tarefas/T-013-total');
     expect(p).not.toContain('T-012');
@@ -116,9 +116,9 @@ describe('pasta de entregáveis', () => {
   });
 
   it('nome com código e slug do título', () => {
-    expect(pastaDaTarefa('T-001', 'Total do carrinho: errado!')).toBe('.bayeux/tarefas/T-001-total-do-carrinho-errado');
-    expect(pastaDaTarefa('T-002', '!!!')).toBe('.bayeux/tarefas/T-002');
-    expect(pastaDaTarefa('T-003', 'a'.repeat(80)).length).toBeLessThanOrEqual('.bayeux/tarefas/T-003-'.length + 48);
+    expect(pastaDaTarefa('T-001', 'Total do carrinho: errado!', '.bayeux/tarefas')).toBe('.bayeux/tarefas/T-001-total-do-carrinho-errado');
+    expect(pastaDaTarefa('T-002', '!!!', '.bayeux/tarefas')).toBe('.bayeux/tarefas/T-002');
+    expect(pastaDaTarefa('T-003', 'a'.repeat(80), '.bayeux/tarefas').length).toBeLessThanOrEqual('.bayeux/tarefas/T-003-'.length + 48);
   });
 
   it('cria pedido.md com o prompt e os demais vazios, sem sobrescrever', async () => {
@@ -136,8 +136,8 @@ describe('pasta de entregáveis', () => {
   it('histórico de prompts com carimbo e sem colisão', async () => {
     const data = new Date(2026, 11, 13, 9, 5, 7);
     expect(carimbo(data)).toBe('20261213-090507');
-    const a = await registrarPrompt(raiz, 'T-001', 'v1', data);
-    const b = await registrarPrompt(raiz, 'T-001', 'v2', data);
+    const a = await registrarPrompt(raiz, '.bayeux', 'T-001', 'v1', data);
+    const b = await registrarPrompt(raiz, '.bayeux', 'T-001', 'v2', data);
     expect(a).toBe('.bayeux/prompts/T-001-20261213-090507.md');
     expect(b).toBe('.bayeux/prompts/T-001-20261213-090507-2.md');
     expect(await readFile(join(raiz, b), 'utf8')).toBe('v2');

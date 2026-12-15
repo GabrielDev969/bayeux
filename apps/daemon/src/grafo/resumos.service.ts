@@ -10,7 +10,7 @@ import { PROVEDOR } from '../agentes/provedor';
 import { BANCO, type Banco } from '../banco/banco';
 import { arestas, arquivosIndexados, nos, projetos, resumosNos } from '../banco/schema';
 import { lerTexto } from '../comum/arquivos';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe } from '../comum/projeto';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
@@ -228,7 +228,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
       const linha = { projetoId, noId: no.id, hash: no.hash, texto: r.texto, modelo, contaId, custoUsd: r.usd, em: new Date().toISOString() };
       this.banco.insert(resumosNos).values(linha).onConflictDoUpdate({ target: [resumosNos.projetoId, resumosNos.noId], set: linha }).run();
       resumos.set(no.id, { hash: no.hash, texto: r.texto, modelo, em: linha.em });
-      await this.regravarNota(projeto.caminho, no, { hash: no.hash, texto: r.texto, modelo });
+      await this.regravarNota(dadosDe(this.banco, projeto).pasta, no, { hash: no.hash, texto: r.texto, modelo });
       progresso.feitos++;
       progresso.custoUsd += r.usd;
       this.avisar(projetoId);
@@ -264,7 +264,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
           const em = new Date().toISOString();
           const linha = { projetoId, noId: ID_VISAO_GERAL, hash, texto: r.texto, modelo: MODELO_MAIOR, contaId, custoUsd: r.usd, em };
           this.banco.insert(resumosNos).values(linha).onConflictDoUpdate({ target: [resumosNos.projetoId, resumosNos.noId], set: linha }).run();
-          await gravarVisaoGeral(join(projeto.caminho, '.bayeux', 'grafo'), r.texto, MODELO_MAIOR, em.slice(0, 10));
+          await gravarVisaoGeral(join(dadosDe(this.banco, projeto).pasta, 'grafo'), r.texto, MODELO_MAIOR, em.slice(0, 10));
           progresso.custoUsd += r.usd;
         }
       }
@@ -332,7 +332,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
 
   // ── notas ─────────────────────────────────────────────────────────────────
 
-  private async regravarNota(raiz: string, no: LinhaNo, resumo: ResumoNota): Promise<void> {
+  private async regravarNota(pastaDados: string, no: LinhaNo, resumo: ResumoNota): Promise<void> {
     const saida = this.banco
       .select()
       .from(arestas)
@@ -345,7 +345,7 @@ export class ResumosService implements OnModuleInit, BeforeApplicationShutdown {
         evidencia: { arquivo: a.evidenciaArquivo, linha: a.evidenciaLinha },
       }));
     await gravarNotas({
-      destino: join(raiz, '.bayeux', 'grafo'),
+      destino: join(pastaDados, 'grafo'),
       nos: [
         {
           id: no.id,

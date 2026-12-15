@@ -25,17 +25,22 @@ export type Pagina =
   | { tipo: 'biblioteca'; aba?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote }
   /** Visão geral do projeto em foco. */
   | { tipo: 'projeto' }
+  /** Repositórios de um workspace e o clone ao vivo (v0.12). */
+  | { tipo: 'workspace' }
   /** `noId`: nó a selecionar ao abrir (paleta de comandos). */
   | { tipo: 'grafo'; noId?: string }
   | { tipo: 'instrucoes' }
-  | { tipo: 'tarefas' }
+  /** Importar skills, agentes e regras de uma pasta (v0.12). */
+  | { tipo: 'importacao' }
+  /** `importar`: abre já com o "Importar do GitHub" aberto (pedido ao Bay). */
+  | { tipo: 'tarefas'; importar?: boolean }
   | { tipo: 'nova-tarefa' }
   | { tipo: 'tarefa'; tarefaId: string };
 
 export type TipoPagina = Pagina['tipo'];
 
 /** Páginas que só existem dentro de um projeto. */
-export const PAGINAS_DE_PROJETO: ReadonlySet<TipoPagina> = new Set(['projeto', 'grafo', 'instrucoes', 'tarefas', 'nova-tarefa', 'tarefa']);
+export const PAGINAS_DE_PROJETO: ReadonlySet<TipoPagina> = new Set(['projeto', 'workspace', 'grafo', 'instrucoes', 'importacao', 'tarefas', 'nova-tarefa', 'tarefa']);
 
 export const exigeProjeto = (pagina: Pagina): boolean => PAGINAS_DE_PROJETO.has(pagina.tipo);
 
@@ -61,6 +66,9 @@ function paginaAoTrocar(pagina: Pagina): Pagina {
       return { tipo: 'tarefas' };
     case 'grafo':
       return { tipo: 'grafo' };
+    // A análise da importação é do projeto de antes.
+    case 'importacao':
+      return { tipo: 'instrucoes' };
     case 'tarefas':
     case 'instrucoes':
     case 'nova-tarefa':

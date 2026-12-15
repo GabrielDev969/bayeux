@@ -2,11 +2,12 @@ import { Module } from '@nestjs/common';
 import { EventosModule } from '../eventos/eventos.module';
 import { GrafoModule } from '../grafo/grafo.module';
 import { ProjetosModule } from '../projetos/projetos.module';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { TarefasController } from './tarefas.controller';
 import { TarefasService } from './tarefas.service';
 
 @Module({
-  imports: [EventosModule, GrafoModule, ProjetosModule],
+  imports: [EventosModule, GrafoModule, ProjetosModule, WorkspacesModule],
   controllers: [TarefasController],
   providers: [TarefasService],
   exports: [TarefasService],

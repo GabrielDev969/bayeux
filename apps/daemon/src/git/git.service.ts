@@ -7,18 +7,20 @@ import {
   StatusNaIssue,
   type ConfigGitProjetoPatch,
   type GitTarefa,
+  type PreviaDaTarefa,
   type PreviaPublicacao,
   type Tarefa,
 } from '@bayeux/core';
-import { eq } from 'drizzle-orm';
-import { cp, lstat, mkdir, readdir } from 'node:fs/promises';
+import { and, eq, ne } from 'drizzle-orm';
+import { cp, lstat, mkdir, readdir, realpath } from 'node:fs/promises';
 import { join, posix, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { projetos, tarefasGit } from '../banco/schema';
 import { lerTexto } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import { git } from '../comum/git';
-import { buscarProjeto, type LinhaProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, projetoQueGrava, type LinhaProjeto } from '../comum/projeto';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { EventosService } from '../eventos/eventos.service';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
@@ -26,8 +28,8 @@ import { TarefasService } from '../tarefas/tarefas.service';
 import { enderecosGithub } from './github/cliente';
 import { GithubService } from './github.service';
 import { PrService } from './pr.service';
-import type { GitProvider } from './provedores';
-import { linhaGit, paraGitTarefa } from './linha';
+import type { GitProvider, PrRemoto } from './provedores';
+import { SEM_MUDANCAS, linhaGit, linhasGit, paraGitTarefa, type LinhaGit } from './linha';
 import {
   TAREFA_EXEMPLO,
   aplicarModelo,
@@ -45,6 +47,7 @@ import {
   definirRepositorio,
   repoInformado,
   buscarBase,
+  buscarBaseNoOrigin,
   commitarTudo,
   criarWorktree,
   enviar,
@@ -63,8 +66,10 @@ import {
 const LIMITE_SECAO = 3000;
 
 export interface PreparoTarefa {
-  /** Pasta onde o agente trabalha (worktree ou pasta do projeto). */
+  /** Pasta onde o agente trabalha (worktree ou pasta do projeto; no workspace, o worktree do primeiro repositório). */
   raiz: string;
+  /** Tarefa de workspace (v0.12): worktree de cada repositório (`repoId` → caminho); `{}` no projeto de um repositório. */
+  raizes: Record<string, string>;
   /** Avisos para mostrar no chat (ex.: arquivos do Bayeux fora do git). */
   avisos: string[];
 }
@@ -74,13 +79,49 @@ function cortar(texto: string, max = LIMITE_SECAO): string {
   return limpo.length > max ? `${limpo.slice(0, max - 1)}…` : limpo;
 }
 
-/** Corpo do PR: resumo da entrega, `execucao.md`, `revisao.md` e `Closes #N` (issue de origem). */
+/** PR de outro repositório da mesma tarefa de workspace (v0.12). */
+export interface PrVinculado {
+  repo: string;
+  numero: number;
+}
+
+const INICIO_VINCULADOS = '<!-- bayeux:parte-de -->';
+const FIM_VINCULADOS = '<!-- /bayeux:parte-de -->';
+
+/** Seção "Parte de:" com os PRs dos outros repositórios da tarefa (`''` sem nenhum). */
+export function secaoVinculados(codigo: string, vinculados: PrVinculado[]): string {
+  if (!vinculados.length) return '';
+  const lista = vinculados.map((v) => `${v.repo}#${v.numero}`).join(', ');
+  return `${INICIO_VINCULADOS}\nParte de: tarefa **${codigo}**, junto com ${lista}.\n${FIM_VINCULADOS}`;
+}
+
+/**
+ * Troca (ou acrescenta no fim) a seção "Parte de:" de um corpo de PR, mantendo o resto como está (o usuário pode
+ * ter editado a descrição no GitHub).
+ */
+export function comVinculados(corpo: string, codigo: string, vinculados: PrVinculado[]): string {
+  const secao = secaoVinculados(codigo, vinculados);
+  const i = corpo.indexOf(INICIO_VINCULADOS);
+  const j = i < 0 ? -1 : corpo.indexOf(FIM_VINCULADOS, i);
+  if (i >= 0 && j >= 0) {
+    const antes = corpo.slice(0, i).replace(/\s+$/, '');
+    const depois = corpo.slice(j + FIM_VINCULADOS.length).replace(/^\s+/, '');
+    return [antes, secao, depois].filter(Boolean).join('\n\n');
+  }
+  return secao ? [corpo.replace(/\s+$/, ''), secao].filter(Boolean).join('\n\n') : corpo;
+}
+
+/**
+ * Corpo do PR: resumo da entrega, `execucao.md`, `revisao.md`, os PRs dos outros repositórios da tarefa de
+ * workspace ("Parte de:") e `Closes #N` (issue de origem).
+ */
 export function corpoDoPr(dados: {
   codigo: string;
   entrega: string | null;
   execucao: string | null;
   revisao: string | null;
   fecha: number | null;
+  vinculados?: PrVinculado[];
 }): string {
   const partes = [
     `Tarefa **${dados.codigo}**, feita por um agente no Bayeux e aprovada pelo usuário.`,
@@ -91,6 +132,8 @@ export function corpoDoPr(dados: {
     partes.push(`## Execução\n\n${cortar(dados.execucao.replace(/^# .*\n+/, ''))}`);
   if (dados.revisao?.trim())
     partes.push(`## Revisão\n\n${cortar(dados.revisao.replace(/^# .*\n+/, ''))}`);
+  const vinculados = secaoVinculados(dados.codigo, dados.vinculados ?? []);
+  if (vinculados) partes.push(vinculados);
   if (dados.fecha) partes.push(`Closes #${dados.fecha}`);
   return partes.join('\n\n');
 }
@@ -119,6 +162,7 @@ export class GitService {
     private readonly tarefas: TarefasService,
     private readonly notificacoes: NotificacoesService,
     private readonly prs: PrService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   // ── projeto ─────────────────────────────────────────────────────────────
@@ -158,7 +202,8 @@ export class GitService {
     projetoId: string,
     mudanca: ConfigGitProjetoPatch,
   ): Promise<GitDoProjeto> {
-    buscarProjeto(this.banco, projetoId);
+    // Mexe no `.git/config` do repositório (remoto): nunca num repositório de workspace.
+    projetoQueGrava(this.banco, projetoId);
     const set: Partial<LinhaProjeto> = {};
     if (mudanca.usarWorktree !== undefined) set.usarWorktree = mudanca.usarWorktree;
     if (mudanca.statusNaIssue !== undefined) set.statusNaIssue = mudanca.statusNaIssue;
@@ -212,8 +257,45 @@ export class GitService {
     return l ? paraGitTarefa(l) : null;
   }
 
-  private avisar(projetoId: string, tarefaId: string): GitTarefa | null {
-    const git = this.obter(tarefaId);
+  /** Tarefa de workspace (v0.12): git de cada repositório, na ordem da tarefa; `[]` no projeto de um repositório. */
+  dosRepositorios(tarefa: Pick<Tarefa, 'id' | 'repositorios'>): GitTarefa[] {
+    return this.linhasDoWorkspace(tarefa).map(paraGitTarefa);
+  }
+
+  /** Linhas de git da tarefa de workspace, na ordem da tarefa (`[]` no projeto de um repositório). */
+  private linhasDoWorkspace(tarefa: Pick<Tarefa, 'id' | 'repositorios'>): LinhaGit[] {
+    const posicao = (id: string) => {
+      const i = tarefa.repositorios.indexOf(id);
+      return i < 0 ? tarefa.repositorios.length : i;
+    };
+    return linhasGit(this.banco, tarefa.id)
+      .filter((l) => l.repoId)
+      .sort((a, b) => posicao(a.repoId) - posicao(b.repoId));
+  }
+
+  /** A tarefa trabalha em algum worktree (o do projeto ou o de um repositório do workspace)? */
+  temWorktree(tarefaId: string): boolean {
+    return linhasGit(this.banco, tarefaId).some((l) => l.worktree);
+  }
+
+  /**
+   * Git que o prompt do agente mostra: a linha do projeto ou, na tarefa de workspace (v0.12), a de cada
+   * repositório com o worktree relativo à raiz do workspace (`tarefas/T-001-x/api`, que o tradutor da sessão
+   * troca pelo caminho visto do `cwd`).
+   */
+  doPrompt(tarefa: Tarefa): GitTarefa | GitTarefa[] | null {
+    const unico = this.obter(tarefa.id);
+    if (unico) return unico;
+    const repos = this.dosRepositorios(tarefa).filter((g) => g.worktree);
+    if (!repos.length) return null;
+    const raiz = buscarProjeto(this.banco, tarefa.projetoId).caminho;
+    return repos.map((g) => ({ ...g, worktree: relative(raiz, g.worktree!).split(sep).join('/') }));
+  }
+
+  /** Emite `tarefa.git` com a linha do repositório (`''` no projeto de um repositório). */
+  private avisar(projetoId: string, tarefaId: string, repoId = ''): GitTarefa | null {
+    const l = linhaGit(this.banco, tarefaId, repoId);
+    const git = l ? paraGitTarefa(l) : null;
     if (git) this.eventos.emitir({ tipo: 'tarefa.git', projetoId, tarefaId, git });
     return git;
   }
@@ -233,14 +315,15 @@ export class GitService {
   preparar(tarefa: Tarefa): Promise<PreparoTarefa> {
     return this.fila.rodar(tarefa.id, async () => {
       const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+      if (projeto.tipo === 'workspace') return this.prepararWorkspace(tarefa, projeto);
       const linha = linhaGit(this.banco, tarefa.id);
       if (linha?.worktree && (await existe(linha.worktree)))
-        return { raiz: linha.worktree, avisos: [] };
+        return { raiz: linha.worktree, raizes: {}, avisos: [] };
 
       const topo = await raizDoRepositorio(projeto.caminho);
       const usar = projeto.usarWorktree ?? !!topo;
       // Projeto sem git (ou opção desligada) e tarefa que nunca teve worktree: como até a v0.8.
-      if (!topo || (!usar && !linha)) return { raiz: projeto.caminho, avisos: [] };
+      if (!topo || (!usar && !linha)) return { raiz: projeto.caminho, raizes: {}, avisos: [] };
 
       const padroes = lerPadroes(projeto.padroesGit);
       const branch = linha?.branch ?? (await this.branchNova(topo, tarefa, padroes.modeloBranch));
@@ -284,7 +367,7 @@ export class GitService {
         this.banco
           .update(tarefasGit)
           .set({ worktree: raiz })
-          .where(eq(tarefasGit.tarefaId, tarefa.id))
+          .where(and(eq(tarefasGit.tarefaId, tarefa.id), eq(tarefasGit.repoId, '')))
           .run();
       } else {
         this.banco
@@ -305,7 +388,7 @@ export class GitService {
       const avisos: string[] = [];
       const prefixo = dentro ? `${dentro.split(sep).join('/')}/` : '';
       const faltando = [];
-      for (const caminho of ['AGENTS.md', '.bayeux/grafo'])
+      for (const caminho of ['AGENTS.md', `${dadosDe(this.banco, projeto).relativa}/grafo`])
         if (!(await rastreadoNaBase(topo, inicio, `${prefixo}${caminho}`))) faltando.push(caminho);
       if (faltando.length) {
         avisos.push(
@@ -313,51 +396,239 @@ export class GitService {
         );
       }
       this.logger.log(`Worktree de ${tarefa.codigo}: ${branch} a partir de ${inicio}.`);
-      return { raiz, avisos };
+      return { raiz, raizes: {}, avisos };
     });
   }
 
+  /**
+   * Tarefa de workspace (v0.12, D-023): um worktree por repositório da tarefa, todos na mesma branch, em
+   * `<ws>/tarefas/<T-xxx-slug>/<repoId>/` — a pasta da tarefa fica na raiz do workspace, fora de qualquer
+   * repositório, e nada do Bayeux é copiado para dentro dos worktrees. Confere todos os repositórios antes
+   * de criar o primeiro worktree; se um falhar no meio, desfaz os que criou (nunca fica meio conjunto).
+   */
+  private async prepararWorkspace(tarefa: Tarefa, ws: LinhaProjeto): Promise<PreparoTarefa> {
+    // Workspace sem repositórios: a tarefa roda na raiz dele, sem git.
+    if (!tarefa.repositorios.length) return { raiz: ws.caminho, raizes: {}, avisos: [] };
+    const repos = await this.workspaces.repositorios(ws.id);
+    const alvos: { id: string; caminho: string; linha: LinhaGit | undefined }[] = [];
+    for (const id of tarefa.repositorios) {
+      const r = repos.find((x) => x.id === id);
+      if (!r)
+        throw new BadRequestException({ mensagem: `O repositório ${id} não faz mais parte do workspace.` });
+      const caminho = buscarProjeto(this.banco, r.projetoId).caminho;
+      if (!r.disponivel)
+        throw new BadRequestException({
+          mensagem: `O repositório ${id} não está no disco (${caminho}): conecte o volume ou corrija o caminho no workspace antes de rodar a tarefa.`,
+        });
+      alvos.push({ id, caminho, linha: linhaGit(this.banco, tarefa.id, id) });
+    }
+    const raizes: Record<string, string> = {};
+    for (const a of alvos) if (a.linha?.worktree && (await existe(a.linha.worktree))) raizes[a.id] = a.linha.worktree;
+    const faltam = alvos.filter((a) => !raizes[a.id]);
+    if (!faltam.length) return { raiz: raizes[alvos[0]!.id]!, raizes, avisos: [] };
+
+    // Confere tudo antes de criar: git, base e branch livre em todos.
+    const topos = new Map<string, string>();
+    for (const a of alvos) {
+      const topo = await raizDoRepositorio(a.caminho);
+      if (!topo)
+        throw new BadRequestException({ mensagem: `O repositório ${a.id} (${a.caminho}) não é um repositório git.` });
+      topos.set(a.id, topo);
+    }
+    const padroes = lerPadroes(ws.padroesGit);
+    const pastaTarefa = join(ws.caminho, tarefa.pasta);
+    // Worktree já registrado no caminho esperado sem linha no banco (o daemon caiu entre o `worktree add` e a
+    // gravação): é adotado com a branch dele, em vez de travar a tarefa.
+    const adotados = new Map<string, string>();
+    for (const a of faltam) {
+      const topo = topos.get(a.id)!;
+      await git(topo, ['worktree', 'prune']);
+      const registrado = await worktreeRegistrado(topo, join(pastaTarefa, a.id));
+      if (registrado !== undefined) {
+        if (!registrado)
+          throw new BadRequestException({
+            mensagem: `O worktree de ${a.id} em ${join(pastaTarefa, a.id)} não está numa branch: resolva no git antes de rodar a tarefa.`,
+          });
+        adotados.set(a.id, registrado);
+      }
+    }
+    const branch =
+      alvos.find((a) => a.linha)?.linha?.branch ??
+      [...adotados.values()][0] ??
+      (await this.branchEmTodos([...topos.values()], tarefa, padroes.modeloBranch));
+    for (const [id, b] of adotados)
+      if (b !== branch)
+        throw new BadRequestException({
+          mensagem: `O worktree de ${id} está na branch ${b}, mas a tarefa usa ${branch}: resolva no git antes de rodar a tarefa.`,
+        });
+    const planos: {
+      id: string;
+      topo: string;
+      caminho: string;
+      base: string;
+      inicio: string | null;
+      linha: LinhaGit | undefined;
+      repo: string | null;
+    }[] = [];
+    const avisos: string[] = [];
+    for (const a of faltam) {
+      const topo = topos.get(a.id)!;
+      let base = a.linha?.base ?? padroes.branchBase ?? (await branchPadrao(topo));
+      if (!base)
+        throw new BadRequestException({
+          mensagem: `O repositório ${a.id} não tem nenhum commit: faça o primeiro commit antes de rodar a tarefa.`,
+        });
+      let inicio: string | null = null;
+      if (!adotados.has(a.id)) {
+        let semConfirmar = false;
+        const inicioDe = async (b: string): Promise<string | null> => {
+          let i: string;
+          try {
+            const buscada = await buscarBaseNoOrigin(topo, b, await this.autenticacao(topo));
+            i = buscada.inicio;
+            semConfirmar = buscada.semConfirmar;
+          } catch (erro) {
+            if (erro instanceof ErroGit) throw new BadRequestException({ mensagem: `${a.id}: ${erro.message}` });
+            throw erro;
+          }
+          return (await git(topo, ['rev-parse', '--verify', '--quiet', `${i}^{commit}`])).codigo === 0 ? i : null;
+        };
+        inicio = await inicioDe(base);
+        // A base configurada é do workspace: num repositório que não a tem, vale a branch padrão dele (origin/HEAD).
+        if (!inicio && !a.linha?.base && padroes.branchBase) {
+          const naoConfirmada = semConfirmar;
+          const padrao = await branchPadrao(topo);
+          if (padrao && padrao !== base) {
+            inicio = await inicioDe(padrao);
+            if (inicio) {
+              avisos.push(
+                naoConfirmada
+                  ? `${a.id}: não foi possível buscar a branch base ${base} no origin (sem rede ou sem acesso) e ela não está neste repositório; a tarefa usa ${padrao}, a padrão dele.`
+                  : `${a.id}: a branch base ${base} do workspace não existe neste repositório; a tarefa usa ${padrao}, a padrão dele.`,
+              );
+              base = padrao;
+            }
+          }
+        }
+        if (!inicio) throw new BadRequestException({ mensagem: `O repositório ${a.id} não tem a branch base ${base}.` });
+      }
+      const repo = repoDoGithub(await urlDoOrigin(topo), await repoConfigurado(topo));
+      planos.push({ id: a.id, topo, caminho: a.caminho, base, inicio, linha: a.linha, repo });
+    }
+
+    await mkdir(pastaTarefa, { recursive: true });
+    const criados: { topo: string; pasta: string; branchNova: boolean }[] = [];
+    try {
+      for (const p of planos) {
+        const pastaWorktree = join(pastaTarefa, p.id);
+        if (p.inicio) {
+          const branchNova = !(await branchExiste(p.topo, branch));
+          await criarWorktree(p.topo, pastaWorktree, branch, p.inicio);
+          criados.push({ topo: p.topo, pasta: pastaWorktree, branchNova });
+        }
+        // Repositório numa subpasta do git: a tarefa trabalha na mesma subpasta dentro do worktree.
+        const dentro = relative(p.topo, p.caminho);
+        raizes[p.id] = dentro ? join(pastaWorktree, dentro) : pastaWorktree;
+      }
+    } catch (erro) {
+      for (const c of criados.reverse()) {
+        await removerWorktree(c.topo, c.pasta).catch(() => undefined);
+        if (c.branchNova) await git(c.topo, ['branch', '-D', '--', branch]);
+      }
+      if (erro instanceof ErroGit)
+        throw new BadRequestException({ mensagem: `Não foi possível criar os worktrees da tarefa: ${erro.message}` });
+      throw erro;
+    }
+
+    const agora = new Date().toISOString();
+    this.banco.transaction((tx) => {
+      for (const p of planos) {
+        if (p.linha) {
+          tx.update(tarefasGit)
+            .set({ worktree: raizes[p.id]! })
+            .where(and(eq(tarefasGit.tarefaId, tarefa.id), eq(tarefasGit.repoId, p.id)))
+            .run();
+        } else {
+          tx.insert(tarefasGit)
+            .values({
+              tarefaId: tarefa.id,
+              repoId: p.id,
+              projetoId: tarefa.projetoId,
+              branch,
+              base: p.base,
+              worktree: raizes[p.id]!,
+              repo: p.repo,
+              criadoEm: agora,
+            })
+            .run();
+        }
+      }
+    });
+    for (const p of planos) this.avisar(tarefa.projetoId, tarefa.id, p.id);
+    this.logger.log(`Worktrees de ${tarefa.codigo} (${planos.map((p) => p.id).join(', ')}): ${branch}.`);
+    return { raiz: raizes[alvos[0]!.id]!, raizes, avisos };
+  }
+
   /** Branch pelo modelo do projeto; se o nome já existe (outra tarefa), acrescenta o código da tarefa. */
-  private async branchNova(topo: string, tarefa: Tarefa, modelo: string): Promise<string> {
+  private branchNova(topo: string, tarefa: Tarefa, modelo: string): Promise<string> {
+    return this.branchEmTodos([topo], tarefa, modelo);
+  }
+
+  /** Primeiro nome no padrão de `branchNova` que está livre em todos os repositórios (v0.12). */
+  async branchEmTodos(topos: string[], tarefa: Tarefa, modelo: string): Promise<string> {
     const vars = variaveisDaTarefa(tarefa);
     let nome = branchPeloModelo(modelo, vars);
     if (!nome || !branchValida(nome)) nome = branchPeloModelo('bayeux/{codigo}-{slug}', vars);
-    if (await branchExiste(topo, nome)) nome = `${nome}-${tarefa.codigo.toLowerCase()}`;
-    for (let i = 2; (await branchExiste(topo, nome)) && i < 50; i++)
-      nome = `${nome.replace(/-\d+$/, '')}-${i}`;
+    const usada = async (n: string) => (await Promise.all(topos.map((t) => branchExiste(t, n)))).some(Boolean);
+    if (await usada(nome)) nome = `${nome}-${tarefa.codigo.toLowerCase()}`;
+    for (let i = 2; (await usada(nome)) && i < 50; i++) nome = `${nome.replace(/-\d+$/, '')}-${i}`;
     return nome;
   }
 
   /**
-   * O usuário aprovou a entrega: commit convencional, push e PR (ou só push, se o PR já existe).
-   * Falha: grava o motivo em `erroPublicacao` e lança (a tarefa fica em Para revisar).
+   * O usuário aprovou a entrega: commit convencional, push e PR (ou só push, se o PR já existe). Na tarefa de
+   * workspace (v0.12), um commit e um PR em cada repositório que mudou, e os PRs citam uns aos outros.
+   * Falha: grava o motivo em `erroPublicacao` e lança (a tarefa fica em Para revisar). Devolve o git de cada
+   * repositório (um só no projeto de um repositório).
    */
-  publicar(tarefa: Tarefa): Promise<GitTarefa> {
+  publicar(tarefa: Tarefa): Promise<GitTarefa[]> {
     return this.fila.rodar(tarefa.id, async () => {
+      if (this.linhasDoWorkspace(tarefa).length) return this.publicarWorkspace(tarefa);
       const linha = linhaGit(this.banco, tarefa.id);
       if (!linha?.worktree)
         throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
       try {
-        const resultado = await this.publicarNoWorktree(tarefa, linha.worktree);
-        return resultado;
+        return [await this.publicarNoWorktree(tarefa, linha.worktree)];
       } catch (erro) {
-        const mensagem =
-          erro instanceof BadRequestException
-            ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message)
-            : (erro as Error).message;
-        this.banco
-          .update(tarefasGit)
-          .set({ erroPublicacao: mensagem })
-          .where(eq(tarefasGit.tarefaId, tarefa.id))
-          .run();
-        this.avisar(tarefa.projetoId, tarefa.id);
-        throw new BadRequestException({ mensagem: `Não foi possível abrir o PR: ${mensagem}` });
+        throw this.falhaAoPublicar(tarefa, '', erro);
       }
     });
   }
 
-  /** Commit e PR que a publicação vai usar, a partir dos entregáveis no worktree. */
-  private async textosDaPublicacao(tarefa: Tarefa, raiz: string, repo: string | null) {
+  /** Grava o motivo da falha na linha do repositório e devolve o erro para lançar. */
+  private falhaAoPublicar(tarefa: Tarefa, repoId: string, erro: unknown): BadRequestException {
+    const mensagem =
+      erro instanceof BadRequestException
+        ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message)
+        : (erro as Error).message;
+    this.banco
+      .update(tarefasGit)
+      .set({ erroPublicacao: mensagem })
+      .where(and(eq(tarefasGit.tarefaId, tarefa.id), eq(tarefasGit.repoId, repoId)))
+      .run();
+    this.avisar(tarefa.projetoId, tarefa.id, repoId);
+    return new BadRequestException({
+      mensagem: `Não foi possível abrir o PR${repoId ? ` de ${repoId}` : ''}: ${mensagem}`,
+    });
+  }
+
+  /** Commit e PR que a publicação vai usar, a partir dos entregáveis na pasta da tarefa (em `raiz`). */
+  private async textosDaPublicacao(
+    tarefa: Tarefa,
+    raiz: string,
+    repo: string | null,
+    vinculados: PrVinculado[] = [],
+  ) {
     const [entrega, execucao, revisao, textoGit] = await Promise.all([
       lerTexto(raiz, `${tarefa.pasta}/entrega.md`),
       lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_DA_ETAPA.execucao}`),
@@ -370,8 +641,12 @@ export class GitService {
     const vars = variaveisDaTarefa(tarefa, { escopo: doAgente.escopo, resumo: doAgente.resumo });
     const fecha = repo && tarefa.origem?.repo === repo ? tarefa.origem.numero : null;
     const corpoPr = doAgente.descricaoPr
-      ? `${doAgente.descricaoPr}${fecha && !new RegExp(`#${fecha}\\b`).test(doAgente.descricaoPr) ? `\n\nCloses #${fecha}` : ''}`
-      : corpoDoPr({ codigo: tarefa.codigo, entrega, execucao, revisao, fecha });
+      ? comVinculados(
+          `${doAgente.descricaoPr}${fecha && !new RegExp(`#${fecha}\\b`).test(doAgente.descricaoPr) ? `\n\nCloses #${fecha}` : ''}`,
+          tarefa.codigo,
+          vinculados,
+        )
+      : corpoDoPr({ codigo: tarefa.codigo, entrega, execucao, revisao, fecha, vinculados });
     return {
       tituloCommit: linhaCurta(aplicarModelo(padroes.modeloCommit, vars), 100),
       corpoCommit: resumoDaEntrega(entrega),
@@ -380,22 +655,67 @@ export class GitService {
     };
   }
 
-  /** Prévia do que "Aprovar" faz; `null` se a tarefa não trabalha num worktree. */
-  async previa(tarefa: Tarefa): Promise<PreviaPublicacao | null> {
+  /**
+   * Prévia do que "Aprovar" faz (`previa: null` se a tarefa não trabalha num worktree). Na tarefa de workspace,
+   * uma por repositório, em `repositorios`, com os PRs que já existem nos outros em "Parte de:".
+   */
+  async previa(tarefa: Tarefa): Promise<PreviaDaTarefa> {
+    const doWorkspace = this.linhasDoWorkspace(tarefa);
+    if (doWorkspace.length) return { previa: null, repositorios: await this.previasDoWorkspace(tarefa, doWorkspace) };
     const linha = linhaGit(this.banco, tarefa.id);
-    if (!linha?.worktree || !(await existe(linha.worktree))) return null;
+    if (!linha?.worktree || !(await existe(linha.worktree))) return { previa: null, repositorios: [] };
     const textos = await this.textosDaPublicacao(tarefa, linha.worktree, linha.repo);
-    const prAberto =
-      linha.prNumero && linha.prUrl && linha.prEstado === 'aberto'
-        ? { numero: linha.prNumero, url: linha.prUrl }
-        : null;
+    return { previa: { ...this.basePrevia(linha), ...textos, semMudancas: false, avisos: [] }, repositorios: [] };
+  }
+
+  private basePrevia(linha: LinhaGit) {
     return {
+      repoId: linha.repoId,
       branch: linha.branch,
       base: linha.base,
       repo: linha.repo,
-      ...textos,
-      prExistente: prAberto,
+      prExistente:
+        linha.prNumero && linha.prUrl && linha.prEstado === 'aberto'
+          ? { numero: linha.prNumero, url: linha.prUrl }
+          : null,
     };
+  }
+
+  private async previasDoWorkspace(tarefa: Tarefa, linhas: LinhaGit[]): Promise<PreviaPublicacao[]> {
+    const ws = buscarProjeto(this.banco, tarefa.projetoId);
+    const fora = this.foraDoCommitDoWorkspace(ws);
+    const previas: PreviaPublicacao[] = [];
+    for (const l of linhas) {
+      if (!l.worktree || !(await existe(l.worktree))) continue;
+      const topo = (await raizDoRepositorio(l.worktree)) ?? l.worktree;
+      const mudou = (await temMudancaLocal(topo, fora)) || (await this.temCommitsParaEnviar(topo, l));
+      const vinculados = linhas.flatMap((o) =>
+        o !== l && o.repo && o.prNumero ? [{ repo: o.repo, numero: o.prNumero }] : [],
+      );
+      const textos = await this.textosDaPublicacao(tarefa, ws.caminho, l.repo, vinculados);
+      const deFora = await mudancasEm(topo, fora);
+      const avisos = deFora.length
+        ? [`Mudanças em ${deFora.map((f) => `${f}/`).join(' e ')} não vão para o PR: o Bayeux nunca põe os arquivos dele nos repositórios do time.`]
+        : [];
+      previas.push({ ...this.basePrevia(l), ...textos, semMudancas: !mudou && !l.prNumero, avisos });
+    }
+    return previas;
+  }
+
+  /** Commits na branch da tarefa que o `origin` ainda não tem (ou desde a base, se ela nunca foi enviada). */
+  private async temCommitsParaEnviar(topo: string, linha: LinhaGit): Promise<boolean> {
+    const base = `refs/remotes/origin/${linha.base}`;
+    const temBaseRemota = (await git(topo, ['rev-parse', '--verify', '--quiet', base])).codigo === 0;
+    return temCommitsNovos(topo, linha.branch, temBaseRemota ? base : linha.base);
+  }
+
+  /**
+   * Repositório de workspace nunca recebe arquivo do Bayeux: o commit deixa de fora `.bayeux/` e a pasta de
+   * dados do workspace, se o agente tiver escrito algo assim dentro do worktree. A pasta da tarefa fica na
+   * raiz do workspace, fora dos repositórios.
+   */
+  private foraDoCommitDoWorkspace(ws: LinhaProjeto): string[] {
+    return [...new Set(['.bayeux', dadosDe(this.banco, ws).relativa])];
   }
 
   private async publicarNoWorktree(tarefa: Tarefa, raiz: string): Promise<GitTarefa> {
@@ -406,30 +726,36 @@ export class GitService {
 
     const textos = await this.textosDaPublicacao(tarefa, raiz, linha.repo);
     try {
-      await commitarTudo(topo, textos.tituloCommit, textos.corpoCommit);
+      await commitarTudo(topo, dadosDe(this.banco, buscarProjeto(this.banco, tarefa.projetoId)).tarefas, textos.tituloCommit, textos.corpoCommit);
     } catch (erro) {
       throw new Error((erro as Error).message, { cause: erro });
     }
-    const base = `refs/remotes/origin/${linha.base}`;
-    const temBaseRemota =
-      (await git(topo, ['rev-parse', '--verify', '--quiet', base])).codigo === 0;
-    if (
-      !(await temCommitsNovos(topo, linha.branch, temBaseRemota ? base : linha.base)) &&
-      linha.prNumero
-    ) {
-      // Nada novo e o PR já existe: só confere o estado.
-    } else {
-      await enviar(topo, linha.branch, await this.autenticacao(topo));
-    }
+    // Nada novo e o PR já existe: só confere o estado.
+    const enviarCommits = (await this.temCommitsParaEnviar(topo, linha)) || !linha.prNumero;
+    return (await this.enviarAoPr(tarefa, linha, topo, textos, provedor, enviarCommits)).git;
+  }
+
+  /**
+   * Push da branch (quando há commits) e PR: reaproveita o aberto da branch ou cria um. Grava o PR e zera o CI
+   * na linha do repositório, avisa e notifica.
+   */
+  private async enviarAoPr(
+    tarefa: Tarefa,
+    linha: LinhaGit,
+    topo: string,
+    textos: { tituloPr: string; corpoPr: string },
+    provedor: GitProvider,
+    enviarCommits: boolean,
+  ): Promise<{ git: GitTarefa; pr: PrRemoto; novo: boolean }> {
+    const repo = linha.repo!;
+    if (enviarCommits) await enviar(topo, linha.branch, await this.autenticacao(topo));
     const sha = await shaAtual(topo);
 
-    let pr = linha.prNumero
-      ? await provedor.lerPr(linha.repo, linha.prNumero).catch(() => null)
-      : null;
-    if (!pr || pr.estado !== 'aberto') pr = await provedor.prDaBranch(linha.repo, linha.branch);
+    let pr = linha.prNumero ? await provedor.lerPr(repo, linha.prNumero).catch(() => null) : null;
+    if (!pr || pr.estado !== 'aberto') pr = await provedor.prDaBranch(repo, linha.branch);
     const novo = !pr || pr.estado !== 'aberto';
     if (novo) {
-      pr = await provedor.criarPr(linha.repo, {
+      pr = await provedor.criarPr(repo, {
         titulo: textos.tituloPr,
         corpo: textos.corpoPr,
         head: linha.branch,
@@ -437,7 +763,7 @@ export class GitService {
       });
     }
     const aberto = pr!;
-    if (!novo) await this.responderCorrigidos(provedor, linha.repo, aberto.numero, tarefa.id, sha);
+    if (!novo) await this.responderCorrigidos(provedor, repo, aberto.numero, tarefa.id, sha, linha.repoId);
     this.banco
       .update(tarefasGit)
       .set({
@@ -452,19 +778,127 @@ export class GitService {
         ciResumo: null,
         erroPublicacao: null,
       })
-      .where(eq(tarefasGit.tarefaId, tarefa.id))
+      .where(and(eq(tarefasGit.tarefaId, tarefa.id), eq(tarefasGit.repoId, linha.repoId)))
       .run();
-    const resultado = this.avisar(tarefa.projetoId, tarefa.id)!;
+    const resultado = this.avisar(tarefa.projetoId, tarefa.id, linha.repoId)!;
     this.notificacoes.notificar({
       evento: 'pr-aberto',
       prioridade: 'normal',
-      titulo: `${tarefa.codigo} · ${novo ? 'PR aberto' : 'PR atualizado'}`,
+      titulo: `${tarefa.codigo} · ${novo ? 'PR aberto' : 'PR atualizado'}${linha.repoId ? ` (${linha.repoId})` : ''}`,
       corpo: `#${aberto.numero} ${tarefa.titulo}`,
       projetoId: tarefa.projetoId,
       tarefaId: tarefa.id,
       url: aberto.url,
     });
-    return resultado;
+    return { git: resultado, pr: aberto, novo };
+  }
+
+  /**
+   * Tarefa de workspace (v0.12): commit em cada worktree; os repositórios sem mudança ficam sem commit e sem PR
+   * (`sem-mudancas`); os outros vão ao PR, como no projeto de um repositório. Confere que todos os que mudaram
+   * têm GitHub antes do primeiro push. No fim, cada PR ganha a seção "Parte de:" com os dos outros repositórios.
+   */
+  private async publicarWorkspace(tarefa: Tarefa): Promise<GitTarefa[]> {
+    const ws = buscarProjeto(this.banco, tarefa.projetoId);
+    const fora = this.foraDoCommitDoWorkspace(ws);
+    const linhas = this.linhasDoWorkspace(tarefa);
+    if (!linhas.some((l) => l.worktree))
+      throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
+    // Uma tentativa nova começa limpa: quem falhar de novo grava o motivo outra vez (`falhaAoPublicar`).
+    this.banco
+      .update(tarefasGit)
+      .set({ erroPublicacao: null })
+      .where(and(eq(tarefasGit.tarefaId, tarefa.id), ne(tarefasGit.repoId, '')))
+      .run();
+    let atual = '';
+    try {
+      // 1) Commit local em cada repositório (nada sai da máquina ainda).
+      const planos: { linha: LinhaGit; topo: string | null; novos: boolean; textos: Awaited<ReturnType<GitService['textosDaPublicacao']>> }[] = [];
+      for (const linha of linhas) {
+        atual = linha.repoId;
+        const textos = await this.textosDaPublicacao(tarefa, ws.caminho, linha.repo);
+        if (!linha.worktree || !(await existe(linha.worktree))) {
+          // Sem worktree, a branch não pode ter commits que nunca foram enviados: eles ficariam fora do PR.
+          if (await this.branchComCommitsParados(ws, linha))
+            throw new Error(
+              `O worktree de ${linha.repoId} não existe mais, mas a branch ${linha.branch} tem commits que não foram enviados. Recrie o worktree (rode a tarefa de novo) ou envie a branch pelo git antes de aprovar.`,
+            );
+          planos.push({ linha, topo: null, novos: false, textos });
+          continue;
+        }
+        const topo = (await raizDoRepositorio(linha.worktree)) ?? linha.worktree;
+        await commitarTudo(topo, fora, textos.tituloCommit, textos.corpoCommit);
+        planos.push({ linha, topo, novos: await this.temCommitsParaEnviar(topo, linha), textos });
+      }
+      const semGithub = planos.find((p) => (p.novos || p.linha.prNumero) && !p.linha.repo);
+      if (semGithub) {
+        atual = semGithub.linha.repoId;
+        throw new Error('O remoto origin não é do GitHub (ou não existe).');
+      }
+
+      // 2) Push e PR de cada repositório que mudou.
+      const provedor = await this.github.provedor();
+      const prs: { linha: LinhaGit; numero: number; corpo: string | null; aberto: boolean }[] = [];
+      for (const p of planos) {
+        atual = p.linha.repoId;
+        if (p.novos && p.topo) {
+          const r = await this.enviarAoPr(tarefa, p.linha, p.topo, p.textos, provedor, true);
+          prs.push({ linha: p.linha, numero: r.pr.numero, corpo: r.novo ? p.textos.corpoPr : null, aberto: true });
+        } else if (p.linha.prNumero) {
+          // Nada novo neste repositório e o PR já existe: só confere o estado. Um PR fechado sem merge não entra
+          // em "Parte de:" (nem nos outros, nem ganha a seção); um mergeado é citado, mas não é editado.
+          const pr = await provedor.lerPr(p.linha.repo!, p.linha.prNumero);
+          if (pr.estado !== p.linha.prEstado) this.atualizar(tarefa.projetoId, tarefa.id, { prEstado: pr.estado }, p.linha.repoId);
+          if (pr.estado !== 'fechado')
+            prs.push({ linha: p.linha, numero: p.linha.prNumero, corpo: null, aberto: pr.estado === 'aberto' });
+        } else {
+          this.banco
+            .update(tarefasGit)
+            .set({ prEstado: SEM_MUDANCAS, erroPublicacao: null })
+            .where(and(eq(tarefasGit.tarefaId, tarefa.id), eq(tarefasGit.repoId, p.linha.repoId)))
+            .run();
+          this.avisar(tarefa.projetoId, tarefa.id, p.linha.repoId);
+        }
+      }
+
+      // 3) "Parte de:" em cada PR aberto, com os dos outros repositórios (só troca a seção; o resto da descrição
+      // fica). Sem outros (um PR do conjunto fechou sem merge), a seção sai.
+      for (const pr of prs.filter((x) => x.aberto)) {
+        atual = pr.linha.repoId;
+        const outros = prs.filter((o) => o !== pr).map((o) => ({ repo: o.linha.repo!, numero: o.numero }));
+        const corpo = pr.corpo ?? (await provedor.cabecalhoPr(pr.linha.repo!, pr.numero)).corpo;
+        const novo = comVinculados(corpo, tarefa.codigo, outros);
+        if (novo !== corpo) await provedor.atualizarPr(pr.linha.repo!, pr.numero, novo);
+      }
+    } catch (erro) {
+      throw this.falhaAoPublicar(tarefa, atual, erro);
+    }
+    for (const l of linhas) this.avisar(tarefa.projetoId, tarefa.id, l.repoId);
+    this.logger.log(`${tarefa.codigo}: entrega publicada nos repositórios ${linhas.map((l) => l.repoId).join(', ')}.`);
+    return this.dosRepositorios(tarefa);
+  }
+
+  /**
+   * Repositório de workspace sem worktree: a branch da tarefa, no repositório principal, tem commits que o
+   * `origin` não tem (nem na branch, nem na base)? Sem achar o repositório no workspace, não dá para saber:
+   * lança, em vez de tratar como "sem mudanças".
+   */
+  private async branchComCommitsParados(ws: LinhaProjeto, linha: LinhaGit): Promise<boolean> {
+    const r = (await this.workspaces.repositorios(ws.id)).find((x) => x.id === linha.repoId);
+    const topo = r ? await raizDoRepositorio(buscarProjeto(this.banco, r.projetoId).caminho) : null;
+    if (!topo)
+      throw new Error(
+        `O worktree de ${linha.repoId} não existe mais e o repositório não está no workspace: não dá para conferir a branch ${linha.branch}.`,
+      );
+    if (!branchValida(linha.branch) || !(await branchExiste(topo, linha.branch))) return false;
+    const existeRef = async (ref: string) => (await git(topo, ['rev-parse', '--verify', '--quiet', ref])).codigo === 0;
+    const desde = (await existeRef(`refs/remotes/origin/${linha.branch}`))
+      ? `refs/remotes/origin/${linha.branch}`
+      : (await existeRef(`refs/remotes/origin/${linha.base}`))
+        ? `refs/remotes/origin/${linha.base}`
+        : linha.base;
+    const c = await git(topo, ['rev-list', '--count', `${desde}..refs/heads/${linha.branch}`]);
+    return c.codigo !== 0 || Number(c.saida.trim()) > 0;
   }
 
   /** Responde "Corrigido em <sha>" nos comentários que o usuário mandou o agente corrigir. */
@@ -474,8 +908,9 @@ export class GitService {
     numero: number,
     tarefaId: string,
     sha: string,
+    repoId = '',
   ): Promise<void> {
-    const itens = this.prs.tirarAResponder(tarefaId);
+    const itens = this.prs.tirarAResponder(tarefaId, repoId);
     if (!itens.length) return;
     const texto = `Corrigido em ${sha.slice(0, 7)}.`;
     try {
@@ -492,10 +927,18 @@ export class GitService {
     }
   }
 
-  /** Remove o worktree (a branch e o PR ficam). */
+  /**
+   * Remove o worktree (a branch e o PR ficam). Na tarefa de workspace, remove o de cada repositório (a pasta da
+   * tarefa, com o pedido e os entregáveis, fica) e devolve o git do primeiro.
+   */
   removerWorktree(projetoId: string, tarefaId: string): Promise<GitTarefa> {
-    this.tarefas.obter(projetoId, tarefaId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     return this.fila.rodar(tarefaId, async () => {
+      const doWorkspace = this.linhasDoWorkspace(tarefa);
+      if (doWorkspace.length) {
+        for (const l of doWorkspace) await this.removerDoRepositorio(projetoId, l);
+        return this.dosRepositorios(tarefa)[0]!;
+      }
       const linha = linhaGit(this.banco, tarefaId);
       if (!linha)
         throw new BadRequestException({ mensagem: 'A tarefa não tem branch nem worktree.' });
@@ -511,22 +954,125 @@ export class GitService {
         this.banco
           .update(tarefasGit)
           .set({ worktree: null })
-          .where(eq(tarefasGit.tarefaId, tarefaId))
+          .where(and(eq(tarefasGit.tarefaId, tarefaId), eq(tarefasGit.repoId, '')))
           .run();
       }
       return this.avisar(projetoId, tarefaId)!;
     });
   }
 
-  /** Atualização vinda do polling do CI (estado, checks, PR mergeado/fechado). */
+  /**
+   * Worktree de um repositório do workspace: sai pelo `git worktree remove` do repositório dono dele (achado
+   * pelo próprio worktree, mesmo que o repositório tenha saído do workspace).
+   */
+  private async removerDoRepositorio(projetoId: string, linha: LinhaGit): Promise<void> {
+    if (!linha.worktree) return;
+    const pastaWorktree = (await raizDoRepositorio(linha.worktree)) ?? linha.worktree;
+    if (await existe(pastaWorktree)) {
+      const topo = await repositorioDono(pastaWorktree);
+      if (!topo)
+        throw new BadRequestException({ mensagem: `O worktree de ${linha.repoId} não é mais um worktree do git: ${pastaWorktree}.` });
+      try {
+        await removerWorktree(topo, pastaWorktree);
+      } catch (erro) {
+        throw new BadRequestException({ mensagem: `${linha.repoId}: ${(erro as Error).message}` });
+      }
+    }
+    this.banco
+      .update(tarefasGit)
+      .set({ worktree: null })
+      .where(and(eq(tarefasGit.tarefaId, linha.tarefaId), eq(tarefasGit.repoId, linha.repoId)))
+      .run();
+    this.avisar(projetoId, linha.tarefaId, linha.repoId);
+  }
+
+  /**
+   * Polling do CI na tarefa de workspace (v0.12): quando todos os repositórios estão com o PR mergeado ou fechado
+   * (ou ficaram sem mudanças), os worktrees saem; a pasta da tarefa fica. Um worktree com algo que não foi
+   * commitado fica onde está, com um aviso no log: nada é apagado sem o usuário pedir.
+   */
+  limparWorkspace(projetoId: string, tarefaId: string): Promise<void> {
+    return this.fila.rodar(tarefaId, async () => {
+      const linhas = linhasGit(this.banco, tarefaId).filter((l) => l.repoId);
+      const terminou = (l: LinhaGit) =>
+        l.prEstado === SEM_MUDANCAS || (!!l.prNumero && (l.prEstado === 'mergeado' || l.prEstado === 'fechado'));
+      if (!linhas.length || !linhas.every(terminou)) return;
+      const projeto = buscarProjeto(this.banco, projetoId);
+      for (const l of linhas) {
+        if (!l.worktree) continue;
+        const pasta = (await raizDoRepositorio(l.worktree)) ?? l.worktree;
+        if ((await existe(pasta)) && (await temMudancaLocal(pasta, []))) {
+          this.logger.warn(`Worktree de ${l.repoId} ficou (tem mudanças não commitadas): ${pasta}.`);
+          continue;
+        }
+        await this.removerDoRepositorio(projetoId, l).catch((erro: unknown) =>
+          this.logger.warn(`Worktree de ${l.repoId} em ${projeto.nome}: ${(erro as Error).message}`),
+        );
+      }
+    });
+  }
+
+  /** Atualização vinda do polling do CI (estado, checks, PR mergeado/fechado) na linha do repositório. */
   atualizar(
     projetoId: string,
     tarefaId: string,
     set: Partial<typeof tarefasGit.$inferInsert>,
+    repoId = '',
   ): GitTarefa | null {
-    this.banco.update(tarefasGit).set(set).where(eq(tarefasGit.tarefaId, tarefaId)).run();
-    return this.avisar(projetoId, tarefaId);
+    this.banco
+      .update(tarefasGit)
+      .set(set)
+      .where(and(eq(tarefasGit.tarefaId, tarefaId), eq(tarefasGit.repoId, repoId)))
+      .run();
+    return this.avisar(projetoId, tarefaId, repoId);
   }
+}
+
+/** Há algo não commitado no worktree (fora dos caminhos em `fora`)? */
+async function temMudancaLocal(pasta: string, fora: string[]): Promise<boolean> {
+  const r = await git(pasta, [
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--',
+    '.',
+    ...fora.map((f) => `:(exclude)${f}`),
+  ]);
+  return r.codigo !== 0 || r.saida.trim() !== '';
+}
+
+/** Quais das pastas `fora` têm mudança (arquivo novo, alterado ou apagado) no worktree, para avisar antes do commit. */
+async function mudancasEm(pasta: string, fora: string[]): Promise<string[]> {
+  const com: string[] = [];
+  for (const f of fora) {
+    const r = await git(pasta, ['status', '--porcelain', '--untracked-files=all', '--', f]);
+    if (r.codigo === 0 && r.saida.trim() !== '') com.push(f);
+  }
+  return com;
+}
+
+/** Pasta do repositório dono de um worktree (`null` se a pasta não é mais um worktree). */
+async function repositorioDono(worktree: string): Promise<string | null> {
+  const r = await git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (r.codigo !== 0) return null;
+  const comum = r.saida.trim();
+  return posix.basename(comum.split(sep).join('/')) === '.git' ? join(comum, '..') : comum;
+}
+
+/**
+ * Branch do worktree registrado em `pasta` no repositório (`''` se estiver sem branch); `undefined` se
+ * nenhum worktree do repositório está nesse caminho.
+ */
+async function worktreeRegistrado(topo: string, pasta: string): Promise<string | undefined> {
+  const r = await git(topo, ['worktree', 'list', '--porcelain']);
+  if (r.codigo !== 0) return undefined;
+  const alvo = await realpath(pasta).catch(() => pasta);
+  for (const bloco of r.saida.split(/\n\n+/)) {
+    const caminho = /^worktree (.+)$/m.exec(bloco)?.[1];
+    if (!caminho || (await realpath(caminho).catch(() => caminho)) !== alvo) continue;
+    return /^branch refs\/heads\/(.+)$/m.exec(bloco)?.[1] ?? '';
+  }
+  return undefined;
 }
 
 async function existe(caminho: string): Promise<boolean> {

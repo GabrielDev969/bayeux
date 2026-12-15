@@ -3,7 +3,7 @@ import type { ComentarioGithub, RevisaoGithub } from '../src/git/github/cliente'
 import { caminhoSeguro, decidir, loginSeguro, novidadesDoPr } from '../src/git/pr.service';
 import { describe, expect, it } from 'vitest';
 import { estadoDosChecks } from '../src/git/ci.service';
-import { corpoDoPr, resumoDaEntrega } from '../src/git/git.service';
+import { comVinculados, corpoDoPr, resumoDaEntrega } from '../src/git/git.service';
 import {
   citarIssue,
   issueExterna,
@@ -114,6 +114,32 @@ describe('PR', () => {
         fecha: null,
       }).length,
     ).toBeLessThan(3200);
+  });
+
+  it('"Parte de:" com os PRs dos outros repositórios; trocar a seção mantém o resto da descrição', () => {
+    const corpo = corpoDoPr({
+      codigo: 'T-004',
+      entrega: null,
+      execucao: null,
+      revisao: null,
+      fecha: 7,
+      vinculados: [{ repo: 'dono/front', numero: 12 }],
+    });
+    expect(corpo).toContain('Parte de: tarefa **T-004**, junto com dono/front#12.');
+    expect(corpo).toMatch(/Closes #7$/);
+    // A descrição editada no GitHub fica; só a seção muda (e não se repete).
+    const editado = `${corpo}\n\nNota do revisor.`;
+    const novo = comVinculados(editado, 'T-004', [
+      { repo: 'dono/front', numero: 12 },
+      { repo: 'dono/infra', numero: 3 },
+    ]);
+    expect(novo).toContain('junto com dono/front#12, dono/infra#3.');
+    expect(novo.match(/Parte de:/g)).toHaveLength(1);
+    expect(novo).toContain('Closes #7');
+    expect(novo).toMatch(/Nota do revisor\.$/);
+    expect(comVinculados(novo, 'T-004', [{ repo: 'dono/front', numero: 12 }, { repo: 'dono/infra', numero: 3 }])).toBe(novo);
+    expect(comVinculados('Sem seção.', 'T-004', [{ repo: 'dono/api', numero: 1 }])).toMatch(/^Sem seção\.\n\n<!-- bayeux:parte-de -->/);
+    expect(comVinculados('Sem seção.', 'T-004', [])).toBe('Sem seção.');
   });
 
   it('resumo da entrega para o corpo do commit', () => {

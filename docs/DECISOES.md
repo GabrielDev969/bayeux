@@ -574,3 +574,57 @@ O protótipo com 13 gravações do usuário mediu as opções:
 - O nome é uma lista de formas medidas com a voz do usuário. Uma frase de verdade que comece com "Bem, ..." abre o pedido à toa. Nada roda sozinho, porque a confirmação por voz está desligada e as ações pedem o cartão.
 - Saem a rota `POST /bay/voz/despertar`, o corte por volume da tela e o boneco 3D (o Bay virou o rosto dele no pé da barra lateral).
 - `BAYEUX_VOZ_DIAGNOSTICO=/pasta` guarda os trechos e o que se entendeu, para calibrar com a voz do usuário. `BAYEUX_ESCUTA_REAL` roda a escuta de verdade em gravações, fora do CI.
+
+
+## D-022 — Workspace com tudo na raiz e repositórios intocados
+
+- **Data:** 2026-12-15
+- **Versão:** v0.12
+- **Status:** aceita
+
+**Contexto**
+
+O projeto real do usuário, o PainelWave, tem três repositórios de um time, e as tarefas quase sempre tocam backend e frontend juntos. Os repositórios são do time: o `CLAUDE.md` e o `AGENTS.md` deles são versionados, e nada que não seja código do time pode aparecer para o revisor. A especificação previa `.bayeux/` dentro de cada repositório (escondido pelo `.git/info/exclude`) e a D-014 manda os worktrees para `~/.bayeux/worktrees`. Isso espalharia uma tarefa por cinco lugares, e um `git add -A` fora do Bayeux, num repositório sem a exclusão, vazaria o `.bayeux/` para um PR. Além disso, a pasta antiga do usuário chegou a ~190 pastas de tarefa soltas e 78 worktrees esquecidos.
+
+**Decisão** (escolha do usuário entre duas abordagens, em 2026-12-14)
+
+- **A raiz do workspace não é repositório.** Ali ficam `bayeux-workspace.json`, o `AGENTS.md` e o `CLAUDE.md` do workspace, o `.claude/`, a pasta `.bayeux-workspace/` (grafo de cada repositório em `repos/<id>/grafo/`, grafo entre repositórios, memória e as fontes das instruções) e `tarefas/`. Os repositórios ficam ao lado, como clones do time.
+- **Repositórios nunca recebem arquivos do Bayeux:** nem `.bayeux/`, nem `CLAUDE.md` gerado, nem mudança no `.gitignore` ou no `.git/info/exclude`. O `CLAUDE.md` e o `AGENTS.md` do time são lidos, nunca escritos. O vazamento é impedido por construção, não por regra de ignorar.
+- **Uma pasta por tarefa:** `tarefas/T-xxx-slug/` com o pedido, o plano, as provas (`prova/`) e um worktree por repositório tocado em `tarefas/T-xxx-slug/<repoId>/`, todos na mesma branch. Como os worktrees ficam abaixo da raiz, o Claude Code carrega o `CLAUDE.md` da raiz (regras do usuário) e o do repositório (do time). Os worktrees saem quando todos os PRs da tarefa são mergeados ou fechados; a pasta da tarefa fica.
+- **Divergência da especificação:** a especificação dizia "cada repositório mantém seu próprio `.bayeux/`". A especificação foi atualizada com este layout.
+- **Divergência da D-014:** worktrees de tarefas de workspace ficam na pasta da tarefa, não em `~/.bayeux/worktrees`. As demais regras da D-014 continuam (git sem hooks, `.git/config` sem trocar `sshCommand`/`askPass`/protocolos, token só por `GIT_CONFIG_*`, o commit leva só o código, PR só depois da aprovação). O clone usa o SSH do próprio usuário para remotos SSH, inclusive o formato de SSO da organização, e o token do cofre só para https no host do GitHub.
+- **O observador do grafo** ignora `tarefas/` e `.bayeux-workspace/`; cada repositório é indexado na sua pasta, e só os listados no `bayeux-workspace.json` entram, mesmo que a pasta tenha coisas soltas.
+- **Projetos de um repositório só não mudam:** `.bayeux/` dentro e worktrees em `~/.bayeux/worktrees`. Quem quiser o modo "invisível" para um repositório sozinho cria um workspace de um repositório só, para não existir um terceiro formato.
+- **Sem migração:** um repositório que já tem `.bayeux/` entra no workspace como está, e as tarefas antigas ficam no projeto antigo. A pasta antiga do PainelWave não é migrada; o usuário começa numa pasta nova.
+
+**Consequência**
+
+- Existem dois formatos de projeto (um repositório com `.bayeux/` dentro e o workspace). O código que acha as pastas de dados passa por um ponto só (`dadosDoProjeto`).
+- O Claude Code no terminal funciona aberto na raiz do workspace. Dentro de um worktree de tarefa, o `CLAUDE.md` da raiz é lido (pasta acima); as skills da raiz chegam pela sessão do app.
+- Um repositório de um workspace aberto sozinho é reconhecido pelo vínculo: o app oferece abrir o workspace ou carregar os vizinhos só para leitura.
+- **Verificação manual pendente (v0.12, Tarefa 6):** falta conferir com o `claude` real, dentro de `<raiz>/tarefas/T-001-x/<repo>/` (worktree), se a skill de `<raiz>/.claude/skills/x/` aparece como `/x` e se o `CLAUDE.md` da raiz é lido. Conferir exige abrir uma sessão do modelo (gasta a conta do usuário), então não foi feito nos testes automáticos. Se as skills não aparecerem, o README dirá: "no terminal, abra o Claude Code na raiz do workspace".
+- O Jenkins do PainelWave fica atrás de VPN ou SSO e o usuário acompanhava os builds pelo GitHub; por isso o Jenkins será lido pelos status de commit que ele publica no GitHub (v0.14), sem conexão direta (divergência da especificação, que falava de Jenkins como provedor de CI).
+
+## D-023 — O Bayeux não reescreve o que não criou
+
+- **Data:** 2026-12-15
+- **Versão:** v0.12
+- **Status:** aceita; substitui a importação com remoção da geração de instruções da v0.3
+
+**Contexto**
+
+A geração de instruções da v0.3 trocava o `CLAUDE.md` existente por um adaptador, movia `.claude/rules` e `.claude/agents` para as fontes do Bayeux e regravava skills. Num repositório do time, isso reescreve arquivos versionados e que não são nossos. O usuário pediu um princípio que vale para todo projeto: o Bayeux nunca apaga nem reescreve o que já existia antes dele.
+
+**Decisão** (do usuário, 2026-12-14)
+
+- **`CLAUDE.md` existente fica como está.** O Bayeux acrescenta no fim um trecho entre marcadores (o import do `AGENTS.md` e o necessário do Bayeux) e só atualiza esse trecho depois, como já fazia com o `AGENTS.md` existente.
+- **Itens de fora intocados.** `.claude/rules`, `.claude/agents` e `.claude/skills` existentes ficam no lugar. O Bayeux os lê e copia para as fontes (tela, sessões e `AGENTS.md`), mas não regera por cima. Um item do Bayeux com o mesmo nome de um existente não é gravado, e o relatório avisa.
+- **"Assumir" é explícito.** Na tela de instruções, cada arquivo de fora tem a ação "Deixar o Bayeux cuidar deste arquivo", com prévia do diff. Só depois disso o Bayeux passa a gerá-lo.
+- **Projetos que já passaram pela geração antiga** (o próprio Bayeux, o PersonalOrganizer) mantêm o que têm, e os arquivos que o Bayeux já gera continuam gerados.
+- **Importar de fora é cópia, nunca movimento.** A importação de skills e regras de uma pasta copia, e só remove a cópia global duplicada com confirmação do usuário. A cópia removida de `~/.claude/skills` vai para a lixeira do Bayeux, `<dirBase>/lixeira/<carimbo>/` (em `~/.bayeux`), e não para a lixeira do sistema: o daemon é quem mexe em arquivos e a interface nunca toca neles. Assim a remoção é reversível.
+
+**Consequência**
+
+- Quem já tinha `CLAUDE.md`, regras e skills não perde o seu formato, mas o Bayeux não mantém sozinho o que ficou de fora até o usuário assumir o arquivo.
+- Um item de fora e um do Bayeux com o mesmo nome convivem sem sobrescrita; o relatório da geração mostra os conflitos para o usuário resolver.
+- O trecho entre marcadores é a única parte do `CLAUDE.md` do usuário que o Bayeux reescreve, e só ela.

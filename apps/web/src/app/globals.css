@@ -159,6 +159,54 @@
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* Carregamento: a agulha costura a malha e o fio vem atrás dela; no fim do ponto, some e recomeça. */
+.costura {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: costura-fio 2.6s linear infinite;
+}
+.agulha {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(to right, transparent, var(--texto) 40%, var(--texto));
+  offset-anchor: 100% 50%;
+  offset-rotate: auto;
+  offset-distance: 100%;
+  animation: costura-agulha 2.6s linear infinite;
+}
+@keyframes costura-fio {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 1;
+  }
+  80% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes costura-agulha {
+  0% {
+    offset-distance: 0%;
+    opacity: 1;
+  }
+  80% {
+    offset-distance: 100%;
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

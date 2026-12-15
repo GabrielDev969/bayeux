@@ -16,6 +16,7 @@ import { DialogoPerfil } from './DialogoPerfil';
 import { DialogoGerarItem } from './DialogoGerarItem';
 import { ORDEM_TIPOS, ROTULO_PLURAL, rotuloLinguagens } from './modelos';
 import { PainelItem, type SelecaoItem } from './PainelItem';
+import { Carregando } from '@/componentes/Carregando';
 
 type Filtro = 'todos' | TipoItem;
 
@@ -158,7 +159,7 @@ function ItensBiblioteca() {
       )}
 
       {!lista ? (
-        <p className="px-6 py-6 text-texto-2">Carregando…</p>
+        <Carregando />
       ) : lista.itens.length === 0 && !selecao ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <Library size={28} strokeWidth={1.5} className="text-texto-2" />

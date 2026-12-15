@@ -9,6 +9,7 @@ import {
   EQUIPE_PADRAO,
   escalar,
   etapaDeRetorno,
+  expandirPorRepositorio,
   modeloMenor,
   proximaEtapa,
   resolverEquipe,
@@ -160,6 +161,62 @@ describe('passagem do bastão', () => {
     expect(etapaDeRetorno(eq, 'revisao')).toBe('execucao');
     expect(etapaDeRetorno(eq, 'testes')).toBe('execucao');
     expect(etapaDeRetorno(eq, 'estudo')).toBeNull();
+  });
+});
+
+describe('equipe numa tarefa com vários repositórios (v0.12)', () => {
+  it('expande só as etapas de escrita, uma por repositório, na ordem', () => {
+    const eq = expandirPorRepositorio(EQUIPE_PADRAO, ['backend', 'frontend']);
+    expect(eq.etapas.map((e) => e.etapa)).toEqual(['estudo', 'execucao@backend', 'execucao@frontend', 'revisao', 'testes']);
+    expect(eq.etapas.map((e) => e.repo ?? null)).toEqual([null, 'backend', 'frontend', null, null]);
+    expect(eq.etapas[1]).toMatchObject({ tipo: 'escrita', agente: 'dev', nome: 'Execução · backend', entregavel: 'execucao-backend.md' });
+    expect(eq.etapas[2]).toMatchObject({ entregavel: 'execucao-frontend.md' });
+    // Retornos apontam para a primeira cópia.
+    expect(eq.etapas[3]!.seReprovar).toBe('execucao@backend');
+    expect(eq.etapas[4]!.seFalhar).toBe('execucao@backend');
+    // A equipe expandida continua válida no schema (vai como snapshot para a orquestração).
+    expect(Equipe.parse(eq)).toEqual(eq);
+  });
+
+  it('com um repositório devolve a equipe igual', () => {
+    expect(expandirPorRepositorio(EQUIPE_PADRAO, ['backend'])).toBe(EQUIPE_PADRAO);
+    expect(expandirPorRepositorio(EQUIPE_PADRAO, [])).toBe(EQUIPE_PADRAO);
+  });
+
+  it('retorno vai para a cópia do repositório reprovado', () => {
+    const eq = expandirPorRepositorio(EQUIPE_PADRAO, ['infra', 'backend', 'frontend']);
+    expect(etapaDeRetorno(eq, 'revisao', ['frontend'])).toBe('execucao@frontend');
+    // Vários: a primeira cópia na ordem da tarefa.
+    expect(etapaDeRetorno(eq, 'revisao', ['frontend', 'backend'])).toBe('execucao@backend');
+    // Sem repositórios (ou nenhum conhecido): a primeira cópia.
+    expect(etapaDeRetorno(eq, 'revisao')).toBe('execucao@infra');
+    expect(etapaDeRetorno(eq, 'testes', ['outro'])).toBe('execucao@infra');
+  });
+
+  it('entregáveis das cópias nunca se repetem (sufixo igual, corte em 60 letras, entregável de outra etapa)', () => {
+    const r = validarEquipe({
+      nome: 'x',
+      etapas: [{ execucao: { agente: 'dev' } }, { notas: { agente: 'dev', tipo: 'leitura', entregavel: 'execucao-web.md' } }],
+    });
+    if (!r.ok) throw new Error(r.erros.join(' '));
+    const longo = `repo-${'a'.repeat(70)}`;
+    const eq = expandirPorRepositorio(r.equipe, ['web', 'api.v1', 'api_v1', longo, `${longo}b`]);
+    const nomes = eq.etapas.map((e) => e.entregavel);
+    expect(new Set(nomes).size).toBe(nomes.length);
+    expect(nomes.slice(0, 5)).toEqual([
+      'execucao-web-2.md',
+      'execucao-api-v1.md',
+      'execucao-api-v1-2.md',
+      `execucao-${longo}`.slice(0, 60) + '.md',
+      `execucao-${longo}`.slice(0, 58) + '-2.md',
+    ]);
+    // Continua válida no schema.
+    expect(Equipe.parse(eq)).toEqual(eq);
+  });
+
+  it('o @ é reservado para as cópias: o equipe.yaml não usa', () => {
+    const r = validarEquipe({ nome: 'x', etapas: [{ 'execucao@api': { agente: 'dev' } }] });
+    expect(r.ok).toBe(false);
   });
 });
 

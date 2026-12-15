@@ -1,15 +1,13 @@
-import { ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, ETAPAS_BASE, PASTA_BAYEUX } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, ARQUIVO_PEDIDO, ETAPAS_BASE } from '@bayeux/core';
 import { slug } from '@bayeux/indexer';
 import { gravar, ler } from '../comum/arquivos';
 
-export const PASTA_TAREFAS = `${PASTA_BAYEUX}/tarefas`;
-export const PASTA_PROMPTS = `${PASTA_BAYEUX}/prompts`;
 const TAMANHO_SLUG = 48;
 
-/** `.bayeux/tarefas/T-012-total-do-carrinho` (só o código se o título não render slug). */
-export function pastaDaTarefa(codigo: string, titulo: string): string {
+/** `<pasta das tarefas>/T-012-total-do-carrinho` (só o código se o título não render slug); `tarefas` vem de `dadosDoProjeto`. */
+export function pastaDaTarefa(codigo: string, titulo: string, tarefas: string): string {
   const s = slug(titulo).slice(0, TAMANHO_SLUG).replace(/-+$/, '');
-  return `${PASTA_TAREFAS}/${s ? `${codigo}-${s}` : codigo}`;
+  return `${tarefas}/${s ? `${codigo}-${s}` : codigo}`;
 }
 
 /**
@@ -45,8 +43,8 @@ export function carimbo(data: Date): string {
 }
 
 /** Guarda uma versão do prompt no histórico (`.bayeux/prompts/T-012-AAAAMMDD-HHmmss.md`). */
-export async function registrarPrompt(raiz: string, codigo: string, prompt: string, data = new Date()): Promise<string> {
-  const base = `${PASTA_PROMPTS}/${codigo}-${carimbo(data)}`;
+export async function registrarPrompt(raiz: string, pastaDados: string, codigo: string, prompt: string, data = new Date()): Promise<string> {
+  const base = `${pastaDados}/prompts/${codigo}-${carimbo(data)}`;
   let caminho = `${base}.md`;
   for (let i = 2; (await ler(raiz, caminho)) !== null; i++) caminho = `${base}-${i}.md`;
   await gravar(raiz, caminho, prompt);

@@ -13,6 +13,11 @@ export interface OpcoesSessao {
   cwd: string;
   /** Pastas extras que o agente pode ler (a pasta do projeto, quando trabalha num worktree). */
   diretoriosAdicionais?: string[];
+  /**
+   * Repositórios vizinhos só para leitura (v0.12, projeto aberto sozinho que é repositório de um workspace): não
+   * são diretórios de trabalho; o agente os lê por regras `Read` e nunca escreve nem roda comando neles.
+   */
+  vizinhosSomenteLeitura?: string[];
   /** Pasta dos entregáveis da tarefa, relativa ao `cwd`. */
   pastaTarefa: string;
   /** Instruções acrescentadas ao prompt de sistema do provedor. */

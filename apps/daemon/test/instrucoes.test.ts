@@ -4,10 +4,11 @@ import {
   DadosProjetoMd,
   Evento,
   ListaInstrucoes,
+  PreviaAssumir,
   RelatorioGeracao,
   ResultadoSalvar,
 } from '@bayeux/core';
-import { appendFile, cp, readFile, realpath } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import request from 'supertest';
@@ -114,6 +115,24 @@ describe('API das instruções', () => {
     const depois = ListaInstrucoes.parse((await http.get(rota).set(amb.auth).expect(200)).body);
     expect(depois.arquivos.filter((a) => a.estado !== 'ok')).toEqual([]);
     await http.post(`${rota}/trazer-para-fonte`).set(amb.auth).send({ caminho: '.claude/hooks/bayeux-arquivo-alterado.mjs' }).expect(400);
+  });
+
+  it('assumir: arquivo de fora fica de-fora até a ação explícita', async () => {
+    await http.post(`${rota}/gerar`).set(amb.auth).send({}).expect(200);
+    await mkdir(join(pasta, '.claude/rules'), { recursive: true });
+    await writeFile(join(pasta, '.claude/rules/estilo.md'), '# Estilo\n');
+    const r = RelatorioGeracao.parse((await http.post(`${rota}/gerar`).set(amb.auth).send({}).expect(200)).body);
+    expect(r.preservados).toContain('.claude/rules/estilo.md');
+    const lista = ListaInstrucoes.parse((await http.get(rota).set(amb.auth).expect(200)).body);
+    expect(lista.arquivos.find((a) => a.caminho === '.claude/rules/estilo.md')?.estado).toBe('de-fora');
+    await http.post(`${rota}/assumir`).set(amb.auth).send({ caminho: '.claude/agents/explore.md' }).expect(400);
+    const previa = PreviaAssumir.parse((await http.get(`${rota}/assumir/previa`).query({ caminho: '.claude/rules/estilo.md' }).set(amb.auth).expect(200)).body);
+    expect(previa).toMatchObject({ atual: '# Estilo\n', caminhoGerado: '.claude/rules/estilo.md' });
+    expect(await readFile(join(pasta, '.claude/rules/estilo.md'), 'utf8')).toBe('# Estilo\n');
+    const a = RelatorioGeracao.parse((await http.post(`${rota}/assumir`).set(amb.auth).send({ caminho: '.claude/rules/estilo.md' }).expect(200)).body);
+    expect(a.importados).toContainEqual({ de: '.claude/rules/estilo.md', para: '.bayeux/regras/estilo.md' });
+    const depois = ListaInstrucoes.parse((await http.get(rota).set(amb.auth).expect(200)).body);
+    expect(depois.arquivos.find((x) => x.caminho === '.claude/rules/estilo.md')?.estado).toBe('ok');
   });
 
   it('formulário do projeto.md', async () => {

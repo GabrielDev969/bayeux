@@ -450,7 +450,7 @@ describe('agente na tarefa (FakeProvider)', () => {
 
     // Filtro com nome que `-c` não anularia: o daemon não roda o git (entrega sem lista de arquivos).
     git('config', 'filter.x=y.clean', `touch '${marca}'; cat`);
-    expect(await arquivosAlterados(c.pasta)).toEqual({ arquivos: [], semGit: true });
+    expect(await arquivosAlterados(c.pasta, '.bayeux')).toEqual({ arquivos: [], semGit: true });
     await expect(readFile(marca)).rejects.toThrow();
   });
 
@@ -479,12 +479,12 @@ describe('memória do projeto', () => {
   it('cria o arquivo do assunto e recusa assunto sem letras', async () => {
     const amb = await criarAmbiente();
     ambientes.push(amb);
-    const caminho = await registrarMemoria(amb.dirProjetos, 'Bugs conhecidos', 'O login cai no Safari. Contorno: recarregar.', 'T-003', new Date('2026-12-13T10:00:00Z'));
+    const caminho = await registrarMemoria(amb.dirProjetos, '.bayeux', 'Bugs conhecidos', 'O login cai no Safari. Contorno: recarregar.', 'T-003', new Date('2026-12-13T10:00:00Z'));
     expect(caminho).toBe('.bayeux/memoria/bugs-conhecidos.md');
     const texto = await readFile(join(amb.dirProjetos, caminho), 'utf8');
     expect(texto).toMatch(/^# Bugs conhecidos/);
     expect(texto).toContain('### 2026-12-13 — O login cai no Safari\n\nO login cai no Safari. Contorno: recarregar.');
-    await expect(registrarMemoria(amb.dirProjetos, '!!!', 'x', 'T-003')).rejects.toThrow(/assunto/);
+    await expect(registrarMemoria(amb.dirProjetos, '.bayeux', '!!!', 'x', 'T-003')).rejects.toThrow(/assunto/);
   });
 });
 

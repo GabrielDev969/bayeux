@@ -185,15 +185,15 @@ describe('versões', () => {
 
 describe('cópia para o projeto e manifesto', () => {
   it('cada tipo vai para a sua fonte em .bayeux/', () => {
-    expect([...arquivosNoProjeto('agente', 'revisor-js', [{ caminho: 'agente.md', conteudo: 'a' }]).keys()]).toEqual(['.bayeux/agentes/revisor-js.md']);
-    expect([...arquivosNoProjeto('padrao', 'commits', [{ caminho: 'padrao.md', conteudo: 'a' }]).keys()]).toEqual(['.bayeux/regras/commits.md']);
-    expect([...arquivosNoProjeto('equipe', 'web-js', [{ caminho: 'equipe.yaml', conteudo: 'a' }]).keys()]).toEqual(['.bayeux/equipes/web-js.yaml']);
+    expect([...arquivosNoProjeto('agente', 'revisor-js', [{ caminho: 'agente.md', conteudo: 'a' }], '.bayeux').keys()]).toEqual(['.bayeux/agentes/revisor-js.md']);
+    expect([...arquivosNoProjeto('padrao', 'commits', [{ caminho: 'padrao.md', conteudo: 'a' }], '.bayeux').keys()]).toEqual(['.bayeux/regras/commits.md']);
+    expect([...arquivosNoProjeto('equipe', 'web-js', [{ caminho: 'equipe.yaml', conteudo: 'a' }], '.bayeux').keys()]).toEqual(['.bayeux/equipes/web-js.yaml']);
     const skill = arquivosNoProjeto('skill', 'deploy', [
       { caminho: 'SKILL.md', conteudo: 's' },
       { caminho: 'scripts/rodar.sh', conteudo: 'r' },
-    ]);
+    ], '.bayeux');
     expect([...skill.keys()]).toEqual(['.bayeux/skills/deploy/SKILL.md', '.bayeux/skills/deploy/scripts/rodar.sh']);
-    expect(arquivosDoProjeto('skill', 'deploy', skill)).toEqual([
+    expect(arquivosDoProjeto('skill', 'deploy', skill, '.bayeux')).toEqual([
       { caminho: 'SKILL.md', conteudo: 's' },
       { caminho: 'scripts/rodar.sh', conteudo: 'r' },
     ]);

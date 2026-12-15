@@ -1,0 +1,1 @@
+ALTER TABLE `projetos` ADD `vizinhos_leitura` integer DEFAULT false NOT NULL;

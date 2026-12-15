@@ -18,6 +18,7 @@ export const ROTULO_ESTADO: Record<EstadoArquivo, string> = {
   'editado-a-mao': 'Editado à mão',
   'fonte-mudou': 'A fonte mudou: gere de novo',
   ausente: 'Ausente',
+  'de-fora': 'Seu arquivo, mantido como está',
 };
 
 /** Cor do ponto de estado (reaproveita as cores de status); `null` quando está em dia. */
@@ -29,15 +30,16 @@ export function statusDoArquivo(arquivo: Pick<ArquivoInstrucao, 'estado' | 'erro
   return null;
 }
 
-/** Nome curto para a lista: `.bayeux/agentes/revisor.md` → `revisor`. */
-export function nomeNaLista(arquivo: Pick<ArquivoInstrucao, 'caminho' | 'grupo'>): string {
+/** Nome curto para a lista: `<pasta de dados>/agentes/revisor.md` → `revisor`. */
+export function nomeNaLista(arquivo: Pick<ArquivoInstrucao, 'caminho' | 'grupo'>, pastaDados: string): string {
   const c = arquivo.caminho;
-  if (c === '.bayeux/projeto.md') return 'Descrição do projeto';
-  if (arquivo.grupo === 'agentes') return c.slice('.bayeux/agentes/'.length, -'.md'.length);
-  if (arquivo.grupo === 'skills') return c.split('/')[2] ?? c;
-  if (arquivo.grupo === 'memoria') return c.slice('.bayeux/memoria/'.length);
-  if (arquivo.grupo === 'regras') return c.slice('.bayeux/regras/'.length, -'.md'.length);
-  if (arquivo.grupo === 'extras') return c.slice('.bayeux/adaptadores/claude-code/'.length);
+  const pasta = `${pastaDados}/`;
+  if (c === `${pasta}projeto.md`) return 'Descrição do projeto';
+  if (arquivo.grupo === 'agentes') return c.slice(`${pasta}agentes/`.length, -'.md'.length);
+  if (arquivo.grupo === 'skills') return c.slice(`${pasta}skills/`.length).split('/')[0] ?? c;
+  if (arquivo.grupo === 'memoria') return c.slice(`${pasta}memoria/`.length);
+  if (arquivo.grupo === 'regras') return c.slice(`${pasta}regras/`.length, -'.md'.length);
+  if (arquivo.grupo === 'extras') return c.slice(`${pasta}adaptadores/claude-code/`.length);
   return c;
 }
 
@@ -100,5 +102,6 @@ export function resumirRelatorio(r: RelatorioGeracao): string {
   if (r.removidos.length) partes.push(`${r.removidos.length} removido${r.removidos.length > 1 ? 's' : ''}`);
   if (r.importados.length) partes.push(`${r.importados.length} importado${r.importados.length > 1 ? 's' : ''} para a fonte`);
   if (r.pulados.length) partes.push(`${r.pulados.length} editado${r.pulados.length > 1 ? 's' : ''} à mão mantido${r.pulados.length > 1 ? 's' : ''}`);
+  if (r.preservados.length) partes.push(`${r.preservados.length} arquivo${r.preservados.length > 1 ? 's' : ''} seu${r.preservados.length > 1 ? 's' : ''} mantido${r.preservados.length > 1 ? 's' : ''}`);
   return partes.length === 0 ? 'Tudo já estava em dia.' : `${partes.join(', ')}.`;
 }

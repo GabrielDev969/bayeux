@@ -9,7 +9,7 @@ import {
   type PromptGerado,
 } from '@bayeux/core';
 import { Check, ChevronLeft, ChevronRight, Copy, Play, Sparkles } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
@@ -21,6 +21,8 @@ import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
 import { CAMPOS_DO_TIPO, PASSOS, RASCUNHO_INICIAL, ROTULO_PASSO, erroDoPasso, paraFormulario, type Rascunho } from './formulario';
 import { SeletorEconomia } from './SeletorEconomia';
+import { repositoriosSugeridos, type RepositorioDoOnde } from './repositorios';
+import { RepositoriosDaTarefa } from './RepositoriosDaTarefa';
 import { SeletorLocal } from './SeletorLocal';
 import { useCopiar } from './useCopiar';
 
@@ -42,6 +44,25 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
   /** Modelo, esforço e MCP; `null` = automático / padrão do projeto. */
   const [economia, setEconomia] = useState<EconomiaTarefa>({ modelo: null, esforco: null, mcps: null });
   const { copiado, copiar } = useCopiar();
+  /** Workspace (v0.12): os repositórios dele, na ordem por papel; `null` num projeto de um repositório. */
+  const [reposDoWorkspace, setReposDoWorkspace] = useState<RepositorioDoOnde[] | null>(null);
+  /** Lista escolhida pelo usuário; `null` segue os lugares escolhidos. */
+  const [reposEscolhidos, setReposEscolhidos] = useState<string[] | null>(null);
+  const workspace = projeto?.tipo === 'workspace';
+
+  useEffect(() => {
+    if (!cliente || !workspace) return;
+    let vivo = true;
+    cliente
+      .obterProjeto(projetoId)
+      .then((d) => vivo && setReposDoWorkspace((d.repositorios ?? []).map((r) => ({ repoId: r.id, projetoId: r.projetoId, papel: r.papel }))))
+      .catch(() => vivo && setReposDoWorkspace([]));
+    return () => {
+      vivo = false;
+    };
+  }, [cliente, projetoId, workspace]);
+
+  const reposDaTarefa = reposDoWorkspace ? (reposEscolhidos ?? repositoriosSugeridos(r.locais, reposDoWorkspace)) : [];
 
   const atual = PASSOS[passo]!;
   const mudar = (parcial: Partial<Rascunho>) => setR((v) => ({ ...v, ...parcial }));
@@ -94,6 +115,7 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
         ...(economia.modelo ? { modelo: economia.modelo } : {}),
         ...(economia.esforco ? { esforco: economia.esforco } : {}),
         ...(economia.mcps ? { mcps: economia.mcps } : {}),
+        ...(reposDaTarefa.length ? { repositorios: reposDaTarefa } : {}),
       });
       criada = tarefa.id;
       if (comAgente) await iniciarAgente(projetoId, tarefa.id);
@@ -187,6 +209,15 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                 Escolha onde o pedido acontece. O prompt vai citar as notas e os arquivos desses lugares, para a IA não sair procurando.
               </p>
               <SeletorLocal projetoId={projetoId} marcados={r.locais} aoMudar={(locais) => mudar({ locais })} />
+              {reposDoWorkspace && reposDoWorkspace.length > 0 && (
+                <RepositoriosDaTarefa
+                  repositorios={reposDoWorkspace}
+                  locais={r.locais}
+                  lista={reposDaTarefa}
+                  personalizada={reposEscolhidos !== null}
+                  aoMudar={setReposEscolhidos}
+                />
+              )}
             </>
           )}
 

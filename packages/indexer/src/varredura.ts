@@ -11,6 +11,7 @@ export const PASTAS_IGNORADAS = new Set([
   'node_modules',
   '.git',
   '.bayeux',
+  '.bayeux-workspace',
   '.claude',
   'dist',
   'build',

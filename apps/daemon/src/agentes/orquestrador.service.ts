@@ -20,8 +20,10 @@ import {
   arquivoPadraoDaEtapa,
   areasDaTarefa,
   ehEtapaEmbutida,
+  etapaBase,
   etapaDeRetorno,
   etapaRoda,
+  expandirPorRepositorio,
   rotuloPadraoDaEtapa,
   type EtapaEquipe,
   janelaMaisPerto,
@@ -43,10 +45,10 @@ import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
-import { mensagensQuadro, nos, orquestracoes, registrosUso, sessoes } from '../banco/schema';
-import { lerTexto } from '../comum/arquivos';
+import { mensagensQuadro, nos, orquestracoes, projetos, registrosUso, sessoes } from '../banco/schema';
+import { gravar, lerTexto } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe } from '../comum/projeto';
 import { ConfiguracoesService } from '../configuracoes/configuracoes.service';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
@@ -55,7 +57,7 @@ import { raizDaTarefa } from '../git/linha';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { UsoService } from '../uso/uso.service';
 import { ferramentasPermitidas, maxTurnos, resolverAgente } from './agentes-equipe';
-import { arquivosAlterados, diffDaTarefa } from './entrega';
+import { arquivosAlterados, diffDaTarefa, LIMITE_DIFF_REVISOR } from './entrega';
 import { EconomiaService } from '../uso/economia.service';
 import { EquipesService } from './equipes.service';
 import { mensagemDaEtapa, mensagemDeRetorno, promptDaEtapa } from './fluxo';
@@ -137,11 +139,13 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
         mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,
       });
     }
-    const equipe = await this.equipes.daTarefa(tarefa, corpo.equipe);
-    if (!equipe) {
+    const daTarefa = await this.equipes.daTarefa(tarefa, corpo.equipe);
+    if (!daTarefa) {
       const sessao = await this.sessoes.iniciar(projetoId, tarefaId, corpo.modo, corpo.contaId);
       return { orquestracao: null, sessao };
     }
+    // Tarefa com vários repositórios (v0.12): a escrita roda uma vez por repositório, na ordem da tarefa.
+    const equipe = expandirPorRepositorio(daTarefa, tarefa.repositorios);
     if (corpo.modo === 'plano' && equipe.etapas.some((e) => e.tipo !== 'leitura')) {
       throw new ConflictException({
         mensagem: `No modo Planejar o agente não edita arquivos, e a equipe "${equipe.nome}" tem etapas que escrevem. Escolha "Aceitar edições" ou outro modo, ou use o agente único para só planejar.`,
@@ -167,6 +171,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       retornos: 0,
       falhas: '{}',
       motivoRetorno: null,
+      repositoriosRetorno: null,
       bloqueadaPor: null,
       filaDesde: agora,
       retomarEm: null,
@@ -295,7 +300,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     const orq = this.linha(tarefa.id);
     const equipe = orq ? this.equipeDe(orq) : null;
     const def = this.defEtapa(equipe, etapa);
-    const agente = (await resolverAgente(projeto.caminho, linha.agente ?? '')) ?? {
+    const agente = (await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, linha.agente ?? '')) ?? {
       id: linha.agente ?? etapa,
       papel: `Agente da etapa ${def.nome}.`,
       modelo: null,
@@ -326,8 +331,10 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
         anteriores: this.anteriores(tarefa, equipe, etapa, agente.recebe.entregaveis),
         escreve,
         testesVerificados: !!orq?.testesVerificados && papel.ultima && def.tipo !== 'teste',
+        ...(def.repo ? { repo: def.repo } : {}),
+        repositorios: tarefa.repositorios,
       },
-      this.git.obter(tarefa.id),
+      this.git.doPrompt(tarefa),
       this.git.padroes(tarefa.projetoId),
     );
     const turnos = maxTurnos(def.tipo, agente);
@@ -373,6 +380,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       estado: 'fila',
       etapa: alvo,
       motivoRetorno: `Ajustes pedidos pelo usuário na revisão da entrega:\n\n${motivo}`,
+      repositoriosRetorno: null,
       filaDesde: new Date().toISOString(),
       aviso: null,
     });
@@ -460,7 +468,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     if (alvo.id === linha.id) throw new ConflictException({ mensagem: 'Você não pode mandar mensagem para si mesmo.' });
     const etapa = NomeEtapa.parse(alvo.etapa);
-    const def = await resolverAgente(projeto.caminho, alvo.agente ?? '');
+    const def = await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, alvo.agente ?? '');
     const raiz = raizDaTarefa(this.banco, tarefa.id, projeto.caminho);
     const linhaAlvo = this.tarefas.obter(linha.projetoId, tarefa.id).etapas.find((e) => e.etapa === etapa);
     const arquivoAlvo = linhaAlvo?.arquivo ?? `${tarefa.pasta}/${arquivoPadraoDaEtapa(etapa)}`;
@@ -580,9 +588,12 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
 
     if (linhaEtapa.resultado === 'reprovado') {
-      const alvo = etapaDeRetorno(equipe, etapa);
+      // Tarefa com vários repositórios (v0.12): volta só para a implementação dos que o julgamento reprovou.
+      const gravados = this.banco.select({ r: sessoes.repositorios }).from(sessoes).where(eq(sessoes.id, sessaoId)).get()?.r;
+      const repos = (gravados ? (JSON.parse(gravados) as string[]) : []).filter((r) => detalhe.tarefa.repositorios.includes(r));
+      const alvo = etapaDeRetorno(equipe, etapa, repos);
       if (alvo) {
-        await this.devolver(s.projetoId, s.tarefaId, etapa, alvo, linhaEtapa.motivo ?? 'Reprovada sem motivo.');
+        await this.devolver(s.projetoId, s.tarefaId, etapa, alvo, linhaEtapa.motivo ?? 'Reprovada sem motivo.', repos);
         return;
       }
     }
@@ -604,9 +615,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     const proxima = this.proximaQueRoda(equipe, etapa, orq, detalhe.tarefa);
     if (def.tipo === 'escrita' && (!proxima || proxima.tipo !== 'escrita')) {
       const { tarefa } = detalhe;
-      const projeto = buscarProjeto(this.banco, s.projetoId);
-      const raiz = raizDaTarefa(this.banco, s.tarefaId, projeto.caminho);
-      const v = await this.verificacao.rodar(tarefa, raiz, this.git.obter(s.tarefaId)?.base, liberada);
+      const v = await this.verificar(tarefa, liberada);
       if (v.aConfirmar.length) {
         const lista = v.aConfirmar.slice(0, 8).join(', ') + (v.aConfirmar.length > 8 ? ` e mais ${v.aConfirmar.length - 8}` : '');
         this.atualizar(s.tarefaId, {
@@ -623,7 +632,9 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
         this.sessoes.avisar(sessaoId, v.ok ? `Verificação determinística passou (${v.comandos.map((c) => c.nome).join(', ') || 'sem comandos'}). Detalhes em ${ARQUIVO_VERIFICACAO}.` : `Verificação determinística falhou. Detalhes em ${ARQUIVO_VERIFICACAO}.`, v.ok ? 'info' : 'erro');
         for (const aviso of [v.gitleaks.aviso, v.audit.aviso]) if (aviso) this.sessoes.avisar(sessaoId, aviso);
         if (!v.ok && v.falha) {
-          await this.devolver(s.projetoId, s.tarefaId, 'verificacao', etapa, v.falha);
+          // Vários repositórios: volta para a cópia da escrita do repositório que falhou.
+          const alvo = (v.repo && equipe.etapas.find((e) => e.repo === v.repo && etapaBase(e.etapa) === etapaBase(etapa))?.etapa) || etapa;
+          await this.devolver(s.projetoId, s.tarefaId, 'verificacao', alvo, v.falha, v.repo ? [v.repo] : []);
           return;
         }
         // Testes do projeto já passaram: o testador por IA é pulado e a etapa antes dele entrega.
@@ -641,6 +652,56 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     await this.comecarEtapa(this.linha(s.tarefaId)!, seguinte.etapa);
   }
 
+  /**
+   * Verificação determinística no fim da escrita. Numa tarefa com vários repositórios (v0.12), roda em cada
+   * worktree, na ordem, com os comandos daquele repositório, e para no primeiro que falha (`repo`); o
+   * relatório fica na pasta da tarefa e os avisos do gitleaks e do audit vêm de todos, com o repositório.
+   */
+  private async verificar(tarefa: Tarefa, liberada: boolean): Promise<Awaited<ReturnType<VerificacaoService['rodar']>> & { repo?: string }> {
+    const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+    const raiz = raizDaTarefa(this.banco, tarefa.id, projeto.caminho);
+    const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
+    if (!repos.length) return this.verificacao.rodar(tarefa, raiz, this.git.obter(tarefa.id)?.base, liberada);
+    let ultimo: Awaited<ReturnType<VerificacaoService['rodar']>> | null = null;
+    const comandos: Awaited<ReturnType<VerificacaoService['rodar']>>['comandos'] = [];
+    const aConfirmar: string[] = [];
+    const relatorios: string[] = [];
+    const avisos = { gitleaks: [] as string[], audit: [] as string[] };
+    const juntar = async (v: Awaited<ReturnType<VerificacaoService['rodar']>>) => {
+      if (relatorios.length) await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_VERIFICACAO}`, relatorios.join('\n\n'));
+      return {
+        ...v,
+        comandos,
+        aConfirmar,
+        gitleaks: { ...v.gitleaks, aviso: avisos.gitleaks.join('\n') || null },
+        audit: { ...v.audit, aviso: avisos.audit.join('\n') || null },
+      };
+    };
+    for (const g of repos) {
+      const v = await this.verificacao.rodar(tarefa, g.worktree!, g.base, liberada, { raizTarefa: raiz, repoId: g.repoId });
+      ultimo = v;
+      comandos.push(...v.comandos);
+      aConfirmar.push(...v.aConfirmar.map((a) => `${g.repoId}/${a}`));
+      if (v.gitleaks.aviso) avisos.gitleaks.push(`${g.repoId}: ${v.gitleaks.aviso}`);
+      if (v.audit.aviso) avisos.audit.push(`${g.repoId}: ${v.audit.aviso}`);
+      if (v.relatorio) relatorios.push(`## Repositório ${g.repoId}\n\n${v.relatorio}`);
+      if (v.rodou && !v.ok) return { ...(await juntar(v)), repo: g.repoId, falha: v.falha && `Repositório ${g.repoId}: ${v.falha}` };
+    }
+    return { ...(await juntar(ultimo!)), rodou: relatorios.length > 0, ok: comandos.every((c) => c.ok) && ultimo!.ok };
+  }
+
+  /** Diff para quem julga; numa tarefa com vários repositórios, o de cada um, com o nome dele. */
+  private async diffParaRevisor(tarefa: Tarefa, raiz: string, pastaDados: string): Promise<string | null> {
+    const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
+    if (!repos.length) return diffDaTarefa(raiz, pastaDados, this.git.obter(tarefa.id)?.base);
+    const partes: string[] = [];
+    for (const g of repos) {
+      const d = await diffDaTarefa(g.worktree!, pastaDados, g.base, Math.floor(LIMITE_DIFF_REVISOR / repos.length));
+      if (d) partes.push(`### ${g.repoId}\n\n${d}`);
+    }
+    return partes.length ? partes.join('\n\n') : null;
+  }
+
   /** Testador pulado: o `testes.md` sai do relatório da verificação, e a etapa fica concluída. */
   private async concluirTestesPelaVerificacao(tarefa: Tarefa, testes: EtapaEquipe): Promise<void> {
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
@@ -655,8 +716,17 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
   }
 
   /** Retorno para `alvo` com o motivo; depois de `max_retornos`, espera o usuário. */
-  private async devolver(projetoId: string, tarefaId: string, de: NomeEtapa | 'verificacao', alvo: NomeEtapa, motivo: string): Promise<void> {
+  private async devolver(
+    projetoId: string,
+    tarefaId: string,
+    de: NomeEtapa | 'verificacao',
+    alvo: NomeEtapa,
+    motivo: string,
+    /** Repositórios reprovados (v0.12): só as cópias da escrita deles rodam no retorno; vazio = todas. */
+    repositorios: string[] = [],
+  ): Promise<void> {
     const orq = this.linha(tarefaId)!;
+    this.atualizar(tarefaId, { repositoriosRetorno: repositorios.length ? JSON.stringify(repositorios) : null });
     const equipe = this.equipeDe(orq);
     const retornos = orq.retornos + 1;
     this.somarFalha(tarefaId, alvo);
@@ -695,7 +765,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
         return;
       }
     }
-    const agente = await resolverAgente(projeto.caminho, def.agente);
+    const agente = await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, def.agente);
     if (!agente) {
       this.atualizar(orq.tarefaId, { estado: 'aguardando', aviso: `O agente "${def.agente}" da etapa ${def.nome} não existe.` });
       this.emitir(orq.tarefaId);
@@ -731,6 +801,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       .get();
     const rodada = (anterior?.rodada ?? 0) + 1;
     if (def.tipo === 'escrita') this.atualizar(orq.tarefaId, { testesVerificados: false });
+    // O retorno por repositório acaba quando o bastão sai da escrita.
+    else if (orq.repositoriosRetorno) this.atualizar(orq.tarefaId, { repositoriosRetorno: null });
 
     // Retorno para a execução: continua a conversa do dev (ele já leu o projeto) se o modelo não mudou.
     // As etapas que julgam começam de novo, com o diff: olhar fresco e contexto pequeno.
@@ -775,12 +847,13 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     const julga = def.tipo === 'julgamento';
     const querDiff = agente.recebe.diff ?? julga;
     const querVerificacao = agente.recebe.verificacao ?? julga;
-    const diff = querDiff ? await diffDaTarefa(raiz, this.git.obter(orq.tarefaId)?.base) : null;
+    const diff = querDiff ? await this.diffParaRevisor(tarefa, raiz, dadosDe(this.banco, projeto).relativa) : null;
     const verificacao = querVerificacao ? await lerTexto(raiz, `${tarefa.pasta}/${ARQUIVO_VERIFICACAO}`) : null;
     const mensagem = mensagemDaEtapa(tarefa, def.nome, rodada, {
       motivoRetorno: orq.motivoRetorno,
       ...(querDiff ? (diff ? { diff } : { alterados: [] }) : {}),
       verificacao: verificacao?.slice(0, 12_000) ?? null,
+      ...(def.repo ? { repo: def.repo } : {}),
     });
     // O modo 'plano' nunca sobe sozinho: equipes com escrita em 'plano' são recusadas em iniciar().
     const modo = orq.modo as ModoPermissao;
@@ -944,10 +1017,27 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
   /** Lugares da tarefa e arquivos já alterados (para as condições `caminhos`), guardados por tarefa. */
   private readonly arquivosDaTarefa = new Map<string, string[]>();
 
+  /**
+   * Arquivos alterados para as condições `caminhos`. Na tarefa de workspace (v0.12), os de todos os
+   * repositórios, cada um duas vezes: com o repositório na frente (`api/src/x.ts`, para condições de um
+   * repositório só) e sem ele (`src/x.ts`, para as que valem em qualquer repositório).
+   */
   private async lembrarArquivos(tarefa: Tarefa): Promise<void> {
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+    const pastaDados = dadosDe(this.banco, projeto).relativa;
+    const vazio = { arquivos: [] as { caminho: string }[] };
+    const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
+    if (repos.length) {
+      const caminhos: string[] = [];
+      for (const g of repos) {
+        const { arquivos } = await arquivosAlterados(g.worktree!, pastaDados, g.base).catch(() => vazio);
+        for (const a of arquivos) caminhos.push(`${g.repoId}/${a.caminho}`, a.caminho);
+      }
+      this.arquivosDaTarefa.set(tarefa.id, [...new Set(caminhos)]);
+      return;
+    }
     const raiz = raizDaTarefa(this.banco, tarefa.id, projeto.caminho);
-    const alterados = await arquivosAlterados(raiz, this.git.obter(tarefa.id)?.base).catch(() => ({ arquivos: [] as { caminho: string }[] }));
+    const alterados = await arquivosAlterados(raiz, pastaDados, this.git.obter(tarefa.id)?.base).catch(() => vazio);
     this.arquivosDaTarefa.set(tarefa.id, alterados.arquivos.map((a) => a.caminho));
   }
 
@@ -972,10 +1062,13 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
   private proximaQueRoda(equipe: Equipe, etapa: NomeEtapa, orq: LinhaOrq | undefined, tarefa: Tarefa): EtapaEquipe | null {
     const cond = this.paraCondicao(tarefa);
     const final = this.testeFinal(equipe);
+    // Retorno por repositório (v0.12): as cópias da escrita dos outros repositórios não rodam de novo.
+    const retorno = orq?.repositoriosRetorno ? (JSON.parse(orq.repositoriosRetorno) as string[]) : null;
     let atual: NomeEtapa | null = etapa;
     while ((atual = proximaEtapa(equipe, atual))) {
       const e = this.defEtapa(equipe, atual);
       if (orq?.testesVerificados && final?.etapa === e.etapa) continue;
+      if (retorno && e.repo && !retorno.includes(e.repo)) continue;
       if (etapaRoda(e, cond).roda) return e;
     }
     return null;
@@ -1018,34 +1111,54 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     return this.linhasDosLocais(tarefa).flatMap((l) => (JSON.parse(l.arquivos) as { caminho: string }[]).map((a) => a.caminho));
   }
 
+  /** Nós dos lugares da tarefa, cada um no projeto do repositório dele (v0.12) ou no da tarefa. */
   private linhasDosLocais(tarefa: Tarefa) {
-    const ids = tarefa.locais.map((l) => l.noId);
-    return this.banco
-      .select({ id: nos.id, arquivos: nos.arquivos })
-      .from(nos)
-      .where(and(eq(nos.projetoId, tarefa.projetoId), inArray(nos.id, ids)))
-      .all();
+    return this.donosDosLocais(tarefa).flatMap(({ dono, ids }) =>
+      this.banco
+        .select({ id: nos.id, arquivos: nos.arquivos })
+        .from(nos)
+        .where(and(eq(nos.projetoId, dono), inArray(nos.id, ids)))
+        .all()
+        .map((l) => ({ ...l, dono })),
+    );
+  }
+
+  private donosDosLocais(tarefa: Tarefa): { dono: string; ids: string[] }[] {
+    const porDono = new Map<string, string[]>();
+    for (const l of tarefa.locais) {
+      const dono = l.projetoId ?? tarefa.projetoId;
+      porDono.set(dono, [...(porDono.get(dono) ?? []), l.noId]);
+    }
+    return [...porDono].map(([dono, ids]) => ({ dono, ids }));
   }
 
   /** Áreas do grafo que a tarefa ocupa, pelos lugares escolhidos no formulário. */
   private areas(tarefa: Tarefa): string[] {
     if (!tarefa.locais.length) return [];
     const linhas = this.linhasDosLocais(tarefa);
-    const arquivos = this.arquivosDosLocais(tarefa);
-    const modulos = this.banco
-      .select({ nome: nos.nome, arquivos: nos.arquivos })
-      .from(nos)
-      .where(and(eq(nos.projetoId, tarefa.projetoId), eq(nos.tipo, 'modulo')))
-      .all()
-      .map((m) => {
-        const arq = (JSON.parse(m.arquivos) as { caminho: string }[])[0]?.caminho ?? '';
-        const i = arq.lastIndexOf('/');
-        return { nome: m.nome, pasta: i < 0 ? '.' : arq.slice(0, i) };
-      })
-      .filter((m) => m.pasta !== '.');
+    const saida = new Set<string>();
+    for (const { dono } of this.donosDosLocais(tarefa)) {
+      const arquivos = linhas.filter((l) => l.dono === dono).flatMap((l) => (JSON.parse(l.arquivos) as { caminho: string }[]).map((a) => a.caminho));
+      const modulos = this.banco
+        .select({ nome: nos.nome, arquivos: nos.arquivos })
+        .from(nos)
+        .where(and(eq(nos.projetoId, dono), eq(nos.tipo, 'modulo')))
+        .all()
+        .map((m) => {
+          const arq = (JSON.parse(m.arquivos) as { caminho: string }[])[0]?.caminho ?? '';
+          const i = arq.lastIndexOf('/');
+          return { nome: m.nome, pasta: i < 0 ? '.' : arq.slice(0, i) };
+        })
+        .filter((m) => m.pasta !== '.');
+      // Num workspace, a área leva o repositório na frente: pastas e módulos de nomes iguais em repositórios
+      // diferentes não são a mesma área.
+      const repoId = dono === tarefa.projetoId ? null : this.banco.select({ r: projetos.repoId }).from(projetos).where(eq(projetos.id, dono)).get()?.r;
+      const prefixo = repoId ? `${repoId}:` : '';
+      for (const a of areasDaTarefa(arquivos, modulos)) saida.add(`${prefixo}${a}`);
+    }
     // Lugar sem arquivo no grafo (nó removido): o próprio nó vira a área.
-    const semArquivo = tarefa.locais.filter((l) => !linhas.some((x) => x.id === l.noId)).map((l) => `no:${l.noId}`);
-    return [...new Set([...areasDaTarefa(arquivos, modulos), ...semArquivo])].sort();
+    for (const l of tarefa.locais) if (!linhas.some((x) => x.id === l.noId && x.dono === (l.projetoId ?? tarefa.projetoId))) saida.add(`no:${l.noId}`);
+    return [...saida].sort();
   }
 
   /** Custo da tarefa desde o início desta orquestração. */

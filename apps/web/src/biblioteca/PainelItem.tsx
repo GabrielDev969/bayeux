@@ -35,6 +35,7 @@ import {
   metadadosVazios,
   modeloDoTipo,
 } from './modelos';
+import { Carregando } from '@/componentes/Carregando';
 
 export type SelecaoItem =
   { novo: TipoItem; gerado?: ItemGerado } | { tipo: TipoItem; id: string; perfil: string | null };
@@ -120,7 +121,7 @@ export function PainelItem({ selecao, contaId, perfis, outrasContas, aoSalvar, a
         <Aviso>{erro}</Aviso>
       </div>
     ) : (
-      <p className="px-6 py-6 text-texto-2">Carregando…</p>
+      <Carregando />
     );
   }
 

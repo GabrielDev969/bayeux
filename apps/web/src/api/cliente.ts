@@ -5,6 +5,7 @@ import {
   ResumoConversaBay,
   Transcricao,
   Comparacao,
+  PreviaAssumir,
   ConteudoArquivo,
   DadosProjetoMd,
   ListaInstrucoes,
@@ -15,11 +16,24 @@ import {
   EstadoIndexacao,
   Grafo,
   ListaProjetos,
+  RepositorioDoWorkspace,
+  RepositorioGithub,
+  type AdicionarRepositorio,
+  type MudarRepositorio,
   NoDetalhe,
   ProjetoDetalhe,
   ResultadoBusca,
   Saude,
   ArvoreLocal,
+  ArvoreLocalWorkspace,
+  NoResumoWorkspace,
+  AnaliseImportacao,
+  OrigensImportacao,
+  ResultadoImportacao,
+  ResultadoTirarGlobais,
+  type AnalisarImportacao,
+  type AplicarImportacao,
+  type MudarProjeto,
   ListaTarefas,
   PromptGerado,
   TarefaDetalhe,
@@ -157,12 +171,70 @@ export class ClienteDaemon {
     return this.req('GET', `/projetos/${encodeURIComponent(id)}`, ProjetoDetalhe);
   }
 
+  /** Repositório de workspace aberto sozinho: vizinhos só para leitura nas sessões (v0.12). */
+  mudarProjeto(id: string, mudanca: MudarProjeto): Promise<ProjetoDetalhe> {
+    return this.req('PATCH', `/projetos/${encodeURIComponent(id)}`, ProjetoDetalhe, mudanca);
+  }
+
+  /** `~/.claude/skills` e `~/.claude/agents` em caminho absoluto (a sugestão da tela de importação). */
+  origensImportacao(): Promise<OrigensImportacao> {
+    return this.req('GET', '/importacao/origens', OrigensImportacao);
+  }
+
+  analisarImportacao(pedido: AnalisarImportacao): Promise<AnaliseImportacao> {
+    return this.req('POST', '/importacao/analisar', AnaliseImportacao, pedido);
+  }
+
+  aplicarImportacao(pedido: AplicarImportacao): Promise<ResultadoImportacao> {
+    return this.req('POST', '/importacao/aplicar', ResultadoImportacao, pedido);
+  }
+
+  /** Move as cópias globais (`~/.claude`) para a lixeira do Bayeux. */
+  tirarGlobais(caminhos: string[]): Promise<ResultadoTirarGlobais> {
+    return this.req('POST', '/importacao/tirar-globais', ResultadoTirarGlobais, { caminhos });
+  }
+
   abrirProjeto(caminho: string): Promise<ProjetoDetalhe> {
     return this.req('POST', '/projetos/abrir', ProjetoDetalhe, { caminho });
   }
 
   criarProjeto(caminho: string, nome: string): Promise<ProjetoDetalhe> {
     return this.req('POST', '/projetos/criar', ProjetoDetalhe, { caminho, nome });
+  }
+
+  criarWorkspace(pasta: string, nome: string): Promise<ProjetoDetalhe> {
+    return this.req('POST', '/workspaces', ProjetoDetalhe, { pasta, nome });
+  }
+
+  /** Pasta local: devolve o repositório (201). Link: o clone segue em segundo plano (evento `workspace.clone`). */
+  async adicionarRepositorio(
+    workspaceId: string,
+    corpo: AdicionarRepositorio,
+  ): Promise<RepositorioDoWorkspace | { repoId: string }> {
+    const rota = `/workspaces/${encodeURIComponent(workspaceId)}/repositorios`;
+    if ('caminho' in corpo) return this.req('POST', rota, RepositorioDoWorkspace, corpo);
+    return this.req('POST', rota, z.object({ repoId: z.string() }), corpo);
+  }
+
+  mudarRepositorio(workspaceId: string, repoId: string, mudanca: MudarRepositorio): Promise<RepositorioDoWorkspace> {
+    return this.req(
+      'PATCH',
+      `/workspaces/${encodeURIComponent(workspaceId)}/repositorios/${encodeURIComponent(repoId)}`,
+      RepositorioDoWorkspace,
+      mudanca,
+    );
+  }
+
+  async removerRepositorio(workspaceId: string, repoId: string): Promise<void> {
+    await this.req(
+      'DELETE',
+      `/workspaces/${encodeURIComponent(workspaceId)}/repositorios/${encodeURIComponent(repoId)}`,
+      null,
+    );
+  }
+
+  listarReposGithub(): Promise<RepositorioGithub[]> {
+    return this.req('GET', '/github/repositorios', z.array(RepositorioGithub));
   }
 
   async removerProjeto(id: string): Promise<void> {
@@ -224,19 +296,21 @@ export class ClienteDaemon {
     );
   }
 
-  buscarNos(projetoId: string, termo: string): Promise<NoResumo[]> {
+  /** No workspace, cada nó vem com o repositório dele (`projetoId`, `repoId`). */
+  buscarNos(projetoId: string, termo: string): Promise<(NoResumo & Partial<Pick<NoResumoWorkspace, 'projetoId' | 'repoId'>>)[]> {
     return this.req(
       'GET',
       `/projetos/${encodeURIComponent(projetoId)}/grafo/busca?q=${encodeURIComponent(termo)}`,
-      ResultadoBusca,
+      z.union([z.array(NoResumoWorkspace), ResultadoBusca]),
     );
   }
 
-  arvoreLocal(projetoId: string): Promise<ArvoreLocal> {
+  /** Árvore do "Onde": a do projeto, ou a de cada repositório num workspace (v0.12). */
+  arvoreLocal(projetoId: string): Promise<ArvoreLocal | ArvoreLocalWorkspace> {
     return this.req(
       'GET',
       `/projetos/${encodeURIComponent(projetoId)}/grafo/arvore-local`,
-      ArvoreLocal,
+      z.union([ArvoreLocal, ArvoreLocalWorkspace]),
     );
   }
 
@@ -786,6 +860,16 @@ export class ClienteDaemon {
     );
   }
 
+  /** O que `assumirArquivo` faria, sem gravar nada (para o diff de confirmação). */
+  previaAssumir(projetoId: string, caminho: string): Promise<PreviaAssumir> {
+    return this.req('GET', this.rotaInstrucoes(projetoId, `/assumir/previa?caminho=${encodeURIComponent(caminho)}`), PreviaAssumir);
+  }
+
+  /** "Deixar o Bayeux cuidar deste arquivo" (D-023): importa o arquivo de fora para a fonte e passa a gerá-lo. */
+  assumirArquivo(projetoId: string, caminho: string): Promise<RelatorioGeracao> {
+    return this.req('POST', this.rotaInstrucoes(projetoId, '/assumir'), RelatorioGeracao, { caminho });
+  }
+
   lerProjetoMd(projetoId: string): Promise<DadosProjetoMd> {
     return this.req('GET', this.rotaInstrucoes(projetoId, '/projeto'), DadosProjetoMd);
   }
@@ -1101,20 +1185,21 @@ export class ClienteDaemon {
     );
   }
 
-  async gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
-    return (
-      await this.req(
-        'GET',
-        `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`,
-        GitDaTarefa,
-      )
-    ).git;
-  }
-
-  prDaTarefa(projetoId: string, tarefaId: string): Promise<PrDetalhe> {
+  /** Git da tarefa; numa tarefa de workspace, `git` é `null` e cada repositório vem em `repositorios`. */
+  gitDaTarefa(projetoId: string, tarefaId: string): Promise<GitDaTarefa> {
     return this.req(
       'GET',
-      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr`,
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git`,
+      GitDaTarefa,
+    );
+  }
+
+  /** `repoId`: o PR de um repositório da tarefa de workspace (v0.12). */
+  prDaTarefa(projetoId: string, tarefaId: string, repoId?: string): Promise<PrDetalhe> {
+    const filtro = repoId ? `?repo=${encodeURIComponent(repoId)}` : '';
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/pr${filtro}`,
       PrDetalhe,
     );
   }
@@ -1155,6 +1240,15 @@ export class ClienteDaemon {
     ).previa;
   }
 
+  /** Prévia com a de cada repositório (`repositorios`) numa tarefa de workspace. */
+  previasDaTarefa(projetoId: string, tarefaId: string): Promise<PreviaDaTarefa> {
+    return this.req(
+      'GET',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/previa`,
+      PreviaDaTarefa,
+    );
+  }
+
   publicarTarefa(projetoId: string, tarefaId: string): Promise<GitTarefa> {
     return this.req(
       'POST',
@@ -1163,14 +1257,12 @@ export class ClienteDaemon {
     );
   }
 
-  async verificarCi(projetoId: string, tarefaId: string): Promise<GitTarefa | null> {
-    return (
-      await this.req(
-        'POST',
-        `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/ci`,
-        GitDaTarefa,
-      )
-    ).git;
+  verificarCi(projetoId: string, tarefaId: string): Promise<GitDaTarefa> {
+    return this.req(
+      'POST',
+      `/projetos/${encodeURIComponent(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/git/ci`,
+      GitDaTarefa,
+    );
   }
 
   removerWorktree(projetoId: string, tarefaId: string): Promise<GitTarefa> {

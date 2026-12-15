@@ -120,6 +120,41 @@
       "when": 1797274054166,
       "tag": "0016_bay",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797306303423,
+      "tag": "0017_workspaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797308935186,
+      "tag": "0018_tarefas_repositorios",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797310139874,
+      "tag": "0019_equipes_repositorios",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797313828406,
+      "tag": "0020_projetos_vizinhos_leitura",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797338844413,
+      "tag": "0021_workspace_status_na_issue",
+      "breakpoints": true
     }
   ]
 }

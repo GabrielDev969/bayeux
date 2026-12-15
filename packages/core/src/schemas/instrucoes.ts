@@ -109,8 +109,9 @@ export type GrupoArquivo = z.infer<typeof GrupoArquivo>;
  * - `editado-a-mao`: gerado alterado fora do Bayeux (não é sobrescrito).
  * - `fonte-mudou`: a fonte mudou depois da última geração.
  * - `ausente`: esperado e não está no disco.
+ * - `de-fora`: existe no disco, não foi feito pelo Bayeux e fica como está até o usuário assumi-lo (D-023).
  */
-export const EstadoArquivo = z.enum(['ok', 'editado-a-mao', 'fonte-mudou', 'ausente']);
+export const EstadoArquivo = z.enum(['ok', 'editado-a-mao', 'fonte-mudou', 'ausente', 'de-fora']);
 export type EstadoArquivo = z.infer<typeof EstadoArquivo>;
 
 /** Caminho relativo à raiz do projeto, sempre com `/`. */
@@ -127,6 +128,8 @@ export const ArquivoInstrucao = z.object({
   papel: PapelArquivo,
   grupo: GrupoArquivo,
   estado: EstadoArquivo,
+  /** `CLAUDE.md` de fora: o Bayeux cuida só do trecho entre marcadores (D-023). */
+  emTrecho: z.literal(true).optional(),
   /** Fonte inválida (YAML ou JSON com erro, campo desconhecido...): não gera até ser corrigida. */
   erro: z.string().optional(),
 });
@@ -169,6 +172,8 @@ export const RelatorioGeracao = z.object({
   importados: z.array(z.object({ de: z.string(), para: z.string() })),
   /** Gerados editados à mão que não foram sobrescritos. */
   pulados: z.array(z.string()),
+  /** Arquivos de fora do Bayeux mantidos intocados (D-023). */
+  preservados: z.array(z.string()),
   /** Fontes inválidas que ficaram de fora. */
   erros: z.array(z.object({ caminho: z.string(), mensagem: z.string() })),
 });
@@ -191,6 +196,20 @@ export const Comparacao = z.object({
 export type Comparacao = z.infer<typeof Comparacao>;
 
 export const TrazerParaFonte = z.object({ caminho: CaminhoRelativo });
+
+/** "Deixar o Bayeux cuidar deste arquivo": importa o arquivo de fora para a fonte e passa a gerá-lo. */
+export const AssumirArquivo = z.object({ caminho: CaminhoRelativo });
+export type AssumirArquivo = z.infer<typeof AssumirArquivo>;
+
+/** O que "assumir" faria, sem gravar nada: o arquivo de hoje e o que o Bayeux passaria a gerar. */
+export const PreviaAssumir = z.object({
+  caminho: z.string(),
+  atual: z.string(),
+  /** Caminho que o Bayeux passa a gerar (outro nome, se o item é renomeado). */
+  caminhoGerado: z.string(),
+  gerado: z.string(),
+});
+export type PreviaAssumir = z.infer<typeof PreviaAssumir>;
 
 /** Campos do `projeto.md` que o código não diz. */
 export const FormularioProjeto = z.object({
@@ -219,7 +238,11 @@ export const RegistroGerados = z.object({
   versao: z.literal(1),
   arquivos: z.record(
     z.string(),
-    z.object({ hash: z.string() }),
+    z.object({
+      hash: z.string(),
+      /** O Bayeux cuida só do trecho entre marcadores (CLAUDE.md de fora); `hash` é o do trecho. */
+      trecho: z.literal(true).optional(),
+    }),
   ),
 });
 export type RegistroGerados = z.infer<typeof RegistroGerados>;

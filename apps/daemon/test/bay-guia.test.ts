@@ -1,0 +1,91 @@
+import { ConversaBay, DESTINOS_BAY } from '@bayeux/core';
+import { FakeProvider, ROTEIRO_EQUIPE } from '@bayeux/providers';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BayContextoService } from '../src/bay/bay-contexto.service';
+import { sistemaDoBay } from '../src/bay/bay.service';
+import { GUIA_DO_BAYEUX } from '../src/bay/guia';
+import { criarAmbiente, type Ambiente } from './ajudantes';
+import { montarWorkspace } from './workspace-ajudantes';
+
+/** O Bay conhece o sistema: o guia cobre cada tela que ele sabe abrir e o que o usuário faz nela. */
+
+describe('guia do Bay', () => {
+  it('cada destino da ação "abrir" está explicado no guia', () => {
+    for (const d of DESTINOS_BAY)
+      expect(GUIA_DO_BAYEUX, `destino ${d}`).toContain(`destino "${d}"`);
+    expect(sistemaDoBay(false)).toContain(DESTINOS_BAY.join('|'));
+  });
+
+  it('explica os fluxos do GitHub e do workspace passo a passo', () => {
+    for (const trecho of [
+      'Importar do GitHub',
+      'GitHub Project',
+      'read:project',
+      'Novo workspace',
+      'Escolher da minha conta do GitHub',
+      'Importar skills e regras',
+      'Aprovar e abrir PR',
+      'nunca é apagado',
+    ])
+      expect(GUIA_DO_BAYEUX).toContain(trecho);
+  });
+});
+
+describe('voz e o que não se dita', () => {
+  it('o Bay confirma palavra que não faz sentido e pede para colar link, sem pedir segredo', () => {
+    const sistema = sistemaDoBay(false);
+    expect(sistema).toMatch(/não adivinhe/);
+    expect(sistema).toMatch(/Você quis dizer/);
+    expect(sistema).toMatch(/colar ou digitar/);
+    expect(sistema).toMatch(/Nunca peça senha, token ou chave/);
+    // Erros reais da transcrição (Whisper e o reconhecimento do macOS) com o termo certo.
+    for (const t of ['Ready', 'Done', 'In progress', 'pull request', 'NestJS', 'cama']) expect(sistema).toContain(t);
+  });
+});
+
+describe('Bay no workspace', () => {
+  let amb: Ambiente | null = null;
+  let tmp = '';
+  afterEach(async () => {
+    await amb?.fechar();
+    amb = null;
+    if (tmp) await rm(tmp, { recursive: true, force: true });
+  });
+
+  it('o resumo mostra o workspace com os repositórios, e "importar_issues" leva às tarefas do workspace', async () => {
+    const fake = new FakeProvider(ROTEIRO_EQUIPE);
+    amb = await criarAmbiente({ provedor: fake });
+    const http = request(amb.app.getHttpServer());
+    tmp = await mkdtemp(join(tmpdir(), 'bayeux bay ws '));
+    const ws = await montarWorkspace(http, amb, tmp);
+
+    const resumo = amb.app.get(BayContextoService).montar();
+    expect(resumo).toMatch(
+      /## Workspace Painel Wave \(projeto: [^)]+\) · repositórios: .*wave-backend-next/,
+    );
+    // Os repositórios não aparecem soltos como projetos.
+    expect(resumo).not.toMatch(/## Projeto wave-backend-next/);
+
+    const conversa = ConversaBay.parse(
+      (await http.post('/bay/conversas').set(amb.auth).send({}).expect(201)).body,
+    );
+    const filho = ws.repos[0]!.projetoId;
+    fake.respostaResumo = () =>
+      `Abro para você. <acao tipo="abrir">{"destino": "importar_issues", "projeto": "${filho}"}</acao>`;
+    const r = ConversaBay.parse(
+      (
+        await http
+          .post(`/bay/conversas/${conversa.id}/mensagens`)
+          .set(amb.auth)
+          .send({ texto: 'como importo as issues?', porVoz: false })
+          .expect(200)
+      ).body,
+    );
+    expect(r.acoes[0]).toMatchObject({ tipo: 'abrir', estado: 'feita', projetoId: ws.id });
+    expect(fake.resumos.at(-1)!.sistema).toContain('Importar do GitHub');
+  });
+});

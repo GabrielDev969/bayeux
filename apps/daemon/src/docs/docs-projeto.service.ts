@@ -17,7 +17,7 @@ import { realpath } from 'node:fs/promises';
 import { sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { pedidosDocs, projetos } from '../banco/schema';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, projetoQueGrava } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
 import { ManifestoService } from '../projetos/manifesto.service';
@@ -76,7 +76,7 @@ export class DocsProjetoService {
   private async contexto(consulta: { projetoId?: string; pasta?: string }): Promise<ContextoProjeto> {
     const projeto = await this.projetoDe(consulta);
     if (!projeto) return SEM_PROJETO;
-    const [deps, manifesto] = await Promise.all([lerDependencias(projeto.caminho), this.manifestos.lerSeValido(projeto.caminho)]);
+    const [deps, manifesto] = await Promise.all([lerDependencias(projeto.caminho), this.manifestos.lerSeValido(dadosDe(this.banco, projeto))]);
     return { projetoId: projeto.id, deps, referenciados: new Set(manifesto?.biblioteca.docs ?? []) };
   }
 
@@ -167,7 +167,7 @@ export class DocsProjetoService {
   async estado(projetoId: string): Promise<DocsDoProjeto> {
     const projeto = buscarProjeto(this.banco, projetoId);
     await this.docs.sincronizar();
-    const [deps, manifesto] = await Promise.all([lerDependencias(projeto.caminho), this.manifestos.lerSeValido(projeto.caminho)]);
+    const [deps, manifesto] = await Promise.all([lerDependencias(projeto.caminho), this.manifestos.lerSeValido(dadosDe(this.banco, projeto))]);
     const indexados = this.docs.indexados();
     const porRef = new Map(indexados.map((p) => [p.ref, p]));
     const refs = manifesto?.biblioteca.docs ?? [];
@@ -220,6 +220,7 @@ export class DocsProjetoService {
 
   /** Registra o pacote no `bayeux.json` (troca a versão se outra do mesmo pacote já estiver) e regenera as instruções. */
   async adicionar(projetoId: string, ref: string): Promise<DocsDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     const lido = lerRefPacote(ref);
     if (!lido) throw new BadRequestException({ mensagem: `Referência inválida: ${ref}` });
     await this.docs.sincronizar();
@@ -229,16 +230,18 @@ export class DocsProjetoService {
   }
 
   async remover(projetoId: string, ref: string): Promise<DocsDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     const lido = lerRefPacote(ref);
     if (!lido) throw new BadRequestException({ mensagem: `Referência inválida: ${ref}` });
     const projeto = buscarProjeto(this.banco, projetoId);
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
+    const manifesto = await this.manifestos.lerSeValido(dadosDe(this.banco, projeto));
     if (!manifesto?.biblioteca.docs.includes(ref)) throw new NotFoundException({ mensagem: `${ref} não está no projeto.` });
     await this.gravarNoManifesto(projetoId, lido.id, null);
     return this.estado(projetoId);
   }
 
   async descartarPedido(projetoId: string, lib: string): Promise<DocsDoProjeto> {
+    projetoQueGrava(this.banco, projetoId);
     buscarProjeto(this.banco, projetoId);
     this.banco.delete(pedidosDocs).where(and(eq(pedidosDocs.projetoId, projetoId), eq(pedidosDocs.lib, lib))).run();
     this.eventos.emitir({ tipo: 'projeto.docs', projetoId });
@@ -246,11 +249,11 @@ export class DocsProjetoService {
   }
 
   private async gravarNoManifesto(projetoId: string, id: string, versao: string | null): Promise<void> {
-    await this.instrucoes.aplicarFontes(projetoId, async (pasta) => {
-      const manifesto = await this.manifestos.ler(pasta);
-      if (!manifesto) throw new NotFoundException({ mensagem: 'O projeto não tem .bayeux/bayeux.json válido.' });
-      await this.manifestos.gravar(pasta, registrarDocs(manifesto, id, versao));
-      return ['.bayeux/bayeux.json'];
+    await this.instrucoes.aplicarFontes(projetoId, async (_pasta, dados) => {
+      const manifesto = await this.manifestos.ler(dados);
+      if (!manifesto) throw new NotFoundException({ mensagem: `O projeto não tem ${dados.relativa}/bayeux.json válido.` });
+      await this.manifestos.gravar(dados, registrarDocs(manifesto, id, versao));
+      return [`${dados.relativa}/bayeux.json`];
     });
     this.eventos.emitir({ tipo: 'projeto.docs', projetoId });
   }

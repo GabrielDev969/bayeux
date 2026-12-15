@@ -47,6 +47,7 @@ import { FUNDO_STATUS } from './EtiquetaStatus';
 import { MenuStatus, type AcaoMenu } from './MenuStatus';
 import { agruparPorStatus, moverTarefa, juntarTarefa } from './quadro';
 import { juntarResumo, linhaDaEquipe, resumoDe } from './equipe';
+import { Carregando } from '@/componentes/Carregando';
 
 function Cartao({
   tarefa,
@@ -175,7 +176,7 @@ function Coluna({
 }
 
 /** Página "Tarefas": quadro Kanban com as cores de status; o status muda à mão (arrastar ou "Mover para…"). */
-export function Kanban({ projetoId }: { projetoId: string }) {
+export function Kanban({ projetoId, importar = false }: { projetoId: string; importar?: boolean }) {
   const {
     cliente,
     projetos,
@@ -192,7 +193,10 @@ export function Kanban({ projetoId }: { projetoId: string }) {
   const [equipes, setEquipes] = useState<ResumoOrquestracao[]>([]);
   const [arrastando, setArrastando] = useState<Tarefa | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [importando, setImportando] = useState(false);
+  const [importando, setImportando] = useState(importar);
+  useEffect(() => {
+    if (importar) setImportando(true);
+  }, [importar]);
   const sensores = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor),
@@ -327,7 +331,7 @@ export function Kanban({ projetoId }: { projetoId: string }) {
       )}
 
       {!tarefas ? (
-        <p className="px-6 py-6 text-texto-2">Carregando…</p>
+        <Carregando />
       ) : tarefas.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <ListTodo size={28} strokeWidth={1.5} className="text-texto-2" />

@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
-import { AbrirProjeto, CriarProjeto, EscolhaConta, FiltroProjetos, type Projeto, type ProjetoDetalhe } from '@bayeux/core';
+import { AbrirProjeto, CriarProjeto, EscolhaConta, FiltroProjetos, MudarProjeto, type Projeto, type ProjetoDetalhe } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { ProjetosService } from './projetos.service';
@@ -43,6 +43,13 @@ export class ProjetosController {
   @ApiOperation({ summary: 'Dados do projeto e do manifesto' })
   obter(@Param('id') id: string): Promise<ProjetoDetalhe> {
     return this.projetos.obter(id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Repositório de workspace aberto sozinho: liga ou desliga os vizinhos só para leitura nas sessões' })
+  @ApiBody({ schema: esquemaOpenApi(MudarProjeto) })
+  mudar(@Param('id') id: string, @Body(new ZodPipe(MudarProjeto)) corpo: MudarProjeto): Promise<ProjetoDetalhe> {
+    return this.projetos.mudar(id, corpo);
   }
 
   @Delete(':id')

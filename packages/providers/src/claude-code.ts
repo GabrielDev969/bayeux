@@ -11,12 +11,25 @@ import {
 import type { ConteudoPergunta, ItemEscolha, ModoPermissao, RespostaPergunta } from '@bayeux/core';
 import { executarFerramenta, NOME_SERVIDOR, type FerramentaBayeux } from '@bayeux/mcp-server';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { Canal } from './canal.js';
 import { aplicarAmbiente } from './contas.js';
 import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';
 import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
-import { MODO_SDK, nomeVisivel, regraCobre, regraPara, resumirEntrada } from './permissoes.js';
+import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
+import {
+  comandosForaDoIsolamento,
+  configuracoesComVizinhos,
+  faltaIsolamento,
+  ganchoDosVizinhos,
+  isolamentoDosVizinhos,
+  MSG_SEM_ISOLAMENTO,
+  negarNoVizinho,
+  regraLembradaLibera,
+  type Vizinhos,
+} from './vizinhos.js';
 import {
   ErroProvedor,
   type AIProvider,
@@ -92,9 +105,10 @@ function servidorMcp(ferramentas: FerramentaBayeux[]) {
  * da tarefa (`deniedMcpServers`, que vale em qualquer camada de configuração).
  */
 function configuracoesDaSessao(opts: OpcoesSessao): Record<string, unknown> | undefined {
+  const comVizinhos = configuracoesComVizinhos(opts.configuracoes, opts.vizinhosSomenteLeitura);
   const negados = (opts.mcpsDesligados ?? []).filter((n) => n !== NOME_SERVIDOR);
-  if (!negados.length) return opts.configuracoes;
-  const base = opts.configuracoes ?? {};
+  if (!negados.length) return comVizinhos;
+  const base = comVizinhos ?? {};
   const atuais = Array.isArray(base.deniedMcpServers) ? (base.deniedMcpServers as unknown[]) : [];
   return { ...base, deniedMcpServers: [...atuais, ...negados.map((serverName) => ({ serverName }))] };
 }
@@ -329,6 +343,16 @@ export class ClaudeCodeProvider implements AIProvider {
       });
     };
 
+    const ambiente = aplicarAmbiente(process.env, opts.ambiente);
+    const vizinhos: Vizinhos | undefined = opts.vizinhosSomenteLeitura?.length
+      ? {
+          pastas: opts.vizinhosSomenteLeitura,
+          cwd: opts.cwd,
+          foraDoIsolamento: comandosForaDoIsolamento(ambiente.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), { cwd: opts.cwd }),
+        }
+      : undefined;
+    const ganchoVizinhos = ganchoDosVizinhos(vizinhos);
+    const isolamento = isolamentoDosVizinhos(vizinhos?.pastas);
     const canUseTool: CanUseTool = async (ferramenta, input, { signal, decisionReason, blockedPath, mcpServer }): Promise<PermissionResult> => {
       // As ferramentas do Bayeux (servidor em processo, `source: 'sdk'`) não pedem permissão; no modo plano,
       // as que mexem no projeto são negadas aqui, sem depender de o Claude Code respeitar o `readOnlyHint`.
@@ -339,6 +363,9 @@ export class ClaudeCodeProvider implements AIProvider {
         return { behavior: 'allow' };
       }
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
+      // Vizinho só para leitura: escrever ou rodar comando nele é negado sem perguntar.
+      const noVizinho = negarNoVizinho(ferramenta, input, vizinhos, blockedPath);
+      if (noVizinho) return { behavior: 'deny', message: noVizinho };
 
       // Fim do modo plano: aprovar passa a "aceitar edições"; negar, com o motivo, continua planejando.
       if (ferramenta === 'ExitPlanMode') {
@@ -363,7 +390,7 @@ export class ClaudeCodeProvider implements AIProvider {
       }
 
       // Caminho fora do projeto sempre pergunta, mesmo com regra guardada.
-      if (!blockedPath && opts.regrasPermissao.some((regra) => regraCobre(regra, ferramenta, input))) return { behavior: 'allow' };
+      if (regraLembradaLibera(opts.regrasPermissao, ferramenta, input, vizinhos, blockedPath)) return { behavior: 'allow' };
 
       const regra = regraPara(ferramenta, input, blockedPath);
       const motivo = blockedPath ? `Fora da pasta do projeto: ${blockedPath}` : (decisionReason ?? '');
@@ -411,7 +438,17 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(configuracoesDaSessao(opts) ? { settings: configuracoesDaSessao(opts) } : {}),
         ...(opts.ferramentasPermitidas ? { tools: opts.ferramentasPermitidas } : {}),
         ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+        // O `canUseTool` só é chamado quando o Claude Code pergunta: o gancho nega o vizinho e faz perguntar os comandos
+        // com alcance indireto em todo modo (inclusive os que o "aceitar edições" ou o "auto" liberariam sozinhos).
+        ...(ganchoVizinhos ? { hooks: { PreToolUse: [{ hooks: [ganchoVizinhos] }] } } : {}),
+        // Com vizinhos, a fronteira é o isolamento do sistema; sem ele disponível, o Claude Code recusa começar e
+        // escreve o motivo num `result` de erro (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS`), mostrado pelo `MSG_SEM_ISOLAMENTO`.
+        ...(isolamento ? { sandbox: isolamento } : {}),
+        env: {
+          ...ambiente,
+          CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE,
+          ...(isolamento ? { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' } : {}),
+        },
       },
     });
     registro.execucao = { consulta, abortar, estado, perguntas };
@@ -421,6 +458,7 @@ export class ClaudeCodeProvider implements AIProvider {
     const bombear = (async () => {
       try {
         for await (const m of consulta) {
+          if (isolamento && m.type === 'result' && m.subtype !== 'success' && faltaIsolamento(m)) estado.erro = MSG_SEM_ISOLAMENTO;
           if (m.type === 'system' && m.subtype === 'init') {
             registro.iniciada = true;
             void desligarMcps(consulta, m.mcp_servers, opts.mcpsDesligados);
@@ -447,7 +485,13 @@ export class ClaudeCodeProvider implements AIProvider {
           canal.enviar(
             estado.interrompido || abortar.signal.aborted
               ? { tipo: 'fim', resultado: 'interrompida' }
-              : { tipo: 'fim', resultado: 'erro', mensagem: estado.erro ?? `Falha ao rodar o Claude Code: ${(erro as Error).message}` },
+              : {
+                  tipo: 'fim',
+                  resultado: 'erro',
+                  mensagem:
+                    estado.erro ??
+                    (isolamento && faltaIsolamento((erro as Error).message) ? MSG_SEM_ISOLAMENTO : `Falha ao rodar o Claude Code: ${(erro as Error).message}`),
+                },
           );
         }
       } finally {

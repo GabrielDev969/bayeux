@@ -54,14 +54,22 @@ const ARVORE_VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 function ambienteGit(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   // Nada de programa para pedir senha (nem o do ambiente, nem o do `.git/config`).
-  const { GIT_ASKPASS: _a, SSH_ASKPASS: _s, ...ambiente } = process.env;
+  // `GIT_ALLOW_PROTOCOL` valeria mais que o `protocol.allow` e `GIT_SSH` trocaria o programa do ssh.
+  const {
+    GIT_ASKPASS: _a,
+    SSH_ASKPASS: _s,
+    GIT_ALLOW_PROTOCOL: _p,
+    GIT_SSH: _g,
+    GIT_SSH_COMMAND: _c,
+    ...ambiente
+  } = process.env;
   return {
     ...ambiente,
     GIT_ATTR_SOURCE: ARVORE_VAZIA,
     GIT_ATTR_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
     // ssh sem perguntas (senha da chave, host desconhecido): falha em vez de travar o daemon.
-    GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+    GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
     ...extra,
   };
 }
@@ -76,11 +84,13 @@ export interface OpcoesGit {
   /** Variáveis extras (ex.: `GIT_CONFIG_*` com o cabeçalho de autenticação do push). */
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  /** Recebe a saída de erro conforme chega (o progresso do `git clone --progress`). */
+  aoErro?: (trecho: string) => void;
 }
 
 function executarGit(raiz: string, args: string[], opcoes: OpcoesGit = {}): Promise<ResultadoGit> {
   return new Promise((resolver) => {
-    execFile(
+    const filho = execFile(
       'git',
       [...GIT_SEGURO, ...args],
       { cwd: raiz, env: ambienteGit(opcoes.env), maxBuffer: 20 * 1024 * 1024, timeout: opcoes.timeoutMs ?? 15_000, encoding: 'utf8' },
@@ -89,6 +99,7 @@ function executarGit(raiz: string, args: string[], opcoes: OpcoesGit = {}): Prom
         resolver({ codigo, saida: saida ?? '', erro: erro ?? '' });
       },
     );
+    if (opcoes.aoErro) filho.stderr?.on('data', (d: string) => opcoes.aoErro!(d));
   });
 }
 

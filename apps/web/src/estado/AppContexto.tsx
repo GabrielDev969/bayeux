@@ -37,6 +37,7 @@ import {
   type Navegacao,
   type Pagina,
 } from './navegacao';
+import { reduzirClones, type AcaoClones, type ClonesPorWorkspace } from '@/workspaces/estado';
 import { aplicarTema, temaEfetivo, varianteDoIcone } from './tema';
 import { tituloDaTarefa } from './tarefas';
 
@@ -67,6 +68,9 @@ interface ValorApp {
   /** Abas dos agentes. */
   abas: EstadoAbas;
   despacharAbas: (acao: AcaoAbas) => void;
+  /** Clones de repositórios de workspace em andamento ou com erro, por workspace (v0.12). */
+  clones: ClonesPorWorkspace;
+  despacharClones: (acao: AcaoClones) => void;
   /** Conversas com o agente (todas as tarefas), para as abas e a barra de status. */
   sessoes: SessaoResumo[];
   /** Abre (e ativa) a aba do agente da tarefa, pondo o projeto em foco. */
@@ -119,6 +123,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [configuracoes, setConfiguracoes] = useState<Configuracoes>(CONFIGURACOES_PADRAO);
   const [projetos, setProjetos] = useState<Projeto[]>([]);
   const [abas, despacharAbas] = useReducer(reduzirAbas, ESTADO_INICIAL);
+  const [clones, despacharClones] = useReducer(reduzirClones, {});
   const [navegacao, navegar] = useReducer(reduzirNavegacao, NAVEGACAO_INICIAL);
   const enderecoLido = useRef(false);
   const [projetosCarregados, setProjetosCarregados] = useState(false);
@@ -222,6 +227,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cliente.token,
       (evento) => {
         for (const ouvinte of ouvintes.current) ouvinte(evento);
+        if (evento.tipo === 'workspace.clone') {
+          despacharClones({ tipo: 'evento', evento });
+          return;
+        }
         if (evento.tipo === 'daemon.status') {
           setVersaoDaemon(evento.versao);
           return;
@@ -441,6 +450,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       novaJanela,
       abas,
       despacharAbas,
+      clones,
+      despacharClones,
       sessoes,
       abrirAgente,
       iniciarAgente,
@@ -469,6 +480,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       focarProjeto,
       novaJanela,
       abas,
+      clones,
       sessoes,
       abrirAgente,
       iniciarAgente,

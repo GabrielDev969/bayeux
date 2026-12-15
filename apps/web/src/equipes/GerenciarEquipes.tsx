@@ -18,6 +18,7 @@ import { ChatAssistente } from './ChatAssistente';
 import { EditorAgente } from './EditorAgente';
 import { EditorEquipe } from './EditorEquipe';
 import { AGENTE_NOVO, lerAgente, lerEquipe } from './modelo';
+import { Carregando } from '@/componentes/Carregando';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -256,7 +257,7 @@ export function GerenciarEquipes({
           </Botao>
         </div>
         {!agentes ? (
-          <p className="text-xs text-texto-2">Carregando…</p>
+          <Carregando tamanho="bloco" />
         ) : (
           <ul className="flex flex-col gap-1" aria-label="Agentes das equipes">
             {agentes.agentes.map((a) => (

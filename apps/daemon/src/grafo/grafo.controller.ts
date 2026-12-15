@@ -5,10 +5,12 @@ import {
   BuscaGrafo,
   FiltroGrafo,
   IndexarGrafo,
+  type ArvoreLocalWorkspace,
   type EstadoIndexacao,
   type Grafo,
   type NoDetalhe,
   type NoResumo,
+  type NoResumoWorkspace,
   type RamoLocal,
   type ResultadoArquivosAlterados,
 } from '@bayeux/core';
@@ -38,16 +40,16 @@ export class GrafoController {
   }
 
   @Get('busca')
-  @ApiOperation({ summary: 'Busca nós por nome ou id (sem diferenciar maiúsculas e acentos)' })
+  @ApiOperation({ summary: 'Busca nós por nome ou id (sem diferenciar maiúsculas e acentos); no workspace, em todos os repositórios' })
   @ApiQuery({ name: 'q', required: true })
-  buscar(@Param('id') id: string, @Query(new ZodPipe(BuscaGrafo)) busca: z.infer<typeof BuscaGrafo>): NoResumo[] {
-    return this.grafo.buscar(id, busca.q);
+  buscar(@Param('id') id: string, @Query(new ZodPipe(BuscaGrafo)) busca: z.infer<typeof BuscaGrafo>): NoResumo[] | NoResumoWorkspace[] {
+    return this.grafo.buscar(id, busca.q, true);
   }
 
   @Get('arvore-local')
-  @ApiOperation({ summary: 'Telas com seus componentes e as rotas de API que alcançam (seletor "Onde" das tarefas)' })
-  arvoreLocal(@Param('id') id: string): RamoLocal[] {
-    return this.grafo.arvoreLocal(id);
+  @ApiOperation({ summary: 'Telas com seus componentes e as rotas de API que alcançam (seletor "Onde" das tarefas); no workspace, a de cada repositório' })
+  arvoreLocal(@Param('id') id: string): RamoLocal[] | ArvoreLocalWorkspace {
+    return this.grafo.arvoreLocal(id, true);
   }
 
   @Get('nos/:noId')

@@ -17,6 +17,7 @@ import { DetalhePacote } from './DetalhePacote';
 import { DialogoCriarPacote, DialogoImportarPacote } from './DialogosDocs';
 import { emAndamento, ROTULO_ETAPA } from './modelos';
 import { PrevisaoPacote } from './PrevisaoPacote';
+import { Carregando } from '@/componentes/Carregando';
 
 type Selecao = { pacote: string } | { criacao: string };
 
@@ -113,7 +114,7 @@ export function AbaDocs({ novoPacote }: { novoPacote?: PedidoNovoPacote }) {
       )}
 
       {!lista ? (
-        <p className="px-6 py-6 text-texto-2">Carregando…</p>
+        <Carregando />
       ) : lista.pacotes.length === 0 && criacoes.length === 0 && !selecao ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <BookMarked size={28} strokeWidth={1.5} className="text-texto-2" />
@@ -268,7 +269,7 @@ function DialogoMcp({ aberto, aoFechar }: { aberto: boolean; aoFechar: () => voi
               </details>
             </>
           ) : (
-            !erro && <p className="text-texto-2">Carregando…</p>
+            !erro && <Carregando tamanho="bloco" />
           )}
         </div>
       </ConteudoDialogo>

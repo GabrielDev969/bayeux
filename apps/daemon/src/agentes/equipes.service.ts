@@ -20,7 +20,7 @@ import { parse, stringify } from 'yaml';
 import { BANCO, type Banco } from '../banco/banco';
 import { apagar, gravar, lerTexto, listarArquivos, listarPastas } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
-import { buscarProjeto } from '../comum/projeto';
+import { buscarProjeto, dadosDe, projetoQueGrava } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { lerAgenteNeutro } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
@@ -28,9 +28,10 @@ import { separarFrontmatter } from '../instrucoes/texto';
 import { ManifestoService } from '../projetos/manifesto.service';
 import { EconomiaService } from '../uso/economia.service';
 import { AGENTES_EMBUTIDOS, resolverAgente, textoDoEmbutido } from './agentes-equipe';
+import type { DadosDoProjeto } from '../projetos/dados';
 
-const PASTA_EQUIPES = '.bayeux/equipes';
-const PASTA_AGENTES = '.bayeux/agentes';
+const pastaEquipes = (dados: DadosDoProjeto): string => `${dados.relativa}/equipes`;
+const pastaAgentes = (dados: DadosDoProjeto): string => `${dados.relativa}/agentes`;
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** Texto do `equipe.yaml` de uma equipe (editor visual → arquivo). */
@@ -52,10 +53,10 @@ export class EquipesService {
   private readonly fila = new FilaPorChave();
 
   /** Lê e confere uma equipe do projeto (YAML, schema e agentes existentes). */
-  async lerEquipe(caminhoProjeto: string, id: string): Promise<{ equipe: Equipe | null; erros: string[] }> {
+  async lerEquipe(caminhoProjeto: string, dados: DadosDoProjeto, id: string): Promise<{ equipe: Equipe | null; erros: string[] }> {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) return { equipe: null, erros: ['Id de equipe inválido.'] };
-    const texto = await lerTexto(caminhoProjeto, `${PASTA_EQUIPES}/${id}.yaml`);
-    if (texto === null) return { equipe: null, erros: [`Equipe "${id}" não encontrada em ${PASTA_EQUIPES}/.`] };
+    const texto = await lerTexto(caminhoProjeto, `${pastaEquipes(dados)}/${id}.yaml`);
+    if (texto === null) return { equipe: null, erros: [`Equipe "${id}" não encontrada em ${pastaEquipes(dados)}/.`] };
     let bruto: unknown;
     try {
       bruto = parse(texto);
@@ -66,23 +67,24 @@ export class EquipesService {
     if (!r.ok) return { equipe: null, erros: r.erros };
     const faltando: string[] = [];
     for (const e of r.equipe.etapas) {
-      if (!(await resolverAgente(caminhoProjeto, e.agente))) faltando.push(`Etapa ${e.etapa}: agente "${e.agente}" não existe em .bayeux/agentes/ nem entre os embutidos.`);
+      if (!(await resolverAgente(caminhoProjeto, dados.relativa, e.agente))) faltando.push(`Etapa ${e.etapa}: agente "${e.agente}" não existe em ${pastaAgentes(dados)}/ nem entre os embutidos.`);
     }
     return faltando.length ? { equipe: null, erros: faltando } : { equipe: r.equipe, erros: [] };
   }
 
   async estado(projetoId: string): Promise<EquipeDoProjeto> {
     const projeto = buscarProjeto(this.banco, projetoId);
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
-    const arquivos = (await listarArquivos(projeto.caminho, PASTA_EQUIPES, 1).catch(() => [] as string[]))
+    const dados = dadosDe(this.banco, projeto);
+    const manifesto = await this.manifestos.lerSeValido(dados);
+    const arquivos = (await listarArquivos(projeto.caminho, pastaEquipes(dados), 1).catch(() => [] as string[]))
       .map((a) => /([^/]+)\.yaml$/.exec(a)?.[1])
       .filter((x): x is string => !!x)
       .sort();
     const equipes = await Promise.all(
       arquivos.map(async (id) => ({
         id,
-        ...(await this.lerEquipe(projeto.caminho, id)),
-        yaml: (await lerTexto(projeto.caminho, `${PASTA_EQUIPES}/${id}.yaml`)) ?? '',
+        ...(await this.lerEquipe(projeto.caminho, dados, id)),
+        yaml: (await lerTexto(projeto.caminho, `${pastaEquipes(dados)}/${id}.yaml`)) ?? '',
       })),
     );
     return { padrao: manifesto?.equipe ?? null, equipes, embutida: EQUIPE_PADRAO };
@@ -90,15 +92,16 @@ export class EquipesService {
 
   /** Equipe padrão do projeto (`bayeux.json` → `equipe`); `null` volta para a do Bayeux. */
   async mudarPadrao(projetoId: string, padrao: string | null): Promise<EquipeDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     if (padrao && padrao !== AGENTE_UNICO && padrao !== ID_EQUIPE_PADRAO) {
-      const { equipe, erros } = await this.lerEquipe(projeto.caminho, padrao);
+      const { equipe, erros } = await this.lerEquipe(projeto.caminho, dados, padrao);
       if (!equipe) throw new BadRequestException({ mensagem: erros.join(' ') });
     }
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
-    if (!manifesto) throw new BadRequestException({ mensagem: 'O projeto ainda não tem .bayeux/bayeux.json válido.' });
+    const manifesto = await this.manifestos.lerSeValido(dados);
+    if (!manifesto) throw new BadRequestException({ mensagem: `O projeto ainda não tem ${dados.relativa}/bayeux.json válido.` });
     const { equipe: _antiga, ...resto } = manifesto;
-    await this.manifestos.gravar(projeto.caminho, padrao ? { ...resto, equipe: padrao } : resto);
+    await this.manifestos.gravar(dados, padrao ? { ...resto, equipe: padrao } : resto);
     this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId });
     return this.estado(projetoId);
   }
@@ -109,11 +112,12 @@ export class EquipesService {
    */
   async daTarefa(tarefa: Tarefa, escolha?: string | null): Promise<Equipe | null> {
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
+    const dados = dadosDe(this.banco, projeto);
+    const manifesto = await this.manifestos.lerSeValido(dados);
     // `BAYEUX_EQUIPE_PADRAO` troca a do Bayeux para projetos sem equipe (os e2e das versões anteriores usam `agente-unico`).
     const id = escolha ?? tarefa.equipe ?? manifesto?.equipe ?? (process.env.BAYEUX_EQUIPE_PADRAO || ID_EQUIPE_PADRAO);
     if (id === AGENTE_UNICO) return null;
-    const doProjeto = await this.lerEquipe(projeto.caminho, id);
+    const doProjeto = await this.lerEquipe(projeto.caminho, dados, id);
     if (doProjeto.equipe) return doProjeto.equipe;
     if (id === ID_EQUIPE_PADRAO) return EQUIPE_PADRAO;
     throw new BadRequestException({ mensagem: `A equipe "${id}" não pode rodar: ${doProjeto.erros.join(' ')}` });
@@ -124,6 +128,7 @@ export class EquipesService {
   /** Confere um YAML sem gravar (a aba YAML do editor e o formulário falam por aqui). */
   async validarYaml(projetoId: string, yaml: string): Promise<ResultadoValidacaoEquipe> {
     const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     let bruto: unknown;
     try {
       bruto = parse(yaml);
@@ -132,7 +137,7 @@ export class EquipesService {
     }
     const r = validarEquipe(bruto);
     if (!r.ok) return { equipe: null, erros: r.erros, yaml };
-    const erros = await this.agentesFaltando(projeto.caminho, r.equipe);
+    const erros = await this.agentesFaltando(projeto.caminho, dados, r.equipe);
     return { equipe: erros.length ? null : r.equipe, erros, yaml: textoDaEquipe(r.equipe) };
   }
 
@@ -148,29 +153,30 @@ export class EquipesService {
     return r.ok ? { equipe: r.equipe, erros: [] } : { equipe: null, erros: r.erros };
   }
 
-  async agentesFaltando(caminhoProjeto: string, equipe: Equipe): Promise<string[]> {
+  async agentesFaltando(caminhoProjeto: string, dados: DadosDoProjeto, equipe: Equipe): Promise<string[]> {
     const erros: string[] = [];
     for (const e of equipe.etapas) {
-      if (!(await resolverAgente(caminhoProjeto, e.agente))) erros.push(`Etapa ${e.nome}: o agente "${e.agente}" não existe. Crie o agente ou escolha outro.`);
+      if (!(await resolverAgente(caminhoProjeto, dados.relativa, e.agente))) erros.push(`Etapa ${e.nome}: o agente "${e.agente}" não existe. Crie o agente ou escolha outro.`);
     }
     return erros;
   }
 
   /** Cria uma equipe no projeto a partir de um modelo (ou duplicando outra). */
   async criar(projetoId: string, corpo: NovaEquipe): Promise<EquipeDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     if (corpo.id === AGENTE_UNICO) throw new BadRequestException({ mensagem: 'Esse nome é reservado.' });
     return this.fila.rodar(projetoId, async () => {
-      if ((await lerTexto(projeto.caminho, `${PASTA_EQUIPES}/${corpo.id}.yaml`)) !== null) {
+      if ((await lerTexto(projeto.caminho, `${pastaEquipes(dados)}/${corpo.id}.yaml`)) !== null) {
         throw new ConflictException({ mensagem: `Já existe a equipe "${corpo.id}" no projeto.` });
       }
       let base: Equipe = MODELOS_EQUIPE[corpo.modelo ?? 'padrao'].equipe;
       if (corpo.copiarDe) {
-        const origem = await this.lerEquipe(projeto.caminho, corpo.copiarDe);
+        const origem = await this.lerEquipe(projeto.caminho, dados, corpo.copiarDe);
         if (!origem.equipe) throw new BadRequestException({ mensagem: origem.erros.join(' ') });
         base = origem.equipe;
       }
-      await gravar(projeto.caminho, `${PASTA_EQUIPES}/${corpo.id}.yaml`, textoDaEquipe({ ...base, nome: corpo.id }));
+      await gravar(projeto.caminho, `${pastaEquipes(dados)}/${corpo.id}.yaml`, textoDaEquipe({ ...base, nome: corpo.id }));
       this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId });
       return this.estado(projetoId);
     });
@@ -178,7 +184,8 @@ export class EquipesService {
 
   /** Grava a equipe (do formulário ou do YAML). Só grava válida: os erros voltam para a tela. */
   async salvar(projetoId: string, id: string, corpo: SalvarEquipe): Promise<EquipeDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     if (!ID.test(id) || id === AGENTE_UNICO) throw new BadRequestException({ mensagem: 'Id de equipe inválido.' });
     const yaml = corpo.yaml ?? textoDaEquipe(corpo.equipe!);
     const r = await this.validarYaml(projetoId, yaml);
@@ -186,20 +193,21 @@ export class EquipesService {
     if (r.equipe.nome !== id) throw new BadRequestException({ mensagem: `O nome da equipe no arquivo ("${r.equipe.nome}") precisa ser "${id}".` });
     return this.fila.rodar(projetoId, async () => {
       // O YAML escrito à mão é gravado como veio (comentários ficam); o do formulário, normalizado.
-      await gravar(projeto.caminho, `${PASTA_EQUIPES}/${id}.yaml`, corpo.yaml ?? yaml);
+      await gravar(projeto.caminho, `${pastaEquipes(dados)}/${id}.yaml`, corpo.yaml ?? yaml);
       this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId });
       return this.estado(projetoId);
     });
   }
 
   async apagar(projetoId: string, id: string): Promise<EquipeDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     if (!ID.test(id)) throw new BadRequestException({ mensagem: 'Id de equipe inválido.' });
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
+    const manifesto = await this.manifestos.lerSeValido(dados);
     if (manifesto?.equipe === id) throw new ConflictException({ mensagem: 'Esta é a equipe padrão do projeto. Escolha outra padrão antes de apagar.' });
     return this.fila.rodar(projetoId, async () => {
-      if ((await lerTexto(projeto.caminho, `${PASTA_EQUIPES}/${id}.yaml`)) === null) throw new NotFoundException({ mensagem: `Equipe "${id}" não encontrada.` });
-      await apagar(projeto.caminho, `${PASTA_EQUIPES}/${id}.yaml`, '.bayeux');
+      if ((await lerTexto(projeto.caminho, `${pastaEquipes(dados)}/${id}.yaml`)) === null) throw new NotFoundException({ mensagem: `Equipe "${id}" não encontrada.` });
+      await apagar(projeto.caminho, `${pastaEquipes(dados)}/${id}.yaml`, dados.relativa);
       this.eventos.emitir({ tipo: 'projeto.biblioteca', projetoId });
       return this.estado(projetoId);
     });
@@ -209,19 +217,20 @@ export class EquipesService {
 
   async agentes(projetoId: string): Promise<AgentesDoProjeto> {
     const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     const estado = await this.estado(projetoId);
     const equipes = [
       ...(estado.equipes.some((e) => e.id === ID_EQUIPE_PADRAO) ? [] : [{ id: `${ID_EQUIPE_PADRAO} (Bayeux)`, equipe: EQUIPE_PADRAO }]),
       ...estado.equipes,
     ];
     const usadoEm = (id: string) => equipes.filter((e) => e.equipe?.etapas.some((x) => x.agente === id)).map((e) => e.id);
-    const doProjeto = (await listarArquivos(projeto.caminho, PASTA_AGENTES, 1).catch(() => [] as string[]))
+    const doProjeto = (await listarArquivos(projeto.caminho, pastaAgentes(dados), 1).catch(() => [] as string[]))
       .map((a) => /([^/]+)\.md$/.exec(a)?.[1])
       .filter((x): x is string => !!x && ID.test(x));
     const ids = [...new Set([...Object.keys(AGENTES_EMBUTIDOS), ...doProjeto])].sort();
     const agentes: AgenteDaEquipe[] = [];
     for (const id of ids) {
-      const texto = await lerTexto(projeto.caminho, `${PASTA_AGENTES}/${id}.md`);
+      const texto = await lerTexto(projeto.caminho, `${pastaAgentes(dados)}/${id}.md`);
       let erro: string | null = null;
       if (texto !== null) {
         try {
@@ -230,7 +239,7 @@ export class EquipesService {
           erro = (e as Error).message;
         }
       }
-      const a = await resolverAgente(projeto.caminho, id);
+      const a = await resolverAgente(projeto.caminho, dados.relativa, id);
       if (!a && !erro) continue;
       const embutido = !!AGENTES_EMBUTIDOS[id];
       agentes.push({
@@ -244,14 +253,14 @@ export class EquipesService {
         docs: a?.docs ?? [],
         mcp: a?.mcp ?? [],
         usadoEm: usadoEm(id),
-        texto: texto ?? textoDoEmbutido(id) ?? '',
+        texto: texto ?? textoDoEmbutido(id, dados.relativa) ?? '',
         erro,
       });
     }
     const skills: AgentesDoProjeto['skills'] = [];
-    for (const pasta of await listarPastas(projeto.caminho, '.bayeux/skills').catch(() => [] as string[])) {
+    for (const pasta of await listarPastas(projeto.caminho, `${dados.relativa}/skills`).catch(() => [] as string[])) {
       const id = pasta.replace(/^.*\//, '');
-      const t = await lerTexto(projeto.caminho, `.bayeux/skills/${id}/SKILL.md`);
+      const t = await lerTexto(projeto.caminho, `${dados.relativa}/skills/${id}/SKILL.md`);
       if (t === null) continue;
       try {
         const c = CabecalhoSkill.safeParse(separarFrontmatter(t).dados);
@@ -260,7 +269,7 @@ export class EquipesService {
         skills.push({ id, descricao: '' });
       }
     }
-    const manifesto = await this.manifestos.lerSeValido(projeto.caminho);
+    const manifesto = await this.manifestos.lerSeValido(dados);
     return {
       agentes,
       skills,
@@ -271,41 +280,43 @@ export class EquipesService {
 
   /** Grava o agente no projeto (`.bayeux/agentes/<id>.md`) e regenera o adaptador. */
   async salvarAgente(projetoId: string, id: string, texto: string): Promise<AgentesDoProjeto> {
-    buscarProjeto(this.banco, projetoId);
+    projetoQueGrava(this.banco, projetoId);
     if (!ID.test(id)) throw new BadRequestException({ mensagem: 'Use só letras minúsculas, números e hífens no nome do agente.' });
     try {
       lerAgenteNeutro(texto);
     } catch (e) {
       throw new BadRequestException({ mensagem: (e as Error).message });
     }
-    await this.instrucoes.aplicarFontes(projetoId, async (raiz) => {
-      await gravar(raiz, `${PASTA_AGENTES}/${id}.md`, texto.endsWith('\n') ? texto : `${texto}\n`);
-      return [`${PASTA_AGENTES}/${id}.md`];
+    await this.instrucoes.aplicarFontes(projetoId, async (raiz, dadosFonte) => {
+      await gravar(raiz, `${pastaAgentes(dadosFonte)}/${id}.md`, texto.endsWith('\n') ? texto : `${texto}\n`);
+      return [`${pastaAgentes(dadosFonte)}/${id}.md`];
     });
     return this.agentes(projetoId);
   }
 
   /** "Personalizar": copia o embutido para o projeto, onde fica editável. */
   async personalizar(projetoId: string, id: string): Promise<AgentesDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
-    const texto = textoDoEmbutido(id);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
+    const texto = textoDoEmbutido(id, dados.relativa);
     if (!texto) throw new NotFoundException({ mensagem: `"${id}" não é um agente embutido.` });
-    if ((await lerTexto(projeto.caminho, `${PASTA_AGENTES}/${id}.md`)) !== null) return this.agentes(projetoId);
+    if ((await lerTexto(projeto.caminho, `${pastaAgentes(dados)}/${id}.md`)) !== null) return this.agentes(projetoId);
     return this.salvarAgente(projetoId, id, texto);
   }
 
   /** Apaga o arquivo do projeto: o embutido de mesmo nome volta a valer ("Voltar ao padrão"). */
   async apagarAgente(projetoId: string, id: string): Promise<AgentesDoProjeto> {
-    const projeto = buscarProjeto(this.banco, projetoId);
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
     if (!ID.test(id)) throw new BadRequestException({ mensagem: 'Id de agente inválido.' });
-    if ((await lerTexto(projeto.caminho, `${PASTA_AGENTES}/${id}.md`)) === null) throw new NotFoundException({ mensagem: `O projeto não tem o agente "${id}".` });
+    if ((await lerTexto(projeto.caminho, `${pastaAgentes(dados)}/${id}.md`)) === null) throw new NotFoundException({ mensagem: `O projeto não tem o agente "${id}".` });
     if (!AGENTES_EMBUTIDOS[id]) {
       const usando = (await this.agentes(projetoId)).agentes.find((a) => a.id === id)?.usadoEm ?? [];
       if (usando.length) throw new ConflictException({ mensagem: `O agente está nas equipes ${usando.join(', ')}. Troque o agente nelas antes de apagar.` });
     }
-    await this.instrucoes.aplicarFontes(projetoId, async (raiz) => {
-      await apagar(raiz, `${PASTA_AGENTES}/${id}.md`, '.bayeux');
-      return [`${PASTA_AGENTES}/${id}.md`];
+    await this.instrucoes.aplicarFontes(projetoId, async (raiz, dadosFonte) => {
+      await apagar(raiz, `${pastaAgentes(dadosFonte)}/${id}.md`, dadosFonte.relativa);
+      return [`${pastaAgentes(dadosFonte)}/${id}.md`];
     });
     return this.agentes(projetoId);
   }

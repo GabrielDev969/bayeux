@@ -255,6 +255,7 @@ O projeto tem um único arquivo de instruções, o `AGENTS.md`, e um único luga
 - **Formato neutro para agentes:** o cabeçalho usa campos genéricos (`papel`, `nivel_modelo: pequeno|medio|grande`, `esforco: baixo|medio|alto|muito-alto|maximo`, `ferramentas: leitura|escrita|terminal|web`) e cada adaptador traduz. `nivel_modelo: medio` vira `sonnet` no Claude e o modelo configurado pelo usuário no OpenRouter; no Claude Code, `esforco` vira `effort` (`low` a `max`) e `leitura` vira `Read, Grep, Glob`. O agente `explore` vira `Explore`, que substitui o Explore nativo do Claude Code.
 - **Extras de uma ferramenta específica** (hooks do Claude Code, por exemplo) ficam em `.bayeux/adaptadores/<ferramenta>/` e só entram no arquivo gerado daquela ferramenta.
 - **Workspace com vários repositórios:** cada repositório tem seu `AGENTS.md`, e o workspace tem um na raiz com as regras comuns. O formato usa o arquivo mais próximo, então as regras de cada repositório valem dentro dele.
+- **O Bayeux não reescreve o que não criou (D-023).** Um `CLAUDE.md` que já existia fica como está: o Bayeux acrescenta só um trecho entre marcadores `<!-- bayeux:inicio claude-code -->` e `<!-- bayeux:fim claude-code -->` (com `@AGENTS.md` e os extras) e atualiza só ele. `.claude/agents`, `.claude/rules`, `.claude/skills`, `.claude/settings.json` e `.claudeignore` que já existiam ficam no lugar, sem importação nem remoção: aparecem na tela como "de fora" e no mapa do `AGENTS.md`, e um item do Bayeux com o mesmo caminho não é gravado (o relatório os lista como mantidos). Para o Bayeux passar a cuidar de um deles, o usuário usa "Deixar o Bayeux cuidar deste arquivo", que copia o conteúdo para a fonte e passa a gerá-lo.
 - **Opção "não gerar arquivos":** para quem quer o repositório limpo, o Bayeux pode manter só o `AGENTS.md` (e o `CLAUDE.md` que o importa) e entregar agentes, skills e as regras do `settings.json` apenas em tempo de execução, pelo Agent SDK.
 
 Fontes: [changelog do Claude Code](https://claude.com/changelog/claude-code-reads-agents-md), [DevOps.com](https://devops.com/claude-code-adds-agents-md-fallback-cutting-instruction-file-sprawl/), [eesel](https://www.eesel.ai/blog/claude-code-agents-md).
@@ -644,7 +645,7 @@ Cada tarefa vira uma branch e termina em um PR; falhas de CI e perguntas dos age
 
 **CI**
 
-- Camada `CIProvider` com GitHub Actions primeiro, depois Jenkins e GitLab CI.
+- Camada `CIProvider` com GitHub Actions primeiro, depois Jenkins e GitLab CI. O Jenkins é lido pelos status que ele publica no GitHub (v0.14), sem conexão direta: costuma ficar atrás de VPN ou SSO.
 - Eventos por webhook (recebidos pelo mesmo túnel do acesso remoto) ou por polling quando não houver túnel.
 - CI falhou: tarefa vai para Falhou, notificação é enviada e, se configurado, um agente barato lê o log, resume a causa e propõe a correção.
 
@@ -664,27 +665,43 @@ Cada tarefa vira uma branch e termina em um PR; falhas de CI e perguntas dos age
 
 ## Workspaces com vários repositórios e tarefas do repositório
 
-Um projeto no Bayeux pode ser um repositório sozinho ou um workspace que agrupa vários (frontend, backend, infra). Cada repositório mantém seu próprio `.bayeux/` e o workspace liga os grafos entre si. As tarefas podem vir das issues do repositório.
+Um projeto no Bayeux pode ser um repositório sozinho ou um workspace que agrupa vários (frontend, backend, infra). Tudo o que é do Bayeux fica na raiz do workspace, e os repositórios ficam intocados (D-022); o workspace liga os grafos entre si. As tarefas podem vir das issues do repositório.
 
 **Dois modos de abrir**
 
 - **Repositório único:** abrir só o frontend ou só o backend funciona sozinho. Chamadas para outros sistemas viram nós "externos" (por exemplo, `POST /payments` sem o backend conectado).
-- **Workspace:** agrupa vários repositórios, que podem estar numa mesma pasta, em pastas diferentes ou ser clonados pelo app a partir do GitHub.
+- **Workspace:** agrupa vários repositórios, que podem estar numa mesma pasta, em pastas diferentes ou ser clonados pelo app a partir do GitHub. O clone usa o git do sistema com as credenciais do próprio usuário (SSH dele, ou o token do cofre só para https no GitHub), com o progresso ao vivo.
 - **Repositório que pertence a um workspace aberto sozinho:** o app detecta o vínculo e oferece carregar os vizinhos só para leitura, como contexto.
 
 **Estrutura de um workspace**
 
 ```
-minha-empresa/
-├── bayeux-workspace.json
+minha-empresa/                       ← raiz do workspace (não é repositório)
+├── bayeux-workspace.json            ← nome, repositórios, fonte de tarefas
+├── AGENTS.md                        ← instruções do workspace para qualquer IA (fonte)
+├── CLAUDE.md                        ← adaptador do Claude Code (importa o AGENTS.md + regras)
+├── .claude/                         ← skills, agentes e regras do workspace no formato nativo
 ├── .bayeux-workspace/
-│   ├── grafo/      ← nós e arestas entre repositórios (contratos)
-│   ├── memoria/    ← decisões que valem para todos
-│   └── tarefas/    ← tarefas que atravessam repositórios
-├── frontend/       ← repositório com seu próprio .bayeux/
+│   ├── repos/<id>/grafo/            ← grafo de cada repositório (o que, num projeto único, é o .bayeux/grafo)
+│   ├── grafo/                       ← nós e arestas entre repositórios (contratos)
+│   ├── memoria/                     ← decisões que valem para todos
+│   ├── skills/ agentes/ regras/     ← fontes das instruções do workspace
+│   └── ...                          ← demais fontes que, num projeto único, ficam no .bayeux/
+├── tarefas/
+│   └── T-012-financeiro-stripe/
+│       ├── pedido.md  plano.md  ... ← entregáveis da tarefa (num projeto único, em .bayeux/tarefas/)
+│       ├── prova/                   ← prints e evidências
+│       ├── backend/                 ← worktree da tarefa neste repositório
+│       └── frontend/                ← worktree da tarefa neste repositório
+├── frontend/                        ← clone do time, intocado
 ├── backend/
 └── infra/
 ```
+
+- **Repositórios do workspace nunca recebem arquivos do Bayeux.** Nem `.bayeux/`, nem `CLAUDE.md` gerado, nem alteração no `.gitignore` ou no `.git/info/exclude`. O `CLAUDE.md` e o `AGENTS.md` do time são lidos, nunca escritos. Um `git add -A` fora do Bayeux não leva nada nosso para um PR, por construção.
+- **O agente vê as regras certas.** O worktree fica abaixo da raiz: o Claude Code carrega o `CLAUDE.md` da raiz (regras do usuário) e o do repositório (do time). Skills e agentes do workspace chegam também pela sessão.
+- **Worktrees das tarefas** ficam em `tarefas/T-xxx-slug/<id-do-repo>/`, não em `~/.bayeux/worktrees`. Saem quando todos os PRs da tarefa são mergeados ou fechados; a pasta da tarefa (pedido, provas) fica.
+- **Projetos de um repositório só** não mudam: `.bayeux/` dentro e worktrees em `~/.bayeux/worktrees`. Quem quiser o modo "invisível" para um repositório sozinho cria um workspace de um repositório só.
 
 ```json
 {
@@ -698,6 +715,25 @@ minha-empresa/
 }
 ```
 
+**Preservação do que já existia**
+
+O Bayeux nunca apaga, move ou reescreve um arquivo que não criou (D-023); vale para todo projeto e workspace.
+
+- **`CLAUDE.md` existente:** fica como está. O Bayeux acrescenta no fim um trecho entre marcadores (o import do `AGENTS.md` e o necessário do Bayeux) e só atualiza esse trecho depois.
+- **`.claude/rules`, `.claude/agents` e `.claude/skills` existentes:** ficam no lugar e intocados. O Bayeux os lê e copia para as fontes (para mostrar na tela, usar nas sessões e montar o `AGENTS.md`), mas não regera por cima. Um item do Bayeux com o mesmo nome de um que já existe não é gravado, e o relatório avisa.
+- **"Assumir" explícito:** na tela de instruções, cada arquivo de fora tem a ação "Deixar o Bayeux cuidar deste arquivo", com prévia do diff. Só depois disso o Bayeux passa a gerá-lo.
+- **Projetos que já passaram pela geração antiga** mantêm o que têm, e os arquivos que o Bayeux já gera continuam gerados.
+- **Repositório local que já tem coisas do Bayeux** (`.bayeux/`, `CLAUDE.md` gerado) entra no workspace como está; a tela avisa o que ficou lá dentro.
+
+**Importar skills e regras de uma pasta**
+
+- **Origem:** uma ou mais pastas ou arquivos escolhidos pelo usuário: `~/.claude/skills`, `~/.claude/agents`, uma pasta `.claude/` qualquer, um `CLAUDE.md` ou `AGENTS.md` solto.
+- **Análise pela IA:** o Bayeux lista os itens (skills com seus arquivos e scripts, agentes, regras) e uma sessão barata sugere o destino de cada um: **workspace** (específico do projeto), **biblioteca global** (geral) ou **não importar**. Ela também aponta caminhos fixos que vão quebrar (`~/.claude/skills/...`, `/Volumes/...`), referências a arquivos que não vêm junto e o que o filtro de injeção achou.
+- **Confirmação item a item** antes de copiar. Scripts e arquivos de apoio vão junto com a skill. Nada roda na importação.
+- **Regras de um `CLAUDE.md` importado** vão para as instruções do workspace.
+- **Duplicatas:** se um item importado continua em `~/.claude/skills`, o agente veria dois com o mesmo nome. Depois da importação, o Bayeux pergunta se quer tirar a cópia global; só com confirmação, e movendo para a lixeira do Bayeux (`~/.bayeux/lixeira/`), não apagando.
+- **Correção de caminhos:** a IA sugere a troca por caminho relativo à skill; o usuário vê o diff e aceita ou não.
+
 **Ligações entre repositórios (o que é de cada um)**
 
 - **Contratos de API:** uma chamada do frontend (`fetch('/payments')`) é ligada à rota correspondente no backend. Esquemas OpenAPI ou GraphQL, quando existirem, dão a ligação exata.
@@ -708,7 +744,7 @@ minha-empresa/
 **Tarefas que atravessam repositórios**
 
 - O seletor "Onde" do formulário mostra os nós de todos os repositórios do workspace.
-- Uma tarefa que toca vários repositórios cria uma branch com o mesmo nome em cada um e PRs vinculados entre si.
+- Uma tarefa que toca vários repositórios cria uma branch com o mesmo nome em cada um, cada uma num worktree dentro da pasta da tarefa, e PRs vinculados entre si (cada PR cita os outros; o commit leva só o código).
 - O orquestrador ordena as etapas: se o contrato da API muda, o backend vai antes do frontend.
 - Os agentes são escolhidos por repositório, conforme a stack (revisor-js no frontend, revisor de Terraform na infra).
 - O agente recebe os outros repositórios como diretórios adicionais (opção `additionalDirectories` do Agent SDK, equivalente ao `--add-dir` do Claude Code).
@@ -921,9 +957,11 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 | Biblioteca de documentação versionada (local) | v0.8 |
 | GitHub, CI e notificações; importar issues | v0.9 |
 | Agentes, equipes e orquestração | v0.10 |
+| Workspaces com vários repositórios (criar, tarefas, preservação, importação) | v0.12 |
+| Processo de entrega por projeto (status do board, aprovação) | v0.13 |
+| Ligações entre repositórios, Jenkins pelo GitHub, Projects da organização | v0.14 |
 | Notas e reuniões | v1.1 |
-| Workspaces com vários repositórios | v1.2 |
-| Outros provedores (GPT, OpenRouter) | v1.3 |
+| Outros provedores (GPT, OpenRouter) | v1.2 |
 | Arquitetura (web, sync, acesso remoto) | v2.0 |
 | Comunidade e servidor de documentação | v2.x |
 
@@ -1004,17 +1042,34 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 - **Entra:** olhar todos os projetos (tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites), responder e agir (criar, começar e continuar tarefas, responder o agente que espera, pausar e interromper, montar equipes e agentes), com um cartão de confirmação antes de tudo o que gasta ou muda algo. Reaproveita o motor do "Montar com IA" da v0.10, com um resumo dos projetos montado pelo daemon. Fica no pé da barra lateral, com o rosto do Bay e o estado ao lado, sem cobrir nada: um clique abre a conversa ao lado da barra, e o anel mostra quando ele ouve, pensa ou fala. Voz no desktop com transcrição local (a v1.1 reaproveita) e resposta falada com a voz própria do Bay ("faber", da Piper, sintetizada na máquina e baixada só com confirmação, D-020), ou pela voz do sistema enquanto ela não foi baixada; a voz pelo celular fica na v2.0. Como secretário de projeto: atende quando chamado ("Bay" ou "Ei, Bay", com a escuta ligada no painel; o daemon separa a voz com o Silero e confere o nome no começo de cada trecho, D-021), monta a tarefa conversando (pergunta o que falta, uma coisa por vez, ajusta e lê o resumo antes de criar), aceita um "sim" escrito logo depois da pergunta (conferido pelo daemon, D-019; o falado volta depois de o usuário validar a escuta nova), conhece as telas do Bayeux e o detalhe das tarefas citadas, e leva o usuário à tela pedida. Avisa falando, pelo nome, quando um agente termina, espera o usuário, falha ou mexe no PR (interruptor, categorias e horário de silêncio nas Configurações); lê a pergunta do agente com as opções e responde por ele com a mesma trava do "sim" (a entrega só se devolve com ajustes; aprovar é no app).
 - **Pronto quando:** pergunto ao Bay, por voz ou texto, "o que temos para hoje?" e ele responde com as pendências reais dos meus projetos, citando tarefas que existem; peço "começa a tarefa X do projeto Y", ele mostra o cartão, só inicia depois que eu confirmo, e a tarefa anda com a equipe. Digo "Ei, Bay, cria uma tarefa no PersonalOrganizer": ele pergunta o tipo, o título, o que é e como deve ficar, uma coisa por vez, e lê o resumo; digo "muda o título para X", ele ajusta; digo "pode criar", e a tarefa aparece na fila. Um agente termina ou pergunta algo, e o Bay me chama pelo nome; pergunto o que ele quer saber, o Bay lê a pergunta e as opções, eu escolho, digo "sim", e o agente continua; se eu não estiver, o aviso fica marcado no boneco. Nada que gasta ou muda roda sem o meu sim, falado ou clicado.
 
+### v0.12 — Workspaces
+
+- **Objetivo:** trabalhar num projeto de vários repositórios como um só, sem nenhum arquivo do Bayeux dentro dos repositórios do time.
+- **Entra:** criar workspace (clone pelo link do GitHub e pastas locais), layout com tudo na raiz do workspace (D-022), tarefas que atravessam repositórios (mesma branch, worktrees na pasta da tarefa, equipe por repositório, PRs vinculados e CI por repositório), importação de skills e regras de uma pasta, regra de preservação do que já existia (D-023), vizinhos só leitura e issues no workspace.
+- **Pronto quando:** crio o workspace do PainelWave numa pasta nova a partir dos três links, importo minhas skills e as regras do `CLAUDE.md` antigo, rodo uma tarefa que mexe no backend e no frontend e recebo dois PRs vinculados, sem nenhum arquivo do Bayeux nos PRs nem no `git status` dos repositórios; e o `CLAUDE.md` de um projeto que eu já tinha continua intacto depois de "Gerar instruções".
+
+### v0.13 — Processo de entrega por projeto
+
+- **Objetivo:** cada projeto ter o seu processo de entrega, sem o Bayeux virar espectador.
+- **Entra:** processo em passos, cada um feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, montado pelo Bay a partir das skills e regras do projeto; trava de aprovação antes de qualquer coisa visível ao time, ligada por padrão; status das tarefas iguais aos do board (GitHub Project), nos dois sentidos, por polling; tarefas puxadas do projeto; provas da entrega definidas pelo processo; telas do React Router 7 + Vite no indexador.
+- **Pronto quando:** o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR; mover a tarefa de status no Bayeux muda no board e mover no board muda no Bayeux; nada vai para o GitHub sem a minha aprovação.
+
+### v0.14 — Ligações entre repositórios e CI ampliado
+
+- **Objetivo:** o grafo do workspace ligar frontend, backend e infra, e o CI do time aparecer na tarefa.
+- **Entra:** contratos de API (chamada do frontend → rota do backend), pacotes compartilhados, infra (Dockerfile, docker-compose, Kubernetes, Jenkinsfile e Terraform), ligação manual no grafo, Jenkins pelos status que ele publica no GitHub (sem conexão direta com o Jenkins) e itens de um GitHub Project da organização caindo no repositório certo.
+- **Pronto quando:** no grafo do workspace, uma tela do frontend leva à rota do backend que ela chama e ao serviço de infra onde ela roda; o status do Jenkins aparece na tarefa; importo itens de um Project da organização e cada um cai no repositório certo.
+
 ### v1.0 — Versão estável no desktop
 
 - **Objetivo:** consolidar, sem funcionalidades novas.
-- **Entra:** correção de bugs, testes de ponta a ponta dos fluxos principais, CI ampliado para Windows e Linux, instaladores para macOS, Windows e Linux (sem assinatura da Apple por enquanto, já que o uso é pessoal), README e documentação de uso, licença, CHANGELOG completo.
-- **Pronto quando:** uso o Bayeux no dia a dia em pelo menos dois projetos reais por duas semanas sem precisar abrir o código dele para contornar problemas.
+- **Entra:** correção de bugs, testes de ponta a ponta dos fluxos principais (incluindo o workspace), CI ampliado para Windows e Linux, instaladores para macOS, Windows e Linux (sem assinatura da Apple por enquanto, já que o uso é pessoal), README e documentação de uso, licença, CHANGELOG completo.
+- **Pronto quando:** uso o Bayeux no dia a dia em pelo menos dois projetos reais (um deles o workspace do PainelWave) por duas semanas sem precisar abrir o código dele para contornar problemas.
 
 ### Depois da 1.0
 
 - **v1.1 — Notas e reuniões:** notas, gerar tarefas e issues com prévia, gravação e transcrição local, reaproveitando a transcrição do Bay da v0.11 (seção "Notas e reuniões").
-- **v1.2 — Workspaces com vários repositórios e CI ampliado:** ligações entre repositórios, tarefas que atravessam repositórios, Jenkins.
-- **v1.3 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`.
+- **v1.2 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`.
 - **v2.0 — Web, celular e acesso remoto:** app web/PWA, túnel seguro, login, sync com a VPS, notificações push; só começa com um modelo de segurança escrito e revisado.
 - **v2.x — Comunidade:** servidor de pacotes de documentação e da biblioteca, publicação e moderação.
 
@@ -1134,8 +1189,10 @@ A v0.3 acrescenta as instruções para IA, no mesmo padrão (token, zod e Swagge
 
 | Método e rota | Faz |
 | --- | --- |
-| `POST /projetos/:id/instrucoes/gerar` | Gera ou atualiza a fonte e os gerados (`{ sobrescrever?: string[] }` descarta edições à mão nesses gerados); devolve criados, atualizados, removidos, importados, pulados e erros |
-| `GET /projetos/:id/instrucoes` | Fontes e gerados com o estado (`ok`, `editado-a-mao`, `fonte-mudou`, `ausente`) e o erro de fontes inválidas |
+| `POST /projetos/:id/instrucoes/gerar` | Gera ou atualiza a fonte e os gerados (`{ sobrescrever?: string[] }` descarta edições à mão nesses gerados); não importa nem remove arquivos que o Bayeux não criou (D-023); devolve criados, atualizados, removidos, importados, pulados, preservados (arquivos de fora mantidos) e erros |
+| `POST /projetos/:id/instrucoes/assumir` | `{ caminho }`: "Deixar o Bayeux cuidar deste arquivo": importa o arquivo de fora para a fonte, passa a gerá-lo e regenera; 400 se o arquivo não é de fora, 409 se já existe item de mesmo nome na fonte, 422 se não puder ser importado |
+| `GET /projetos/:id/instrucoes/assumir/previa?caminho=` | Prévia de `assumir` sem gravar: `{ caminho, atual, caminhoGerado, gerado }` (mesmo código do `assumir`, numa cópia temporária) |
+| `GET /projetos/:id/instrucoes` | Fontes e gerados com o estado (`ok`, `editado-a-mao`, `fonte-mudou`, `ausente`, `de-fora`) e o erro de fontes inválidas |
 | `GET /projetos/:id/instrucoes/arquivo?caminho=` | Conteúdo e estado de um arquivo |
 | `PUT /projetos/:id/instrucoes/arquivo` | Salva uma fonte (`{ caminho, conteudo }`; cria agente ou skill novos), valida antes (422 se inválida) e regenera |
 | `GET /projetos/:id/instrucoes/comparar?caminho=` | O que o Bayeux geraria × o que está no disco |
@@ -1305,7 +1362,7 @@ A v0.6 mede o uso, mostra os limites de cada conta e economiza por padrão, no m
 **Economia**
 
 - **MCP por tarefa:** os servidores vistos no `init` das conversas ficam no projeto (`projetos.mcps_vistos`). O projeto tem uma lista padrão (`null` = todos), e a tarefa pode ter a sua. Os de fora vão em `deniedMcpServers` e são desligados com `toggleMcpServer` logo depois do `init`. O MCP do Bayeux nunca é desligado.
-- **Regras com escopo:** `.bayeux/regras/<nome>.md` (`descricao` e `caminhos` no cabeçalho) gera `.claude/rules/<nome>.md` com `paths:`, e o Claude Code só carrega a regra quando lê esses arquivos. O `AGENTS.md` lista as regras com os caminhos, para outras IAs. Regras que já estiverem em `.claude/rules/` são importadas na geração. Com "não gerar arquivos", a regra chega pela lista do `AGENTS.md`: o agente lê a regra quando for mexer nesses arquivos.
+- **Regras com escopo:** `.bayeux/regras/<nome>.md` (`descricao` e `caminhos` no cabeçalho) gera `.claude/rules/<nome>.md` com `paths:`, e o Claude Code só carrega a regra quando lê esses arquivos. O `AGENTS.md` lista as regras com os caminhos, para outras IAs. Regras que já estiverem em `.claude/rules/` ficam como estão e só viram fonte quando o usuário as assume (D-023). Com "não gerar arquivos", a regra chega pela lista do `AGENTS.md`: o agente lê a regra quando for mexer nesses arquivos.
 - **Filtro de saída:** hook `PostToolUse` do Bash (`.claude/hooks/bayeux-filtrar-saida.mjs`, também no plugin do modo sem arquivos). Uma saída com mais de 80 linhas vira as linhas de erro (com 2 de contexto) e as últimas 40, com uma nota do que saiu. Para desligar, use `"filtrarSaidas": false` no `.bayeux/bayeux.json`.
 - **Pausar:** interrompe se estiver rodando, compacta a conversa (`/compact` na sessão) e grava o resumo em `.bayeux/tarefas/<pasta>/resumo-sessao.md`. O prompt do fluxo manda o agente ler esse resumo se ele existir. Interromper não compacta.
 - `BAYEUX_FAKE_LIMITES=0.42,0.10` faz o agente simulado informar 42% da janela de 5 horas e 10% da semanal (testes e2e).
