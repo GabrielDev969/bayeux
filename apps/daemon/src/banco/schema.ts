@@ -274,6 +274,8 @@ export const orquestracoes = sqliteTable(
     sessaoId: text('sessao_id'),
     /** Os testes passaram na verificação depois da última execução: pula o testador por IA. */
     testesVerificados: integer('testes_verificados', { mode: 'boolean' }).notNull().default(false),
+    /** JSON: manifestos e lockfiles que o agente alterou; a verificação espera o usuário liberar (D-018). */
+    verificacaoPendente: text('verificacao_pendente'),
     /** Modo de permissão escolhido ao iniciar, usado em todas as etapas. */
     modo: text('modo').notNull().default('aceitar-edicoes'),
     contaId: text('conta_id'),
@@ -326,6 +328,21 @@ export const conversasAssistente = sqliteTable(
     atualizadaEm: text('atualizada_em').notNull(),
   },
   (t) => [index('conversas_assistente_projeto').on(t.projetoId, t.atualizadaEm)],
+);
+
+/** Conversas do Bay, o assistente geral (v0.11): mensagens e ações (JSON), custo e conta. */
+export const conversasBay = sqliteTable(
+  'conversas_bay',
+  {
+    id: text('id').primaryKey(),
+    contaId: text('conta_id'),
+    /** JSON: `{ mensagens: MensagemBay[], acoes: AcaoBay[] }`. */
+    corpo: text('corpo').notNull(),
+    custoUsd: real('custo_usd').notNull().default(0),
+    criadaEm: text('criada_em').notNull(),
+    atualizadaEm: text('atualizada_em').notNull(),
+  },
+  (t) => [index('conversas_bay_atualizada').on(t.atualizadaEm)],
 );
 
 /** Mensagens da conversa, na ordem em que aconteceram. */

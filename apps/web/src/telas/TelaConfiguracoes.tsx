@@ -3,6 +3,7 @@
 import type { IconeApp, PosicaoAbas, Tema } from '@bayeux/core';
 import type { ReactNode } from 'react';
 import { Segmentado } from '@/componentes/ui/segmentado';
+import { SecaoBay } from '@/bay/SecaoBay';
 import { SecaoContas } from '@/contas/SecaoContas';
 import { SecaoGithub } from '@/git/SecaoGithub';
 import { SecaoNotificacoes } from '@/git/SecaoNotificacoes';
@@ -44,6 +45,7 @@ export function TelaConfiguracoes() {
         <SecaoContas />
         <SecaoGithub />
         <SecaoNotificacoes />
+        <SecaoBay />
         <Linha titulo="Tema" descricao="Sistema segue a aparência do sistema operacional.">
           <Segmentado<Tema>
             rotulo="Tema"

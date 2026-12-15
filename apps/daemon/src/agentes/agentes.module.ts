@@ -1,7 +1,17 @@
 import { AssistenteController } from '../assistente/assistente.controller';
 import { AssistenteService } from '../assistente/assistente.service';
+import { BayAvisosService } from '../bay/bay-avisos.service';
+import { BayContextoService } from '../bay/bay-contexto.service';
+import { BayController } from '../bay/bay.controller';
+import { BayService } from '../bay/bay.service';
+import { FalaController } from '../bay/fala.controller';
+import { FalaService } from '../bay/fala.service';
+import { VozController } from '../bay/voz.controller';
+import { VozService } from '../bay/voz.service';
+import { EscutaService } from '../bay/escuta.service';
 import { Module } from '@nestjs/common';
 import { DocsModule } from '../docs/docs.module';
+import { GrafoModule } from '../grafo/grafo.module';
 import { EventosModule } from '../eventos/eventos.module';
 import { GitModule } from '../git/git.module';
 import { InstrucoesModule } from '../instrucoes/instrucoes.module';
@@ -16,8 +26,8 @@ import { SessoesService } from './sessoes.service';
 import { VerificacaoService } from './verificacao.service';
 
 @Module({
-  imports: [EventosModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule],
-  controllers: [SessaoTarefaController, SessoesController, OrquestracaoTarefaController, EquipesProjetoController, AssistenteController],
-  providers: [SessoesService, EquipesService, VerificacaoService, OrquestradorService, AssistenteService],
+  imports: [EventosModule, GrafoModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule],
+  controllers: [SessaoTarefaController, SessoesController, OrquestracaoTarefaController, EquipesProjetoController, AssistenteController, BayController, VozController, FalaController],
+  providers: [SessoesService, EquipesService, VerificacaoService, OrquestradorService, AssistenteService, BayContextoService, BayService, BayAvisosService, VozService, FalaService, EscutaService],
 })
 export class AgentesModule {}

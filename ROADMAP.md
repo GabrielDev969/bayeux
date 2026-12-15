@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.11 — Bay, o assistente geral** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v1.0 — Versão estável no desktop** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -30,7 +30,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.8](#v08--documentação-versionada-local) | Documentação versionada (local) | concluída |
 | [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
-| [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | — |
+| [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
 
@@ -746,17 +746,61 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 ## v0.11 — Bay, o assistente geral
 
-**Objetivo:** um assistente que comanda o Bayeux por conversa ("Olá, Bay, o que temos para hoje?").
+**Objetivo:** um assistente pessoal que comanda o Bayeux por conversa e por voz ("Olá, Bay, o que temos para hoje?").
 
-**Status:** a planejar (o plano é escrito e aprovado quando a v0.10 fechar).
+**Status:** concluída em 2026-12-14, validada pelo usuário no app (plano aprovado em 2026-12-14; ampliado no mesmo dia com o Bay como secretário: chamar pelo nome, criar tarefa conversando e confirmar falando; e com os avisos falados).
 
 ### Contexto
 
-O Bay olha todos os projetos abertos: tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites das contas. Ele responde e age: começa tarefas do projeto X, monta equipes e agentes, confirmando antes tudo o que gasta ou muda algo. Usa o motor do "Montar com IA" da v0.10 (`apps/daemon/src/assistente/`) com ferramentas para agir.
+O Bay olha todos os projetos: tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites das contas. Ele responde e age: cria e começa tarefas, continua equipes, pausa e interrompe agentes, monta equipes e agentes, sempre com um cartão de confirmação antes de tudo o que gasta ou muda algo. Usa o motor do "Montar com IA" da v0.10 (`apps/daemon/src/assistente/`), com um resumo dos projetos montado pelo daemon em vez de ferramentas (D-019). Fica num botão flutuante com o boneco 3D do Bay: um clique e ele escuta; também abre como chat. A voz no desktop entrou nesta versão a pedido do usuário (2026-12-14), com transcrição local (D-017); a voz pelo celular continua na v2.0. Ainda em 2026-12-14, o usuário ampliou a versão: o Bay vira um secretário de projeto que atende quando chamado ("Ei, Bay"), monta a tarefa conversando (pergunta o que falta, ajusta e lê o resumo) e aceita um "sim" falado ou escrito logo depois da pergunta, conferido pelo daemon (D-019).
+
+### Seções da especificação
+
+- [Roadmap por versões → v0.11](docs/ESPECIFICACAO.md#v011--bay-o-assistente-geral)
+- [Agentes, equipes e orquestração](docs/ESPECIFICACAO.md#agentes-equipes-e-orquestração) (o que o Bay inicia e acompanha)
+- [Limites de uso das contas](docs/ESPECIFICACAO.md#limites-de-uso-das-contas) (o Bay avisa antes de gastar)
+
+### Tarefas
+
+- [x] Correções de segurança da v0.10 (D-018): verificação com ambiente mínimo e pausa quando o agente mexe em manifestos ou lockfiles ("Rodar verificação mesmo assim"); modo Planejar recusado para equipes com escrita em vez de virar "aceitar edições" sozinho
+- [x] Motor de conversa extraído do "Montar com IA" e reaproveitado pelo Bay
+- [x] Resumo de todos os projetos montado pelo daemon (pendências, equipes, últimas 24 h, limites), com os ids reais
+- [x] Ações com cartão de confirmação: criar tarefa, iniciar tarefa, continuar equipe, responder o agente que espera, pausar, interromper, propor equipe e agente
+- [x] Conversas do Bay guardadas no banco, evento `bay.acao` e roteiro `bay` do `FakeProvider`
+- [x] Voz: transcrição local em português, modelo baixado só com confirmação; respostas faladas pela voz do sistema
+- [x] O Bay no pé da barra lateral, com o rosto dele e o estado ao lado (não cobre nada): um clique abre a conversa ao lado da barra; o anel mostra ouvindo, pensando e falando; selo com os avisos novos (revisão de 2026-12-14; o boneco 3D flutuante saiu)
+- [x] Testes: unitários, integração com `FakeProvider` e e2e do fluxo "perguntar → confirmar → a tarefa anda"
+- [x] Secretário: tarefa montada conversando (rascunho com o que falta, prévia do gerador, "arruma o título"), uma pergunta por vez
+- [x] Confirmação por texto com trava: um "sim" claro logo depois da pergunta, conferido pelo daemon; a IA sozinha nunca confirma. Por voz, desligada desde a revisão de 2026-12-14 (um fantasma do Whisper criou uma tarefa); volta depois de o usuário validar a escuta nova
+- [x] "Atender quando eu chamar" ("Bay" / "Ei, Bay"), refeito na revisão de 2026-12-14 (D-021): microfone por WebSocket para o daemon, Silero VAD separa a voz (teclado e silêncio nunca chegam ao Whisper), o nome conferido no começo de cada trecho de fala, o pedido gravado até 1,5 s de silêncio e transcrito inteiro; conversa contínua quando o Bay pergunta; uma janela escuta por vez e ele não ouve a própria voz
+- [x] O Bay conhece o sistema: guia das telas, detalhe das tarefas citadas (pedido, histórico, falas do agente) e a ação `abrir`, que só navega
+- [x] Avisos falados: o Bay chama pelo nome quando um agente termina, espera você, falha ou mexe no PR (texto montado pelo daemon, sem IA); interruptor, categorias e horário de silêncio nas Configurações; sem resposta, o aviso fica marcado no boneco
+- [x] Voz própria do Bay: "faber", da Piper, sintetizada no daemon (D-020); o modelo (CC0) e o espeak-ng (GPL-3) são baixados à parte, com confirmação e hashes fixos; a voz do sistema fica como reserva
+- [x] Responder ao agente pelo Bay (`responder_pergunta`): ele lê a pergunta e as opções, e a resposta passa pela trava do "sim"; aprovar a entrega fica no app
+- [x] Verificação manual: o usuário validou no app e fechou a versão em 2026-12-14
+- [x] `CHANGELOG.md` e tag `v0.11.0`
 
 ### Fora de escopo
 
-- Voz e acesso pelo celular (dependem do acesso remoto da v2.0)
+- Palavra de ativação com modelo dedicado e treinado (a da v0.11 usa o Silero e o Whisper, D-021; o detector pessoal fica em "Ideias para depois")
+- Voz pelo celular e acesso remoto (v2.0)
+- O Bay agindo sozinho em horários marcados (rotinas)
+- Memória de preferências entre conversas
+
+### Pronto quando
+
+> pergunto ao Bay, por voz ou texto, "o que temos para hoje?" e ele responde com as pendências reais dos meus projetos, citando tarefas que existem; peço "começa a tarefa X do projeto Y", ele mostra o cartão, só inicia depois que eu confirmo, e a tarefa anda com a equipe. Digo "Ei, Bay, cria uma tarefa no PersonalOrganizer": ele me pergunta o tipo, o título, o que é e como deve ficar, uma coisa por vez, e lê o resumo; digo "muda o título para X", ele ajusta; digo "pode criar", e a tarefa aparece na fila. Um agente termina ou pergunta algo, e o Bay me chama pelo nome ("Gabriel, o agente da T-003 está esperando você"); pergunto o que ele quer saber, o Bay lê a pergunta e as opções, eu escolho, digo "sim", e o agente continua; se eu não estiver, o aviso fica marcado no boneco. Nada que gasta ou muda roda sem o meu sim, falado ou clicado.
+
+- [x] O Bay responde com as pendências reais, com ids que existem (integração com `FakeProvider`)
+- [x] Ação só roda depois de confirmada; cancelada ou repetida, nada roda de novo (integração)
+- [x] Perguntar, confirmar e ver a tarefa andar no quadro (e2e no Electron)
+- [x] Tarefa criada conversando, ajustada e criada com "pode criar"; "sim" fora da hora e a IA marcando confirmação sozinha não rodam nada (integração e e2e)
+- [x] Aviso pelo nome, pergunta lida com as opções, resposta ao agente com "sim" até a entrega; entrega não é aprovada pelo Bay (integração e e2e)
+- [x] Escuta (D-021): silêncio e teclado não chegam ao Whisper; "Bay" sozinho e com o pedido junto; respiração não corta; frase longa sem o nome é ignorada; pausa enquanto o Bay fala; WebSocket com token e uma tela por vez (unitários e integração); nas 12 gravações do usuário, as 9 com o nome chamam e as 3 sem nome não (teste com `BAYEUX_ESCUTA_REAL`)
+- [x] Voz do Bay: download conferido por hash, `POST /bay/fala` devolve WAV, licenças no cartão e amostra nas Configurações (unitários, integração e e2e); síntese real da faber em ~0,2 s (teste com `BAYEUX_FALA_REAL`)
+- [ ] Pergunta por voz em português e resposta falada com a voz do Bay (verificação do usuário)
+- [ ] "Ei, Bay" atende com a janela atrás de outro app (verificação do usuário)
+- [ ] Aviso falado com o app atrás de outro, respondido por voz; horário de silêncio respeitado (verificação do usuário)
 
 ---
 
@@ -814,6 +858,8 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 
 <!-- Ideias que surgirem durante o trabalho entram aqui, com data e versão em que surgiram. Não implementar antes da 1.0 sem pedido do usuário. -->
 
+- **2026-12-14 (v0.11) — Detector pessoal do nome do Bay.** Se aparecerem chamados falsos no uso (uma frase que começa com "Bem, ..."), o usuário grava uns 10 "Bay" no app e um modelo pequeno aprende a voz dele (openWakeWord ou um classificador sobre embeddings de fala). Conferir antes a licença dos modelos de base.
+- **2026-12-14 (v0.11) — Transcrição mais forte para o pedido.** Parakeet-TDT 0.6B v3 (sherpa-onnx) ou whisper.cpp large-v3-turbo com Metal, no lugar do Whisper small q8, se a qualidade do pedido não bastar.
 - **2026-12-10 (v0.1) — Ícone do app com a marca.** O app usa o ícone padrão do Electron; a especificação prevê logo e ícone em azul-marinho com acabamento cromado.
 - **2026-12-10 (v0.1) — Enxugar o daemon empacotado (133 MB).** O `@nestjs/swagger` traz o TypeScript (24 MB) como dependência, e o better-sqlite3 inclui binários de todas as plataformas e o código-fonte do SQLite.
 - **2026-12-10 (v0.1) — CSP sem `'unsafe-inline'`.** O Next.js exportado usa scripts inline; dá para trocar por hashes gerados no build.
@@ -840,3 +886,4 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
 - **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
 - **2026-12-14 (v0.10) — Vários agentes numa etapa e criar equipe a partir de um link ou PDF.** Rodar dois revisores em paralelo numa etapa (custa mais) e montar a equipe com IA a partir de um material externo, como a v0.9 faz com agentes e skills.
+- **2026-12-14 (v0.11) — Enxugar a voz no instalador.** O transformers.js importa o `onnxruntime-web` (~140 MB) mesmo rodando no Node, e o daemon empacotado chegou a ~845 MB (o binário do Claude Code é ~340 MB). Ver se dá para carregar só o `onnxruntime-node` ou trocar por whisper.cpp.

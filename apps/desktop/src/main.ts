@@ -6,7 +6,9 @@ import {
   nativeImage,
   nativeTheme,
   type IpcMainInvokeEvent,
+  session,
   shell,
+  systemPreferences,
 } from 'electron';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, sep } from 'node:path';
@@ -46,6 +48,27 @@ function daOrigemPermitida(url: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Permissões da tela (v0.11): só o microfone (para falar com o Bay, só áudio) e escrever na área de
+ * transferência, e só para o próprio app. O Electron aprovaria qualquer pedido sem este filtro.
+ */
+function permissaoLiberada(permissao: string, origem: string | undefined, detalhes: { mediaTypes?: string[] }): boolean {
+  if (!daOrigemPermitida(origem)) return false;
+  if (permissao === 'clipboard-sanitized-write') return true;
+  if (permissao === 'media') return (detalhes.mediaTypes ?? ['audio']).every((t) => t === 'audio');
+  return false;
+}
+
+function registrarPermissoes(): void {
+  session.defaultSession.setPermissionRequestHandler((wc, permissao, responder, detalhes) => {
+    const d = detalhes as { mediaTypes?: string[]; requestingUrl?: string };
+    responder(permissaoLiberada(permissao, d.requestingUrl ?? wc.getURL(), d));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permissao, origem, detalhes) =>
+    permissaoLiberada(permissao, origem, { mediaTypes: (detalhes as { mediaType?: string }).mediaType ? [(detalhes as { mediaType?: string }).mediaType!] : ['audio'] }),
+  );
 }
 
 function remetenteConfiavel(evento: IpcMainInvokeEvent): boolean {
@@ -111,6 +134,19 @@ function registrarIpc(): void {
     if (arquivo) shell.showItemInFolder(arquivo);
   });
 
+  // Microfone do Bay (v0.11): no macOS, pede a permissão do sistema antes de gravar. Sem ela, o Chromium
+  // abre o microfone mesmo assim, mas só recebe silêncio ("Não ouvi nada").
+  ipcMain.handle('bayeux:microfone', async (evento) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    if (process.platform !== 'darwin') return 'granted';
+    const estado = systemPreferences.getMediaAccessStatus('microphone');
+    if (estado !== 'not-determined') return estado;
+    return (await systemPreferences.askForMediaAccess('microphone')) ? 'granted' : 'denied';
+  });
+  ipcMain.handle('bayeux:ajustes-microfone', async (evento) => {
+    if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
+    if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+  });
   ipcMain.handle('bayeux:icone', (evento, variante: unknown) => {
     if (!remetenteConfiavel(evento)) throw new Error('origem não permitida');
     if (variante === 'escuro' || variante === 'claro') definirIcone(variante);
@@ -240,6 +276,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     definirIcone('escuro');
     registrarIpc();
+    registrarPermissoes();
     servirApp(pastaWeb());
     // O agente roda comandos no terminal: o daemon precisa do PATH do shell do usuário.
     const path = juntarPath(await pathDoShell(), process.env.PATH);

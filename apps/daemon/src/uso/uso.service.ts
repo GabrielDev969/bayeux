@@ -532,6 +532,7 @@ const ROTULO_ETAPA: Record<string, string> = {
   seguranca: 'Segurança',
   'item-biblioteca': 'Itens da biblioteca com IA',
   assistente: 'Montar com IA',
+  bay: 'Bay',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {

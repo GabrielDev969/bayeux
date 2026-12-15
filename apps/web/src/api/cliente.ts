@@ -1,4 +1,9 @@
 import {
+  ConversaBay,
+  EstadoFala,
+  EstadoVoz,
+  ResumoConversaBay,
+  Transcricao,
   Comparacao,
   ConteudoArquivo,
   DadosProjetoMd,
@@ -345,6 +350,14 @@ export class ClienteDaemon {
     );
   }
 
+  liberarVerificacao(projetoId: string, tarefaId: string): Promise<Orquestracao> {
+    return this.req(
+      'POST',
+      this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/orquestracao/verificar`),
+      Orquestracao,
+    );
+  }
+
   assumirTarefa(projetoId: string, tarefaId: string): Promise<Orquestracao> {
     return this.req(
       'POST',
@@ -477,6 +490,93 @@ export class ClienteDaemon {
   }
 
   // ── Montar com IA (assistente) ────────────────────────────────────────────
+
+  // ── Bay (v0.11) ─────────────────────────────────────────────────────────────
+
+  novaConversaBay(): Promise<ConversaBay> {
+    return this.req('POST', '/bay/conversas', ConversaBay, {});
+  }
+
+  conversasBay(): Promise<ResumoConversaBay[]> {
+    return this.req('GET', '/bay/conversas', z.array(ResumoConversaBay));
+  }
+
+  conversaBay(id: string): Promise<ConversaBay> {
+    return this.req('GET', `/bay/conversas/${encodeURIComponent(id)}`, ConversaBay);
+  }
+
+  falarComBay(id: string, texto: string, porVoz = false): Promise<ConversaBay> {
+    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/mensagens`, ConversaBay, { texto, porVoz });
+  }
+
+  decidirAcaoBay(id: string, n: number, decisao: 'confirmar' | 'cancelar' | 'desfazer'): Promise<ConversaBay> {
+    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/acoes/${n}/${decisao}`, ConversaBay);
+  }
+
+  estadoVoz(): Promise<EstadoVoz> {
+    return this.req('GET', '/bay/voz', EstadoVoz);
+  }
+
+  baixarModeloVoz(): Promise<EstadoVoz> {
+    return this.req('POST', '/bay/voz/baixar', EstadoVoz);
+  }
+
+  estadoFala(): Promise<EstadoFala> {
+    return this.req('GET', '/bay/fala', EstadoFala);
+  }
+
+  baixarFala(): Promise<EstadoFala> {
+    return this.req('POST', '/bay/fala/baixar', EstadoFala);
+  }
+
+  /** O texto falado com a voz do Bay (faber, D-020): o daemon devolve um WAV. */
+  async falarComVozDoBay(texto: string, sinal?: AbortSignal): Promise<Blob> {
+    let resposta: Response;
+    try {
+      resposta = await fetch(`${this.url}/bay/fala`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ texto }),
+        ...(sinal ? { signal: sinal } : {}),
+      });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      throw new ErroDaemon('Não foi possível falar com o daemon.', 0);
+    }
+    if (!resposta.ok) {
+      const erro = ErroApi.safeParse(await resposta.json().catch(() => null));
+      throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
+    }
+    return resposta.blob();
+  }
+
+  /** Manda o WAV 16 kHz mono gravado na tela; o daemon transcreve na máquina. */
+  transcrever(wav: Blob): Promise<Transcricao> {
+    return this.enviarAudio('/bay/voz/transcrever', wav, Transcricao);
+  }
+
+  descartarRascunhoBay(id: string): Promise<ConversaBay> {
+    return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/rascunho/descartar`, ConversaBay);
+  }
+
+  private async enviarAudio<T>(rota: string, wav: Blob, schema: { parse: (v: unknown) => T }): Promise<T> {
+    let resposta: Response;
+    try {
+      resposta = await fetch(`${this.url}${rota}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'audio/wav' },
+        body: wav,
+      });
+    } catch {
+      throw new ErroDaemon('Não foi possível falar com o daemon.', 0);
+    }
+    if (!resposta.ok) {
+      const erro = ErroApi.safeParse(await resposta.json().catch(() => null));
+      throw new ErroDaemon(erro.success ? erro.data.mensagem : `Erro ${resposta.status}`, resposta.status);
+    }
+    return schema.parse(await resposta.json());
+  }
+
 
   novaConversaAssistente(corpo: NovaConversaAssistente): Promise<ConversaAssistente> {
     return this.req('POST', '/assistente/conversas', ConversaAssistente, corpo);

@@ -91,7 +91,7 @@ export function Shell() {
       <div className="cromado h-px shrink-0" aria-hidden="true" />
       <div className="flex min-h-0 flex-1">
         <BarraLateral recolhida={recolhida} aoCriarProjeto={() => setCriandoProjeto(true)} />
-        <main className={vertical ? 'flex min-w-0 flex-1' : 'flex min-w-0 flex-1 flex-col'}>
+        <main className={vertical ? 'relative flex min-w-0 flex-1' : 'relative flex min-w-0 flex-1 flex-col'}>
           {/* As abas são dos agentes: só aparecem quando há alguma aberta. */}
           {abas.abas.length > 0 && <Abas vertical={vertical} />}
           <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-superficie">

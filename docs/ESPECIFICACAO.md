@@ -1000,9 +1000,9 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 
 ### v0.11 — Bay, o assistente geral
 
-- **Objetivo:** um assistente que comanda o Bayeux por conversa ("Olá, Bay, o que temos para hoje?").
-- **Entra:** olhar todos os projetos (tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites), responder e agir (começar tarefas, montar equipes e agentes), confirmando antes o que gasta ou muda algo. Reaproveita o motor do "Montar com IA" da v0.10. Voz e acesso pelo celular ficam para depois da v2.0.
-- **Pronto quando:** definido no plano da versão.
+- **Objetivo:** um assistente pessoal que comanda o Bayeux por conversa e por voz ("Olá, Bay, o que temos para hoje?").
+- **Entra:** olhar todos os projetos (tarefas pendentes, o que as equipes fizeram, o que espera o usuário, limites), responder e agir (criar, começar e continuar tarefas, responder o agente que espera, pausar e interromper, montar equipes e agentes), com um cartão de confirmação antes de tudo o que gasta ou muda algo. Reaproveita o motor do "Montar com IA" da v0.10, com um resumo dos projetos montado pelo daemon. Fica no pé da barra lateral, com o rosto do Bay e o estado ao lado, sem cobrir nada: um clique abre a conversa ao lado da barra, e o anel mostra quando ele ouve, pensa ou fala. Voz no desktop com transcrição local (a v1.1 reaproveita) e resposta falada com a voz própria do Bay ("faber", da Piper, sintetizada na máquina e baixada só com confirmação, D-020), ou pela voz do sistema enquanto ela não foi baixada; a voz pelo celular fica na v2.0. Como secretário de projeto: atende quando chamado ("Bay" ou "Ei, Bay", com a escuta ligada no painel; o daemon separa a voz com o Silero e confere o nome no começo de cada trecho, D-021), monta a tarefa conversando (pergunta o que falta, uma coisa por vez, ajusta e lê o resumo antes de criar), aceita um "sim" escrito logo depois da pergunta (conferido pelo daemon, D-019; o falado volta depois de o usuário validar a escuta nova), conhece as telas do Bayeux e o detalhe das tarefas citadas, e leva o usuário à tela pedida. Avisa falando, pelo nome, quando um agente termina, espera o usuário, falha ou mexe no PR (interruptor, categorias e horário de silêncio nas Configurações); lê a pergunta do agente com as opções e responde por ele com a mesma trava do "sim" (a entrega só se devolve com ajustes; aprovar é no app).
+- **Pronto quando:** pergunto ao Bay, por voz ou texto, "o que temos para hoje?" e ele responde com as pendências reais dos meus projetos, citando tarefas que existem; peço "começa a tarefa X do projeto Y", ele mostra o cartão, só inicia depois que eu confirmo, e a tarefa anda com a equipe. Digo "Ei, Bay, cria uma tarefa no PersonalOrganizer": ele pergunta o tipo, o título, o que é e como deve ficar, uma coisa por vez, e lê o resumo; digo "muda o título para X", ele ajusta; digo "pode criar", e a tarefa aparece na fila. Um agente termina ou pergunta algo, e o Bay me chama pelo nome; pergunto o que ele quer saber, o Bay lê a pergunta e as opções, eu escolho, digo "sim", e o agente continua; se eu não estiver, o aviso fica marcado no boneco. Nada que gasta ou muda roda sem o meu sim, falado ou clicado.
 
 ### v1.0 — Versão estável no desktop
 
@@ -1012,7 +1012,7 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 
 ### Depois da 1.0
 
-- **v1.1 — Notas e reuniões:** notas, gerar tarefas e issues com prévia, gravação e transcrição local (seção "Notas e reuniões").
+- **v1.1 — Notas e reuniões:** notas, gerar tarefas e issues com prévia, gravação e transcrição local, reaproveitando a transcrição do Bay da v0.11 (seção "Notas e reuniões").
 - **v1.2 — Workspaces com vários repositórios e CI ampliado:** ligações entre repositórios, tarefas que atravessam repositórios, Jenkins.
 - **v1.3 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`.
 - **v2.0 — Web, celular e acesso remoto:** app web/PWA, túnel seguro, login, sync com a VPS, notificações push; só começa com um modelo de segurança escrito e revisado.
@@ -1217,6 +1217,8 @@ A v0.5 entrega a tarefa a um agente do Claude Code dentro do app, no mesmo padr�
 
 - `sessao.atualizada` (estado, modo, custo e tokens), `sessao.mensagem` (mensagem gravada), `sessao.delta` (texto parcial do agente, não gravado).
 - `sessao.pergunta` (pergunta nova, com código e título da tarefa, para a notificação) e `sessao.pergunta.atualizada` (respondida ou expirada).
+- `bay.fala` (v0.11): estado e progresso do download da voz do Bay.
+- `bay.aviso` (v0.11): o aviso que o Bay deu na conversa (mensagem com a categoria, o projeto e a tarefa) e `falar`, quando os avisos falados, a categoria e o horário permitem.
 - `tarefa.status` ganhou `origem`.
 
 **Desktop**
@@ -1541,6 +1543,15 @@ A v0.10 põe as equipes para rodar, no mesmo padrão (token, zod e Swagger). Dec
 | `GET /assistente/conversas?projetoId=` e `GET /assistente/conversas/:id` | Conversas recentes do projeto e uma conversa (mensagens e propostas) |
 | `POST /assistente/conversas/:id/mensagens` | Manda `{ texto, rascunho? }`; a IA responde e pode propor |
 | `POST /assistente/conversas/:id/propostas/:n/aplicar` e `/desfazer` | Grava a proposta no projeto ou volta ao que havia |
+| `POST /bay/conversas`, `GET /bay/conversas` e `GET /bay/conversas/:id` | Conversas do Bay (v0.11): cria, lista as recentes e lê uma (mensagens e ações) |
+| `POST /bay/conversas/:id/mensagens` | Manda `{ texto, porVoz }`; o Bay responde com o resumo dos projetos, pode propor ações e montar o rascunho de uma tarefa; um "sim" logo depois da pergunta confirma (D-019) |
+| `POST /bay/conversas/:id/acoes/:n/confirmar`, `/cancelar` e `/desfazer` | Roda a ação (só uma vez), a descarta, ou volta a equipe/agente gravado; o resultado volta para a conversa |
+| `POST /bay/conversas/:id/rascunho/descartar` | Descarta a tarefa que o Bay está montando na conversa |
+| `GET /bay/voz`, `POST /bay/voz/baixar` e `POST /bay/voz/transcrever` | Estado do modelo de voz, download confirmado pelo usuário e transcrição local do áudio (WAV 16 kHz) |
+| `GET`, `PATCH /configuracoes` (Bay) | `bayNome` (como o Bay chama o usuário), `bayAvisosFalados`, `bayAvisos` (terminou, esperando, falhou, pr) e `baySilencio` (`{ inicio, fim }` ou `null`) e `bayVoz` (`faber` ou `sistema`) |
+| `GET /bay/fala`, `POST /bay/fala/baixar` e `POST /bay/fala` | Voz do Bay (D-020): estado e licenças, download confirmado pelo usuário, e o texto (`{ texto }`, até 2 000 caracteres) falado como WAV |
+| WebSocket `/bay/microfone` | Escuta do Bay (D-021): a tela manda o microfone em PCM 16 bits, 16 kHz, e comandos (`atender`, `ouvir`, `encerrar`, `cancelar`, `pausar`, `retomar`); o daemon responde com o estado, `chamou`, `ouvido`, `transcrito` e `nada`. Uma tela por vez; nada é guardado |
+| `POST /projetos/:id/tarefas/:tid/orquestracao/verificar` | Roda a verificação à espera (manifestos alterados pelo agente, D-018) |
 | `POST /projetos/:id/tarefas/:tid/iniciar` | Inicia a tarefa (`{ modo?, contaId?, equipe? }`): com equipe, entra na fila do orquestrador; com agente único, a conversa começa na hora. `POST .../sessao` continua sendo o início do agente único |
 | `GET /projetos/:id/tarefas/:tid/orquestracao` | Estado da equipe: etapa, agente, conversa da vez (`sessaoId`), rodada, retornos, degrau, fila, bloqueio, custo, orçamento, `testesVerificados` e as rodadas |
 | `POST .../orquestracao/continuar` | Mais uma rodada depois de `max_retornos`, ou retoma a equipe parada |

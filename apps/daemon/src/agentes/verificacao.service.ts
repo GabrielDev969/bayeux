@@ -44,14 +44,65 @@ interface Execucao {
   naoEncontrado: boolean;
 }
 
-/** Roda um programa sem shell (argumentos já separados), com tempo máximo. */
+/**
+ * Variáveis que passam para os comandos da verificação (D-018): o necessário para achar programas, o
+ * diretório do usuário e o idioma. Tokens e chaves do ambiente do daemon não chegam ao código do agente.
+ */
+const AMBIENTE_PERMITIDO = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'SHELL',
+  'TERM',
+  'NVM_DIR',
+  'PNPM_HOME',
+  'COREPACK_HOME',
+  'SystemRoot',
+  'SystemDrive',
+  'ComSpec',
+  'PATHEXT',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'ProgramFiles',
+  'ProgramData',
+];
+
+export function ambienteMinimo(origem: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const k of AMBIENTE_PERMITIDO) if (origem[k] !== undefined) env[k] = origem[k];
+  return { ...env, CI: '1', FORCE_COLOR: '0' };
+}
+
+/**
+ * Arquivos que mudam o que a verificação roda (instalação, scripts, registro de pacotes). Se o agente
+ * mexeu num deles, o daemon pergunta ao usuário antes de rodar (D-018).
+ */
+export function ehArquivoSensivel(caminho: string): boolean {
+  const nome = caminho.split('/').pop() ?? caminho;
+  return (
+    nome === 'package.json' ||
+    ['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'pnpm-workspace.yaml', '.npmrc', '.pnpmfile.cjs', 'bunfig.toml'].includes(nome) ||
+    nome.startsWith('.yarnrc')
+  );
+}
+
+/** Roda um programa sem shell (argumentos já separados), com tempo máximo e o ambiente mínimo. */
 function rodar(argv: string[], cwd: string, tempoMs: number): Promise<Execucao> {
   const inicio = Date.now();
   return new Promise((resolver) => {
     execFile(
       argv[0]!,
       argv.slice(1),
-      { cwd, timeout: tempoMs, maxBuffer: 20 * 1024 * 1024, encoding: 'utf8', env: { ...process.env, CI: '1', FORCE_COLOR: '0' } },
+      { cwd, timeout: tempoMs, maxBuffer: 20 * 1024 * 1024, encoding: 'utf8', env: ambienteMinimo() },
       (falha, saida, erro) => {
         const err = falha as (NodeJS.ErrnoException & { code?: number | string }) | null;
         const naoEncontrado = err?.code === 'ENOENT';
@@ -63,8 +114,10 @@ function rodar(argv: string[], cwd: string, tempoMs: number): Promise<Execucao> 
 }
 
 export interface ResultadoVerificacao {
-  /** `false` = nada roda (lista nunca confirmada ou vazia). */
+  /** `false` = nada roda (lista nunca confirmada ou vazia, ou à espera do usuário). */
   rodou: boolean;
+  /** O agente mexeu em arquivos que mudam o que roda: nada rodou, o usuário decide (D-018). */
+  aConfirmar: string[];
   ok: boolean;
   comandos: ResultadoComando[];
   gitleaks: { rodou: boolean; vazamentos: number; saida: string; aviso: string | null };
@@ -146,11 +199,15 @@ export class VerificacaoService {
     return this.config(projetoId).confirmadaEm !== null;
   }
 
-  /** Roda a verificação no worktree da tarefa e grava `verificacao.md` na pasta dela. */
-  async rodar(tarefa: Tarefa, raiz: string, base?: string): Promise<ResultadoVerificacao> {
+  /**
+   * Roda a verificação no worktree da tarefa e grava `verificacao.md` na pasta dela. Se o agente mexeu em
+   * manifestos, lockfiles ou config do gerenciador, nada roda até o usuário liberar (`liberada`).
+   */
+  async rodar(tarefa: Tarefa, raiz: string, base?: string, liberada = false): Promise<ResultadoVerificacao> {
     const { config, confirmadaEm } = this.config(tarefa.projetoId);
     const resultado: ResultadoVerificacao = {
       rodou: false,
+      aConfirmar: [],
       ok: true,
       comandos: [],
       gitleaks: { rodou: false, vazamentos: 0, saida: '', aviso: null },
@@ -159,6 +216,13 @@ export class VerificacaoService {
       falha: null,
     };
     if (!confirmadaEm) return resultado;
+    if (!liberada && config.comandos.length) {
+      const sensiveis = (await arquivosAlterados(raiz, base)).arquivos.map((a) => a.caminho).filter(ehArquivoSensivel);
+      if (sensiveis.length) {
+        resultado.aConfirmar = sensiveis;
+        return resultado;
+      }
+    }
     resultado.rodou = true;
 
     for (const c of config.comandos) {

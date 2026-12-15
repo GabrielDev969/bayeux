@@ -111,9 +111,14 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await janela.mouse.up();
     await expect(destino.getByRole('article')).toHaveCount(1);
 
-    // O cartão abre a página da tarefa com o status novo.
-    await destino.getByRole('button', { name: /^T-001 Total do carrinho/ }).click();
-    await expect(janela.getByRole('button', { name: 'Status: Trabalhando. Mudar status' })).toBeVisible();
+    // O cartão abre a página da tarefa com o status novo. Logo depois de soltar, o dnd-kit descarta um clique
+    // (para o soltar não virar clique) e libera num setTimeout: com a tela ocupada, o clique imediato do teste
+    // pode cair nessa janela. Uma pessoa não clica tão rápido; o teste repete o clique até a tarefa abrir.
+    const status = janela.getByRole('button', { name: 'Status: Trabalhando. Mudar status' });
+    await expect(async () => {
+      if (!(await status.isVisible())) await destino.getByRole('button', { name: /^T-001 Total do carrinho/ }).click({ timeout: 1000 });
+      await expect(status).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
 
     // Paleta de comandos.
     await janela.keyboard.press('ControlOrMeta+k');

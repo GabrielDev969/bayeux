@@ -16,6 +16,7 @@ const TIPOS: Record<string, string> = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
+  '.glb': 'model/gltf-binary',
 };
 
 /**
@@ -27,8 +28,12 @@ const CSP = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  "img-src 'self' data:",
-  'connect-src http://127.0.0.1:* ws://127.0.0.1:*',
+  // blob: texturas do boneco do Bay (v0.11), lidas do .glb pelo three.js.
+  "img-src 'self' data: blob:",
+  // 'self' e blob: o modelo 3D do Bay (`/bay/bay.glb`) e as texturas dele são lidos com fetch.
+  "connect-src 'self' blob: http://127.0.0.1:* ws://127.0.0.1:*",
+  // blob: a voz do Bay (faber, D-020) chega do daemon como WAV e toca num <audio>.
+  "media-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",

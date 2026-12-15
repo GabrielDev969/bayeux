@@ -1,5 +1,6 @@
 'use client';
 
+import { EVENTO_BAY } from '@/bay/Bay';
 import { ROTULO_DO_TIPO, type NoResumo } from '@bayeux/core';
 import { Search } from 'lucide-react';
 import { Dialog } from 'radix-ui';
@@ -69,6 +70,7 @@ export function PaletaComandos({ aberta, aoMudarAberta }: { aberta: boolean; aoM
       );
     }
     lista.push(
+      { id: 'bay', grupo: 'Ações', rotulo: 'Falar com o Bay', palavras: 'assistente voz conversa hoje pendencias', detalhe: 'Cmd/Ctrl+J', executar: () => window.dispatchEvent(new CustomEvent(EVENTO_BAY, { detail: 'abrir' })) },
       { id: 'abrir-pasta', grupo: 'Projetos', rotulo: 'Abrir pasta…', palavras: 'abrir projeto', executar: () => void abrirPasta() },
       { id: 'todos', grupo: 'Projetos', rotulo: 'Todos os projetos', palavras: 'lista', executar: () => ir({ tipo: 'projetos' }) },
       { id: 'biblioteca', grupo: 'Projetos', rotulo: 'Biblioteca', palavras: 'agentes skills padrões equipes reaproveitar', executar: () => ir({ tipo: 'biblioteca' }) },

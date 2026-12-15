@@ -63,6 +63,13 @@ export class OrquestracaoTarefaController {
     return this.orquestrador.continuar(id, tarefaId);
   }
 
+  @Post('orquestracao/verificar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Roda a verificação mesmo com manifestos ou lockfiles alterados pelo agente (D-018)' })
+  verificar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<Orquestracao> {
+    return this.orquestrador.liberarVerificacao(id, tarefaId);
+  }
+
   @Post('orquestracao/assumir')
   @HttpCode(200)
   @ApiOperation({ summary: 'Encerra a equipe: a tarefa e a conversa da vez ficam com o usuário' })
