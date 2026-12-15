@@ -66,11 +66,12 @@ export function ImportarIssues({
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>({});
   const [confirmar, setConfirmar] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [ocupado, setOcupado] = useState(false);
+  const [acao, setAcao] = useState<'ler' | 'buscar' | 'importar' | null>(null);
+  const ocupado = acao !== null;
 
   async function lerBoard(link?: string) {
     if (!cliente) return;
-    setOcupado(true);
+    setAcao('ler');
     setErro(null);
     try {
       const l = await cliente.filtrosDoBoard(projetoId, link);
@@ -81,7 +82,7 @@ export function ImportarIssues({
       setListas(null);
       setErro(mensagem(e, 'Não foi possível ler o board.'));
     } finally {
-      setOcupado(false);
+      setAcao(null);
     }
   }
 
@@ -101,7 +102,7 @@ export function ImportarIssues({
   async function buscar(e?: FormEvent) {
     e?.preventDefault();
     if (!cliente) return;
-    setOcupado(true);
+    setAcao('buscar');
     setErro(null);
     try {
       const r = await cliente.previaIssues(projetoId, filtroDasListas(filtro));
@@ -113,7 +114,7 @@ export function ImportarIssues({
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível buscar as issues.'));
     } finally {
-      setOcupado(false);
+      setAcao(null);
     }
   }
 
@@ -131,6 +132,25 @@ export function ImportarIssues({
           }
         : resto,
     );
+  }
+
+  /** Marca ou desmarca todas as issues da prévia; as já marcadas mantêm as escolhas. */
+  function alternarTodas(marcado: boolean) {
+    if (!marcado) {
+      setEscolhas({});
+      setGrupos([]);
+      return;
+    }
+    setEscolhas((e) => {
+      const novo = { ...e };
+      for (const i of previa ?? [])
+        novo[chave(i)] ??= {
+          tipo: i.tipoSugerido,
+          complexidade: i.complexidadeSugerida,
+          locais: i.locaisSugeridos,
+        };
+      return novo;
+    });
   }
 
   const mudar = (i: PreviaIssue, m: Partial<Escolha>) =>
@@ -162,7 +182,7 @@ export function ImportarIssues({
 
   async function importar() {
     if (!cliente || escolhidas.length === 0) return;
-    setOcupado(true);
+    setAcao('importar');
     setErro(null);
     try {
       const criadas = await cliente.importarIssues(projetoId, {
@@ -179,7 +199,7 @@ export function ImportarIssues({
     } catch (e) {
       setErro(mensagem(e, 'Não foi possível importar.'));
     } finally {
-      setOcupado(false);
+      setAcao(null);
     }
   }
 
@@ -188,7 +208,7 @@ export function ImportarIssues({
     rotulo: string,
     exemplo: string,
   ) => (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <Rotulo htmlFor={`filtro-${k}`}>{rotulo}</Rotulo>
       <Entrada
         id={`filtro-${k}`}
@@ -211,11 +231,11 @@ export function ImportarIssues({
         ? [...opcoes, { valor: atual, texto: atual }]
         : opcoes;
     return (
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1">
         <Rotulo htmlFor={`filtro-${k}`}>{rotulo}</Rotulo>
         <select
           id={`filtro-${k}`}
-          className="h-8 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto"
+          className="h-8 w-full min-w-0 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto"
           value={atual}
           onChange={(e) => setFiltro((f) => ({ ...f, [k]: e.target.value || undefined }))}
         >
@@ -239,7 +259,7 @@ export function ImportarIssues({
         className="flex max-h-[85vh] w-[min(760px,calc(100vw-2rem))] flex-col"
       >
         <form onSubmit={(e) => void buscar(e)} className="flex flex-col gap-2">
-          <div className="flex items-end gap-2">
+          <div className="flex min-w-0 items-end gap-2">
             <div className="min-w-0 flex-1">
               {campo('project', 'GitHub Project', 'org/12 ou o link (com /views/N ou filterQuery)')}
             </div>
@@ -248,12 +268,19 @@ export function ImportarIssues({
               tamanho="pequeno"
               variante="secundaria"
               disabled={ocupado || !(filtro.project || board)}
+              carregando={acao === 'ler'}
               onClick={() => void lerBoard(filtro.project)}
             >
-              Ler o board
+              {acao === 'ler' ? 'Lendo…' : 'Ler o board'}
             </Botao>
-            <Botao type="submit" tamanho="pequeno" variante="secundaria" disabled={ocupado}>
-              {ocupado && !previa ? 'Buscando…' : 'Buscar'}
+            <Botao
+              type="submit"
+              tamanho="pequeno"
+              variante="secundaria"
+              disabled={ocupado}
+              carregando={acao === 'buscar'}
+            >
+              {acao === 'buscar' ? 'Buscando…' : 'Buscar'}
             </Botao>
           </div>
           {listas ? (
@@ -310,6 +337,28 @@ export function ImportarIssues({
         <div className="mt-3 min-h-0 flex-1 overflow-auto">
           {previa && previa.length === 0 && (
             <p className="text-[13px] text-texto-2">Nenhuma issue aberta com esses filtros.</p>
+          )}
+          {previa && previa.length > 1 && (
+            <label className="mb-2 flex items-center gap-2 px-3 text-[13px] text-texto">
+              <input
+                type="checkbox"
+                className="accent-primaria"
+                checked={escolhidas.length === previa.length}
+                ref={(el) => {
+                  if (el)
+                    el.indeterminate =
+                      escolhidas.length > 0 && escolhidas.length < previa.length;
+                }}
+                onChange={(e) => alternarTodas(e.target.checked)}
+                disabled={acao === 'importar'}
+              />
+              Selecionar todas ({previa.length})
+              {escolhidas.length > 0 && (
+                <span className="text-[12px] text-texto-2">
+                  · {escolhidas.length} marcada{escolhidas.length > 1 ? 's' : ''}
+                </span>
+              )}
+            </label>
           )}
           <ul className="flex flex-col gap-2" aria-label="Issues encontradas">
             {(previa ?? []).map((i) => {
@@ -509,9 +558,14 @@ export function ImportarIssues({
             <Botao
               variante="primaria"
               disabled={ocupado || escolhidas.length === 0 || (comAchados.length > 0 && !confirmar)}
+              carregando={acao === 'importar'}
               onClick={() => void importar()}
             >
-              {escolhidas.length > 1 ? `Importar ${escolhidas.length} issues` : 'Importar'}
+              {acao === 'importar'
+                ? 'Importando…'
+                : escolhidas.length > 1
+                  ? `Importar ${escolhidas.length} issues`
+                  : 'Importar'}
             </Botao>
           </div>
         </div>

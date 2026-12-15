@@ -189,12 +189,12 @@ function Configurar({
         <Botao
           tamanho="pequeno"
           variante="primaria"
-          disabled={salvando}
+          carregando={salvando}
           onClick={() => void salvar()}
         >
-          Salvar configuração
+          {salvando ? 'Salvando…' : 'Salvar configuração'}
         </Botao>
-        <Botao tamanho="pequeno" variante="fantasma" onClick={aoFechar}>
+        <Botao tamanho="pequeno" variante="fantasma" disabled={salvando} onClick={aoFechar}>
           Cancelar
         </Botao>
       </div>
@@ -220,17 +220,26 @@ function CartaoBoard({
   const [avisos, setAvisos] = useState<string[]>([]);
   const [confirmando, setConfirmando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [acao, setAcao] = useState<'configurar' | 'ler' | 'tirar' | null>(null);
+  const ocupado = acao !== null;
 
   async function configurarAgora() {
+    if (ocupado) return;
     if (cliente && !quadro.configurado && !propostaInicial) {
-      const p = await cliente.propostaBoard(projetoId, quadro.id).catch(() => null);
-      if (p) setProposta(p);
+      setAcao('configurar');
+      try {
+        const p = await cliente.propostaBoard(projetoId, quadro.id).catch(() => null);
+        if (p) setProposta(p);
+      } finally {
+        setAcao(null);
+      }
     }
     setConfigurando(true);
   }
 
   async function ler() {
-    if (!cliente) return;
+    if (!cliente || ocupado) return;
+    setAcao('ler');
     try {
       const r = await cliente.lerBoard(projetoId, quadro.id);
       setAvisos(r.avisos);
@@ -238,17 +247,22 @@ function CartaoBoard({
       avisarQuadros();
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível ler o board.');
+    } finally {
+      setAcao(null);
     }
   }
 
   async function tirar() {
-    if (!cliente) return;
+    if (!cliente || ocupado) return;
+    setAcao('tirar');
     try {
       await cliente.tirarBoard(projetoId, quadro.id);
       avisarQuadros();
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível tirar o board.');
       setConfirmando(false);
+    } finally {
+      setAcao(null);
     }
   }
 
@@ -324,24 +338,46 @@ function CartaoBoard({
           <Botao
             tamanho="pequeno"
             variante={quadro.configurado ? 'secundaria' : 'primaria'}
+            carregando={acao === 'configurar'}
+            disabled={ocupado}
             onClick={() => void configurarAgora()}
           >
             {quadro.configurado ? 'Mudar a configuração' : 'Configurar agora'}
           </Botao>
-          <Botao tamanho="pequeno" onClick={() => void ler()}>
-            Ler de novo
+          <Botao
+            tamanho="pequeno"
+            carregando={acao === 'ler'}
+            disabled={ocupado}
+            onClick={() => void ler()}
+          >
+            {acao === 'ler' ? 'Lendo o board…' : 'Ler de novo'}
           </Botao>
           {!confirmando ? (
-            <Botao tamanho="pequeno" variante="perigo" onClick={() => setConfirmando(true)}>
+            <Botao
+              tamanho="pequeno"
+              variante="perigo"
+              disabled={ocupado}
+              onClick={() => setConfirmando(true)}
+            >
               Tirar board
             </Botao>
           ) : (
             <span className="flex flex-wrap items-center gap-2 text-[13px] text-texto">
               Tirar este board? As tarefas e as issues ficam.
-              <Botao tamanho="pequeno" variante="perigo" onClick={() => void tirar()}>
-                Tirar mesmo
+              <Botao
+                tamanho="pequeno"
+                variante="perigo"
+                carregando={acao === 'tirar'}
+                onClick={() => void tirar()}
+              >
+                {acao === 'tirar' ? 'Tirando…' : 'Tirar mesmo'}
               </Botao>
-              <Botao tamanho="pequeno" variante="fantasma" onClick={() => setConfirmando(false)}>
+              <Botao
+                tamanho="pequeno"
+                variante="fantasma"
+                disabled={ocupado}
+                onClick={() => setConfirmando(false)}
+              >
                 Cancelar
               </Botao>
             </span>
@@ -379,7 +415,7 @@ export function SecaoBoard({
   }, [rolar, carregado]);
 
   async function ligar() {
-    if (!cliente || !link.trim()) return;
+    if (!cliente || !link.trim() || ligando) return;
     setLigando(true);
     try {
       const r = await cliente.ligarBoard(projetoId, link.trim());
@@ -435,10 +471,11 @@ export function SecaoBoard({
             value={link}
             placeholder="https://github.com/orgs/empresa/projects/1"
             onChange={(e) => setLink(e.target.value)}
+            disabled={ligando}
             className="text-[13px]"
           />
-          <Botao type="submit" tamanho="pequeno" disabled={!link.trim() || ligando}>
-            Ligar
+          <Botao type="submit" tamanho="pequeno" carregando={ligando} disabled={!link.trim()}>
+            {ligando ? 'Lendo o board…' : 'Ligar'}
           </Botao>
         </div>
       </form>

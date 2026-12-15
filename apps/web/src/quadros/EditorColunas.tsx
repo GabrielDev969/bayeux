@@ -45,6 +45,7 @@ function Linha({
   aoMudar,
   aoErro,
   aoSubirDescer,
+  movendo,
 }: {
   projetoId: string;
   coluna: Coluna;
@@ -54,10 +55,12 @@ function Linha({
   aoMudar: () => void;
   aoErro: (m: string | null) => void;
   aoSubirDescer: (sentido: -1 | 1) => void;
+  movendo: boolean;
 }) {
   const { cliente } = useApp();
   const [nome, setNome] = useState(coluna.nome);
   const [tirando, setTirando] = useState<string | null>(null);
+  const [tirandoAgora, setTirandoAgora] = useState(false);
 
   useEffect(() => setNome(coluna.nome), [coluna.nome]);
   const [escolhido, setDestino] = useState('');
@@ -75,7 +78,8 @@ function Linha({
   }
 
   async function tirar(moverPara?: string) {
-    if (!cliente) return;
+    if (!cliente || tirandoAgora) return;
+    setTirandoAgora(true);
     try {
       await cliente.tirarColuna(projetoId, coluna.id, moverPara ? { moverPara } : {});
       aoErro(null);
@@ -87,6 +91,8 @@ function Linha({
         return;
       }
       aoErro(e instanceof ErroDaemon ? e.message : 'Não foi possível tirar a coluna.');
+    } finally {
+      setTirandoAgora(false);
     }
   }
 
@@ -132,7 +138,7 @@ function Linha({
             variante="fantasma"
             tamanho="icone"
             aria-label={`Subir ${coluna.nome}`}
-            disabled={primeira}
+            disabled={primeira || movendo}
             onClick={() => aoSubirDescer(-1)}
           >
             <ArrowUp strokeWidth={1.5} />
@@ -141,7 +147,7 @@ function Linha({
             variante="fantasma"
             tamanho="icone"
             aria-label={`Descer ${coluna.nome}`}
-            disabled={ultima}
+            disabled={ultima || movendo}
             onClick={() => aoSubirDescer(1)}
           >
             <ArrowDown strokeWidth={1.5} />
@@ -150,6 +156,8 @@ function Linha({
             variante="fantasma"
             tamanho="icone"
             aria-label={`Tirar ${coluna.nome}`}
+            carregando={tirandoAgora && tirando === null}
+            disabled={tirandoAgora}
             onClick={() => void tirar()}
           >
             <Trash2 strokeWidth={1.5} />
@@ -180,9 +188,10 @@ function Linha({
                 tamanho="pequeno"
                 variante="perigo"
                 disabled={!destino}
+                carregando={tirandoAgora}
                 onClick={() => void tirar(destino)}
               >
-                Tirar a coluna
+                {tirandoAgora ? 'Tirando…' : 'Tirar a coluna'}
               </Botao>
             </>
           )}
@@ -201,10 +210,13 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
   const [erro, setErro] = useState<string | null>(null);
   const [nome, setNome] = useState('');
   const [papel, setPapel] = useState<PapelColuna>('esperando');
+  const [criando, setCriando] = useState(false);
+  const [movendo, setMovendo] = useState(false);
   const colunas = [...quadro.colunas].sort((a, b) => a.ordem - b.ordem);
 
   async function criar() {
-    if (!cliente || !nome.trim()) return;
+    if (!cliente || !nome.trim() || criando) return;
+    setCriando(true);
     try {
       await cliente.criarColuna(projetoId, quadro.id, {
         nome: nome.trim(),
@@ -216,12 +228,15 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
       avisarQuadros();
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível criar a coluna.');
+    } finally {
+      setCriando(false);
     }
   }
 
   async function mover(id: string, sentido: -1 | 1) {
     const troca = trocarOrdem(colunas, id, sentido);
-    if (!troca || !cliente) return;
+    if (!troca || !cliente || movendo) return;
+    setMovendo(true);
     try {
       await Promise.all(
         troca.map((t) => cliente.editarColuna(projetoId, t.id, { ordem: t.ordem })),
@@ -230,6 +245,8 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
       avisarQuadros();
     } catch (e) {
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível mudar a ordem.');
+    } finally {
+      setMovendo(false);
     }
   }
 
@@ -248,6 +265,7 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
             aoMudar={avisarQuadros}
             aoErro={setErro}
             aoSubirDescer={(s) => void mover(c.id, s)}
+            movendo={movendo}
           />
         ))}
       </ul>
@@ -277,9 +295,9 @@ export function EditorColunas({ projetoId, quadro }: { projetoId: string; quadro
             </option>
           ))}
         </select>
-        <Botao type="submit" tamanho="pequeno" disabled={!nome.trim()}>
+        <Botao type="submit" tamanho="pequeno" carregando={criando} disabled={!nome.trim()}>
           <Plus strokeWidth={1.5} />
-          Nova coluna
+          {criando ? 'Criando…' : 'Nova coluna'}
         </Botao>
       </form>
       {erro && <Aviso>{erro}</Aviso>}

@@ -439,7 +439,7 @@ export function EnviarAoGithub({
                 <Botao
                   tamanho="pequeno"
                   variante="primaria"
-                  disabled={ocupado}
+                  carregando={ocupado}
                   onClick={() => void enviar()}
                 >
                   <RotateCcw strokeWidth={1.5} />
@@ -449,7 +449,8 @@ export function EnviarAoGithub({
                 <Botao
                   tamanho="pequeno"
                   variante="primaria"
-                  disabled={ocupado || !envio || semTitulo || invalidos.length > 0}
+                  disabled={!envio || semTitulo || invalidos.length > 0}
+                  carregando={ocupado}
                   onClick={() => void enviar()}
                 >
                   <Send strokeWidth={1.5} />
