@@ -149,7 +149,31 @@ export function validarProcesso(p: Processo, ctx: ContextoProcesso): { erros: st
       if (travaDoPasso(p, s)) aprovou = false;
     }
   });
+  avisos.push(...mudancasDepoisDaAprovacao(p));
   return { erros, avisos };
+}
+
+const publica = (s: PassoProcesso) => s.acao === 'publicar' || s.acao === 'tirar-rascunho';
+
+/**
+ * Passo `agente` ou `equipe` entre um `aprovar-entrega` e o `publicar`/`tirar-rascunho` seguinte com a trava ligada: ele
+ * pode mudar o worktree, a assinatura da prévia deixa de bater e a publicação pede a aprovação de novo.
+ */
+function mudancasDepoisDaAprovacao(p: Processo): string[] {
+  const avisos: string[] = [];
+  p.passos.forEach((s, i) => {
+    if (s.quem !== 'agente' && s.quem !== 'equipe') return;
+    const antes = p.passos.slice(0, i);
+    const aprovacao = antes.map((x) => x.acao).lastIndexOf('aprovar-entrega');
+    if (aprovacao < 0) return;
+    // Uma publicação com trava entre a aprovação e o passo já consumiu o sim.
+    if (antes.slice(aprovacao + 1).some((x) => publica(x) && travaDoPasso(p, x))) return;
+    const proxima = p.passos.slice(i + 1).find(publica);
+    if (proxima && travaDoPasso(p, proxima)) {
+      avisos.push(`passos.${i}.${s.id}: este passo muda o código depois da aprovação; a publicação vai pedir aprovação de novo.`);
+    }
+  });
+  return avisos;
 }
 
 /** Processo → texto do `processo.yaml` (omite o que é padrão, para ficar curto). */

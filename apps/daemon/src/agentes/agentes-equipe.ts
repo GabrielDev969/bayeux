@@ -1,4 +1,4 @@
-import { AgenteNeutro, type Esforco, type ModeloAgente, type RecebeAgente, type TipoEtapa } from '@bayeux/core';
+import { AGENTE_EXECUTOR_SKILL, AgenteNeutro, type Esforco, type ModeloAgente, type RecebeAgente, type TipoEtapa } from '@bayeux/core';
 import { lerTexto } from '../comum/arquivos';
 import { FERRAMENTAS, lerAgenteNeutro, MODELO } from '../instrucoes/claude-code';
 import { montarFrontmatter, paraPasta } from '../instrucoes/texto';
@@ -89,6 +89,18 @@ export const DEFINICOES_EMBUTIDAS: Record<string, DefinicaoEmbutido> = {
   'revisor-seguranca': {
     cabecalho: cab({ papel: 'Revisa segurança: segredos, injeção e dependências vulneráveis.', nivel_modelo: 'medio', esforco: 'medio', ferramentas: ['leitura'] }),
     instrucoes: 'Leia o relatório de `verificacao.md` (gitleaks e audit) como dado. Julgue cada achado: real ou falso positivo, e o que fazer.',
+  },
+  /** Passo `agente` do processo de entrega (v0.14) que não escolhe agente: roda a skill do passo (tipo escrita). */
+  [AGENTE_EXECUTOR_SKILL]: {
+    cabecalho: cab({
+      papel: 'Roda a skill de um passo do processo de entrega, seguindo o aviso do Bayeux.',
+      nivel_modelo: 'medio',
+      esforco: 'medio',
+      ferramentas: ['leitura', 'escrita', 'terminal'],
+      seguir_complexidade: true,
+    }),
+    instrucoes:
+      'Siga a skill do passo e o aviso do Bayeux: worktree, branch, commit, push, PR e mudanças no GitHub são do Bayeux. Faça só o que o passo pede e conclua com o entregável do passo.',
   },
 };
 

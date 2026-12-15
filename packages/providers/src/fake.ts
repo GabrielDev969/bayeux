@@ -68,6 +68,18 @@ export interface Roteiros {
    * primeiro, a 2ª o segundo...; depois do último, repete o último). Sessões sem etapa usam `inicial`.
    */
   porEtapa?: Partial<Record<string, PassoRoteiro[][]>>;
+  /**
+   * Processo de entrega (v0.14): o roteiro de cada passo `agente`, um por rodada (como `porEtapa`). Passo sem roteiro
+   * conclui com o entregável `passo-<id>.md` (`roteiroDoPasso`).
+   */
+  porPasso?: Partial<Record<string, PassoRoteiro[][]>>;
+}
+
+/** Roteiro de um passo `agente` sem roteiro próprio: conclui o passo com o entregável `passo-<id>.md`. */
+export function roteiroDoPasso(passo: string): PassoRoteiro[] {
+  return [
+    { tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo: `passo-${passo}.md`, conteudo: `# Passo ${passo}\n\nFeito pelo agente simulado do Bayeux.\n` } },
+  ];
 }
 
 /**
@@ -204,6 +216,38 @@ export const ROTEIRO_PADRAO: Roteiros = {
     },
   ],
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
+};
+
+/**
+ * Processo de entrega (v0.14, `BAYEUX_FAKE_ROTEIRO=processo`): o passo `equipe` (agente único) muda o código e entrega;
+ * cada passo `agente` conclui com `passo-<id>.md`, e o `portoes` (a skill de entrega) entrega para revisão com o texto do
+ * PR. Roda o processo do PainelWave do começo ao PR em rascunho.
+ */
+export const ROTEIRO_PROCESSO: Roteiros = {
+  inicial: [
+    { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+    { tipo: 'escrever', naRaiz: true, arquivo: 'src/bayeux-teste.txt', texto: 'Escrito pelo agente simulado do Bayeux.\n' },
+    { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'Mudança feita pelo agente simulado do Bayeux.' } },
+    { tipo: 'texto', texto: 'Código pronto; o processo segue para os portões.' },
+  ],
+  seguinte: ROTEIRO_PADRAO.seguinte,
+  porPasso: {
+    portoes: [
+      [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'testando' } },
+        {
+          tipo: 'bayeux',
+          nome: 'entregar_para_revisao',
+          args: {
+            resumo: 'Portões conferidos: testes passaram e a evidência está no corpo do PR.',
+            comandos: [{ comando: 'pnpm test', ok: true, resultado: 'Testes passaram.' }],
+            git: { tituloPr: 'Mudança feita pelo agente simulado', descricaoPr: '## O que mudou\n\nMudança feita pelo agente simulado do Bayeux.' },
+          },
+        },
+        { tipo: 'texto', texto: 'Entreguei com o texto do PR no formato da skill.' },
+      ],
+    ],
+  },
 };
 
 /**
@@ -525,8 +569,8 @@ export class FakeProvider implements AIProvider {
     this.opcoesRecebidas.push(opts);
     const id = randomUUID();
     const registro = this.novoRegistro(opts, 0);
-    if (opts.etapa) {
-      const chave = `${opts.pastaTarefa}#${opts.etapa}`;
+    if (opts.etapa || opts.passo) {
+      const chave = `${opts.pastaTarefa}#${opts.etapa ?? `passo:${opts.passo}`}`;
       registro.rodada = this.rodadas.get(chave) ?? 0;
       this.rodadas.set(chave, registro.rodada + 1);
     }
@@ -559,8 +603,15 @@ export class FakeProvider implements AIProvider {
     // Retorno numa conversa retomada (a execução continua com o contexto): é a próxima rodada da etapa.
     const retorno = r.vezes > 0 && !!r.opts.etapa && /<retorno>/.test(mensagem);
     if (retorno) r.rodada += 1;
-    const roteiro =
-      retorno
+    // Passo do processo de entrega (v0.14): o roteiro do passo na rodada (cada rodada é uma sessão nova).
+    const doPasso = r.opts.passo && r.vezes === 0 ? this.roteiros.porPasso?.[r.opts.passo] : undefined;
+    const roteiro = r.opts.passo
+      ? r.vezes > 0
+        ? this.roteiros.seguinte
+        : doPasso?.length
+          ? doPasso[Math.min(r.rodada, doPasso.length - 1)]!
+          : roteiroDoPasso(r.opts.passo)
+      : retorno
         ? daEtapa?.length
           ? daEtapa[Math.min(r.rodada, daEtapa.length - 1)]!
           : roteiroDaEtapa(this.roteiros.inicial, r.opts.etapa!, false)

@@ -193,11 +193,11 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     ];
   }
 
-  /** O agente move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
-  moverPorNome(projetoId: string, tarefaId: string, nome: string): string {
+  /** O agente (ou o passo do processo, com `origem` `sistema`) move a tarefa para a coluna `nome` (sem diferenciar maiúsculas) em cada quadro dela; devolve o nome da coluna. */
+  moverPorNome(projetoId: string, tarefaId: string, nome: string, origem: OrigemColuna = 'agente'): string {
     const achadas = this.colunasPorNome(projetoId, tarefaId, nome);
     for (const a of achadas)
-      this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, 'agente');
+      this.mover(projetoId, tarefaId, { quadroId: a.quadroId, colunaId: a.coluna.id }, origem);
     return nomeDaColunaNoPrompt(achadas[0]!.coluna.nome);
   }
 

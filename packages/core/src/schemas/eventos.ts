@@ -57,6 +57,18 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('tarefa.git'), projetoId: z.uuid(), tarefaId: z.uuid(), git: GitTarefa }),
   /** Revisões e comentários novos no PR, de outras pessoas (o app recarrega a aba do PR). */
   z.object({ tipo: z.literal('tarefa.pr'), projetoId: z.uuid(), tarefaId: z.uuid(), numero: z.number().int(), novidades: z.array(NovidadePr) }),
+  /**
+   * Revisão ou comentário novo no PR de outra pessoa (v0.14): acorda o passo do processo com o gatilho `revisao-no-pr`.
+   * O texto é de terceiros: vai ao agente citado, como dado.
+   */
+  z.object({
+    tipo: z.literal('pr.revisao-nova'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    numero: z.number().int(),
+    repo: z.string(),
+    itens: z.array(z.object({ novidade: NovidadePr, corpo: z.string(), externo: z.boolean() })),
+  }),
   /** Notificação enviada aos canais (Telegram, ntfy); o desktop mostra as de PR e CI (v0.9). */
   z.object({ tipo: z.literal('notificacao'), notificacao: Notificacao }),
   /** Progresso de um pacote sendo criado a partir de link ou PDF. */

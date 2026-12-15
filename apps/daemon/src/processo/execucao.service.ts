@@ -1,13 +1,21 @@
-import { ConflictException, HttpException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleInit } from '@nestjs/common';
-import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type GitTarefa, type PassoProcesso, type Tarefa } from '@bayeux/core';
-import { eq } from 'drizzle-orm';
+import { ConflictException, HttpException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type Evento, type GitTarefa, type NovidadePr, type PassoProcesso, type Tarefa } from '@bayeux/core';
+import { and, eq, inArray } from 'drizzle-orm';
+import { arquivosAlterados } from '../agentes/entrega';
+import { mensagemDoPasso, textoDaRevisao, type ItemRevisao } from '../agentes/fluxo';
 import { BANCO, type Banco } from '../banco/banco';
-import { tarefas } from '../banco/schema';
+import { nos, tarefas } from '../banco/schema';
+import { FilaPorChave } from '../comum/fila';
+import { buscarProjeto, dadosDe } from '../comum/projeto';
+import { EventosService } from '../eventos/eventos.service';
 import { GitService } from '../git/git.service';
+import { raizDaTarefa } from '../git/linha';
+import { caminhoSeguro, loginSeguro } from '../git/pr.service';
 import { tituloDoCommit } from '../git/repositorio';
+import { QuadrosService } from '../quadros/quadros.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { EntregaMudou, PortaGithubService, type PontePorta } from './porta-github.service';
-import { ProcessoService } from './processo.service';
+import { ProcessoService, type InicioDaTarefa } from './processo.service';
 
 /**
  * O que a execução pede às sessões (registrado pelo `SessoesService` ao iniciar, como os ganchos do
@@ -26,7 +34,22 @@ export interface PonteSessoes extends PontePorta {
   perguntarConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string, opcoes: string[]): Promise<void>;
   /** Devolve a tarefa ao trabalho com os ajustes: pelo `aoPedirAjustes` do orquestrador, ou à conversa do agente único. */
   devolverAjustes(projetoId: string, tarefaId: string, motivo: string): Promise<void>;
+  /** Conversa nova do passo `agente` (v0.14), com `mensagem` como a primeira; a vez começa na hora. Devolve o id. */
+  iniciarPasso(projetoId: string, tarefaId: string, passoId: string, mensagem: string): Promise<string>;
+  /** A conversa mais recente do passo; `null` se não houver. */
+  sessaoDoPasso(tarefaId: string, passoId: string): string | null;
+  /** Mensagem do Bayeux à conversa (na fila, se o agente está trabalhando). */
+  lembrar(sessaoId: string, texto: string): Promise<void>;
 }
+
+/** Começa a equipe (orquestrador ou agente único) quando o processo chega no passo `equipe` depois de outro passo. */
+export type IniciarEquipe = (projetoId: string, tarefaId: string, inicio: InicioDaTarefa) => Promise<void>;
+
+/** Como a conversa de um passo `agente` terminou a vez: concluiu (`concluir_etapa`), entregou ou nenhum dos dois. */
+export type DesfechoPasso = 'concluido' | 'entregue' | null;
+
+const ACAO_DA_NOVIDADE = (n: NovidadePr): string =>
+  n.tipo === 'revisao' ? (n.estado === 'aprovado' ? 'aprovou' : n.estado === 'mudancas' ? 'pediu mudanças' : 'revisou') : 'comentou';
 
 const ESTADOS_NA_VEZ = ['rodando', 'aguardando-usuario', 'esperando-gatilho'];
 export const AVISO_NAO_SUPORTADO = 'Passo ainda não suportado nesta versão do Bayeux.';
@@ -38,9 +61,15 @@ export const AVISO_NAO_SUPORTADO = 'Passo ainda não suportado nesta versão do 
  * v0.14) segue o fluxo de antes.
  */
 @Injectable()
-export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
+export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplicationBootstrap {
   private readonly logger = new Logger('Processo');
   private ponte: PonteSessoes | null = null;
+  private iniciarEquipe: IniciarEquipe | null = null;
+  private parar: (() => void) | null = null;
+  /** Gatilhos e PR fechado, um de cada vez por tarefa. */
+  private readonly fila = new FilaPorChave();
+  /** Arquivos já alterados por tarefa (condições `caminhos`), lidos depois de cada passo que escreve. */
+  private readonly alterados = new Map<string, string[]>();
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
@@ -48,6 +77,8 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     private readonly tarefas: TarefasService,
     private readonly git: GitService,
     private readonly porta: PortaGithubService,
+    private readonly quadros: QuadrosService,
+    private readonly eventos: EventosService,
   ) {}
 
   definirPonte(p: PonteSessoes): void {
@@ -55,9 +86,22 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     this.porta.definirPonte(p);
   }
 
-  /** "Tentar de novo" (rota do git) publica pela porta e atualiza o passo `publicar` do processo. */
+  /** Registrado pelo orquestrador: começa a equipe da tarefa (ou o agente único) quando o processo chega nela. */
+  definirIniciarEquipe(fn: IniciarEquipe): void {
+    this.iniciarEquipe = fn;
+  }
+
+  /**
+   * "Tentar de novo" (rota do git) publica pela porta e atualiza o passo `publicar` do processo. Revisão nova no PR
+   * acorda o passo com o gatilho `revisao-no-pr`; PR mesclado ou fechado conclui o passo que espera.
+   */
   onModuleInit(): void {
     this.git.definirRepublicar((tarefa) => this.tentarDeNovo(tarefa));
+    this.parar = this.eventos.ouvir((e) => this.aoEvento(e));
+  }
+
+  onModuleDestroy(): void {
+    this.parar?.();
   }
 
   /** Tarefa com processo próprio (`processo.yaml`): o agente tem negados também commit, worktree e branch nova. */
@@ -92,10 +136,56 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     return a.processo.passos.find((p) => p.quem === 'equipe');
   }
 
-  /** Condição `quando` do passo pela tarefa (complexidade e tipo). */
+  /** Condição `quando` do passo pela tarefa: complexidade, tipo e `caminhos` (lugares da tarefa e arquivos já alterados). */
   private roda(tarefaId: string, passo: PassoProcesso): { roda: true } | { roda: false; motivo: string } {
     const { tarefa } = this.tarefas.obter(this.projetoDe(tarefaId), tarefaId);
-    return etapaRoda(passo, { complexidade: tarefa.complexidade, tipo: tarefa.tipo, arquivos: [] });
+    const arquivos = passo.quando?.caminhos ? [...new Set([...this.arquivosDosLocais(tarefa), ...(this.alterados.get(tarefaId) ?? [])])] : [];
+    return etapaRoda(passo, { complexidade: tarefa.complexidade, tipo: tarefa.tipo, arquivos });
+  }
+
+  /** Arquivos dos lugares escolhidos no formulário (pelos nós do grafo de cada projeto). */
+  private arquivosDosLocais(tarefa: Tarefa): string[] {
+    if (!tarefa.locais.length) return [];
+    const porDono = new Map<string, string[]>();
+    for (const l of tarefa.locais) {
+      const dono = l.projetoId ?? tarefa.projetoId;
+      porDono.set(dono, [...(porDono.get(dono) ?? []), l.noId]);
+    }
+    return [...porDono].flatMap(([dono, ids]) =>
+      this.banco
+        .select({ arquivos: nos.arquivos })
+        .from(nos)
+        .where(and(eq(nos.projetoId, dono), inArray(nos.id, ids)))
+        .all()
+        .flatMap((l) => (JSON.parse(l.arquivos) as { caminho: string }[]).map((a) => a.caminho)),
+    );
+  }
+
+  /**
+   * Lê os arquivos que a tarefa já mudou (para as condições `caminhos`): no worktree da tarefa ou, no workspace, em
+   * cada repositório (com e sem o repositório na frente, como nas equipes).
+   */
+  async lembrarArquivos(tarefaId: string): Promise<void> {
+    // Só o processo com alguma condição `caminhos` precisa (o padrão e a maioria não leem o git aqui).
+    if (!this.processo.andamento(tarefaId)?.processo.passos.some((p) => p.quando?.caminhos)) return;
+    const projetoId = this.projetoDe(tarefaId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const pastaDados = dadosDe(this.banco, projeto).relativa;
+    const vazio = { arquivos: [] as { caminho: string }[] };
+    const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
+    const caminhos: string[] = [];
+    if (repos.length) {
+      for (const g of repos) {
+        const { arquivos } = await arquivosAlterados(g.worktree!, pastaDados, g.base).catch(() => vazio);
+        for (const a of arquivos) caminhos.push(`${g.repoId}/${a.caminho}`, a.caminho);
+      }
+    } else if (this.git.temWorktree(tarefaId)) {
+      const raiz = raizDaTarefa(this.banco, tarefaId, projeto.caminho);
+      const { arquivos } = await arquivosAlterados(raiz, pastaDados, this.git.obter(tarefaId)?.base).catch(() => vazio);
+      caminhos.push(...arquivos.map((a) => a.caminho));
+    }
+    this.alterados.set(tarefaId, [...new Set(caminhos)]);
   }
 
   /** O primeiro passo pendente depois do índice `i` cuja condição bate. */
@@ -191,25 +281,51 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
 
   /**
    * Começo da tarefa (Iniciar): congela o processo atual do projeto (de novo, se a tarefa já tinha começado
-   * antes) e começa o primeiro passo que roda. Nesta versão ele precisa ser o passo `equipe`, que quem chamou
-   * roda em seguida; outro passo no começo recusa (409) sem iniciar nada.
+   * antes), guarda como a tarefa foi iniciada e começa o primeiro passo que roda. `equipe`: o passo é a equipe, que
+   * quem chamou roda em seguida (como antes da v0.14). `processo`: outro passo começou (um agente com skill, o
+   * Bayeux, o usuário); a equipe começa quando o processo chegar nela, com o mesmo `inicio`.
    */
-  async comecar(projetoId: string, tarefaId: string): Promise<void> {
+  async comecar(projetoId: string, tarefaId: string, inicio: InicioDaTarefa = { modo: 'aceitar-edicoes' }): Promise<'equipe' | 'processo'> {
     const a = await this.processo.recongelar(projetoId, tarefaId);
+    this.processo.gravarInicio(tarefaId, inicio);
+    this.alterados.delete(tarefaId);
     const primeiro = this.proximoDepois(tarefaId, a, -1);
     this.pularAte(tarefaId, a, -1, primeiro);
-    if (!primeiro) return;
-    if (primeiro.quem !== 'equipe') {
-      this.processo.marcar(tarefaId, primeiro.id, { estado: 'falhou', aviso: AVISO_NAO_SUPORTADO, terminadoEm: new Date().toISOString() });
-      throw new ConflictException({ mensagem: `O processo desta tarefa começa pelo passo "${primeiro.nome}", que esta versão do Bayeux ainda não executa.` });
+    if (!primeiro) return 'equipe';
+    if (primeiro.quem === 'equipe') {
+      this.iniciarPasso(tarefaId, primeiro.id, 'rodando');
+      return 'equipe';
     }
-    this.iniciarPasso(tarefaId, primeiro.id, 'rodando');
+    await this.comecarPasso(tarefaId, primeiro);
+    return 'processo';
   }
 
+  /** O passo começa (rodada nova) e a tarefa vai para a coluna que ele declara. */
   private iniciarPasso(tarefaId: string, passoId: string, estado: 'rodando' | 'aguardando-usuario'): void {
     const a = this.processo.andamento(tarefaId)!;
     const atual = this.estadoDe(a, passoId);
     this.processo.marcar(tarefaId, passoId, { estado, rodadas: atual.rodadas + 1, iniciadoEm: new Date().toISOString(), terminadoEm: null, aviso: null });
+    const passo = this.passoDe(a, passoId);
+    if (passo.coluna) this.porNaColuna(tarefaId, passo, passo.coluna);
+  }
+
+  /**
+   * Coluna do passo (`coluna` ao começar, `colunaAoTerminar` ao terminar), autorizada ao aprovar o processo: muda no
+   * quadro da tarefa (e no board, pela sincronização) com origem `sistema`. Coluna que não existe vira aviso no passo.
+   */
+  private porNaColuna(tarefaId: string, passo: PassoProcesso, nome: string): void {
+    try {
+      this.quadros.moverPorNome(this.projetoDe(tarefaId), tarefaId, nome, 'sistema');
+    } catch (erro) {
+      const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+      this.processo.marcar(tarefaId, passo.id, { aviso: `A coluna "${nome}" não foi posta: ${mensagem}` });
+    }
+  }
+
+  /** O passo falhou: a tarefa espera o usuário com o aviso ("Continuar" refaz o passo). */
+  private async falhar(tarefaId: string, passo: PassoProcesso, aviso: string): Promise<void> {
+    this.processo.marcar(tarefaId, passo.id, { estado: 'falhou', aviso, terminadoEm: new Date().toISOString() });
+    await this.tarefas.mudarStatus(this.projetoDe(tarefaId), tarefaId, 'aguardando', 'sistema', `${passo.nome}: ${aviso}`).catch(() => undefined);
   }
 
   /** Marca como pulados os passos pendentes entre `i` (exclusivo) e `ate` cuja condição não bate. */
@@ -223,12 +339,20 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
 
   /** Um passo terminou: guarda o resultado e começa o próximo que roda (ou fecha o processo). */
   async aoFimDoPasso(tarefaId: string, passoId: string, resultado: 'concluido' | 'falhou', aviso?: string): Promise<void> {
+    // Passo que escreve: os arquivos mudados contam nas condições `caminhos` dos próximos. Lidos antes de marcar o fim,
+    // para o fim deste passo e o começo do próximo não terem uma espera no meio (a aprovação pode chegar nela).
+    const antes = this.processo.andamento(tarefaId);
+    const escreve = antes?.processo.passos.find((p) => p.id === passoId);
+    if (resultado === 'concluido' && (escreve?.quem === 'equipe' || escreve?.quem === 'agente')) await this.lembrarArquivos(tarefaId).catch(() => undefined);
     const a = this.processo.andamento(tarefaId);
     if (!a) return;
     // Só o passo da vez termina (o fim da equipe pode chegar depois de o usuário já ter aprovado).
     if (!ESTADOS_NA_VEZ.includes(this.estadoDe(a, passoId).estado)) return;
-    this.processo.marcar(tarefaId, passoId, { estado: resultado, terminadoEm: new Date().toISOString(), aviso: aviso ?? null });
+    // Sem aviso novo, fica o desta rodada (ex.: a coluna que não existe no quadro).
+    this.processo.marcar(tarefaId, passoId, { estado: resultado, terminadoEm: new Date().toISOString(), aviso: aviso ?? this.estadoDe(a, passoId).aviso });
     if (resultado === 'falhou') return;
+    const passo = this.passoDe(a, passoId);
+    if (passo.colunaAoTerminar) this.porNaColuna(tarefaId, passo, passo.colunaAoTerminar);
     await this.seguir(tarefaId, a.processo.passos.findIndex((p) => p.id === passoId));
   }
 
@@ -244,11 +368,61 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  private async comecarPasso(tarefaId: string, passo: PassoProcesso): Promise<void> {
+  private async comecarPasso(tarefaId: string, passo: PassoProcesso, revisao?: { numero: number; itens: ItemRevisao[] }): Promise<void> {
     const projetoId = this.projetoDe(tarefaId);
+    // Gatilho `revisao-no-pr`: o passo espera a revisão de outra pessoa no PR (o polling do PR o acorda).
+    if (passo.gatilho && !revisao) {
+      this.processo.marcar(tarefaId, passo.id, { estado: 'esperando-gatilho', terminadoEm: null, aviso: null });
+      return;
+    }
     if (passo.quem === 'equipe') {
-      // A equipe só volta por um pedido de ajustes (`voltarParaEquipe`); daqui para a frente não há como acordá-la.
-      return this.naoSuportado(projetoId, tarefaId, passo);
+      // A equipe depois de outro passo: o orquestrador (ou o agente único) começa como o usuário a iniciou.
+      if (!this.iniciarEquipe) return this.naoSuportado(projetoId, tarefaId, passo);
+      this.iniciarPasso(tarefaId, passo.id, 'rodando');
+      try {
+        await this.iniciarEquipe(projetoId, tarefaId, this.processo.inicio(tarefaId));
+      } catch (erro) {
+        await this.falhar(tarefaId, passo, this.mensagemDe(erro));
+      }
+      return;
+    }
+    if (passo.quem === 'agente') {
+      this.iniciarPasso(tarefaId, passo.id, 'rodando');
+      const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+      if (tarefa.status !== 'trabalhando') await this.tarefas.mudarStatus(projetoId, tarefaId, 'trabalhando', 'sistema', `Passo ${passo.nome}.`).catch(() => undefined);
+      try {
+        await this.sessoes.iniciarPasso(projetoId, tarefaId, passo.id, mensagemDoPasso(tarefa, revisao));
+      } catch (erro) {
+        await this.falhar(tarefaId, passo, this.mensagemDe(erro));
+      }
+      return;
+    }
+    if (passo.quem === 'bayeux' && passo.acao === 'preparar-git') {
+      this.iniciarPasso(tarefaId, passo.id, 'rodando');
+      let aviso: string | undefined;
+      try {
+        // Branch pelo `modeloBranch` e worktree na pasta da tarefa (ou um por repositório, no workspace).
+        const preparo = await this.git.preparar(this.tarefas.obter(projetoId, tarefaId).tarefa);
+        const sessaoId = this.sessoes.sessaoDaVez(projetoId, tarefaId);
+        if (sessaoId) for (const a of preparo.avisos) this.sessoes.avisar(sessaoId, a);
+        if (!this.git.temWorktree(tarefaId)) aviso = 'O projeto não usa git (ou o worktree está desligado): a tarefa segue na pasta do projeto.';
+      } catch (erro) {
+        await this.falhar(tarefaId, passo, this.mensagemDe(erro));
+        return;
+      }
+      return this.aoFimDoPasso(tarefaId, passo.id, 'concluido', aviso);
+    }
+    if (passo.quem === 'bayeux' && passo.acao === 'tirar-rascunho') {
+      this.iniciarPasso(tarefaId, passo.id, 'rodando');
+      try {
+        // Pela porta: com a trava ligada, só com a aprovação ainda valendo (a mesma regra do `publicar`).
+        await this.porta.tirarRascunho(this.tarefas.obter(projetoId, tarefaId).tarefa, passo);
+      } catch (erro) {
+        if (erro instanceof EntregaMudou) throw erro;
+        await this.falhar(tarefaId, passo, this.mensagemDe(erro));
+        return;
+      }
+      return this.aoFimDoPasso(tarefaId, passo.id, 'concluido');
     }
     if (passo.quem === 'usuario' && passo.acao === 'aprovar-entrega') {
       this.iniciarPasso(tarefaId, passo.id, 'aguardando-usuario');
@@ -272,7 +446,11 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     return this.naoSuportado(projetoId, tarefaId, passo);
   }
 
-  /** Passos `agente` e os outros `bayeux` chegam na Task 6: por ora a tarefa espera o usuário com o aviso. */
+  private mensagemDe(erro: unknown): string {
+    return erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+  }
+
+  /** Passo que esta versão não sabe rodar: a tarefa espera o usuário com o aviso. */
   private async naoSuportado(projetoId: string, tarefaId: string, passo: PassoProcesso): Promise<void> {
     this.processo.marcar(tarefaId, passo.id, { estado: 'falhou', aviso: AVISO_NAO_SUPORTADO, terminadoEm: new Date().toISOString() });
     await this.tarefas.mudarStatus(projetoId, tarefaId, 'aguardando', 'sistema', `${passo.nome}: ${AVISO_NAO_SUPORTADO}`).catch(() => undefined);
@@ -425,6 +603,146 @@ export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
     const a = this.processo.andamento(tarefaId);
     const equipe = a && this.passoEquipe(a);
     if (equipe) await this.aoFimDoPasso(tarefaId, equipe.id, 'concluido');
+  }
+
+  // ── Passos `agente` (v0.14) ─────────────────────────────────────────────────
+
+  /** O passo do processo congelado na tarefa (para a conversa do passo montar o prompt). */
+  passoDaTarefa(tarefaId: string, passoId: string): PassoProcesso | null {
+    const a = this.processo.andamento(tarefaId);
+    return a?.processo.passos.find((p) => p.id === passoId) ?? null;
+  }
+
+  /** Rodada do passo (1 na primeira vez que ele roda). */
+  rodadaDoPasso(tarefaId: string, passoId: string): number {
+    return Math.max(1, this.processo.andamento(tarefaId)?.passos.find((p) => p.id === passoId)?.rodadas ?? 1);
+  }
+
+  /** Como a tarefa foi iniciada (modo e conta da conversa do passo). */
+  inicio(tarefaId: string): InicioDaTarefa {
+    return this.processo.inicio(tarefaId);
+  }
+
+  /**
+   * O passo roda antes do `preparar-git` (há um depois dele) e a tarefa ainda não tem worktree: a conversa fica na pasta
+   * do projeto, só lendo, e o git da tarefa não é preparado.
+   */
+  antesDoGit(tarefaId: string, passoId: string, conferirWorktree = true): boolean {
+    const a = this.processo.andamento(tarefaId);
+    if (!a || (conferirWorktree && this.git.temWorktree(tarefaId))) return false;
+    const i = a.processo.passos.findIndex((p) => p.id === passoId);
+    return i >= 0 && a.processo.passos.slice(i + 1).some((p) => p.acao === 'preparar-git');
+  }
+
+  /** A equipe (ou o agente único) é a vez do processo: a conversa da vez é a dela, não a de um passo `agente`. */
+  equipeNaVez(tarefaId: string): boolean {
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    return !a || !equipe || this.estadoDe(a, equipe.id).estado === 'rodando';
+  }
+
+  /**
+   * A vez da conversa de um passo `agente` terminou. Concluiu ou entregou: o passo termina e o processo segue (o passo
+   * com gatilho volta a esperar a próxima revisão, ou leva a correção à aprovação). Sem concluir: o passo falha e a
+   * tarefa espera o usuário; uma mensagem na conversa faz o agente continuar, e o fim dessa vez conclui o passo.
+   */
+  async aoFimDaVezDoPasso(tarefaId: string, passoId: string, desfecho: DesfechoPasso, resultado: 'sucesso' | 'erro' | 'interrompida'): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    const passo = a?.processo.passos.find((p) => p.id === passoId);
+    if (!a || !passo) return;
+    const i = a.processo.passos.indexOf(passo);
+    // Um passo seguinte já andou: esta conversa ficou para trás.
+    if (a.passos.slice(i + 1).some((p) => p.estado !== 'pendente' && p.estado !== 'pulado')) return;
+    const estado = this.estadoDe(a, passoId).estado;
+    if (estado !== 'rodando' && !(estado === 'falhou' && desfecho && resultado === 'sucesso')) return;
+    if (resultado !== 'sucesso' || !desfecho) {
+      if (resultado === 'erro') this.processo.marcar(tarefaId, passoId, { estado: 'falhou', aviso: 'O agente falhou.', terminadoEm: new Date().toISOString() });
+      else if (estado === 'rodando') {
+        await this.falhar(
+          tarefaId,
+          passo,
+          resultado === 'interrompida'
+            ? 'O agente foi interrompido. Envie uma mensagem na conversa para ele continuar o passo.'
+            : 'O agente terminou a vez sem concluir o passo (`concluir_etapa` ou `entregar_para_revisao`). Envie uma mensagem na conversa para ele continuar.',
+        );
+      }
+      return;
+    }
+    if (estado === 'falhou') this.processo.marcar(tarefaId, passoId, { estado: 'rodando', aviso: null, terminadoEm: null });
+    if (passo.gatilho) return this.fimDaRodadaDoGatilho(tarefaId, passo, desfecho);
+    await this.aoFimDoPasso(tarefaId, passoId, 'concluido');
+  }
+
+  /**
+   * Fim de uma rodada do passo com gatilho: com correção entregue, ela vai ao `aprovar-entrega` seguinte ou, sem um,
+   * ao último antes dele (o `publicar` depois dele manda a correção ao mesmo PR, e o passo volta a esperar). Sem
+   * correção, o passo espera a próxima revisão; com o PR já fechado, conclui.
+   */
+  private async fimDaRodadaDoGatilho(tarefaId: string, passo: PassoProcesso, desfecho: DesfechoPasso): Promise<void> {
+    const a = this.processo.andamento(tarefaId)!;
+    const i = a.processo.passos.indexOf(this.passoDe(a, passo.id));
+    if (desfecho === 'entregue') {
+      if (this.proximoDepois(tarefaId, a, i)?.acao === 'aprovar-entrega') return this.aoFimDoPasso(tarefaId, passo.id, 'concluido');
+      const j = a.processo.passos.slice(0, i).map((p) => p.acao).lastIndexOf('aprovar-entrega');
+      if (j >= 0) {
+        this.processo.marcar(tarefaId, passo.id, { estado: 'concluido', terminadoEm: new Date().toISOString() });
+        await this.lembrarArquivos(tarefaId).catch(() => undefined);
+        this.reabrirDesde(tarefaId, this.processo.andamento(tarefaId)!, j);
+        return this.comecarPasso(tarefaId, a.processo.passos[j]!);
+      }
+    }
+    const projetoId = this.projetoDe(tarefaId);
+    if (!this.temPrAberto(this.tarefas.obter(projetoId, tarefaId).tarefa)) return this.aoFimDoPasso(tarefaId, passo.id, 'concluido');
+    this.processo.marcar(tarefaId, passo.id, { estado: 'esperando-gatilho', terminadoEm: new Date().toISOString() });
+    if (this.tarefas.obter(projetoId, tarefaId).tarefa.status !== 'pronto') {
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'pronto', 'sistema', `${passo.nome}: o processo espera a próxima revisão no PR.`).catch(() => undefined);
+    }
+  }
+
+  private temPrAberto(tarefa: Tarefa): boolean {
+    return [this.git.obter(tarefa.id), ...this.git.dosRepositorios(tarefa)].some((g) => g?.pr?.estado === 'aberto');
+  }
+
+  private aoEvento(e: Evento): void {
+    if (e.tipo === 'pr.revisao-nova') {
+      this.fila.rodar(e.tarefaId, () => this.aoRevisaoNova(e)).catch((erro: unknown) => this.logger.error(`Gatilho do PR: ${(erro as Error).message}`));
+    } else if (e.tipo === 'tarefa.git' && e.git.pr && e.git.pr.estado !== 'aberto') {
+      this.fila.rodar(e.tarefaId, () => this.aoPrFechado(e.tarefaId)).catch((erro: unknown) => this.logger.error(`PR fechado: ${(erro as Error).message}`));
+    }
+  }
+
+  /**
+   * Revisão ou comentário novo de outra pessoa no PR (o `pr.service` já filtrou os do Bayeux): o passo que espera o
+   * gatilho começa, com a revisão citada como dado. Com ele já rodando, a revisão vai para a mesma conversa (sem abrir
+   * outra). Mudança vinda do board nunca chega aqui (D-024).
+   */
+  private async aoRevisaoNova(e: Extract<Evento, { tipo: 'pr.revisao-nova' }>): Promise<void> {
+    const a = this.processo.andamento(e.tarefaId);
+    if (!a) return;
+    const passo = a.processo.passos.find((p) => p.gatilho === 'revisao-no-pr' && ['esperando-gatilho', 'rodando'].includes(this.estadoDe(a, p.id).estado));
+    if (!passo) return;
+    const itens: ItemRevisao[] = e.itens.map((i) => ({
+      autor: loginSeguro(i.novidade.autor),
+      acao: ACAO_DA_NOVIDADE(i.novidade),
+      caminho: i.novidade.caminho ? caminhoSeguro(i.novidade.caminho) : null,
+      corpo: i.corpo,
+    }));
+    if (this.estadoDe(a, passo.id).estado === 'rodando') {
+      const sessaoId = this.sessoes.sessaoDoPasso(e.tarefaId, passo.id);
+      if (sessaoId) await this.sessoes.lembrar(sessaoId, textoDaRevisao(e.numero, itens));
+      return;
+    }
+    await this.comecarPasso(e.tarefaId, passo, { numero: e.numero, itens });
+  }
+
+  /** PR mesclado ou fechado (todos os da tarefa): o passo que espera o gatilho termina. O que está rodando termina no fim da vez. */
+  private async aoPrFechado(tarefaId: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return;
+    if (this.temPrAberto(this.tarefas.obter(this.projetoDe(tarefaId), tarefaId).tarefa)) return;
+    for (const p of a.processo.passos) {
+      if (p.gatilho && this.estadoDe(this.processo.andamento(tarefaId)!, p.id).estado === 'esperando-gatilho') await this.aoFimDoPasso(tarefaId, p.id, 'concluido');
+    }
   }
 
   // ── Passo `publicar` ────────────────────────────────────────────────────────

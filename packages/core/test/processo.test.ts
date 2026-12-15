@@ -143,3 +143,19 @@ describe('processo de entrega', () => {
     expect(Evento.safeParse({ tipo: 'board.issues-novas', projetoId: id, quadroId: id, issues: [{ repo: 'a/b', numero: 1, titulo: 't', url: 'https://x' }] }).success).toBe(true);
   });
 });
+
+describe('passo que muda o código depois da aprovação', () => {
+  it('agente ou equipe entre aprovar-entrega e a publicação com trava vira aviso', () => {
+    const ap = passo('ap', { quem: 'usuario', acao: 'aprovar-entrega' });
+    const pub = passo('pub', { quem: 'bayeux', acao: 'publicar' });
+    const meio = passo('meio', { quem: 'agente', skill: 'wave-entregar' });
+    const r = validarProcesso(com([passo('codigo', { quem: 'equipe' }), ap, meio, pub]), ctx);
+    expect(r.erros).toEqual([]);
+    expect(r.avisos).toContain('passos.2.meio: este passo muda o código depois da aprovação; a publicação vai pedir aprovação de novo.');
+    // Antes da aprovação, depois da publicação ou com a trava desligada na publicação: sem aviso.
+    const semAviso = (ps: ReturnType<typeof passo>[]) => validarProcesso(com(ps), ctx).avisos.filter((a) => a.includes('depois da aprovação'));
+    expect(semAviso([meio, ap, pub])).toEqual([]);
+    expect(semAviso([ap, pub, passo('rev', { quem: 'agente', skill: 'wave-entregar', gatilho: 'revisao-no-pr' })])).toEqual([]);
+    expect(semAviso([ap, meio, passo('pub', { quem: 'bayeux', acao: 'publicar', trava: false })])).toEqual([]);
+  });
+});

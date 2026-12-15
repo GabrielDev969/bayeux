@@ -114,6 +114,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
 
   onModuleInit(): void {
     this.sessoes.definirGanchos(this);
+    // Processo de entrega (v0.14): o passo `equipe` depois de outro passo começa a equipe (ou o agente único) daqui.
+    this.execucao.definirIniciarEquipe((projetoId, tarefaId, inicio) => this.iniciarNoProcesso(projetoId, tarefaId, inicio));
     // Depois de reiniciar, nada está rodando: quem rodava espera o usuário (como as sessões); as pausas voltam a contar.
     const agora = new Date().toISOString();
     for (const o of this.banco.select().from(orquestracoes).where(eq(orquestracoes.estado, 'rodando')).all()) {
@@ -171,8 +173,32 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new NotFoundException({ mensagem: 'Conta não encontrada.' });
     const contaId = this.contas.resolver(corpo.contaId, tarefa.contaId, projeto.contaId ?? null);
-    // Processo de entrega (v0.14): congela o processo na tarefa e começa o passo `equipe` (esta orquestração).
-    await this.execucao.comecar(projetoId, tarefaId);
+    // Processo de entrega (v0.14): congela o processo na tarefa e começa o primeiro passo. Sendo a equipe, é esta
+    // orquestração; sendo outro, a equipe começa quando o processo chegar nela, como foi iniciada aqui.
+    const comeco = await this.execucao.comecar(projetoId, tarefaId, {
+      ...(corpo.equipe ? { equipe: corpo.equipe } : {}),
+      modo: corpo.modo,
+      ...(corpo.contaId ? { contaId: corpo.contaId } : {}),
+    });
+    if (comeco === 'processo') return { orquestracao: null, sessao: this.sessoes.detalheDaVez(projetoId, tarefaId) };
+    return this.criarOrquestracao(projetoId, tarefaId, equipe, corpo.modo, contaId);
+  }
+
+  /** O passo `equipe` do processo, depois de outro passo: a equipe (ou o agente único) começa como o usuário iniciou. */
+  private async iniciarNoProcesso(projetoId: string, tarefaId: string, inicio: { equipe?: string; modo: IniciarTarefa['modo']; contaId?: string }): Promise<void> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const daTarefa = await this.equipes.daTarefa(tarefa, inicio.equipe);
+    if (!daTarefa) {
+      await this.sessoes.iniciarEquipeUnica(projetoId, tarefaId, inicio.modo, inicio.contaId);
+      return;
+    }
+    const contaId = this.contas.resolver(inicio.contaId, tarefa.contaId, projeto.contaId ?? null);
+    await this.criarOrquestracao(projetoId, tarefaId, expandirPorRepositorio(daTarefa, tarefa.repositorios), inicio.modo, contaId);
+  }
+
+  /** Grava a orquestração na fila do orquestrador, com as etapas da equipe na tarefa, e admite. */
+  private async criarOrquestracao(projetoId: string, tarefaId: string, equipe: Equipe, modo: IniciarTarefa['modo'], contaId: string): Promise<IniciarResposta> {
     const agora = new Date().toISOString();
     const valores = {
       projetoId,
@@ -189,7 +215,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       filaDesde: agora,
       retomarEm: null,
       aviso: null,
-      modo: corpo.modo,
+      modo,
       contaId,
       criadaEm: agora,
       atualizadaEm: agora,

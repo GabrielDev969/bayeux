@@ -10,6 +10,8 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import {
+  AGENTE_EXECUTOR_SKILL,
+  AGENTE_UNICO,
   atividadeParada,
   type AtividadeSessao,
   type CorrigirPeloPr,
@@ -42,12 +44,12 @@ import {
 } from '@bayeux/core';
 import { definirFerramentas, ErroFerramenta, type ContextoCamposIssue, type ContextoFerramentas } from '@bayeux/mcp-server';
 import { somarUso, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao, type UsoAcumulado } from '@bayeux/providers';
-import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { join, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { mensagens, orquestracoes, perguntas, sessoes, tarefas } from '../banco/schema';
-import { gravar } from '../comum/arquivos';
+import { gravar, lerTexto } from '../comum/arquivos';
 import { buscarProjeto, dadosDe, vizinhosParaLeitura } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EFFORT } from '../instrucoes/claude-code';
@@ -61,9 +63,10 @@ import { linhasGit, raizDaTarefa } from '../git/linha';
 import { PrService } from '../git/pr.service';
 import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
 import { QuadrosService } from '../quadros/quadros.service';
-import { ExecucaoService } from '../processo/execucao.service';
+import { ExecucaoService, type DesfechoPasso } from '../processo/execucao.service';
 import { PortaGithubService } from '../processo/porta-github.service';
-import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
+import { ferramentasPermitidas, resolverAgente } from './agentes-equipe';
+import { ARQUIVO_RESUMO_SESSAO, entregavelDoPasso, mensagemInicial, promptDoFluxo, promptDoPasso } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
@@ -341,6 +344,15 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       abrirEntrega: (projetoId, tarefaId) => this.abrirEntrega(projetoId, tarefaId),
       perguntarConfirmacao: (projetoId, tarefaId, passo, texto, opcoes) => this.perguntarConfirmacao(projetoId, tarefaId, passo, texto, opcoes),
       devolverAjustes: (projetoId, tarefaId, motivo) => this.devolverAjustes(projetoId, tarefaId, motivo),
+      iniciarPasso: (projetoId, tarefaId, passoId, mensagem) => this.iniciarPasso(projetoId, tarefaId, passoId, mensagem),
+      sessaoDoPasso: (tarefaId, passoId) =>
+        this.banco
+          .select({ id: sessoes.id })
+          .from(sessoes)
+          .where(and(eq(sessoes.tarefaId, tarefaId), eq(sessoes.passo, passoId)))
+          .orderBy(desc(sessoes.criadaEm), desc(sql`rowid`))
+          .get()?.id ?? null,
+      lembrar: (sessaoId, texto) => this.lembrar(sessaoId, texto),
       perguntarGithub: async (projetoId, tarefaId, conteudo) => {
         const linha = this.linhaDaTarefa(projetoId, tarefaId);
         if (!linha) return null;
@@ -507,6 +519,70 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     return paraSessao(this.linha(id));
   }
 
+  /**
+   * Conversa nova de um passo `agente` do processo de entrega (v0.14): o agente do passo (padrão: o embutido
+   * `executor-de-skill`), com o prompt do passo (skill, provas e o aviso do Bayeux). Antes do `preparar-git`, roda na
+   * pasta do projeto só com as ferramentas de leitura e as do Bayeux, sem preparar o git. A vez começa na hora.
+   */
+  async iniciarPasso(projetoId: string, tarefaId: string, passoId: string, mensagem: string): Promise<string> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const passo = this.execucao.passoDaTarefa(tarefaId, passoId);
+    if (!passo) throw new NotFoundException({ mensagem: `O passo "${passoId}" não existe no processo desta tarefa.` });
+    const agente = await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, passo.agente ?? AGENTE_EXECUTOR_SKILL);
+    if (!agente) throw new BadRequestException({ mensagem: `O agente "${passo.agente}" do passo ${passo.nome} não existe no projeto.` });
+    const inicio = this.execucao.inicio(tarefaId);
+    const contaId = this.contas.resolver(inicio.contaId, tarefa.contaId, projeto.contaId ?? null);
+    const rota = rotear(tarefa.complexidade, tarefa);
+    const fixos: Fixos = { modelo: agente.modelo ?? rota.modelo, esforco: agente.esforco ?? rota.esforco };
+    const preparo = this.execucao.antesDoGit(tarefaId, passoId) ? { raiz: projeto.caminho, raizes: {}, avisos: [] as string[] } : await this.git.preparar(tarefa);
+    const id = randomUUID();
+    const rodada = this.execucao.rodadaDoPasso(tarefaId, passoId);
+    const linhaPrevia = { id, etapa: null, agente: agente.id, passo: passoId } as LinhaSessao;
+    const opts = await this.opcoes(id, preparo.raiz, tarefa, [], inicio.modo, contaId, fixos, {}, linhaPrevia);
+    const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
+      this.paraCwd.delete(id);
+      throw erro;
+    });
+    const agora = new Date().toISOString();
+    this.banco
+      .insert(sessoes)
+      .values({
+        id,
+        tarefaId,
+        projetoId,
+        provedor: this.provedor.id,
+        sessaoExterna: externa.id,
+        estado: 'ociosa',
+        modo: inicio.modo,
+        contaId,
+        modelo: fixos.modelo,
+        esforco: fixos.esforco,
+        agente: agente.id,
+        passo: passoId,
+        rodada: Math.max(1, rodada),
+        criadaEm: agora,
+        atualizadaEm: agora,
+      })
+      .run();
+    this.registradas.add(externa.id);
+    this.gravarMensagem(id, {
+      papel: 'sistema',
+      nivel: 'info',
+      texto: `Passo ${passo.nome} do processo de entrega${passo.skill ? `, com a skill ${passo.skill}` : ''}.${preparo.raiz === projeto.caminho && this.execucao.antesDoGit(tarefaId, passoId) ? ' Antes do git da tarefa: o agente só lê a pasta do projeto.' : ''}`,
+    });
+    for (const aviso of preparo.avisos) this.gravarMensagem(id, { papel: 'sistema', nivel: 'info', texto: aviso });
+    this.gravarMensagem(id, { papel: 'usuario', texto: mensagem });
+    this.comecarVez(id, mensagem);
+    return id;
+  }
+
+  /** A conversa da vez da tarefa, se houver (resposta do "Iniciar" quando o processo começa por outro passo). */
+  detalheDaVez(projetoId: string, tarefaId: string): SessaoDetalhe | null {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    return linha ? this.detalhe(linha) : null;
+  }
+
   /** Nova rodada numa conversa que já existe (retorno que retoma a execução). */
   marcarRodada(sessaoId: string, rodada: number): void {
     this.banco.update(sessoes).set({ rodada, atualizadaEm: new Date().toISOString() }).where(eq(sessoes.id, sessaoId)).run();
@@ -543,12 +619,25 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     }
     this.iniciando.add(tarefaId);
     try {
-      // Processo de entrega (v0.14): congela e começa o passo `equipe`, que aqui é o agente único.
-      await this.execucao.comecar(projetoId, tarefaId);
+      // Processo de entrega (v0.14): congela e começa o primeiro passo. Sendo a equipe, aqui é o agente único; sendo
+      // outro, o agente único começa quando o processo chegar no passo `equipe`.
+      const comeco = await this.execucao.comecar(projetoId, tarefaId, { equipe: AGENTE_UNICO, modo, ...(contaEscolhida ? { contaId: contaEscolhida } : {}) });
+      if (comeco === 'processo') {
+        const vez = this.detalheDaVez(projetoId, tarefaId);
+        if (!vez) throw new ConflictException({ mensagem: `${tarefa.codigo} começou pelo processo de entrega; acompanhe os passos na tarefa.` });
+        return vez;
+      }
       return await this.iniciarAgenteUnico(projeto, tarefa, modo, contaEscolhida);
     } finally {
       this.iniciando.delete(tarefaId);
     }
+  }
+
+  /** O passo `equipe` do processo, depois de outro passo, é o agente único (a tarefa já tem conversas de passos). */
+  async iniciarEquipeUnica(projetoId: string, tarefaId: string, modo: ModoPermissao, contaEscolhida?: string): Promise<SessaoDetalhe> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    return this.iniciarAgenteUnico(projeto, tarefa, modo, contaEscolhida);
   }
 
   private async iniciarAgenteUnico(
@@ -984,7 +1073,9 @@ ${r.resumo}
       // Conversa de tarefa com branch: retoma no worktree (recriado se foi removido depois do merge).
       // Conversas de antes da v0.9 continuam na pasta do projeto (o Claude Code guarda a sessão por pasta).
       // A cópia de uma etapa para um repositório (v0.12) retoma no worktree dele, onde ela começou.
-      const raiz = linhasGit(this.banco, linha.tarefaId).length ? raizDaEtapa(await this.git.preparar(tarefa), linha.etapa) : projeto.caminho;
+      // O passo `agente` de antes do `preparar-git` (v0.14) retoma na pasta do projeto, onde começou.
+      const antesDoGit = !!linha.passo && this.execucao.antesDoGit(linha.tarefaId, linha.passo, false);
+      const raiz = !antesDoGit && linhasGit(this.banco, linha.tarefaId).length ? raizDaEtapa(await this.git.preparar(tarefa), linha.etapa) : projeto.caminho;
       const regras = JSON.parse(linha.regrasPermissao) as RegraPermissao[];
       await this.provedor.retomarSessao(
         linha.sessaoExterna,
@@ -1044,7 +1135,15 @@ ${r.resumo}
         // Processo de entrega (v0.14): se o agente entregou nesta vez e a equipe não está rodando (agente único,
         // ou conversa com a equipe já concluída), o passo `equipe` termina aqui.
         const peloProcesso = () => {
-          if (!linha || this.encerrando || resultado !== 'sucesso' || this.vivas.has(sessaoId)) return;
+          if (!linha || this.encerrando || this.vivas.has(sessaoId)) return;
+          // Conversa de um passo `agente` (v0.14): o processo decide pelo desfecho (concluiu, entregou ou nada).
+          if (linha.passo) {
+            this.execucao
+              .aoFimDaVezDoPasso(linha.tarefaId, linha.passo, (linha.resultado as DesfechoPasso) ?? null, resultado)
+              .catch((erro: unknown) => this.logger.error(`Processo: ${(erro as Error).message}`));
+            return;
+          }
+          if (resultado !== 'sucesso') return;
           const orq = this.banco.select({ estado: orquestracoes.estado }).from(orquestracoes).where(eq(orquestracoes.tarefaId, linha.tarefaId)).get();
           if (linha.etapa && orq?.estado === 'rodando') return;
           this.execucao.aoFimDaVez(linha.projetoId, linha.tarefaId).catch((erro: unknown) => this.logger.error(`Processo: ${(erro as Error).message}`));
@@ -1345,9 +1444,10 @@ ${r.resumo}
     const vizinhos = vizinhosParaLeitura(this.banco, projeto).filter((v) => !adicionais.includes(v));
     if (doWorkspace) this.paraCwd.set(sessaoId, tradutorParaCwd(projeto.caminho, raiz, [tarefa.pasta, pastaDados, '.claude/skills']));
     else this.paraCwd.delete(sessaoId);
-    const equipe = linha?.etapa && this.ganchos ? await this.ganchos.configDaSessao(linha as LinhaSessao, vista) : null;
+    const equipe = linha?.etapa && this.ganchos ? await this.ganchos.configDaSessao(linha as LinhaSessao, vista) : linha?.passo ? await this.configDoPasso(linha.passo, linha.agente ?? null, tarefa, vista, raiz) : null;
     return {
       ...(linha?.etapa ? { etapa: linha.etapa, ...(linha.agente ? { agente: linha.agente } : {}) } : {}),
+      ...(linha?.passo ? { passo: linha.passo, ...(linha.agente ? { agente: linha.agente } : {}) } : {}),
       ...(equipe?.ferramentasPermitidas ? { ferramentasPermitidas: equipe.ferramentasPermitidas } : {}),
       ...(equipe?.maxTurnos ? { maxTurnos: equipe.maxTurnos } : {}),
       ...(fixos.modelo ? { modelo: fixos.modelo } : {}),
@@ -1367,6 +1467,24 @@ ${r.resumo}
       ferramentas: definirFerramentas(this.contexto(sessaoId, doWorkspace ? projeto.caminho : raiz, tarefa, raiz)),
       regrasPermissao: [...regras],
       modo,
+    };
+  }
+
+  /**
+   * Prompt e ferramentas da conversa de um passo `agente` (v0.14). Na pasta do projeto (antes do `preparar-git`), só as
+   * ferramentas de leitura do agente; no worktree, as de escrita. As do Bayeux ficam sempre.
+   */
+  private async configDoPasso(passoId: string, agenteId: string | null, tarefa: Tarefa, vista: Tarefa, raiz: string): Promise<{ promptSistema: string; ferramentasPermitidas?: string[]; maxTurnos?: number; mcps?: string[] }> {
+    const passo = this.execucao.passoDaTarefa(tarefa.id, passoId);
+    if (!passo) throw new NotFoundException({ mensagem: `O passo "${passoId}" não existe no processo desta tarefa.` });
+    const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+    const agente = await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, agenteId ?? passo.agente ?? AGENTE_EXECUTOR_SKILL);
+    const naPasta = raiz === projeto.caminho && this.execucao.antesDoGit(tarefa.id, passoId, false);
+    const permitidas = agente ? ferramentasPermitidas(naPasta ? 'leitura' : 'escrita', agente) : naPasta ? ['Read', 'Grep', 'Glob'] : undefined;
+    const prompt = promptDoPasso(vista, passo, naPasta ? null : this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId), this.quadros.nomesDasColunas(tarefa.projetoId, tarefa.id));
+    return {
+      promptSistema: agente?.instrucoes ? `${prompt}\n\n## Instruções do agente\n${agente.instrucoes}\n` : prompt,
+      ...(permitidas ? { ferramentasPermitidas: permitidas } : {}),
     };
   }
 
@@ -1420,6 +1538,17 @@ ${r.resumo}
       },
       concluirEtapa: async (arquivo, extra) => {
         const linha = this.linha(sessaoId);
+        // Passo `agente` do processo (v0.14): o entregável é `passo-<id>.md`, na pasta da tarefa.
+        if (linha.passo) {
+          const esperado = entregavelDoPasso(linha.passo);
+          if (arquivo.replace(/^.*\//, '') !== esperado) throw new ErroFerramenta(`Você roda o passo ${linha.passo} do processo: conclua com ${esperado}.`);
+          const caminho = `${tarefa.pasta}/${esperado}`;
+          if (extra.conteudo?.trim()) await gravar(raiz, caminho, extra.conteudo.endsWith('\n') ? extra.conteudo : `${extra.conteudo}\n`).catch(comoErroDaFerramenta);
+          if (!(await lerTexto(raiz, caminho))?.trim()) throw new ErroFerramenta(`Escreva o entregável em ${caminho} (ou mande \`conteudo\`) antes de concluir o passo.`);
+          // Entregar vale mais que concluir: a entrega já substituiu a gravada.
+          if (linha.resultado !== 'entregue') this.banco.update(sessoes).set({ resultado: 'concluido' }).where(eq(sessoes.id, sessaoId)).run();
+          return this.traduzir(sessaoId, `Passo concluído: ${caminho}. Termine sua vez com um resumo curto: o Bayeux segue para o próximo passo do processo.`);
+        }
         const papel = this.daEquipe(linha)?.papelDaEtapa(linha) ?? null;
         const etapaDaSessao = linha.etapa === null ? null : NomeEtapa.parse(linha.etapa);
         // Tarefa com vários repositórios (v0.12): o julgamento diz quais reprovou.
@@ -1495,7 +1624,10 @@ ${r.resumo}
         await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_ENTREGA_JSON}`, `${JSON.stringify({ ...entrega, ...alterados }, null, 2)}\n`).catch(comoErroDaFerramenta);
         // Processo de entrega (v0.14): a entrega fica no banco; se o processo não está na aprovação, ela só fica
         // gravada (sem pergunta) e o processo segue.
+        await this.execucao.lembrarArquivos(tarefaId).catch(() => undefined);
         const decisao = this.execucao.aoEntregar(tarefaId, entrega);
+        // Conversa de um passo `agente` (v0.14): a entrega termina o passo no fim da vez.
+        if (linhaAtual.passo) this.banco.update(sessoes).set({ resultado: 'entregue' }).where(eq(sessoes.id, sessaoId)).run();
         if (!decisao.vaiAoUsuario) return this.traduzir(sessaoId, decisao.texto);
         // O sim vale para o que esta prévia mostra (o worktree da foto e o texto do PR de agora).
         await this.execucao.registrarPrevia(tarefaId, foto).catch(comoErroDaFerramenta);
@@ -1536,18 +1668,30 @@ ${r.resumo}
 
   private linhaDaTarefa(projetoId: string, tarefaId: string): LinhaSessao | undefined {
     this.tarefas.obter(projetoId, tarefaId); // 404 se a tarefa não existir
+    const ultima = this.banco
+      .select()
+      .from(sessoes)
+      .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId)))
+      .orderBy(desc(sessoes.criadaEm), desc(sql`rowid`))
+      .get();
+    // Processo de entrega (v0.14): fora da vez da equipe, a conversa mais recente de um passo `agente` é a da vez.
+    if (ultima?.passo && !this.execucao.equipeNaVez(tarefaId)) return ultima;
     // Com equipe, a da vez é a que o orquestrador marcou (um retorno pode retomar uma conversa mais antiga).
     const vez = this.banco.select({ id: orquestracoes.sessaoId }).from(orquestracoes).where(eq(orquestracoes.tarefaId, tarefaId)).get()?.id;
     if (vez) {
       const l = this.banco.select().from(sessoes).where(eq(sessoes.id, vez)).get();
       if (l) return l;
     }
-    return this.banco
-      .select()
-      .from(sessoes)
-      .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId)))
-      .orderBy(desc(sessoes.criadaEm), desc(sql`rowid`))
-      .get();
+    if (!ultima?.passo) return ultima;
+    // Na vez da equipe (agente único), a conversa dela, não a de um passo.
+    return (
+      this.banco
+        .select()
+        .from(sessoes)
+        .where(and(eq(sessoes.projetoId, projetoId), eq(sessoes.tarefaId, tarefaId), isNull(sessoes.passo)))
+        .orderBy(desc(sessoes.criadaEm), desc(sql`rowid`))
+        .get() ?? ultima
+    );
   }
 
   private detalhe(linha: LinhaSessao): SessaoDetalhe {

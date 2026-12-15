@@ -62,6 +62,8 @@ export interface OpcoesSessao {
   /** Etapa e agente da equipe (v0.10); só metadados (o agente simulado escolhe o roteiro por eles). */
   etapa?: string;
   agente?: string;
+  /** Passo `agente` do processo de entrega (v0.14); só metadado (o agente simulado escolhe o roteiro por ele). */
+  passo?: string;
 }
 
 export interface Custo {

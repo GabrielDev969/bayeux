@@ -12,6 +12,7 @@ import {
   processoParaYaml,
   validarProcesso,
   type ContextoProcesso,
+  type ModoPermissao,
 } from '@bayeux/core';
 import { asc, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
@@ -32,6 +33,13 @@ export interface ProcessoDoProjeto {
   avisos: string[];
   /** Preenchido na Task 8 (trechos das skills que conflitam com o processo). */
   conflitos: never[];
+}
+
+/** Como o usuário iniciou a tarefa: o passo `equipe` que vem depois de outro passo começa assim. */
+export interface InicioDaTarefa {
+  equipe?: string;
+  modo: ModoPermissao;
+  contaId?: string;
 }
 
 /** Processo de entrega do projeto (`processo.yaml` em `<dados>`), a cópia congelada na tarefa e o andamento dos passos. */
@@ -227,6 +235,17 @@ export class ProcessoService {
   /** Uma prévia nova (pergunta da entrega aberta): grava a assinatura e o `HEAD` de cada worktree e descarta a aprovação. */
   gravarPrevia(tarefaId: string, assinatura: string, cabecas: Record<string, string>): void {
     this.escreverAprovacao(tarefaId, { previa: assinatura, cabecas });
+  }
+
+  /** Guarda como a tarefa foi iniciada (para começar o passo `equipe` quando o processo chegar nele). */
+  gravarInicio(tarefaId: string, inicio: InicioDaTarefa): void {
+    this.banco.update(tarefasProcesso).set({ inicio: JSON.stringify(inicio) }).where(eq(tarefasProcesso.tarefaId, tarefaId)).run();
+  }
+
+  /** Como a tarefa foi iniciada; sem registro, o modo padrão e a equipe da tarefa. */
+  inicio(tarefaId: string): InicioDaTarefa {
+    const l = this.banco.select({ inicio: tarefasProcesso.inicio }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
+    return l?.inicio ? (JSON.parse(l.inicio) as InicioDaTarefa) : { modo: 'aceitar-edicoes' };
   }
 
   /** Marca (ou limpa) que a equipe entregou sem pergunta e o fim da vez ainda vai fechar o passo. */

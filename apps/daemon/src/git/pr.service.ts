@@ -437,6 +437,14 @@ export class PrService {
         corpo: `@${n.autor} no #${l.prNumero} ${tarefa.titulo}`,
       });
     }
+    // Processo de entrega (v0.14): o passo com o gatilho `revisao-no-pr` acorda com o texto inteiro (dado de terceiros).
+    if (novidades.length) {
+      const itens = novidades.map((n) => {
+        const origem = n.tipo === 'revisao' ? revisoes.find((r) => r.id === n.id) : comentarios.find((c) => c.tipo === n.tipo && c.id === n.id);
+        return { novidade: n, corpo: origem?.corpo ?? n.trecho, externo: origem ? issueExterna(origem.associacao) : false };
+      });
+      this.eventos.emitir({ tipo: 'pr.revisao-nova', projetoId: l.projetoId, tarefaId: l.tarefaId, numero: l.prNumero, repo: l.repo, itens });
+    }
   }
 
   /** Itens guardados para responder "Corrigido em <sha>" no PR do repositório (e limpa a lista). */

@@ -278,6 +278,8 @@ export const sessoes = sqliteTable(
     /** Etapa e agente da equipe (v0.10); `null` no modo agente único. */
     etapa: text('etapa'),
     agente: text('agente'),
+    /** Passo `agente` do processo de entrega (v0.14) que esta conversa roda; `null` nas outras. */
+    passo: text('passo'),
     rodada: integer('rodada').notNull().default(1),
     degrau: integer('degrau').notNull().default(0),
     /** Julgamento que o agente desta rodada deu em `concluir_etapa` (revisão, testes). */
@@ -750,6 +752,8 @@ export const tarefasProcesso = sqliteTable('tarefas_processo', {
   entrega: text('entrega'),
   /** A equipe entregou sem pergunta e a vez ainda não fechou o passo `equipe` (sobrevive a reiniciar). */
   entregaGravadaEm: text('entrega_gravada_em'),
+  /** JSON: como o usuário iniciou a tarefa (`equipe`, `modo`, `contaId`), para o passo `equipe` que vem depois de outro. */
+  inicio: text('inicio'),
   criadoEm: text('criado_em').notNull(),
   atualizadoEm: text('atualizado_em').notNull(),
 });
