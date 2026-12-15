@@ -102,6 +102,21 @@ describe('processo de entrega', () => {
     expect(r.avisos.join(' ')).toContain('inexistente');
   });
 
+  it('recusa erro de digitação dentro de quando', () => {
+    expect(() => lerProcessoYaml('nome: x\npassos:\n  - a:\n      quem: equipe\n      quando:\n        tipo: [bug]\n')).toThrow();
+    expect(() => lerProcessoYaml('nome: x\npassos:\n  - a:\n      quem: equipe\n      quando:\n        tipos: [bug]\n')).not.toThrow();
+  });
+
+  it('cada publicação consome uma aprovação', () => {
+    const ap = (id: string) => passo(id, { quem: 'usuario', acao: 'aprovar-entrega' });
+    const pub = (id: string) => passo(id, { quem: 'bayeux', acao: 'publicar' });
+    const tira = passo('t', { quem: 'bayeux', acao: 'tirar-rascunho' });
+    expect(validarProcesso(com([ap('a'), pub('p1'), pub('p2')]), ctx).erros.join(' ')).toContain('aprovar-entrega');
+    expect(validarProcesso(com([ap('a'), pub('p1'), tira]), ctx).erros.join(' ')).toContain('aprovar-entrega');
+    const ok = com([ap('a'), pub('p1'), passo('rev', { quem: 'agente', skill: 'wave-entregar', gatilho: 'revisao-no-pr' }), ap('b'), pub('p2')]);
+    expect(validarProcesso(ok, ctx).erros).toEqual([]);
+  });
+
   it('PROCESSO_PADRAO é válido', () => {
     expect(PROCESSO_PADRAO.passos.map((x) => x.id)).toEqual(['codigo', 'aprovacao', 'publicar']);
     expect(validarProcesso(PROCESSO_PADRAO, { skills: [], agentes: [], equipes: [], colunas: null })).toEqual({ erros: [], avisos: [] });

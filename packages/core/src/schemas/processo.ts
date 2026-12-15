@@ -65,7 +65,11 @@ export const Processo = z.object({
 });
 export type Processo = z.infer<typeof Processo>;
 
-const CorpoPassoYaml = z.strictObject({ nome: z.string().trim().min(1).max(60).optional(), ...camposDoPasso });
+const CorpoPassoYaml = z.strictObject({
+  nome: z.string().trim().min(1).max(60).optional(),
+  ...camposDoPasso,
+  quando: z.strictObject(CondicaoEtapa.shape).optional(),
+});
 
 export const ProcessoYaml = z.strictObject({
   nome: z.string().trim().min(1).max(60),
@@ -138,6 +142,8 @@ export function validarProcesso(p: Processo, ctx: ContextoProcesso): { erros: st
         }
       }
       if (s.acao === 'publicar') publicou = true;
+      // Com a trava ligada, cada publicação consome a aprovação.
+      if (travaDoPasso(p, s)) aprovou = false;
     }
   });
   return { erros, avisos };
