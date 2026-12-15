@@ -17,28 +17,49 @@ interface Palavra {
   citada: boolean;
   /** Primeira palavra de um trecho que recebe a saída de outro por `|` (a entrada do comando vem do pipe). */
   aposPipe?: boolean;
-  /** Marca onde o trecho foi cortado por `$(` ou crase: ali entra a saída de outro comando, que não dá para ler. */
+  /**
+   * Tem uma substituição (`$(...)`, crase, `<(...)`, `>(...)`): o que ela devolve não dá para ler, então a palavra é
+   * opaca. O texto guarda a substituição como foi escrita.
+   */
   substituicao?: boolean;
+  /** Os comandos de dentro de cada substituição da palavra, conferidos à parte. */
+  internos?: string[];
+  /** Posição no texto onde começa a primeira parte entre aspas ou substituída (`X="$(pwd)"` ainda é atribuição). */
+  literalAte?: number;
 }
 
 /**
- * Trechos do comando (separados por `;`, `&`, `|`, nova linha, `(`, `)` e crase) em palavras, com aspas simples e
- * duplas e `\` tratados. `$(` também abre um trecho novo (substituição de comando).
+ * Lê `comando` a partir de `inicio` até o fim, ou até o `)` ou a crase que fecha a substituição (`fecho`). Trechos
+ * separados por `;`, `&`, `|`, nova linha, `(` e `)`, em palavras, com aspas simples, duplas, `$'...'` e `\`
+ * tratados. Uma substituição vira uma palavra opaca só (ou parte de uma palavra) no trecho de fora, que continua
+ * depois dela; o texto de dentro fica em `internos`.
  */
-function trechos(comando: string): Palavra[][] {
+function ler(comando: string, inicio: number, fecho: ')' | '`' | null): { trechos: Palavra[][]; fim: number } {
   const todos: Palavra[][] = [];
   let atual: Palavra[] = [];
   let palavra = '';
   let tem = false;
   let citada = false;
-  let aspas: '"' | "'" | null = null;
+  let substituicao = false;
+  let internos: string[] = [];
+  let literalAte = Infinity;
+  let aspas: '"' | "'" | "$'" | null = null;
+  let aposPipe = false;
+  let parenteses = 0;
   const fecharPalavra = () => {
-    if (tem) atual.push({ texto: palavra, citada });
+    if (tem) {
+      const p: Palavra = { texto: palavra, citada };
+      if (substituicao) Object.assign(p, { substituicao: true, internos });
+      if (literalAte !== Infinity) p.literalAte = literalAte;
+      atual.push(p);
+    }
     palavra = '';
     tem = false;
     citada = false;
+    substituicao = false;
+    internos = [];
+    literalAte = Infinity;
   };
-  let aposPipe = false;
   const fecharTrecho = (pipe = false) => {
     fecharPalavra();
     if (atual.length) {
@@ -48,27 +69,66 @@ function trechos(comando: string): Palavra[][] {
     atual = [];
     aposPipe = pipe;
   };
-  for (let i = 0; i < comando.length; i++) {
+  const marcar = () => {
+    if (literalAte === Infinity) literalAte = palavra.length;
+    tem = true;
+  };
+  /** Lê a substituição que começa em `de` (depois do `$(`, `<(` ou crase) e devolve onde ela fecha. */
+  const substituir = (de: number, abre: string, fechoSub: ')' | '`') => {
+    const { fim } = ler(comando, de, fechoSub);
+    const bruto = comando.slice(de, fim);
+    marcar();
+    palavra += abre + bruto + fechoSub;
+    substituicao = true;
+    // Dentro da crase, `\``, `\$` e `\\` perdem a barra antes de o comando de dentro ser lido.
+    internos.push(fechoSub === '`' ? bruto.replace(/\\([$`\\])/g, '$1') : bruto);
+    return fim;
+  };
+  let i = inicio;
+  for (; i < comando.length; i++) {
     const c = comando[i]!;
-    if (aspas) {
-      if (c === aspas) aspas = null;
-      else if (c === '\\' && aspas === '"' && i + 1 < comando.length) palavra += comando[++i];
+    // A crase de fora fecha na próxima crase sem barra, entre aspas ou não.
+    if (fecho === '`' && c === '`') break;
+    if (aspas === "'") {
+      if (c === "'") aspas = null;
       else palavra += c;
       continue;
     }
+    if (aspas === "$'") {
+      if (c === "'") aspas = null;
+      else if (c === '\\' && i + 1 < comando.length) palavra += c + comando[++i];
+      else palavra += c;
+      continue;
+    }
+    if (aspas === '"') {
+      if (c === '"') aspas = null;
+      else if (c === '\\' && i + 1 < comando.length) palavra += comando[++i];
+      else if (c === '$' && comando[i + 1] === '(') i = substituir(i + 2, '$(', ')');
+      else if (c === '`') i = substituir(i + 1, '`', '`');
+      else palavra += c;
+      continue;
+    }
+    if (fecho === ')' && c === ')' && parenteses === 0) break;
     if (c === '"' || c === "'") {
+      marcar();
       aspas = c;
-      tem = true;
       citada = true;
+    } else if (c === '$' && comando[i + 1] === "'") {
+      // `$'\x67h'`: texto com escapes; o `$` fica no texto (programa assim é negado).
+      marcar();
+      palavra += '$';
+      aspas = "$'";
+      citada = true;
+      i++;
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
-    } else if ((c === '$' && comando[i + 1] === '(') || c === '`') {
-      // `git $(echo push)`: o lugar da substituição fica marcado no trecho cortado.
-      fecharPalavra();
-      atual.push({ texto: c === '`' ? '`' : '$(', citada: false, substituicao: true });
-      fecharTrecho();
-      if (c === '$') i++;
+    } else if (c === '$' && comando[i + 1] === '(') {
+      i = substituir(i + 2, '$(', ')');
+    } else if (c === '`') {
+      i = substituir(i + 1, '`', '`');
+    } else if ((c === '<' || c === '>') && comando[i + 1] === '(') {
+      i = substituir(i + 2, `${c}(`, ')');
     } else if (c === '|' && comando[i + 1] === '|') {
       fecharTrecho();
       i++;
@@ -77,10 +137,16 @@ function trechos(comando: string): Palavra[][] {
       if (comando[i + 1] === '&') i++;
       fecharTrecho(true);
     } else if (/[{}]/.test(c) && (tem || !/[\s;&|)]/.test(comando[i + 1] ?? ' '))) {
-      // `{`/`}` só separam como grupo (`{ cmd; }`); no meio de uma palavra (`-I{}`, `{}`) são texto.
+      // `{`/`}` só separam como grupo (`{ cmd; }`); no meio de uma palavra (`-I{}`, `{}`, `${G}`) são texto.
       palavra += c;
       tem = true;
-    } else if (/[;&\n()`{}]/.test(c)) {
+    } else if (c === '(') {
+      parenteses++;
+      fecharTrecho();
+    } else if (c === ')') {
+      if (parenteses > 0) parenteses--;
+      fecharTrecho();
+    } else if (/[;&\n{}]/.test(c)) {
       fecharTrecho();
     } else if (/\s/.test(c)) {
       fecharPalavra();
@@ -90,7 +156,11 @@ function trechos(comando: string): Palavra[][] {
     }
   }
   fecharTrecho();
-  return todos;
+  return { trechos: todos, fim: i };
+}
+
+function trechos(comando: string): Palavra[][] {
+  return ler(comando, 0, null).trechos;
 }
 
 /**
@@ -105,7 +175,8 @@ const EMBRULHOS: Record<string, Set<string>> = {
   exec: new Set(['-a']),
   nohup: new Set([]),
   time: new Set(['-f', '-o', '--format', '--output']),
-  xargs: new Set(['-I', '-i', '-n', '-P', '-L', '-l', '-s', '-d', '-E', '-e', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs', '--replace']),
+  // `-i`, `-e` e `-l` do xargs só levam valor colado (`-i{}`): a palavra seguinte já é o comando.
+  xargs: new Set(['-I', '-n', '-P', '-L', '-s', '-d', '-E', '-a', '--arg-file', '--delimiter', '--max-args', '--max-procs']),
   nice: new Set(['-n', '--adjustment']),
   ionice: new Set(['-c', '-n', '-p', '-t']),
   timeout: new Set(['-s', '-k', '--signal', '--kill-after']),
@@ -154,9 +225,16 @@ interface Contexto {
   profundidade: number;
   /** O comando chega pelo `xargs`: a palavra que falta vem da entrada. */
   viaXargs: boolean;
+  /** Texto que o `xargs -I` troca pela entrada (`{}` no `find -exec`). */
+  troca?: string;
   /** O comando inteiro (o graphql só passa com a consulta escrita por extenso nele). */
   bruto: string;
 }
+
+/** Palavra com uma substituição (`$(...)`, crase, `<(...)`): o que ela vira só se sabe ao rodar. */
+const opaca = (texto: string) => /\$\(|`|[<>]\(/.test(texto);
+/** Palavra que o xargs (ou o `find -exec`) troca pela entrada. */
+const vemDeFora = (texto: string, ctx: Contexto) => /[{}%]/.test(texto) || (!!ctx.troca && texto.includes(ctx.troca));
 
 /** `git ...` a partir da palavra depois de `git`: escreve no GitHub (ou, com processo, faz o que é do Bayeux)? */
 function gitNegado(resto: string[], ctx: Contexto): boolean {
@@ -175,7 +253,7 @@ function gitNegado(resto: string[], ctx: Contexto): boolean {
   const sub = resto[i];
   const args = resto.slice(i + 1);
   // `echo push | xargs git`: o subcomando vem da entrada.
-  if (ctx.viaXargs && (sub === undefined || /[{}%]/.test(sub))) return true;
+  if (ctx.viaXargs && (sub === undefined || vemDeFora(sub, ctx))) return true;
   if (sub === undefined) return false;
   if (!GIT_PERMITIDOS.has(sub)) return true;
   // Opções que rodam programa: diff externo, textconv, pager para arquivos, upload-pack do fetch, navegador do help.
@@ -219,6 +297,8 @@ function configNegado(args: string[]): boolean {
  * extenso no comando (sem `$`, crase, `@arquivo` nem redirecionamento) e sem `mutation`.
  */
 function ghApiNegado(args: string[], ctx: Contexto): boolean {
+  // Uma substituição (ou a entrada do xargs) pode trazer `-f`, `-X POST` ou `--input`: não dá para saber o método.
+  if (ctx.viaXargs || args.some(opaca)) return true;
   let metodo: string | null = null;
   const campos: string[] = [];
   let entrada = false;
@@ -257,11 +337,14 @@ function ghNegado(resto: string[], ctx: Contexto): boolean {
   if (grupoI < 0) return ctx.viaXargs || !palavras.every((a) => ['--version', '--help', '-h'].includes(a));
   const grupo = palavras[grupoI]!;
   const depois = palavras.slice(grupoI + 1);
+  // Grupo ou ação vindos de uma substituição, de variável ou da entrada do xargs: não dá para saber o que roda.
+  const naoLiteral = (a: string | undefined) => a !== undefined && (opaca(a) || a.startsWith('$') || (ctx.viaXargs && vemDeFora(a, ctx)));
   if (grupo === 'api') return ghApiNegado(depois, ctx);
   if (grupo === 'search' || grupo === 'help' || grupo === 'version' || grupo === 'status') return false;
+  if (naoLiteral(grupo)) return true;
   if (depois.includes('--help') || depois.includes('-h')) return false;
   const acao = depois.find((a) => !a.startsWith('-'));
-  return !acao || !GH_LEITURA.has(acao);
+  return !acao || naoLiteral(acao) || !GH_LEITURA.has(acao);
 }
 
 /** Opções do shell que levam valor na palavra seguinte. */
@@ -301,7 +384,7 @@ function findNegado(args: Palavra[], ctx: Contexto): boolean {
     if (!['-exec', '-execdir', '-ok', '-okdir'].includes(args[k]!.texto)) continue;
     const fim = args.findIndex((a, n) => n > k && (a.texto === ';' || a.texto === '+'));
     const comando = args.slice(k + 1, fim < 0 ? undefined : fim);
-    if (trechoNegado(comando, { ...ctx, viaXargs: true, profundidade: ctx.profundidade + 1 })) return true;
+    if (trechoNegado(comando, { ...ctx, viaXargs: true, troca: '{}', profundidade: ctx.profundidade + 1 })) return true;
     if (fim < 0) break;
     k = fim;
   }
@@ -319,21 +402,23 @@ function watchNegado(args: string[], ctx: Contexto): boolean {
 function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   let i = 0;
   let viaXargs = ctx.viaXargs;
-  const ehAtribuicao = (p: Palavra | undefined) => !!p && !p.citada && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p.texto);
-  const substituida = (p: Palavra | undefined) => !!p && (p.substituicao === true || /\$\(|`/.test(p.texto));
-  while (ehAtribuicao(palavras[i])) {
-    // `X=$(pwd) cmd`: a substituição é o valor da variável.
-    if (palavras[i]!.texto.endsWith('=') && palavras[i + 1]?.substituicao) i++;
-    i++;
-  }
+  let troca = ctx.troca;
+  // `X=$(pwd) cmd`, `X="$(pwd)" cmd`: o nome antes do `=` é literal; a substituição é o valor da variável.
+  const ehAtribuicao = (p: Palavra | undefined) => !!p && /^[A-Za-z_][A-Za-z0-9_]*=/.test(p.texto) && p.texto.indexOf('=') < (p.literalAte ?? Infinity);
+  const substituida = (p: Palavra | undefined) => !!p && (p.substituicao === true || opaca(p.texto));
+  while (ehAtribuicao(palavras[i])) i++;
   // Expansão de chaves (`g{i,}t`, `git pu{s,}h`) muda o comando depois da leitura: negada no programa e no git/gh.
   const chaves = (p: Palavra | undefined) => !!p && !p.citada && /\{[^{}]*(,|\.\.)[^{}]*\}/.test(p.texto);
   while (i < palavras.length) {
     // Programa vindo de uma substituição (`$(echo git) push`, `` `echo gh` ``): não dá para saber o que roda.
     if (chaves(palavras[i]) || substituida(palavras[i])) return true;
+    // Programa de variável (`$G`, `${G}`, `"$G"`) ou de texto `$'\x67h'`.
+    if (palavras[i]!.texto.startsWith('$')) return true;
+    // `find -exec {} ...`, `xargs -I X X ...`: o programa vem da entrada.
+    if (viaXargs && vemDeFora(palavras[i]!.texto, { ...ctx, troca })) return true;
     const prog = basename(palavras[i]!.texto);
     if ((prog === 'git' || prog === 'gh') && palavras.slice(i + 1).some(chaves)) return true;
-    if (prog === 'find') return findNegado(palavras.slice(i + 1), { ...ctx, viaXargs });
+    if (prog === 'find') return findNegado(palavras.slice(i + 1), { ...ctx, viaXargs, troca });
     if (prog === 'watch') return watchNegado(palavras.slice(i + 1).map((x) => x.texto), ctx);
     const comValor = EMBRULHOS[prog];
     if (comValor) {
@@ -342,13 +427,20 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
       while (i < palavras.length && (palavras[i]!.texto.startsWith('-') || (prog === 'env' && ehAtribuicao(palavras[i])))) {
         const o = palavras[i]!.texto;
         // `env -i` limpa o ambiente (e a barreira do push que o Bayeux põe nele).
+        // `xargs -I X`, `-IX`, `-i`, `--replace`: o texto trocado pela entrada.
+        if (prog === 'xargs') {
+          if (o === '-I') troca = palavras[i + 1]?.texto;
+          else if (/^-I./.test(o)) troca = o.slice(2);
+          else if (o === '-i' || o === '--replace') troca = '{}';
+          else if (/^-i./.test(o) || o.startsWith('--replace=')) troca = o.slice(o.startsWith('-i') ? 2 : 10);
+        }
         if (prog === 'env' && (o === '-i' || o === '-' || o === '--ignore-environment' || /^-[a-zA-Z]*i/.test(o))) return true;
         // `env -S 'git push'`: o texto é o comando.
         if (prog === 'env' && (o === '-S' || o === '--split-string' || o.startsWith('--split-string=') || /^-S./.test(o))) {
           const texto = o === '-S' || o === '--split-string' ? (palavras[i + 1]?.texto ?? '') : o.startsWith('--split-string=') ? o.slice(15) : o.slice(2);
           const pulo = o === '-S' || o === '--split-string' ? 2 : 1;
           const resto = palavras.slice(i + pulo).map((x) => x.texto);
-          return ctx.profundidade > 3 || comandoNegado([texto, ...resto].join(' '), { ...ctx, viaXargs, profundidade: ctx.profundidade + 1 });
+          return ctx.profundidade > 3 || comandoNegado([texto, ...resto].join(' '), { ...ctx, viaXargs, troca, profundidade: ctx.profundidade + 1 });
         }
         i += comValor.has(o) ? 2 : 1;
       }
@@ -356,30 +448,31 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
       continue;
     }
     const resto = palavras.slice(i + 1).map((x) => x.texto);
+    // `source arquivo` e `. arquivo` rodam o arquivo no shell atual: como `bash arquivo`.
+    if (prog === 'source' || prog === '.') return ctx.profundidade > 3 || shellPelaEntrada(palavras, palavras.slice(i + 1));
     if (SHELLS.has(prog) || prog === 'eval') {
       if (ctx.profundidade > 3) return true;
       if (prog === 'eval') return comandoNegado(resto.join(' '), { ...ctx, viaXargs, profundidade: ctx.profundidade + 1 });
       const k = resto.findIndex((a) => /^-[A-Za-z]*c[A-Za-z]*$/.test(a));
       if (k < 0) return shellPelaEntrada(palavras, palavras.slice(i + 1));
       const texto = resto[k + 1];
-      if (viaXargs && (texto === undefined || /[{}%]/.test(texto))) return true;
+      if (viaXargs && (texto === undefined || vemDeFora(texto, { ...ctx, troca }))) return true;
       return comandoNegado(texto ?? '', { ...ctx, viaXargs: false, profundidade: ctx.profundidade + 1 });
     }
-    if (prog === 'git') return gitNegado(resto, { ...ctx, viaXargs });
-    if (prog === 'gh') return ghNegado(resto, { ...ctx, viaXargs });
+    if (prog === 'git') return gitNegado(resto, { ...ctx, viaXargs, troca });
+    if (prog === 'gh') return ghNegado(resto, { ...ctx, viaXargs, troca });
     return false;
   }
   return false;
 }
 
 function comandoNegado(comando: string, ctx: Contexto): boolean {
-  if (trechos(comando).some((t) => trechoNegado(t, ctx))) return true;
-  if (ctx.profundidade > 3) return false;
-  // `$(...)` e crase também rodam entre aspas duplas: confere o que vem depois de cada um como comando (por cautela,
-  // mesmo entre aspas simples).
-  const interno = { ...ctx, viaXargs: false, profundidade: ctx.profundidade + 1 };
-  for (const m of comando.matchAll(/\$\(|`/g)) {
-    if (comandoNegado(comando.slice(m.index + m[0].length), interno)) return true;
+  const lista = trechos(comando);
+  if (lista.some((t) => trechoNegado(t, ctx))) return true;
+  // O comando de dentro de cada substituição é conferido como uma lista de comandos própria.
+  const dentro = { ...ctx, viaXargs: false, troca: undefined, profundidade: ctx.profundidade + 1 };
+  for (const interno of lista.flat().flatMap((p) => p.internos ?? [])) {
+    if (ctx.profundidade > 5 || comandoNegado(interno, dentro)) return true;
   }
   return false;
 }

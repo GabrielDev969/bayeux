@@ -252,6 +252,100 @@ describe('negarEscritaGithub', () => {
       expect(bash(c), c).toBeNull();
   });
 
+  describe('substituição como uma palavra opaca: o trecho de fora continua depois dela (revisão 4)', () => {
+    it.each([
+      ['gh -R $(echo o/r) pr create', false],
+      ['gh --repo `echo o/r` pr merge 1', false],
+      ['gh -R o/r $(true) pr view', false],
+      ['gh $(true) view', false],
+      ['gh api $(true) repos/o/r/issues -f title=x', false],
+      ['gh api repos/o/r/issues $(true) -f title=x', false],
+      ['gh api repos/o/r/issues $(echo -f title=x)', false],
+      ['gh api "repos/o/r/pulls/$(echo 1)/comments"', false],
+      ['git -C $(pwd) commit -m x', true],
+      ['git -C $(pwd) checkout -b x', true],
+      ['git --git-dir $(pwd)/.git commit -m x', true],
+      ['git --work-tree=$(pwd) commit -m x', true],
+      ["git fetch $(true) --upload-pack='gh pr create' .", false],
+      ['git diff $(true) --ext-diff', false],
+      ['git log $(true) --textconv', false],
+      ['git grep $(true) -Ovim x', false],
+      ['git help $(true) -w log', false],
+      ['git -C "$(pwd)" push', false],
+      ['echo $(echo $(gh pr create))', false],
+      ['echo "$(echo `gh pr create`)"', false],
+      ['echo "a $(echo ")" ; gh pr create)"', false],
+      ['echo $((1+2)) && git push', false],
+      ['git log $(echo "a)b") --textconv', false],
+      ["echo $'\\'' ; gh pr create ; '", false],
+      ['diff <(git show HEAD:a) <(gh pr create)', false],
+    ])('nega %s (processo: %s)', (c, comProcesso) => {
+      expect(bash(c, comProcesso)).toBe(MSG_GITHUB_NEGADO);
+    });
+  });
+
+  it.each(['G=gh; $G pr create', '${G} pr create', '"$G" pr create', "$'\\x67h' pr create", 'X=1 $G pr create', 'sudo $G pr create'])(
+    'programa vindo de variável ou de texto $\'...\' é negado: %s',
+    (c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    },
+  );
+
+  it.each(['source <(echo gh pr create)', '. <(echo gh pr create)', "echo 'gh pr create' | source /dev/stdin", "echo 'gh pr create' | . /dev/stdin", 'source /dev/fd/3'])(
+    'source e . leem como um shell: %s é negado',
+    (c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    },
+  );
+
+  it.each([
+    'find . -exec {} \\;',
+    'find . -exec {} pr create \\;',
+    'find . -exec $G pr create \\;',
+    'find . -exec $(echo gh) pr create \\;',
+    'echo gh | xargs -I{} {} pr create',
+    'echo gh | xargs -I X X pr create',
+    'echo gh | xargs -IX X pr create',
+    'echo gh | xargs -i {} pr create',
+    'echo pr | xargs -I@ gh @ view',
+    'echo gh | xargs $G pr create',
+    "echo '-X POST -f a=b' | xargs gh api repos/o/r/issues",
+    'echo x | xargs -i gh pr create',
+  ])('find -exec e xargs com programa que não é um nome literal: %s é negado', (c) => {
+    expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+  });
+
+  it.each([
+    'bash scripts/varredura.sh',
+    'source ./scripts/env.sh',
+    '. ./scripts/env.sh',
+    'git status',
+    'git diff',
+    'git log',
+    'git add -A',
+    'git stash',
+    'gh pr view --comments',
+    'gh api repos/o/r/pulls/1/comments',
+    'npm test',
+    'X=$(pwd) npm test',
+    'X="$(pwd)" npm test',
+    'cd $(git rev-parse --show-toplevel) && npm test',
+    'git log --oneline $(git merge-base HEAD main)..HEAD',
+    'git diff $(git merge-base HEAD main)',
+    'git -C $(pwd) status',
+    'git -C $(pwd) commit -m x',
+    'gh -R $(echo o/r) pr view 1',
+    "find . -exec grep -l x {} +",
+    'echo a | xargs -I{} grep {} b.txt',
+    'watch -n 5 git status',
+    'cat a | bash scripts/x.sh',
+    'diff <(git show HEAD:a) <(git show HEAD~1:a)',
+    'echo $((1+2))',
+  ])('continua permitido: %s', (c) => {
+    // `git -C $(pwd) commit` só é negado com processo.
+    expect(bash(c)).toBeNull();
+  });
+
   it('o gh só lê: view, list, status, diff, checks, search e api GET', () => {
     for (const c of ['gh pr view 3', 'gh pr list', 'gh pr diff 3', 'gh pr checks 3', 'gh run list', 'gh search issues foo', 'gh auth status', 'gh api -X GET repos/x/y', "gh api graphql -f query='query{viewer{login}}'"])
       expect(bash(c), c).toBeNull();
