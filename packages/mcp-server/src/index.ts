@@ -1,4 +1,4 @@
-import { ARQUIVO_DA_ETAPA, ARQUIVOS_RESERVADOS, EntradaEntrega, ETAPAS, ExemploTestado, PASTA_PROVAS } from '@bayeux/core';
+import { ARQUIVO_DA_ETAPA, ARQUIVOS_RESERVADOS, EditarCamposTarefa, EntradaEntrega, ETAPAS, ExemploTestado, PASTA_PROVAS } from '@bayeux/core';
 import { z } from 'zod';
 import { definirFerramentasDocs, type ContextoDocs } from './docs.js';
 
@@ -45,6 +45,25 @@ export interface ContextoFerramentas extends ContextoDocs {
   /** Um exemplo do pacote de docs rodou com sucesso no projeto: o pacote vira verificado (v0.8). */
   exemploTestado(entrada: ExemploTestado): Promise<string>;
 }
+
+/**
+ * Campos da tarefa (e da issue, pelo board), pela porta única do processo de entrega (v0.14). Contexto sem ele não
+ * oferece a ferramenta `atualizar_campos_issue`.
+ */
+export interface ContextoCamposIssue {
+  atualizarCamposIssue(campos: CamposIssue): Promise<string>;
+}
+
+/** Campos que o agente pode pedir para mudar na tarefa e na issue (v0.14). */
+export const CamposIssue = EditarCamposTarefa.omit({ tipoNoBoard: true }).extend({
+  responsavel: z.string().trim().min(1).max(100).optional().describe('Login do GitHub de quem fica responsável pela issue.'),
+});
+export type CamposIssue = z.infer<typeof CamposIssue>;
+const camposIssueEntrada = {
+  campos: CamposIssue.refine((c) => Object.keys(c).length > 0, 'Mande ao menos um campo.').describe(
+    'Só os campos que mudam: inicio e entrega (AAAA-MM-DD), prioridade, tamanho, pontos, labels e responsavel.',
+  ),
+};
 
 /** Erro esperado (entrada inválida, arquivo vazio...): a mensagem vai para o agente. */
 export class ErroFerramenta extends Error {}
@@ -128,7 +147,7 @@ const moverColunaEntrada = {
 };
 
 /** As ferramentas MCP do Bayeux da v0.5 (especificação, "Ferramentas MCP que o daemon expõe aos agentes"). */
-export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[] {
+export function definirFerramentas(ctx: ContextoFerramentas & Partial<ContextoCamposIssue>): FerramentaBayeux[] {
   return [
     {
       nome: 'atualizar_status',
@@ -224,6 +243,20 @@ export function definirFerramentas(ctx: ContextoFerramentas): FerramentaBayeux[]
         return ctx.registrarMemoria(assunto, texto);
       },
     },
+    ...(ctx.atualizarCamposIssue
+      ? [
+          {
+            nome: 'atualizar_campos_issue',
+            alteraProjeto: false,
+            descricao:
+              'Muda campos da tarefa e da issue no board (início, entrega, prioridade, tamanho, pontos, labels, responsável). ' +
+              'Use no lugar de `gh issue edit` ou `gh project item-edit`, que são negados. Campos que o passo do processo ' +
+              'não declara pedem a aprovação do usuário antes; a resposta diz se já mudou ou se espera o sim.',
+            entrada: camposIssueEntrada,
+            executar: (a: Record<string, unknown>) => ctx.atualizarCamposIssue!(z.object(camposIssueEntrada).parse(a).campos),
+          } satisfies FerramentaBayeux,
+        ]
+      : []),
     ...definirFerramentasDocs(ctx),
     {
       nome: 'exemplo_testado',

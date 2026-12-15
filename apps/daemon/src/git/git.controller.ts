@@ -192,8 +192,9 @@ export class GitProjetoController {
   })
   async publicar(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<GitTarefa> {
     const { tarefa } = this.tarefas.obter(id, tarefaId);
-    const gits = await this.git.publicar(tarefa);
-    if (tarefa.status === 'para-revisar')
+    // Pela porta única do processo de entrega (v0.14), que também atualiza o passo `publicar`.
+    const gits = await this.git.tentarDeNovo(tarefa);
+    if (this.tarefas.obter(id, tarefaId).tarefa.status === 'para-revisar')
       await this.tarefas.mudarStatus(id, tarefaId, 'pronto', 'usuario', gits.length > 1 ? 'PRs abertos.' : 'PR aberto.');
     return gits.find((g) => g.pr) ?? gits[0]!;
   }

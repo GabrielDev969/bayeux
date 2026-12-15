@@ -172,6 +172,23 @@ export class ProcessoService {
     return l?.entrega ? EntradaEntrega.parse(JSON.parse(l.entrega)) : null;
   }
 
+  /** A aprovação do usuário guardada (`{ em, assinatura }` do worktree no momento do sim); `null` sem aprovação. */
+  aprovacao(tarefaId: string): { em: string; assinatura: string } | null {
+    const l = this.banco.select({ aprovacao: tarefasProcesso.aprovacao }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
+    if (!l?.aprovacao) return null;
+    const a = JSON.parse(l.aprovacao) as { em?: unknown; assinatura?: unknown };
+    return typeof a.em === 'string' && typeof a.assinatura === 'string' ? { em: a.em, assinatura: a.assinatura } : null;
+  }
+
+  /** Guarda a aprovação (ou a consome, com `null`). */
+  gravarAprovacao(tarefaId: string, aprovacao: { em: string; assinatura: string } | null): void {
+    this.banco
+      .update(tarefasProcesso)
+      .set({ aprovacao: aprovacao ? JSON.stringify(aprovacao) : null, atualizadoEm: new Date().toISOString() })
+      .where(eq(tarefasProcesso.tarefaId, tarefaId))
+      .run();
+  }
+
   /** Marca (ou limpa) que a equipe entregou sem pergunta e o fim da vez ainda vai fechar o passo. */
   marcarEntregaGravada(tarefaId: string, sim: boolean): void {
     this.banco

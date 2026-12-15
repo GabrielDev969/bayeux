@@ -1,18 +1,19 @@
-import { ConflictException, HttpException, Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type PassoProcesso } from '@bayeux/core';
+import { ConflictException, HttpException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleInit } from '@nestjs/common';
+import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type GitTarefa, type PassoProcesso, type Tarefa } from '@bayeux/core';
 import { eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { tarefas } from '../banco/schema';
 import { GitService } from '../git/git.service';
 import { tituloDoCommit } from '../git/repositorio';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { EntregaMudou, PortaGithubService, type PontePorta } from './porta-github.service';
 import { ProcessoService } from './processo.service';
 
 /**
  * O que a execução pede às sessões (registrado pelo `SessoesService` ao iniciar, como os ganchos do
  * orquestrador: evita a dependência circular entre os serviços).
  */
-export interface PonteSessoes {
+export interface PonteSessoes extends PontePorta {
   /** Mensagem de sistema na conversa. */
   avisar(sessaoId: string, texto: string, nivel?: 'info' | 'erro'): void;
   /** A conversa da vez da tarefa (a mais recente, ou a que o orquestrador marcou); `null` se não houver. */
@@ -37,7 +38,7 @@ export const AVISO_NAO_SUPORTADO = 'Passo ainda não suportado nesta versão do 
  * v0.14) segue o fluxo de antes.
  */
 @Injectable()
-export class ExecucaoService implements OnApplicationBootstrap {
+export class ExecucaoService implements OnModuleInit, OnApplicationBootstrap {
   private readonly logger = new Logger('Processo');
   private ponte: PonteSessoes | null = null;
 
@@ -46,10 +47,22 @@ export class ExecucaoService implements OnApplicationBootstrap {
     private readonly processo: ProcessoService,
     private readonly tarefas: TarefasService,
     private readonly git: GitService,
+    private readonly porta: PortaGithubService,
   ) {}
 
   definirPonte(p: PonteSessoes): void {
     this.ponte = p;
+    this.porta.definirPonte(p);
+  }
+
+  /** "Tentar de novo" (rota do git) publica pela porta e atualiza o passo `publicar` do processo. */
+  onModuleInit(): void {
+    this.git.definirRepublicar((tarefa) => this.tentarDeNovo(tarefa));
+  }
+
+  /** Tarefa com processo próprio (`processo.yaml`): o agente tem negados também commit, worktree e branch nova. */
+  comProcesso(tarefaId: string): boolean {
+    return this.processo.andamento(tarefaId)?.padrao === false;
   }
 
   private get sessoes(): PonteSessoes {
@@ -253,7 +266,7 @@ export class ExecucaoService implements OnApplicationBootstrap {
     }
     if (passo.quem === 'bayeux' && passo.acao === 'publicar') {
       this.iniciarPasso(tarefaId, passo.id, 'rodando');
-      const erro = await this.publicar(projetoId, tarefaId);
+      const erro = await this.publicar(projetoId, tarefaId, passo);
       return this.aoFimDoPasso(tarefaId, passo.id, erro ? 'falhou' : 'concluido', erro ?? undefined);
     }
     return this.naoSuportado(projetoId, tarefaId, passo);
@@ -293,9 +306,12 @@ export class ExecucaoService implements OnApplicationBootstrap {
     const projetoId = this.projetoDe(tarefaId);
     const r = this.alvoDaAprovacao(tarefaId);
     if (!r) {
-      await this.publicar(projetoId, tarefaId);
+      await this.publicar(projetoId, tarefaId, null);
       return;
     }
+    // A aprovação vale para o worktree de agora (a porta confere antes de publicar).
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    this.processo.gravarAprovacao(tarefaId, { em: new Date().toISOString(), assinatura: await this.git.assinaturaDoWorktree(tarefa) });
     if (r.comEquipe) {
       const a = this.processo.andamento(tarefaId)!;
       this.processo.marcarEntregaGravada(tarefaId, false);
@@ -373,7 +389,7 @@ export class ExecucaoService implements OnApplicationBootstrap {
    * Commit, push e PR da tarefa (no workspace, um PR em cada repositório que mudou) e Pronto, com as mesmas
    * mensagens da aprovação de antes da v0.14. Devolve a mensagem do erro, se não publicou.
    */
-  private async publicar(projetoId: string, tarefaId: string): Promise<string | null> {
+  private async publicar(projetoId: string, tarefaId: string, passo: PassoProcesso | null): Promise<string | null> {
     const sessaoId = this.sessoes.sessaoDaVez(projetoId, tarefaId);
     const avisar = (texto: string, nivel: 'info' | 'erro') => {
       if (sessaoId) this.sessoes.avisar(sessaoId, texto, nivel);
@@ -385,7 +401,7 @@ export class ExecucaoService implements OnApplicationBootstrap {
     }
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     try {
-      const gits = await this.git.publicar(tarefa);
+      const gits = await this.porta.publicar(tarefa, passo);
       const comPr = gits.filter((g) => g.pr);
       await this.tarefas.mudarStatus(
         projetoId,
@@ -423,9 +439,44 @@ export class ExecucaoService implements OnApplicationBootstrap {
       );
       return null;
     } catch (erro) {
+      // O worktree mudou depois do sim: a porta já reabriu a aprovação; o 409 chega a quem pediu.
+      if (erro instanceof EntregaMudou) {
+        avisar('A entrega mudou depois da aprovação: nada foi enviado. Revise e aprove de novo.', 'erro');
+        throw erro;
+      }
       const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
       avisar(`${mensagem} A tarefa continua em Para revisar: corrija e use "Tentar de novo" no detalhe da tarefa.`, 'erro');
       return mensagem;
     }
+  }
+
+  /**
+   * "Tentar de novo" na tela: publica pela porta (no processo padrão, como na v0.13; com processo próprio e a trava
+   * ligada, só com a aprovação ainda valendo). O passo `publicar` que falhou roda de novo e termina concluído ou
+   * falhou; sem passo que falhou, só publica.
+   */
+  async tentarDeNovo(tarefa: Tarefa): Promise<GitTarefa[]> {
+    const a = this.processo.andamento(tarefa.id);
+    const publicacoes = a ? a.processo.passos.filter((p) => p.acao === 'publicar') : [];
+    const falhou = a ? [...publicacoes].reverse().find((p) => this.estadoDe(a, p.id).estado === 'falhou') : undefined;
+    const passo = falhou ?? [...publicacoes].reverse().find((p) => a && this.estadoDe(a, p.id).estado !== 'pendente') ?? publicacoes[0] ?? null;
+    if (falhou) this.iniciarPasso(tarefa.id, falhou.id, 'rodando');
+    let gits: GitTarefa[];
+    try {
+      gits = await this.porta.publicar(tarefa, passo, { tentarDeNovo: true });
+    } catch (erro) {
+      if (falhou && !(erro instanceof EntregaMudou)) {
+        const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+        await this.aoFimDoPasso(tarefa.id, falhou.id, 'falhou', mensagem);
+      }
+      throw erro;
+    }
+    if (falhou) {
+      if (this.tarefas.obter(tarefa.projetoId, tarefa.id).tarefa.status === 'para-revisar') {
+        await this.tarefas.mudarStatus(tarefa.projetoId, tarefa.id, 'pronto', 'usuario', gits.filter((g) => g.pr).length > 1 ? 'PRs abertos.' : 'PR aberto.');
+      }
+      await this.aoFimDoPasso(tarefa.id, falhou.id, 'concluido');
+    }
+    return gits;
   }
 }

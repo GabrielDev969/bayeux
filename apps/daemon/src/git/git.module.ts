@@ -16,6 +16,6 @@ import { PrService } from './pr.service';
   imports: [EventosModule, TarefasModule, GrafoModule, NotificacoesModule, GithubModule, WorkspacesModule, QuadrosModule],
   controllers: [GithubController, GitProjetoController],
   providers: [GitService, CiService, IssuesService, PrService],
-  exports: [GitService, GithubModule, PrService],
+  exports: [GitService, GithubModule, PrService, IssuesService],
 })
 export class GitModule {}

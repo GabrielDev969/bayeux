@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
+import { negarEscritaGithub } from './github-negado.js';
 import { somarUso, zerado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import {
   ErroProvedor,
@@ -802,6 +803,14 @@ export class FakeProvider implements AIProvider {
         }
         case 'permissao': {
           const entrada = { command: passo.comando };
+          // Push, PR e escrita no GitHub são do Bayeux: negados sem pergunta, em todo modo (como no Claude Code).
+          const doBayeux = r.opts.negarGithub ? negarEscritaGithub('Bash', entrada, r.opts.negarGithub) : null;
+          if (doBayeux) {
+            const id = randomUUID();
+            canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });
+            canal.enviar({ tipo: 'ferramenta-fim', id, erro: true, saida: doBayeux });
+            break;
+          }
           // "Auto": o classificador aprova sem perguntar (no simulado, sempre).
           if (
             r.opts.modo === 'auto' ||

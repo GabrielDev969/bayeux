@@ -28,8 +28,10 @@ export interface GitProvider {
   readonly nome: string;
   criarPr(
     repo: string,
-    dados: { titulo: string; corpo: string; head: string; base: string },
+    dados: { titulo: string; corpo: string; head: string; base: string; rascunho?: boolean },
   ): Promise<PrRemoto>;
+  /** Tira o PR de rascunho (v0.14). */
+  marcarPronto(repo: string, numero: number): Promise<void>;
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null>;
   /** Troca a descrição do PR. */
   atualizarPr(repo: string, numero: number, corpo: string): Promise<void>;
@@ -87,6 +89,11 @@ export const PREFIXO_LABEL = 'bayeux:';
 /** Cor das labels `bayeux:*` (azul-marinho da marca). */
 const COR_LABEL = '1f3a5f';
 
+/** Comentário do status na issue (`statusNaIssue: comentario`). */
+export function textoDoStatus(codigo: string, status: StatusTarefa): string {
+  return `Bayeux · ${codigo}: **${ROTULO_STATUS_TAREFA[status]}**`;
+}
+
 export function labelDoStatus(status: StatusTarefa): string {
   return `${PREFIXO_LABEL}${status}`;
 }
@@ -99,9 +106,13 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
 
   criarPr(
     repo: string,
-    dados: { titulo: string; corpo: string; head: string; base: string },
+    dados: { titulo: string; corpo: string; head: string; base: string; rascunho?: boolean },
   ): Promise<PrRemoto> {
     return this.cliente.criarPr(repo, dados);
+  }
+
+  marcarPronto(repo: string, numero: number): Promise<void> {
+    return this.cliente.marcarPronto(repo, numero);
   }
 
   prDaBranch(repo: string, branch: string): Promise<PrRemoto | null> {
@@ -182,11 +193,7 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
   ): Promise<void> {
     if (modo === 'nenhum') return;
     if (modo === 'comentario') {
-      await this.cliente.comentar(
-        repo,
-        numero,
-        `Bayeux · ${codigo}: **${ROTULO_STATUS_TAREFA[status]}**`,
-      );
+      await this.cliente.comentar(repo, numero, textoDoStatus(codigo, status));
       return;
     }
     const nova = labelDoStatus(status);

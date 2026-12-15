@@ -12,7 +12,8 @@ import {
   type Tarefa,
 } from '@bayeux/core';
 import { and, eq, ne } from 'drizzle-orm';
-import { cp, lstat, mkdir, readdir, realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises';
 import { join, posix, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { projetos, tarefasGit } from '../banco/schema';
@@ -61,6 +62,8 @@ import {
   temCommitsNovos,
   urlDoOrigin,
 } from './repositorio';
+
+const sha256 = (texto: string): string => createHash('sha256').update(texto).digest('hex');
 
 /** Trecho de um entregável no corpo do PR. */
 const LIMITE_SECAO = 3000;
@@ -603,18 +606,98 @@ export class GitService {
    * Falha: grava o motivo em `erroPublicacao` e lança (a tarefa fica em Para revisar). Devolve o git de cada
    * repositório (um só no projeto de um repositório).
    */
-  publicar(tarefa: Tarefa): Promise<GitTarefa[]> {
+  publicar(tarefa: Tarefa, opcoes: { rascunho?: boolean } = {}): Promise<GitTarefa[]> {
     return this.fila.rodar(tarefa.id, async () => {
-      if (this.linhasDoWorkspace(tarefa).length) return this.publicarWorkspace(tarefa);
+      if (this.linhasDoWorkspace(tarefa).length) return this.publicarWorkspace(tarefa, opcoes);
       const linha = linhaGit(this.banco, tarefa.id);
       if (!linha?.worktree)
         throw new BadRequestException({ mensagem: 'A tarefa não tem worktree.' });
       try {
-        return [await this.publicarNoWorktree(tarefa, linha.worktree)];
+        return [await this.publicarNoWorktree(tarefa, linha.worktree, opcoes)];
       } catch (erro) {
         throw this.falhaAoPublicar(tarefa, '', erro);
       }
     });
+  }
+
+  /**
+   * "Tentar de novo" (POST /git/publicar): o processo de entrega registra quem publica pela porta única (v0.14);
+   * sem ele registrado, publica direto, como antes.
+   */
+  private republicar: ((tarefa: Tarefa) => Promise<GitTarefa[]>) | null = null;
+
+  definirRepublicar(fn: (tarefa: Tarefa) => Promise<GitTarefa[]>): void {
+    this.republicar = fn;
+  }
+
+  tentarDeNovo(tarefa: Tarefa): Promise<GitTarefa[]> {
+    return this.republicar ? this.republicar(tarefa) : this.publicar(tarefa);
+  }
+
+  /** Issues da tarefa no GitHub (`dono/nome#N`): as ligadas (v0.13) e a de origem (v0.9), sem repetir. */
+  issuesDaTarefa(tarefa: Pick<Tarefa, 'issues' | 'origem'>): { repo: string; numero: number }[] {
+    const todas = [...tarefa.issues.map((i) => ({ repo: i.repo, numero: i.numero })), ...(tarefa.origem ? [{ repo: tarefa.origem.repo, numero: tarefa.origem.numero }] : [])];
+    return todas.filter((i, n) => todas.findIndex((x) => x.repo.toLowerCase() === i.repo.toLowerCase() && x.numero === i.numero) === n);
+  }
+
+  /** Responsável nas issues da tarefa (v0.14, `atualizar_campos_issue`). */
+  async atribuirIssues(tarefa: Pick<Tarefa, 'issues' | 'origem'>, login: string): Promise<void> {
+    const issues = this.issuesDaTarefa(tarefa);
+    if (!issues.length) throw new BadRequestException({ mensagem: 'A tarefa não tem issue no GitHub para pôr responsável.' });
+    const cliente = await this.github.cliente();
+    for (const i of issues) await cliente.atribuir(i.repo, i.numero, [login]);
+  }
+
+  /** Tira de rascunho o PR aberto de cada repositório da tarefa (v0.14). Devolve o git de cada repositório. */
+  tirarRascunho(tarefa: Tarefa): Promise<GitTarefa[]> {
+    return this.fila.rodar(tarefa.id, async () => {
+      const linhas = this.linhasDoWorkspace(tarefa);
+      const todas = linhas.length ? linhas : [linhaGit(this.banco, tarefa.id)].filter((l): l is LinhaGit => !!l);
+      const abertas = todas.filter((l) => l.repo && l.prNumero && l.prEstado === 'aberto');
+      if (!abertas.length) throw new BadRequestException({ mensagem: 'A tarefa não tem PR aberto para tirar de rascunho.' });
+      const provedor = await this.github.provedor();
+      for (const l of abertas) await provedor.marcarPronto(l.repo!, l.prNumero!);
+      return linhas.length ? this.dosRepositorios(tarefa) : [this.obter(tarefa.id)!];
+    });
+  }
+
+  /**
+   * Assinatura do que a publicação levaria (v0.14, trava de aprovação): por worktree, o sha do `HEAD`, o hash do
+   * `git status --porcelain` (com os arquivos novos), o do `git diff HEAD --binary` e o do conteúdo dos arquivos
+   * novos, fora o que o commit deixa de fora (a pasta da tarefa, `.bayeux/`). Em ordem de repositório. Mudou
+   * qualquer coisa no worktree, a assinatura muda. Sem worktree: `''`.
+   */
+  async assinaturaDoWorktree(tarefa: Tarefa): Promise<string> {
+    const linhas = this.linhasDoWorkspace(tarefa);
+    const projeto = buscarProjeto(this.banco, tarefa.projetoId);
+    const pares = linhas.length
+      ? linhas.filter((l) => l.worktree).map((l) => ({ id: l.repoId, pasta: l.worktree!, fora: this.foraDoCommitDoWorkspace(projeto) }))
+      : [linhaGit(this.banco, tarefa.id)].filter((l) => l?.worktree).map((l) => ({ id: '', pasta: l!.worktree!, fora: [dadosDe(this.banco, projeto).tarefas] }));
+    const partes: string[] = [];
+    for (const p of pares.sort((a, b) => a.id.localeCompare(b.id))) {
+      if (!(await existe(p.pasta))) {
+        partes.push(`${p.id}:sem-worktree`);
+        continue;
+      }
+      const topo = (await raizDoRepositorio(p.pasta)) ?? p.pasta;
+      const filtro = ['--', '.', ...p.fora.map((f) => `:(exclude)${f}`)];
+      const ler = async (args: string[]) => {
+        const r = await git(topo, args);
+        if (r.codigo !== 0) throw new BadRequestException({ mensagem: `Não foi possível ler o worktree de ${p.id || 'tarefa'}: ${r.erro.trim() || r.codigo}` });
+        return r.saida;
+      };
+      const head = (await ler(['rev-parse', 'HEAD'])).trim();
+      const status = await ler(['status', '--porcelain=v1', '-uall', ...filtro]);
+      const diff = await ler(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', ...filtro]);
+      const novos = (await ler(['ls-files', '--others', '--exclude-standard', '-z', ...filtro])).split('\0').filter(Boolean).sort();
+      const conteudo = createHash('sha256');
+      for (const f of novos) {
+        conteudo.update(`${f}\0`);
+        conteudo.update(await readFile(join(topo, f)).catch(() => Buffer.from('<ilegivel>')));
+      }
+      partes.push(`${p.id}:${head}:${sha256(status)}:${sha256(diff)}:${conteudo.digest('hex')}`);
+    }
+    return partes.join('|');
   }
 
   /** Grava o motivo da falha na linha do repositório e devolve o erro para lançar. */
@@ -731,7 +814,7 @@ export class GitService {
     return [...new Set(['.bayeux', dadosDe(this.banco, ws).relativa])];
   }
 
-  private async publicarNoWorktree(tarefa: Tarefa, raiz: string): Promise<GitTarefa> {
+  private async publicarNoWorktree(tarefa: Tarefa, raiz: string, opcoes: { rascunho?: boolean }): Promise<GitTarefa> {
     const linha = linhaGit(this.banco, tarefa.id)!;
     if (!linha.repo) throw new Error('O remoto origin não é do GitHub (ou não existe).');
     const provedor = await this.github.provedor();
@@ -745,7 +828,7 @@ export class GitService {
     }
     // Nada novo e o PR já existe: só confere o estado.
     const enviarCommits = (await this.temCommitsParaEnviar(topo, linha)) || !linha.prNumero;
-    return (await this.enviarAoPr(tarefa, linha, topo, textos, provedor, enviarCommits)).git;
+    return (await this.enviarAoPr(tarefa, linha, topo, textos, provedor, enviarCommits, opcoes)).git;
   }
 
   /**
@@ -759,6 +842,7 @@ export class GitService {
     textos: { tituloPr: string; corpoPr: string },
     provedor: GitProvider,
     enviarCommits: boolean,
+    opcoes: { rascunho?: boolean } = {},
   ): Promise<{ git: GitTarefa; pr: PrRemoto; novo: boolean }> {
     const repo = linha.repo!;
     if (enviarCommits) await enviar(topo, linha.branch, await this.autenticacao(topo));
@@ -773,6 +857,7 @@ export class GitService {
         corpo: textos.corpoPr,
         head: linha.branch,
         base: linha.base,
+        ...(opcoes.rascunho ? { rascunho: true } : {}),
       });
     }
     const aberto = pr!;
@@ -811,7 +896,7 @@ export class GitService {
    * (`sem-mudancas`); os outros vão ao PR, como no projeto de um repositório. Confere que todos os que mudaram
    * têm GitHub antes do primeiro push. No fim, cada PR ganha a seção "Parte de:" com os dos outros repositórios.
    */
-  private async publicarWorkspace(tarefa: Tarefa): Promise<GitTarefa[]> {
+  private async publicarWorkspace(tarefa: Tarefa, opcoes: { rascunho?: boolean } = {}): Promise<GitTarefa[]> {
     const ws = buscarProjeto(this.banco, tarefa.projetoId);
     const fora = this.foraDoCommitDoWorkspace(ws);
     const linhas = this.linhasDoWorkspace(tarefa);
@@ -855,7 +940,7 @@ export class GitService {
       for (const p of planos) {
         atual = p.linha.repoId;
         if (p.novos && p.topo) {
-          const r = await this.enviarAoPr(tarefa, p.linha, p.topo, p.textos, provedor, true);
+          const r = await this.enviarAoPr(tarefa, p.linha, p.topo, p.textos, provedor, true, opcoes);
           prs.push({ linha: p.linha, numero: r.pr.numero, corpo: r.novo ? p.textos.corpoPr : null, aberto: true });
         } else if (p.linha.prNumero) {
           // Nada novo neste repositório e o PR já existe: só confere o estado. Um PR fechado sem merge não entra

@@ -40,7 +40,7 @@ import {
   NomeEtapa,
   repoDaEtapa,
 } from '@bayeux/core';
-import { definirFerramentas, ErroFerramenta, type ContextoFerramentas } from '@bayeux/mcp-server';
+import { definirFerramentas, ErroFerramenta, type ContextoCamposIssue, type ContextoFerramentas } from '@bayeux/mcp-server';
 import { somarUso, type AIProvider, type EventoAgente, type OpcoesSessao, type RegraPermissao, type UsoAcumulado } from '@bayeux/providers';
 import { and, asc, desc, eq, inArray, max, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -62,6 +62,7 @@ import { PrService } from '../git/pr.service';
 import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
 import { QuadrosService } from '../quadros/quadros.service';
 import { ExecucaoService } from '../processo/execucao.service';
+import { PortaGithubService } from '../processo/porta-github.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
@@ -140,7 +141,10 @@ export const ARQUIVO_ENTREGA_JSON = 'entrega.json';
 /** A entrega para revisão não depende do agente vivo: não expira ao fechar o app nem segura "Aguardando você". */
 const NAO_E_ENTREGA = sql`json_extract(${perguntas.conteudo}, '$.tipo') <> 'entrega'`;
 /** Perguntas que expiram com o agente: nem a entrega nem as dos passos do processo (v0.14), que não dependem dele. */
-const EXPIRA_COM_O_AGENTE = sql`(json_extract(${perguntas.conteudo}, '$.tipo') <> 'entrega' and json_extract(${perguntas.conteudo}, '$.passo') is null)`;
+/** Perguntas que expiram com o fim da vez do agente (a da entrega, a do passo do processo e a do GitHub não). */
+const EXPIRA_COM_O_AGENTE = sql`(json_extract(${perguntas.conteudo}, '$.tipo') not in ('entrega', 'github') and json_extract(${perguntas.conteudo}, '$.passo') is null)`;
+/** Ao reiniciar, também expira a pergunta do GitHub: a escrita que ela segurava ficava só na memória. */
+const EXPIRA_AO_REINICIAR = sql`(${EXPIRA_COM_O_AGENTE} or json_extract(${perguntas.conteudo}, '$.tipo') = 'github')`;
 
 const mensagemDeAjustes = (motivo: string) =>
   `Revisei a entrega e preciso de ajustes:\n\n${motivo || '(sem detalhes)'}\n\n` +
@@ -249,6 +253,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly prs: PrService,
     private readonly quadros: QuadrosService,
     private readonly execucao: ExecucaoService,
+    private readonly porta: PortaGithubService,
   ) {}
 
   /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
@@ -336,6 +341,14 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       abrirEntrega: (projetoId, tarefaId) => this.abrirEntrega(projetoId, tarefaId),
       perguntarConfirmacao: (projetoId, tarefaId, passo, texto, opcoes) => this.perguntarConfirmacao(projetoId, tarefaId, passo, texto, opcoes),
       devolverAjustes: (projetoId, tarefaId, motivo) => this.devolverAjustes(projetoId, tarefaId, motivo),
+      perguntarGithub: async (projetoId, tarefaId, conteudo) => {
+        const linha = this.linhaDaTarefa(projetoId, tarefaId);
+        if (!linha) return null;
+        const id = randomUUID();
+        // Sem mudar o status: a pergunta do GitHub não para o agente (nem vira "Aguardando você" por si).
+        await this.criarPergunta(linha, id, conteudo, false);
+        return id;
+      },
     });
     this.eventos.ouvir((e) => {
       if (e.tipo === 'tarefa.git') this.aoGitDaTarefa(e);
@@ -352,7 +365,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       this.banco
         .update(perguntas)
         .set({ estado: 'expirada' })
-        .where(and(eq(perguntas.sessaoId, s.id), eq(perguntas.estado, 'pendente'), EXPIRA_COM_O_AGENTE))
+        .where(and(eq(perguntas.sessaoId, s.id), eq(perguntas.estado, 'pendente'), EXPIRA_AO_REINICIAR))
         .run();
       this.gravarMensagem(s.id, {
         papel: 'sistema',
@@ -649,7 +662,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const pergunta = paraPergunta(p);
     if (pergunta.estado === 'respondida') throw new ConflictException({ mensagem: 'Esta pergunta já foi respondida.' });
     // O plano se aprova ou recusa como uma permissão.
-    const tipoEsperado = pergunta.conteudo.tipo === 'plano' || pergunta.conteudo.tipo === 'entrega' ? 'permissao' : pergunta.conteudo.tipo;
+    const tipoEsperado = ['plano', 'entrega', 'github'].includes(pergunta.conteudo.tipo) ? 'permissao' : pergunta.conteudo.tipo;
     if (tipoEsperado !== resposta.tipo) {
       throw new BadRequestException({ mensagem: 'A resposta não combina com o tipo da pergunta.' });
     }
@@ -658,6 +671,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       resposta.decisao === 'permitir-sempre' &&
       (pergunta.conteudo.tipo === 'plano' ||
         pergunta.conteudo.tipo === 'entrega' ||
+        pergunta.conteudo.tipo === 'github' ||
         (pergunta.conteudo.tipo === 'permissao' && !pergunta.conteudo.podeLembrar))
     ) {
       throw new BadRequestException({ mensagem: 'Esta permissão não pode ser lembrada.' });
@@ -673,6 +687,16 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       if (!this.vivas.has(linha.id) && this.linha(linha.id).estado === 'aguardando') this.mudarEstado(linha.id, 'ociosa');
       await this.execucao.respostaDoPasso(tarefaId, passo, resposta.texto);
       return this.detalhe(this.linhaDaTarefa(projetoId, tarefaId) ?? this.linha(linha.id));
+    }
+
+    // Pergunta da porta única (v0.14): o sim faz a escrita no GitHub agora; o não a descarta. Não vai ao agente.
+    if (pergunta.conteudo.tipo === 'github' && resposta.tipo === 'permissao') {
+      if (pergunta.estado !== 'pendente' || !this.porta.temPendente(pergunta.id)) {
+        throw new ConflictException({ mensagem: 'Esta ação no GitHub não espera mais resposta (o app foi fechado depois da pergunta): nada foi enviado.' });
+      }
+      this.marcarPergunta(pergunta, 'respondida', resposta);
+      await this.porta.responder(pergunta.id, resposta.decisao !== 'negar');
+      return this.detalhe(this.linha(linha.id));
     }
 
     if (pergunta.conteudo.tipo === 'entrega' && resposta.tipo === 'permissao') {
@@ -1257,7 +1281,7 @@ ${r.resumo}
       .all()
       .filter((p) => {
         const c = paraPergunta(p).conteudo;
-        return incluirEntrega || (c.tipo !== 'entrega' && !(c.tipo === 'ajuda' && c.passo));
+        return incluirEntrega || (c.tipo !== 'entrega' && c.tipo !== 'github' && !(c.tipo === 'ajuda' && c.passo));
       });
     for (const p of abertas) this.marcarPergunta(paraPergunta(p), 'expirada', null);
   }
@@ -1327,6 +1351,8 @@ ${r.resumo}
       ambiente: await this.contas.ambiente(contaId),
       ...(semArquivos ? { agentes: semArquivos.agentes, plugins: [semArquivos.plugin], configuracoes: semArquivos.settings } : {}),
       ...(vizinhos.length ? { vizinhosSomenteLeitura: vizinhos } : {}),
+      // Push e `gh` que escreve são sempre do Bayeux; com processo próprio, também commit, worktree e branch (v0.14).
+      negarGithub: { comProcesso: this.execucao.comProcesso(tarefa.id) },
       cwd: raiz,
       ...(adicionais.length ? { diretoriosAdicionais: adicionais } : {}),
       pastaTarefa,
@@ -1338,7 +1364,7 @@ ${r.resumo}
     };
   }
 
-  private contexto(sessaoId: string, raiz: string, tarefa: Tarefa, raizCodigo = raiz): ContextoFerramentas {
+  private contexto(sessaoId: string, raiz: string, tarefa: Tarefa, raizCodigo = raiz): ContextoFerramentas & ContextoCamposIssue {
     const { projetoId, id: tarefaId, codigo } = tarefa;
     const pastaDados = dadosDe(this.banco, buscarProjeto(this.banco, projetoId)).relativa;
     const comoErroDaFerramenta = (erro: unknown): never => {
@@ -1352,6 +1378,22 @@ ${r.resumo}
       atualizarStatus: async (status, motivo) => {
         const d = await this.tarefas.mudarStatus(projetoId, tarefaId, status, 'agente', motivo).catch(comoErroDaFerramenta);
         return `Status de ${codigo}: ${d.tarefa.status}.`;
+      },
+      atualizarCamposIssue: async (campos) => {
+        const { responsavel, ...locais } = campos;
+        const nomes = Object.keys(campos).filter((k) => campos[k as keyof typeof campos] !== undefined);
+        const issues = this.git.issuesDaTarefa(this.tarefas.obter(projetoId, tarefaId).tarefa);
+        const alvo = issues.length ? issues.map((i) => `${i.repo}#${i.numero}`).join(', ') : `tarefa ${codigo}`;
+        const lista = nomes.map((n) => `${n}: ${JSON.stringify(campos[n as keyof typeof campos])}`).join(', ');
+        const previa = `vai mudar ${lista} em ${alvo}`;
+        const fazer = async () => {
+          if (Object.keys(locais).length) this.tarefas.editarCampos(projetoId, tarefaId, locais, 'agente');
+          if (responsavel) await this.git.atribuirIssues(this.tarefas.obter(projetoId, tarefaId).tarefa, responsavel);
+        };
+        const r = await this.porta.escreverNaVez(tarefaId, 'campos', alvo, previa, fazer, nomes).catch(comoErroDaFerramenta);
+        if (r === 'feito') return `Campos atualizados (${lista}).`;
+        if (r === 'pergunta') return `Pedi a aprovação do usuário para mudar ${lista}; o Bayeux aplica com o sim. Siga com o resto do trabalho.`;
+        throw new ErroFerramenta('Este campo precisa da aprovação do usuário e a tarefa não tem conversa para perguntar.');
       },
       moverColuna: async (coluna) => {
         try {
