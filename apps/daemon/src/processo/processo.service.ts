@@ -1,6 +1,7 @@
 import { ConflictException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import {
   AGENTE_EXECUTOR_SKILL,
+  EntradaEntrega,
   AGENTE_UNICO,
   AndamentoProcesso,
   ID_EQUIPE_PADRAO,
@@ -158,6 +159,40 @@ export class ProcessoService {
     const novo: AndamentoProcesso = { processo, padrao, passoAtual: null, passos };
     this.eventos.emitir({ tipo: 'tarefa.processo', projetoId, tarefaId, andamento: novo });
     return novo;
+  }
+
+  /** Guarda a entrega estruturada da tarefa (a ferramenta `entregar_para_revisao`), no banco. */
+  gravarEntrega(tarefaId: string, entrega: EntradaEntrega): void {
+    this.banco.update(tarefasProcesso).set({ entrega: JSON.stringify(entrega), atualizadoEm: new Date().toISOString() }).where(eq(tarefasProcesso.tarefaId, tarefaId)).run();
+  }
+
+  /** A última entrega guardada; `null` se não houver. */
+  entrega(tarefaId: string): EntradaEntrega | null {
+    const l = this.banco.select({ entrega: tarefasProcesso.entrega }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
+    return l?.entrega ? EntradaEntrega.parse(JSON.parse(l.entrega)) : null;
+  }
+
+  /** Marca (ou limpa) que a equipe entregou sem pergunta e o fim da vez ainda vai fechar o passo. */
+  marcarEntregaGravada(tarefaId: string, sim: boolean): void {
+    this.banco
+      .update(tarefasProcesso)
+      .set({ entregaGravadaEm: sim ? new Date().toISOString() : null })
+      .where(eq(tarefasProcesso.tarefaId, tarefaId))
+      .run();
+  }
+
+  temEntregaGravada(tarefaId: string): boolean {
+    return !!this.banco.select({ em: tarefasProcesso.entregaGravadaEm }).from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get()?.em;
+  }
+
+  /** Tarefas com entrega gravada à espera do fim da vez (para conciliar depois de reiniciar). */
+  comEntregaGravada(): string[] {
+    return this.banco
+      .select({ id: tarefasProcesso.tarefaId, em: tarefasProcesso.entregaGravadaEm })
+      .from(tarefasProcesso)
+      .all()
+      .filter((l) => l.em)
+      .map((l) => l.id);
   }
 
   /** Andamento da tarefa; `null` se o processo ainda não foi congelado. */

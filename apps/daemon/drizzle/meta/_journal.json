@@ -176,6 +176,13 @@
       "when": 1797370301386,
       "tag": "0024_processo",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797371393407,
+      "tag": "0025_processo_entrega",
+      "breakpoints": true
     }
   ]
 }

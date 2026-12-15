@@ -117,6 +117,12 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     // Depois de reiniciar, nada está rodando: quem rodava espera o usuário (como as sessões); as pausas voltam a contar.
     const agora = new Date().toISOString();
     for (const o of this.banco.select().from(orquestracoes).where(eq(orquestracoes.estado, 'rodando')).all()) {
+      // Processo de entrega (v0.14): a equipe já tinha entregado (gravada, sem pergunta) quando o app fechou:
+      // a orquestração terminou, e o processo segue ao iniciar (`ExecucaoService.onApplicationBootstrap`).
+      if (this.execucao.temEntregaGravada(o.tarefaId)) {
+        this.banco.update(orquestracoes).set({ estado: 'concluida', aviso: null, atualizadaEm: agora }).where(eq(orquestracoes.tarefaId, o.tarefaId)).run();
+        continue;
+      }
       this.banco
         .update(orquestracoes)
         .set({ estado: 'aguardando', aviso: 'O app foi fechado com a equipe trabalhando. Envie uma mensagem ao agente ou use "Continuar".', atualizadaEm: agora })

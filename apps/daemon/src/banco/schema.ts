@@ -746,6 +746,10 @@ export const tarefasProcesso = sqliteTable('tarefas_processo', {
   passos: text('passos').notNull(),
   /** JSON: `{ em, assinatura }` da aprovação do usuário; `null` sem aprovação. */
   aprovacao: text('aprovacao'),
+  /** JSON: `EntradaEntrega` da última entrega (gravada pela ferramenta; nunca lida da pasta da tarefa). */
+  entrega: text('entrega'),
+  /** A equipe entregou sem pergunta e a vez ainda não fechou o passo `equipe` (sobrevive a reiniciar). */
+  entregaGravadaEm: text('entrega_gravada_em'),
   criadoEm: text('criado_em').notNull(),
   atualizadoEm: text('atualizado_em').notNull(),
 });

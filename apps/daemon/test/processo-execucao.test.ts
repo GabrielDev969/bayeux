@@ -5,7 +5,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq } from 'drizzle-orm';
+import { BANCO, type Banco } from '../src/banco/banco';
+import { perguntas, tarefasProcesso } from '../src/banco/schema';
 import { EventosService } from '../src/eventos/eventos.service';
+import { ExecucaoService } from '../src/processo/execucao.service';
+import { ProcessoService } from '../src/processo/processo.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { GithubFalso } from './github-falso';
 
@@ -75,6 +80,10 @@ const gitEm =
 async function montar(roteiro: Roteiros, processo?: string) {
   const fake = new FakeProvider(roteiro);
   const amb = await criarAmbiente({ provedor: fake });
+  return montarEm(amb, fake, processo);
+}
+
+async function montarEm(amb: Ambiente, fake: FakeProvider, processo?: string) {
   ambientes.push(amb);
   const http = request(amb.app.getHttpServer());
   const eventos: Evento[] = [];
@@ -220,5 +229,78 @@ describe('execução do processo de entrega (Task 4)', () => {
     expect(github.prs).toHaveLength(1);
     expect(await status(c)).toBe('pronto');
     expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'aprovacao:concluido', 'publicar:concluido']);
+  });
+
+  it('(fix 1) entrega de novo com o processo no confirmar só troca a entrega gravada; aprovar fora do passo dá 409', async () => {
+    const c = await montar(
+      { ...ROTEIRO_DIRETO, seguinte: [{ tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'Segunda entrega, depois da conversa.' } }] },
+      PROCESSO_COM_CONFIRMAR,
+    );
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({}).expect(201);
+    const confirmar = await esperar(() => perguntaPendente(c, 'ajuda'));
+    await c.http.post(`${c.rota}/sessao/mensagens`).set(c.amb.auth).send({ texto: 'Mude o texto e entregue de novo.' }).expect(200);
+    await esperar(() => c.fake.resultados.filter((r) => r.nome === 'entregar_para_revisao').length === 2);
+    await esperar(async () => (await sessao(c)).sessao.estado !== 'rodando');
+    expect(c.fake.resultados.filter((r) => r.nome === 'entregar_para_revisao')[1]!.texto).toBe('Entrega gravada; o processo segue para o passo aprovacao.');
+    expect(await perguntaPendente(c, 'entrega')).toBeUndefined();
+    expect(await status(c)).toBe('aguardando');
+    expect(estados(await andamento(c))).toEqual(['codigo:concluido', 'confirmar:aguardando-usuario', 'aprovacao:pendente', 'publicar:pendente']);
+    // A pergunta do passo não expira com a vez do agente.
+    expect((await perguntaPendente(c, 'ajuda'))?.id).toBe(confirmar.id);
+    // Aprovar com o processo no confirmar: 409, sem PR.
+    const erro = await c.amb.app.get(ExecucaoService).aprovado(c.tarefaId).catch((e: { getStatus(): number; getResponse(): { mensagem: string } }) => e);
+    expect((erro as { getStatus(): number }).getStatus()).toBe(409);
+    expect((erro as { getResponse(): { mensagem: string } }).getResponse().mensagem).toBe('O processo está no passo confirmar: a entrega não pode ser aprovada agora.');
+    expect(github.prs).toHaveLength(0);
+
+    await responder(c, confirmar.id, { tipo: 'ajuda', texto: 'Feito' });
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(entrega.conteudo.tipo === 'entrega' && entrega.conteudo.resumo).toBe('Segunda entrega, depois da conversa.');
+    await responder(c, entrega.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    expect(github.prs).toHaveLength(1);
+  });
+
+  it('(fix 2) depois de reiniciar, a equipe que entregou sem pergunta termina o passo e o processo segue', async () => {
+    const roteiro: Roteiros = {
+      inicial: [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom.ts', texto: "export const MENSAGEM = 'Cupom vencido';\n" },
+        { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'O checkout mostra a mensagem.' } },
+      ],
+      seguinte: ROTEIRO_PADRAO.seguinte,
+    };
+    const c = await montar(roteiro, PROCESSO_COM_CONFIRMAR);
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({ equipe: 'agente-unico' }).expect(201);
+    const confirmar = await esperar(() => perguntaPendente(c, 'ajuda'));
+    // Estado de um app que fechou entre a entrega e o fim da vez: equipe rodando, marca no banco, sem pergunta.
+    const banco = c.amb.app.get<Banco>(BANCO);
+    const servico = c.amb.app.get(ProcessoService);
+    banco.delete(perguntas).where(and(eq(perguntas.id, confirmar.id))).run();
+    servico.marcar(c.tarefaId, 'confirmar', { estado: 'pendente', rodadas: 0, iniciadoEm: null });
+    servico.marcar(c.tarefaId, 'codigo', { estado: 'rodando', terminadoEm: null });
+    servico.marcarEntregaGravada(c.tarefaId, true);
+    await c.amb.fecharApp();
+
+    const amb2 = await criarAmbiente({ provedor: new FakeProvider(roteiro), anterior: c.amb, cofre: c.amb.cofre });
+    ambientes.push(amb2);
+    const c2 = { ...c, amb: amb2, http: request(amb2.app.getHttpServer()) };
+    const nova = await esperar(() => perguntaPendente(c2, 'ajuda'));
+    expect(nova.conteudo.tipo === 'ajuda' && nova.conteudo.passo).toBe('confirmar');
+    expect(estados(await andamento(c2))).toEqual(['codigo:concluido', 'confirmar:aguardando-usuario', 'aprovacao:pendente', 'publicar:pendente']);
+    expect(amb2.app.get<Banco>(BANCO).select().from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, c.tarefaId)).get()?.entregaGravadaEm).toBeNull();
+  });
+
+  it('(fix 3) a pergunta da aprovação sai da entrega do banco e do git, nunca do entrega.json da pasta da tarefa', async () => {
+    const c = await montar(ROTEIRO_DIRETO, PROCESSO_COM_CONFIRMAR);
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({}).expect(201);
+    const confirmar = await esperar(() => perguntaPendente(c, 'ajuda'));
+    const pasta = TarefaDetalhe.parse((await c.http.get(c.rota).set(c.amb.auth).expect(200)).body).tarefa.pasta;
+    const worktree = join(c.amb.dirBase, 'worktrees', c.projetoId, pasta.split('/').pop()!);
+    // O agente pode escrever na pasta da tarefa: um entrega.json adulterado esconde os arquivos.
+    await writeFile(join(worktree, pasta, 'entrega.json'), JSON.stringify({ resumo: 'Nada mudou.', arquivos: [], semGit: false }));
+    await responder(c, confirmar.id, { tipo: 'ajuda', texto: 'Feito' });
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(entrega.conteudo.tipo === 'entrega' && entrega.conteudo.resumo).toMatch(/Este cupom venceu/);
+    expect(entrega.conteudo.tipo === 'entrega' && entrega.conteudo.arquivos.map((a) => a.caminho)).toContain('src/cupom-vencido.ts');
   });
 });
