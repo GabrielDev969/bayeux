@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.14 — Processo de entrega por projeto** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.14 — Processo de entrega por projeto** · status: em andamento
 
 ## Regras do roadmap
 
@@ -33,7 +33,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
 | [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
-| [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
+| [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | em andamento |
 | [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
@@ -933,9 +933,69 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 ## v0.14 — Processo de entrega por projeto
 
-**Objetivo:** cada projeto ter o seu processo de entrega, montado pelo Bay a partir das skills e regras do projeto, com a aprovação antes do push ligada por padrão.
+**Objetivo:** cada projeto ter o seu processo de entrega, em passos, montado pelo Bay a partir das skills e regras do projeto e aprovado pelo usuário, com a aprovação antes de qualquer coisa visível ao time ligada por padrão.
 
-**Status:** a planejar. Ganha seções completas quando chegar a vez. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente" e "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+**Status:** em andamento (desenho em `docs/superpowers/specs/2026-12-15-processo-de-entrega-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.14-processo-de-entrega.md`, aprovado pelo usuário em 2026-12-15). Segunda das três versões em que a antiga v0.13 foi dividida. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente", "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+
+Pedidos do usuário (2026-12-15) que entram aqui:
+
+- **Processo por projeto:** no PainelWave a entrega segue o POP do Devlytics, escrito em três skills do usuário (`wave-pegar-issue`, `wave-entregar`, `wave-revisao-e-merge`). O processo vira um arquivo em passos (`processo.yaml`), cada passo feito pelo Bayeux, por um agente com uma skill, pela equipe ou pelo usuário, e o Bay o monta a partir das skills, das regras e das colunas do board; o usuário revisa e aprova. Projeto sem processo segue o fluxo de hoje.
+- **Aprovação antes do GitHub:** push, PR, tirar de rascunho, comentário e campo não declarado só saem com a aprovação do usuário (trava ligada por padrão, desligável por projeto e por passo). Aprovar o processo autoriza as colunas que cada passo declara. Commit, push e PR são sempre do Bayeux; a skill prepara título, corpo e evidência.
+- **Skill nativa:** o passo "agente com skill" usa a skill como ela é (`.claude/skills` ou plugin da sessão); o prompt manda usá-la e traz o aviso do Bayeux (worktree e branch já existem, nada de push ou PR, entrega por `entregar_para_revisao`).
+- **Provas por passo:** prints, vídeo ou saída de testes, definidos pelo passo, com conferência das ferramentas antes de começar.
+- **Itens absorvidos:** telas do React Router 7 + Vite no indexador; conversa com a IA sobre o pedido antes de rodar; issues novas para mim; cartões do Kanban com altura padrão; o Bay envia a tarefa ao GitHub.
+
+### Contexto
+
+O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então commit, push e PR). Rodando as skills do PainelWave fora dele, elas criam worktrees soltos e fazem push por conta própria. A v0.14 faz o Bayeux seguir o processo do time sem virar espectador: o processo é dado em passos, o Bayeux faz o git e fala com o GitHub por uma porta única que respeita a trava, e as colunas do board mudam a cada passo. Uma mudança vinda do board continua só movendo coluna e campos (D-024). Decisões em D-026.
+
+### Seções da especificação
+
+- [Roadmap por versões → v0.14](docs/ESPECIFICACAO.md#v014--processo-de-entrega-por-projeto)
+- [GitHub, CI e notificações](docs/ESPECIFICACAO.md#github-ci-e-notificações) (PR, rascunho, board e issues)
+- [Equipes de agentes](docs/ESPECIFICACAO.md#roadmap-por-versões) (o passo `equipe` é o orquestrador da v0.10)
+
+### Tarefas
+
+- [ ] Documentação da versão: ROADMAP e decisão D-026
+- [ ] Core: processo, passos, provas e eventos
+- [ ] Banco e `ProcessoService` (arquivo, cópia congelada e andamento)
+- [ ] Execução: passos `equipe`, `aprovar-entrega` e `publicar` (processo padrão igual ao fluxo atual)
+- [ ] GitHub em rascunho, porta única e negação dura no agente
+- [ ] Passos `agente` com skill, `preparar-git`, `tirar-rascunho`, colunas e o gatilho `revisao-no-pr`
+- [ ] Provas por passo e conferência das ferramentas
+- [ ] O Bay propõe o processo e os trechos que conflitam
+- [ ] Telas do processo e do andamento
+- [ ] Telas do React Router 7 + Vite no indexador
+- [ ] Conversa sobre o pedido e histórico de versões
+- [ ] Issues novas para mim
+- [ ] Cartões do Kanban com altura padrão
+- [ ] O Bay envia a tarefa ao GitHub
+- [ ] Bay: guia e destinos da ação "abrir"
+- [ ] Ponta a ponta do "Pronto quando" da v0.14, `CHANGELOG.md`, verificação do usuário e tag `v0.14.0`
+
+### Fora de escopo
+
+- O Bay executando todas as ações do app (v0.15): aqui ele ganha só `propor_processo` e `enviar_tarefa_github`
+- Merge pelo Bayeux: o merge continua sendo do time, no GitHub
+- Ligações entre repositórios no grafo, Jenkins e Projects da organização (v0.16)
+- Reescrever skills do usuário (D-023): o Bayeux só marca os trechos que conflitam
+- Outros provedores de IA (v1.2)
+
+### Pronto quando
+
+> o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR, mudando de coluna no board a cada passo; nada vai para o GitHub sem a minha aprovação.
+
+- [ ] Schema e YAML do processo (exemplos válidos e inválidos, regra trava e publicar), processo padrão, trechos que conflitam, heurística do React Router 7 (três formas) e cartão do Kanban (unitários)
+- [ ] Processo do PainelWave do começo ao PR em rascunho, com a coluna mudando no board falso a cada passo; nada chega ao GitHub falso antes de "Aprovar" (integração)
+- [ ] Trava desligada num passo publica direto e registra; comentário e campo não declarado viram pergunta; agente sem permissão de push (integração)
+- [ ] Revisão no PR dispara o passo e a correção vai para o mesmo PR (integração)
+- [ ] Projeto sem processo se comporta como na v0.13 (integração)
+- [ ] Provas que faltam seguram o passo (integração)
+- [ ] Bay propõe o processo e só grava com o sim; Bay envia a tarefa ao GitHub com o sim (integração)
+- [ ] Conversa do pedido grava versão e desfaz; issues novas não duplicam e não avisam de novo (integração)
+- [ ] Montar o processo com o Bay, aprovar, importar do board falso e seguir os passos até o PR em rascunho, com o PR só depois de "Aprovar" (e2e)
+- [ ] Com o board real do PainelWave e as skills `wave-*`; grafo do `wave-frontend-next` com as telas do React Router (verificação do usuário)
 
 ---
 
@@ -1041,15 +1101,15 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-14 (v0.9) — Ver o que o agente está fazendo agora.** _(Entrou na v0.9, a pedido do usuário; a saída ao vivo de um comando ainda rodando ficou de fora: o Agent SDK só entrega o resultado no fim.)_ No teste da v0.9 ("suba as coisas e veja as telas"), o chat mostrou só "Bash docker info…" e nada mais: não dava para saber se o comando ainda rodava, há quanto tempo, nem o que estava em segundo plano. Mostrar na conversa a ferramenta em andamento com um cronômetro (e o tempo total da sessão), a saída do comando ao vivo, a lista de processos em segundo plano que o agente iniciou (comando, há quanto tempo, saída) com um botão para parar cada um, e deixar o botão de interromper o agente mais visível.
 - **2026-12-14 (v0.9) — Instalar skills, agentes e outros itens de repositórios do GitHub.** Hoje a biblioteca (v0.7) só tem itens criados no app, e os pacotes de docs (v0.8) vêm de link ou PDF. Colar a URL de um repositório (ou de uma pasta dele) com skills e agentes no formato do Claude Code (`SKILL.md`, `.claude/agents/*.md`), ver a prévia dos itens com o filtro de injeção, escolher quais instalar e guardar a origem (repositório, commit) para avisar quando houver versão nova. É o começo dos "registries privados" da especificação; o registry público da comunidade continua na v2.x. Conteúdo baixado é dado: nada roda na instalação.
 - **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** _(Entra na v0.13; o fluxo do agente entre os status liga com o processo da v0.14)_ Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
-- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** _(Entra na v0.14)_ Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
+- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** _(Entrou na v0.14)_ Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
 - **2026-12-14 (v0.10) — Vários agentes numa etapa e criar equipe a partir de um link ou PDF.** Rodar dois revisores em paralelo numa etapa (custa mais) e montar a equipe com IA a partir de um material externo, como a v0.9 faz com agentes e skills.
 - **2026-12-14 (v0.11) — Enxugar a voz no instalador.** O transformers.js importa o `onnxruntime-web` (~140 MB) mesmo rodando no Node, e o daemon empacotado chegou a ~845 MB (o binário do Claude Code é ~340 MB). Ver se dá para carregar só o `onnxruntime-node` ou trocar por whisper.cpp.
 - **2026-12-15 (v0.12) — Grafo da infra com Ansible.** _(Entra na v0.16)_ O PainelWave tem um repositório de infra; se ele usa Ansible (playbooks, inventários, roles), ligar cada serviço ao playbook que o implanta. Ansible não está na especificação (que prevê Docker, Kubernetes, Jenkinsfile e Terraform na v0.16).
 - **2026-12-15 (v0.12) — Migrar a pasta antiga do PainelWave (pastas de tarefa soltas).** A pasta atual tem ~190 pastas de tarefa soltas na raiz (planos, prints, corpos de PR) e 78 worktrees no backend. A v0.12 começa numa pasta nova; uma importação que leve essas tarefas para `tarefas/T-xxx/` fica para depois, se o usuário quiser.
 - **2026-12-15 (v0.13) — Issue em mais de um board ligado.** Na v0.13 uma issue fica num board só: o primeiro em que foi ligada (os outros boards avisam ao ligar e o envio diz "já está no board X"). Uma issue que é item de dois Projects ligados (ex.: o board do time e o de um épico) poderia sincronizar com os dois, cada um com a sua coluna e os seus campos.
-- **2026-12-15 (v0.13) — Conversar com a IA sobre a tarefa antes de rodar.** _(Entra na v0.14)_ Na tela da tarefa (criada no formulário ou importada), uma conversa com a IA sobre o pedido: ela lê o pedido, o grafo e o código citado, aponta o que está ambíguo ou faltando, pergunta o que não dá para deduzir e propõe o que vai fazer (arquivos, passos, o que fica de fora). A cada resposta, ela reescreve o `pedido.md` (cada versão no histórico de prompts, com o diff) e o usuário aceita ou desfaz. A tarefa só inicia com o pedido aceito. Objetivo: evitar que o agente alucine ou faça o que o usuário não quis quando a explicação veio ruim. Não muda código nem inicia agente; a etapa de estudo do fluxo continua existindo.
-- **2026-12-15 (v0.13) — Issues novas para mim.** _(Entra na v0.14)_ Hoje a sincronização com o board acompanha só as issues já ligadas a uma tarefa; issue nova ou em que o usuário vira responsável só chega importando. Junto da sincronização, ver as issues do board em que o usuário conectado é responsável e que ainda não estão no Bayeux, avisar ("3 issues novas para você no Wave Painel") e importar com um clique (ou sozinho, se o usuário ligar essa opção por projeto). O texto continua sendo dado; issue de pessoa de fora continua pedindo aprovação antes do agente.
-- **2026-12-15 (v0.13) — Cartões do Kanban com tamanho padrão.** _(Entra na v0.14)_ No board do PainelWave, um cartão com labels e campos fica bem mais alto que outro sem eles. Altura padrão para todos (título em até duas linhas, uma linha de metadados, campos e labels numa linha só com "+N"), com os detalhes completos na tarefa.
-- **2026-12-15 (v0.13) — Bay envia a tarefa ao GitHub.** _(Entra na v0.14, adiantado da v0.15)_ Ao criar uma tarefa conversando, o Bay oferece "enviar ao GitHub" e, com a confirmação do usuário no cartão, cria a issue no repositório certo e no board, com os campos (o mesmo envio do botão "Enviar ao GitHub").
+- **2026-12-15 (v0.13) — Conversar com a IA sobre a tarefa antes de rodar.** _(Entrou na v0.14)_ Na tela da tarefa (criada no formulário ou importada), uma conversa com a IA sobre o pedido: ela lê o pedido, o grafo e o código citado, aponta o que está ambíguo ou faltando, pergunta o que não dá para deduzir e propõe o que vai fazer (arquivos, passos, o que fica de fora). A cada resposta, ela reescreve o `pedido.md` (cada versão no histórico de prompts, com o diff) e o usuário aceita ou desfaz. A tarefa só inicia com o pedido aceito. Objetivo: evitar que o agente alucine ou faça o que o usuário não quis quando a explicação veio ruim. Não muda código nem inicia agente; a etapa de estudo do fluxo continua existindo.
+- **2026-12-15 (v0.13) — Issues novas para mim.** _(Entrou na v0.14)_ Hoje a sincronização com o board acompanha só as issues já ligadas a uma tarefa; issue nova ou em que o usuário vira responsável só chega importando. Junto da sincronização, ver as issues do board em que o usuário conectado é responsável e que ainda não estão no Bayeux, avisar ("3 issues novas para você no Wave Painel") e importar com um clique (ou sozinho, se o usuário ligar essa opção por projeto). O texto continua sendo dado; issue de pessoa de fora continua pedindo aprovação antes do agente.
+- **2026-12-15 (v0.13) — Cartões do Kanban com tamanho padrão.** _(Entrou na v0.14)_ No board do PainelWave, um cartão com labels e campos fica bem mais alto que outro sem eles. Altura padrão para todos (título em até duas linhas, uma linha de metadados, campos e labels numa linha só com "+N"), com os detalhes completos na tarefa.
+- **2026-12-15 (v0.13) — Bay envia a tarefa ao GitHub.** _(Entrou na v0.14, adiantado da v0.15)_ Ao criar uma tarefa conversando, o Bay oferece "enviar ao GitHub" e, com a confirmação do usuário no cartão, cria a issue no repositório certo e no board, com os campos (o mesmo envio do botão "Enviar ao GitHub").
 - **2026-12-15 (v0.13) — Bay surgindo na tela.** _(Entra na v0.15)_ Com o usuário em outro app, chamar o Bay (pela palavra de ativação da v0.11 ou por um atalho global) abre uma janela transparente por cima de tudo: uma animação "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto do Bay sai dali para ouvir o pedido e responder por voz e texto. Com o mouse em cima, aparece um X vermelho que fecha o Bay e o buraco. A janela não rouba o foco do app em uso, respeita "reduzir movimento" do sistema (aparece sem a animação) e some sozinha depois de responder, se o usuário não interagir. Ações continuam com o cartão de confirmação da v0.15.
 - **2026-12-15 (v0.13) — Linguagens do grafo como pacotes para baixar ou ativar.** Hoje o indexador entende só TypeScript/JavaScript (e Prisma). Cada linguagem nova (Python, Java, C#/.NET, Go, PHP...) viria como um pacote separado: a gramática tree-sitter (WASM, ~0,4–1,5 MB cada, roda isolado) e as regras dos frameworks escritas como dados (consultas do tree-sitter + arquivo de regras: o que é rota, model, serviço), nunca como código executável baixado; com checksum, como os pacotes de docs da v0.8. TypeScript/JavaScript continuam embutidos. Ao abrir um projeto, a detecção de stack (`pom.xml`, `*.csproj`, `requirements.txt`, `go.mod`...) oferece "Baixar suporte a C# (1,2 MB)?"; em Configurações → Linguagens, ativar e remover. Quem não usa uma linguagem não carrega nada dela, e cada pacote atualiza sem nova versão do app. A infra vem primeiro, na v0.16 (decisão do usuário em 2026-12-15); as outras linguagens ainda sem versão.
