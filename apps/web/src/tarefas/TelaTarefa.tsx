@@ -26,7 +26,7 @@ import { MenuColuna } from './MenuStatus';
 import { CamposDaTarefa } from './CamposDaTarefa';
 import { opcoesDosCampos } from './campos';
 import { EnviarAoGithub } from './EnviarAoGithub';
-import { lerQuadroGuardado, linhaNoQuadro, quadroDaTarefa } from './quadro';
+import { envioPendente, lerQuadroGuardado, linhaNoQuadro, quadroDaTarefa } from './quadro';
 import { useQuadros } from '@/quadros/useQuadros';
 import { BotaoAgente } from './BotaoAgente';
 import { SeletorEconomia } from './SeletorEconomia';
@@ -264,7 +264,9 @@ export function TelaTarefa({
   const colunaAtual = quadro ? (linhaNoQuadro(tarefa, quadro.id)?.colunaId ?? null) : null;
   const nomeColuna = quadro?.colunas.find((c) => c.id === colunaAtual)?.nome;
   const boards = (quadros ?? []).filter((q) => q.tipo === 'github');
+  const pendente = quadros ? envioPendente(tarefa, quadros) : null;
   const boardDaTarefa =
+    boards.find((q) => tarefa.issues.some((i) => i.quadroId === q.id)) ??
     boards.find((q) => tarefa.colunas.some((c) => c.quadroId === q.id)) ??
     boards.find((q) => q.id === lerQuadroGuardado(projetoId)) ??
     boards[0] ??
@@ -313,10 +315,10 @@ export function TelaTarefa({
             />
           )}
         <BotaoAgente projetoId={projetoId} tarefa={tarefa} aoErro={setErro} />
-        {boards.length > 0 && tarefa.issues.length === 0 && (
+        {pendente && (
           <Botao tamanho="pequeno" onClick={() => setEnviando(true)}>
             <Send strokeWidth={1.5} />
-            Enviar ao GitHub
+            {pendente === 'enviar' ? 'Enviar ao GitHub' : 'Concluir envio'}
           </Botao>
         )}
         <MenuColuna quadro={quadro} atual={colunaAtual} aoEscolher={mudarColuna}>
@@ -423,7 +425,6 @@ export function TelaTarefa({
               opcoes={opcoesDosCampos(boardDaTarefa)}
               aoMudar={mudarCampos}
               modo="detalhe"
-              desativado={ocupado}
             />
           </dl>
 
@@ -555,6 +556,7 @@ export function TelaTarefa({
           projetoId={projetoId}
           tarefaId={tarefa.id}
           quadroId={boardDaTarefa?.id ?? null}
+          ligadas={tarefa.issues}
           aberto
           mudarAberto={setEnviando}
           aoEnviar={aplicar}

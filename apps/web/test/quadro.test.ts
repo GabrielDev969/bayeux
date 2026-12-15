@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agruparPorColuna,
   colunasDiferentes,
+  envioPendente,
   estadoDiverge,
   juntarTarefa,
   moverParaColuna,
@@ -10,7 +11,13 @@ import {
   quadroInicial,
   tarefasDoQuadro,
 } from '@/tarefas/quadro';
-import { diaMes, labelsDoCartao, labelsDoTexto, opcoesDosCampos } from '@/tarefas/campos';
+import {
+  diaMes,
+  labelsDoCartao,
+  labelsDoTexto,
+  opcoesDosCampos,
+  pontosDoTexto,
+} from '@/tarefas/campos';
 
 const LOCAL = '00000000-0000-4000-8000-0000000000a1';
 const GITHUB = '00000000-0000-4000-8000-0000000000a2';
@@ -259,5 +266,48 @@ describe('campos da tarefa', () => {
 
   it('labels em texto livre: separadas por vírgula, sem vazias nem repetidas', () => {
     expect(labelsDoTexto(' bug, ui ,, bug ')).toEqual(['bug', 'ui']);
+  });
+});
+
+describe('pontos digitados', () => {
+  it('vazio é sem pontos; número inválido ou fora da faixa é erro, nunca null', () => {
+    expect(pontosDoTexto('')).toEqual({ ok: true, valor: null });
+    expect(pontosDoTexto(' 3,5 ')).toEqual({ ok: true, valor: 3.5 });
+    expect(pontosDoTexto('', true)).toMatchObject({ ok: false });
+    expect(pontosDoTexto('abc')).toMatchObject({ ok: false });
+    expect(pontosDoTexto('2000')).toMatchObject({ ok: false });
+  });
+});
+
+describe('envio ao GitHub pendente', () => {
+  const issue = (itemId: string | null, quadroId: string | null) => ({
+    repoId: 'backend',
+    repo: 'org/backend',
+    numero: 7,
+    url: 'https://github.com/org/backend/issues/7',
+    issueId: 'I_7',
+    itemId,
+    quadroId,
+    pontos: null,
+    papel: 'filha' as const,
+  });
+
+  it('sem board: nada; sem issue: enviar', () => {
+    expect(envioPendente(tarefa(1), [local])).toBeNull();
+    expect(envioPendente(tarefa(1), [local, board])).toBe('enviar');
+  });
+
+  it('issue sem item no Project ou sem linha num quadro do GitHub: concluir', () => {
+    expect(envioPendente({ ...tarefa(1), issues: [issue(null, null)] }, [local, board])).toBe(
+      'concluir',
+    );
+    expect(envioPendente({ ...tarefa(1), issues: [issue('PVTI_1', GITHUB)] }, [local, board])).toBe(
+      'concluir',
+    );
+    const completa = {
+      ...tarefa(1, 'na-fila', [linha(GITHUB, ready.id)]),
+      issues: [issue('PVTI_1', GITHUB)],
+    };
+    expect(envioPendente(completa, [local, board])).toBeNull();
   });
 });

@@ -40,7 +40,7 @@ import {
   Undo2,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { ROTULO_STATUS } from '@/componentes/PontoStatus';
@@ -55,6 +55,7 @@ import {
   agruparPorColuna,
   colunasDiferentes,
   colunasOrdenadas,
+  envioPendente,
   estadoDiverge,
   guardarQuadro,
   juntarTarefa,
@@ -291,6 +292,8 @@ function Coluna({
   );
 }
 
+const INTERVALO_SINCRONIZAR_MS = 15_000;
+
 /**
  * Página "Tarefas": o quadro escolhido ("Só no Bayeux" ou um board do GitHub) com as colunas do projeto; a tarefa
  * muda de coluna à mão (arrastar ou "Mover para…"), e com board ela muda lá também.
@@ -375,17 +378,23 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
     [ouvirEventos, projetoId, cliente],
   );
 
-  // Ao voltar para a janela, lê o board agora (além do polling de 60 s do daemon).
+  // Ao voltar para a janela, lê o board agora (além do polling de 60 s do daemon), no máximo a cada 15 s.
+  const ultimaSincronizacao = useRef(0);
   useEffect(() => {
     if (!cliente || !temBoard) return;
-    const aoFocar = () => void cliente.sincronizarBoard(projetoId).catch(() => undefined);
+    const aoFocar = () => {
+      const agora = Date.now();
+      if (agora - ultimaSincronizacao.current < INTERVALO_SINCRONIZAR_MS) return;
+      ultimaSincronizacao.current = agora;
+      void cliente.sincronizarBoard(projetoId).catch(() => undefined);
+    };
     window.addEventListener('focus', aoFocar);
     return () => window.removeEventListener('focus', aoFocar);
   }, [cliente, projetoId, temBoard]);
 
   async function mover(id: string, colunaId: string) {
     if (!cliente || !tarefas || !quadro) return;
-    const antes = tarefas;
+    const antes = tarefas.find((t) => t.id === id);
     const depois = moverParaColuna(tarefas, id, quadro.id, colunaId);
     if (depois === tarefas) return;
     setTarefas(depois);
@@ -394,7 +403,8 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
       const { tarefa } = await cliente.moverTarefaDeColuna(projetoId, id, quadro.id, colunaId);
       setTarefas((lista) => (lista ? juntarTarefa(lista, tarefa) : lista));
     } catch (e) {
-      setTarefas(antes);
+      // Desfaz só a tarefa movida: as outras podem ter mudado por eventos no meio.
+      if (antes) setTarefas((lista) => (lista ? juntarTarefa(lista, antes) : lista));
       setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível mover a tarefa.');
     }
   }
@@ -443,9 +453,10 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
               ),
           },
         ];
-    if (temBoard && t.issues.length === 0) {
+    const pendente = quadros ? envioPendente(t, quadros) : null;
+    if (pendente) {
       acoes.push({
-        rotulo: 'Enviar ao GitHub',
+        rotulo: pendente === 'enviar' ? 'Enviar ao GitHub' : 'Concluir envio ao GitHub',
         icone: <Send strokeWidth={1.5} />,
         aoEscolher: () => setEnviando(t.id),
       });
@@ -576,7 +587,11 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
         <EnviarAoGithub
           projetoId={projetoId}
           tarefaId={enviando}
-          quadroId={quadro?.tipo === 'github' ? quadro.id : null}
+          quadroId={
+            tarefas?.find((t) => t.id === enviando)?.issues.find((i) => i.quadroId)?.quadroId ??
+            (quadro?.tipo === 'github' ? quadro.id : null)
+          }
+          ligadas={tarefas?.find((t) => t.id === enviando)?.issues ?? []}
           aberto
           mudarAberto={(v) => !v && setEnviando(null)}
           aoEnviar={(d) => setTarefas((lista) => (lista ? juntarTarefa(lista, d.tarefa) : lista))}

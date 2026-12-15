@@ -3,12 +3,13 @@
 import type {
   EnviarAoGithub as Envio,
   IssueAEnviar,
+  IssueLigada,
   PreviaEnvio,
   ResultadoEnvio,
   TarefaDetalhe,
 } from '@bayeux/core';
 import { ExternalLink, RotateCcw, Send } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Carregando } from '@/componentes/Carregando';
@@ -108,6 +109,8 @@ function CaixaIssue({
             className="h-8"
             value={issue.pontos ?? ''}
             onChange={(e) => {
+              // Número que o navegador não entendeu chega como '': não vira "sem pontos".
+              if (e.target.validity.badInput) return;
               const n = e.target.value === '' ? null : Number(e.target.value);
               if (n === null || Number.isFinite(n)) aoMudar({ pontos: n });
             }}
@@ -156,6 +159,7 @@ export function EnviarAoGithub({
   projetoId,
   tarefaId,
   quadroId,
+  ligadas = [],
   aberto,
   mudarAberto,
   aoEnviar,
@@ -164,6 +168,8 @@ export function EnviarAoGithub({
   tarefaId: string;
   /** Board sugerido (o quadro aberto); sem ele, o primeiro. */
   quadroId?: string | null;
+  /** Issues já ligadas (envio que parou no meio): não são recriadas; a raiz, se havia, volta marcada. */
+  ligadas?: IssueLigada[];
   aberto: boolean;
   mudarAberto: (v: boolean) => void;
   aoEnviar?: (d: TarefaDetalhe) => void;
@@ -176,6 +182,14 @@ export function EnviarAoGithub({
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
 
+  // O board de partida é o de quando o diálogo abriu: depois do envio a tarefa muda (e o board sugerido também),
+  // e recarregar ali apagaria o resultado ("Criadas", "Falta", "Tentar de novo").
+  const inicial = useRef({ quadroId, ligadas });
+  const ligadasRef = useRef(ligadas);
+  if (!aberto) {
+    inicial.current = { quadroId, ligadas };
+    ligadasRef.current = ligadas;
+  }
   const carregar = useCallback(
     async (quadro?: string | null) => {
       if (!cliente) return;
@@ -184,7 +198,14 @@ export function EnviarAoGithub({
       try {
         const p = await cliente.previaEnvio(projetoId, tarefaId, quadro ?? undefined);
         setPrevia(p);
-        setEnvio({ quadroId: p.quadroId, colunaId: p.colunaId, issues: p.issues, raiz: p.raiz });
+        const raizLigada = ligadasRef.current.find((i) => i.papel === 'raiz');
+        const primeira = p.issues[0];
+        const raiz =
+          p.raiz ??
+          (raizLigada && primeira
+            ? { repoId: raizLigada.repoId, titulo: primeira.titulo, corpo: primeira.corpo }
+            : null);
+        setEnvio({ quadroId: p.quadroId, colunaId: p.colunaId, issues: p.issues, raiz });
       } catch (e) {
         setErro(mensagem(e, 'Não foi possível preparar o envio.'));
       }
@@ -195,8 +216,9 @@ export function EnviarAoGithub({
   useEffect(() => {
     if (!aberto) return;
     setResultado(null);
-    void carregar(quadroId);
-  }, [aberto, carregar, quadroId]);
+    ligadasRef.current = inicial.current.ligadas;
+    void carregar(inicial.current.quadroId);
+  }, [aberto, carregar]);
 
   async function enviar() {
     if (!cliente || !envio) return;
@@ -278,6 +300,12 @@ export function EnviarAoGithub({
             </section>
           ) : (
             <>
+              {ligadasRef.current.length > 0 && (
+                <p className="text-[12px] text-texto-2">
+                  Já ligadas: {ligadasRef.current.map((i) => `${i.repo}#${i.numero}`).join(', ')}. O
+                  envio continua de onde parou, sem recriar essas issues.
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <label className={rotuloCampo}>
                   Board

@@ -3,20 +3,20 @@
 import type { CamposTarefa, EditarCamposTarefa } from '@bayeux/core';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { labelsDoTexto, type OpcoesCampos } from './campos';
+import { labelsDoTexto, pontosDoTexto, type OpcoesCampos } from './campos';
 
 const caixa =
   'h-7 w-full min-w-0 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto disabled:opacity-50';
 
 /** Texto (labels, datas, pontos) que só vira mudança ao sair do campo: digitar não normaliza o que está no meio. */
-function useTextoAoSair(valor: string, aoSalvar: (v: string) => void) {
+function useTextoAoSair(valor: string, aoSalvar: (v: string, campo: HTMLInputElement) => void) {
   const [texto, setTexto] = useState(valor);
   useEffect(() => setTexto(valor), [valor]);
   return {
     value: texto,
     onChange: (e: { target: { value: string } }) => setTexto(e.target.value),
-    onBlur: () => {
-      if (texto !== valor) aoSalvar(texto);
+    onBlur: (e: { target: HTMLInputElement }) => {
+      if (texto !== valor || e.target.validity.badInput) aoSalvar(texto, e.target);
     },
   };
 }
@@ -109,12 +109,21 @@ export function CamposDaTarefa({
   const labelsTexto = useTextoAoSair(valor.labels.join(', '), (t) =>
     aoMudar({ labels: labelsDoTexto(t) }),
   );
-  const pontos = useTextoAoSair(valor.pontos === null ? '' : String(valor.pontos), (t) => {
-    const n = t.trim() === '' ? null : Number(t.replace(',', '.'));
-    if (n === null || (Number.isFinite(n) && n >= 0 && n <= 1000)) aoMudar({ pontos: n });
+  const [erroPontos, setErroPontos] = useState<string | null>(null);
+  const pontos = useTextoAoSair(valor.pontos === null ? '' : String(valor.pontos), (t, campo) => {
+    // `badInput`: o navegador não entendeu o número e entrega '' (não é "sem pontos").
+    const r = pontosDoTexto(t, campo.validity.badInput);
+    setErroPontos(r.ok ? null : r.erro);
+    if (r.ok) aoMudar({ pontos: r.valor });
   });
-  const inicio = useTextoAoSair(valor.inicio ?? '', (t) => aoMudar({ inicio: t || null }));
-  const entrega = useTextoAoSair(valor.entrega ?? '', (t) => aoMudar({ entrega: t || null }));
+  const inicio = useTextoAoSair(
+    valor.inicio ?? '',
+    (t, campo) => !campo.validity.badInput && aoMudar({ inicio: t || null }),
+  );
+  const entrega = useTextoAoSair(
+    valor.entrega ?? '',
+    (t, campo) => !campo.validity.badInput && aoMudar({ entrega: t || null }),
+  );
 
   const labelsDisponiveis = opcoes.labels
     ? [...new Set([...valor.labels, ...opcoes.labels])]
@@ -214,8 +223,15 @@ export function CamposDaTarefa({
           inputMode="decimal"
           className={caixa}
           disabled={desativado}
+          aria-invalid={erroPontos ? true : undefined}
+          aria-describedby={erroPontos ? id('pontos-erro') : undefined}
           {...pontos}
         />
+        {erroPontos && (
+          <span id={id('pontos-erro')} role="alert" className="mt-0.5 block text-[11px] text-texto">
+            {erroPontos}
+          </span>
+        )}
       </Linha>
       {opcoes.itemTypes && (
         <Linha modo={modo} id={id('tipo')} rotulo="Item Type">

@@ -188,7 +188,10 @@ describe('enviar ao GitHub', () => {
       expect(issuesDe(FRONT)).toHaveLength(0);
 
       github.falharCriarIssueEm = null;
-      const r2 = ResultadoEnvio.parse((await enviar(ws.id, t.id, corpo).expect(200)).body);
+      // Diálogo fechado e aberto de novo ("Concluir envio"): a prévia da tarefa já meio enviada responde e o envio retoma.
+      const deNovo = { ...(await previaDe(ws.id, t.id)), colunaId: corpo.colunaId };
+      expect(deNovo.issues.map((i) => i.repo).sort()).toEqual([BACK, FRONT].sort());
+      const r2 = ResultadoEnvio.parse((await enviar(ws.id, t.id, deNovo).expect(200)).body);
       expect(r2.faltam).toEqual([]);
       expect(r2.criadas.map((c) => c.repo)).toEqual([FRONT]);
       expect(issuesDe(BACK)).toHaveLength(1);

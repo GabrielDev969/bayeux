@@ -57,3 +57,16 @@ export function labelsDoTexto(texto: string): string[] {
     ),
   ];
 }
+
+/** Pontos digitados: vazio é "sem pontos"; `invalido` (o navegador não entendeu o número) e fora de 0–1000 são erro. */
+export function pontosDoTexto(
+  texto: string,
+  invalido = false,
+): { ok: true; valor: number | null } | { ok: false; erro: string } {
+  if (invalido) return { ok: false, erro: 'Pontos: use um número.' };
+  if (texto.trim() === '') return { ok: true, valor: null };
+  const n = Number(texto.trim().replace(',', '.'));
+  if (!Number.isFinite(n)) return { ok: false, erro: 'Pontos: use um número.' };
+  if (n < 0 || n > 1000) return { ok: false, erro: 'Pontos: de 0 a 1000.' };
+  return { ok: true, valor: n };
+}
