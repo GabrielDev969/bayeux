@@ -30,7 +30,7 @@ GitHub
 Instruções, skills e grafo
 - Instruções para IA (destino "instrucoes"): CLAUDE.md, AGENTS.md, skills e agentes gerados. O que o usuário já tinha (CLAUDE.md, skills, regras) nunca é apagado: o Bayeux acrescenta o trecho dele no fim e guarda os originais.
 - Importar skills e regras (destino "importar_skills"): nas Instruções, "Importar skills e regras". Escolha a pasta (ex.: ~/.claude/skills ou a pasta .claude de outro projeto), "Analisar", confira o destino que a IA sugere para cada item (workspace, projeto ou biblioteca global) e os avisos (caminhos fixos, trechos suspeitos), e importe. Depois dá para "Tirar a cópia global" das duplicadas: vão para ~/.bayeux/lixeira, nunca são apagadas.
-- Grafo (destino "grafo"): mapa do código (telas, rotas, serviços, entidades) com notas; no workspace, um grafo por repositório. É o que dá contexto aos agentes.
+- Grafo (destino "grafo"): mapa do código (telas, rotas, serviços, entidades) com notas; no workspace, cada repositório tem o seu grafo e a tela mostra todos juntos ("Todos", cada repositório numa cor de borda) ou um por vez, pelo seletor no topo; "Reindexar" em "Todos" reindexa todos, e "Resumos com IA" pede um repositório escolhido. As ligações entre repositórios (frontend chamando rota do backend) chegam na v0.16. É o que dá contexto aos agentes.
 - Biblioteca (destino "biblioteca"): padrões, skills, agentes e equipes globais, "Criar com IA" a partir de link, PDF ou texto, e os pacotes de documentação versionada.
 
 Contas e avisos

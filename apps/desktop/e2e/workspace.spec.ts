@@ -229,6 +229,19 @@ test.describe('v0.12 — workspaces com vários repositórios', () => {
     expect(tarefas).toEqual([expect.stringMatching(/^T-001-/)]);
     expect(existsSync(join(pastaWs, 'tarefas', tarefas[0]!, 'pedido.md'))).toBe(true);
 
+    // Grafo do workspace: todos os repositórios juntos ou um por vez, sem o erro antigo.
+    const navWs = janela.getByRole('navigation', { name: 'Projeto Painel Wave' });
+    await navWs.getByRole('button', { name: 'Grafo', exact: true }).click();
+    const seletorGrafo = janela.getByRole('radiogroup', { name: 'Repositórios do grafo' });
+    await expect(seletorGrafo.getByRole('radio')).toHaveText([/^Todos$/, /^infra/, /^backend/, /^frontend/]);
+    await expect(seletorGrafo.getByRole('radio', { name: 'Todos' })).toHaveAttribute('aria-checked', 'true');
+    await expect(janela.getByText('O grafo do workspace é o de cada repositório.')).toHaveCount(0);
+    await expect(janela.getByTestId('visao-grafo').locator('canvas').first()).toBeVisible({ timeout: 30_000 });
+    await expect(janela.getByRole('button', { name: 'Resumos com IA' })).toBeDisabled();
+    await seletorGrafo.getByRole('radio', { name: /^backend/ }).click();
+    await expect(seletorGrafo.getByRole('radio', { name: /^backend/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(janela.getByTestId('visao-grafo').locator('canvas').first()).toBeVisible({ timeout: 30_000 });
+
     await app.close();
   });
 
