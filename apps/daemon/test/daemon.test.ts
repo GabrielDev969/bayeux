@@ -34,7 +34,7 @@ describe('iniciarDaemon', () => {
     const res = await fetch(`http://127.0.0.1:${conexao.porta}/saude`, {
       headers: { Authorization: `Bearer ${conexao.token}` },
     });
-    expect(await res.json()).toEqual({ versao: '0.12.0', status: 'pronto' });
+    expect(await res.json()).toEqual({ versao: '0.13.0', status: 'pronto' });
   });
 
   it('gera um token diferente a cada inicialização e apaga daemon.json ao parar', async () => {

@@ -893,19 +893,20 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 ### Tarefas
 
 - [x] Documentação da versão: ROADMAP e decisões D-024 e D-025
-- [ ] Core: papéis, colunas, quadros e campos da tarefa
-- [ ] Banco, quadro local, colunas e a regra do papel na orquestração
-- [ ] Cliente GitHub e GitHub falso para Projects v2
-- [ ] Ligar o board: proposta de configuração, "Ler de novo" e permissões que faltam
-- [ ] Importar com o board: coluna, campos e sem duplicar
-- [ ] Enviar ao GitHub: issue por repositório, entrada no Project e campos, retomável
-- [ ] Dois sentidos por polling e `Closes` por issue
-- [ ] Ferramenta `mover_coluna` do agente
-- [ ] Bay: guia e destinos da ação "abrir"
-- [ ] Telas: seção Board e editor de colunas
-- [ ] Telas: Kanban, cartão, formulário, detalhe e envio
-- [ ] Tela: importar com o board
-- [ ] Ponta a ponta do "Pronto quando", verificação do usuário, `CHANGELOG.md` e tag `v0.13.0`
+- [x] Core: papéis, colunas, quadros e campos da tarefa
+- [x] Banco, quadro local, colunas e a regra do papel na orquestração
+- [x] Cliente GitHub e GitHub falso para Projects v2
+- [x] Ligar o board: proposta de configuração, "Ler de novo" e permissões que faltam
+- [x] Importar com o board: coluna, campos e sem duplicar
+- [x] Enviar ao GitHub: issue por repositório, entrada no Project e campos, retomável
+- [x] Dois sentidos por polling e `Closes` por issue
+- [x] Ferramenta `mover_coluna` do agente
+- [x] Bay: guia e destinos da ação "abrir"
+- [x] Telas: seção Board e editor de colunas
+- [x] Telas: Kanban, cartão, formulário, detalhe e envio
+- [x] Tela: importar com o board
+- [x] Ponta a ponta do "Pronto quando" da v0.13 e `CHANGELOG.md`
+- [ ] Verificação manual do usuário no app e tag `v0.13.0`
 
 ### Fora de escopo
 
@@ -920,12 +921,12 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 > colo o link do board do PainelWave, escolho "Ready" e meu nome nas listas, importo, e as tarefas chegam com status, prioridade, tamanho, pontos e datas do board; mudo uma de status no Bayeux e ela muda de coluna no board, e o contrário; crio uma tarefa no Bayeux com labels e datas, envio, e ela aparece no board como issue do repositório certo, com os campos; importar de novo não duplica nada.
 
-- [ ] Colunas locais com papel; a orquestração move pela regra do papel e do destino (integração)
-- [ ] Ligar board com proposta; sem configurar não escreve; permissão que falta dita (integração)
-- [ ] Importar com coluna, prioridade, tamanho, pontos e datas; importar de novo não duplica (integração)
-- [ ] Enviar tarefa de um e de dois repositórios ao Project com os campos; falha no meio retomável (integração)
-- [ ] Coluna e campos nos dois sentidos, sem eco, conflito pela mais recente, mudança de fora sem iniciar nada (integração)
-- [ ] Fluxo completo no Electron (e2e)
+- [x] Colunas locais com papel; a orquestração move pela regra do papel e do destino (integração)
+- [x] Ligar board com proposta; sem configurar não escreve; permissão que falta dita (integração)
+- [x] Importar com coluna, prioridade, tamanho, pontos e datas; importar de novo não duplica (integração)
+- [x] Enviar tarefa de um e de dois repositórios ao Project com os campos; falha no meio retomável (integração)
+- [x] Coluna e campos nos dois sentidos, sem eco, conflito pela mais recente, mudança de fora sem iniciar nada (integração)
+- [x] Fluxo completo no Electron (e2e)
 - [ ] Com o board real do PainelWave (verificação do usuário)
 
 ---

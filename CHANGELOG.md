@@ -2,6 +2,28 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.13.0] — 2026-12-15
+
+Tarefas e board: a tarefa do Bayeux e a issue do board passam a ser a mesma coisa em dois lugares. Cada projeto tem as suas colunas (com board, as do GitHub Project), a tarefa ganha os campos do board, importar e enviar usam o mesmo mapeamento e as mudanças vão e voltam nos dois sentidos, sem que uma mudança vinda do board inicie agente, aprove entrega ou faça push.
+
+### Adicionado
+
+- **Colunas por projeto** (D-024): nome livre, cor, ordem e um papel que o Bayeux entende (esperando, trabalhando, aguardando, revisão, pronto, bloqueado, falhou), por cima do estado interno, que a orquestração continua usando. Destino por momento ("agente começa", "entrega para revisar"...) e coluna de reserva configuráveis. Sem board, o editor de colunas da seção **Board** cria, renomeia, reordena e tira colunas (padrão: Na fila, Trabalhando, Aguardando você, Para revisar, Pronto, Bloqueado e Falhou). O Kanban mostra o quadro escolhido ("Só no Bayeux" ou um por board, com o seletor quando há mais de um); arrastar ou "Mover para…" muda a coluna, e o cartão mostra o estado do agente quando ele diverge do papel da coluna.
+- **Campos da tarefa**: labels, início, entrega, prioridade, tamanho, pontos e Item Type, no formulário ("Campos"), no detalhe e no cartão; com board, as listas vêm dele. Na importação, Item Type sugere o tipo e Size a complexidade; campos do board que o Bayeux não conhece aparecem só para leitura.
+- **Ligar o board**: colar o link do GitHub Project (também de uma visão) na seção **Board** da visão geral; o Bayeux lê colunas, campos, labels, milestones e modelos de issue e propõe os papéis das colunas e os campos (no PainelWave: Ready e anteriores esperando, In progress trabalhando, In review revisão, Done pronto). "Configurar agora" ou "Deixar para depois"; enquanto não configura, o Bayeux só lê. "Ler de novo", "Tirar board" e a permissão que falta, dita na tela.
+- **Importar com o board**: o diálogo lê o board e troca os campos por listas com os valores reais (Status com a contagem, responsável, labels, milestone, Priority, Item Type, Size); o link de uma visão salva ou com `filterQuery` preenche as listas. As tarefas chegam na coluna e com os campos do board; issue já importada aparece como "já no Bayeux (T-…)" e importar de novo atualiza em vez de duplicar. Issues filhas do mesmo pai, uma por repositório, podem virar uma tarefa só.
+- **Enviar ao GitHub**: tarefa criada no Bayeux vira uma issue por repositório, entra no Project escolhido na coluna inicial e leva os campos; raiz opcional com sub-issues nativas. Falha no meio é retomável ("Concluir envio ao GitHub") sem recriar o que já foi criado. Depois do envio, a tarefa fica ligada como uma importada.
+- **Dois sentidos** (D-025): mudar coluna ou campo no Bayeux (usuário, Bay ou agente) escreve no board; o daemon relê os boards ligados a cada 60 s e quando a janela ganha foco, sem eco, com a mudança mais recente vencendo o conflito. Issue fechada ou que saiu do board vira aviso na tarefa. O PR de cada repositório fecha a sua issue (`Closes`). Com board, o status deixa de ir para labels ou texto da issue.
+- **Ferramenta `mover_coluna`** do agente: move a tarefa de coluna (e no board), sem aprovar, entregar nem fazer push.
+- **Bay**: o guia cobre colunas, campos, board, importar e enviar, e a ação `abrir` ganha os destinos `board` e `enviar_tarefa`.
+- **API e banco**: rotas `GET /projetos/:id/quadros`, `POST /projetos/:id/quadros/:quadroId/colunas`, `PATCH`/`DELETE /projetos/:id/colunas/:colunaId`, `PATCH /projetos/:id/tarefas/:tarefaId/coluna`, `PATCH /projetos/:id/tarefas/:tarefaId/campos`, `POST /projetos/:id/board` (ligar), `POST /projetos/:id/board/sincronizar`, `GET /projetos/:id/board/:quadroId/proposta`, `PUT /projetos/:id/board/:quadroId/configuracao`, `POST /projetos/:id/board/:quadroId/ler`, `DELETE /projetos/:id/board/:quadroId`, `GET /projetos/:id/board/filtros` e `GET`/`POST /projetos/:id/tarefas/:tarefaId/github` (prévia e envio); evento `tarefa.board`. Migração `0022_quadros` (quadros, colunas, coluna e campos da tarefa, `tarefas_issues`), com as colunas padrão para os projetos que já existiam.
+- **Testes**: core `quadros.test.ts`; daemon `quadros.test.ts`, `github-projects.test.ts`, `board.test.ts`, `board-importar.test.ts`, `board-enviar.test.ts` e `board-sincronizar.test.ts`, com o GitHub falso servindo Projects v2 no formato do board do PainelWave; web `quadro.test.ts`, `quadros.test.ts` e `importar-issues.test.ts`; e2e `board.spec.ts` com o "Pronto quando".
+
+### Observações
+
+- A escrita no board precisa de token clássico com o escopo `project` ou de GitHub App com "Organization projects: read & write" instalado na organização; sem isso, o Bayeux diz o que falta e só lê.
+- A mudança feita no GitHub aparece no Bayeux em até 60 s (polling, sem webhooks), ou ao voltar para a janela do app.
+
 ## [0.12.0] — 2026-12-15
 
 Workspaces: um projeto de vários repositórios (backend, frontend, infra) trabalhado como um só. Tudo do Bayeux fica na raiz do workspace, os repositórios do time ficam intocados, cada tarefa tem uma pasta com um worktree por repositório e a entrega abre um PR por repositório, vinculados entre si. Vale também para todo projeto a regra nova: o Bayeux nunca apaga nem reescreve o que não criou.
