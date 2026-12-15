@@ -228,7 +228,15 @@ export class EnvioService {
       }
     }
     // Ligada sem o id do nó (importada sem board) ou a um outro board: não dá para pôr neste.
-    if (!linha.issueId || (linha.quadroId && linha.quadroId !== p.quadro.id)) return;
+    if (!linha.issueId) {
+      falha('project', new Error('issue importada sem id do GitHub; ligue o board ou use Ler de novo'));
+      return;
+    }
+    if (linha.quadroId && linha.quadroId !== p.quadro.id) {
+      const outro = this.banco.select({ n: quadros.nome }).from(quadros).where(eq(quadros.id, linha.quadroId)).get()?.n ?? 'outro board';
+      falha('project', new Error(`já está no board ${outro} (uma issue, um board)`));
+      return;
+    }
     const atual = (): LinhaIssue => this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.tarefaId, p.tarefa.id), eq(tarefasIssues.repo, linha!.repo), eq(tarefasIssues.numero, linha!.numero))).get()!;
     const gravar = (mudancas: Partial<LinhaIssue>) =>
       this.banco.update(tarefasIssues).set(mudancas).where(and(eq(tarefasIssues.tarefaId, p.tarefa.id), eq(tarefasIssues.repo, linha!.repo), eq(tarefasIssues.numero, linha!.numero))).run();
@@ -243,8 +251,12 @@ export class EnvioService {
       }
     }
     const valores = JSON.parse(atual().valores) as Valores;
-    for (const [campo, valor] of this.camposDe(p.tarefa.campos, p.quadro, p.campoStatus, p.quadro.colunas.find((c) => c.id === p.colunaId)!.nome, item.pontos)) {
-      if (valores[campo.id]) continue;
+    const coluna = p.quadro.colunas.find((c) => c.id === p.colunaId)!;
+    // O Status vai pela opção da coluna (não pelo nome, que pode ter mudado no GitHub).
+    const nomeDoStatus = p.campoStatus?.opcoes.find((o) => o.id === coluna.opcaoId)?.nome ?? coluna.nome;
+    for (const [campo, valor] of this.camposDe(p.tarefa.campos, p.quadro, p.campoStatus, nomeDoStatus, item.pontos)) {
+      // Só pula o que o GitHub já tem igual; mudou a coluna ou o campo, escreve de novo.
+      if (valores[campo.id]?.valor === String(valor)) continue;
       try {
         await p.cliente.atualizarCampo(p.projectId, itemId, campo, valor);
       } catch (erro) {
@@ -286,7 +298,8 @@ export class EnvioService {
       try {
         await cliente.adicionarSubIssue(raiz.issueId, filha.issueId);
       } catch (erro) {
-        if (erro instanceof ErroGithub && JA_EXISTE.test(erro.message)) continue;
+        // "Já é sub-issue desta raiz" vale; "já tem outro pai" é falha.
+        if (erro instanceof ErroGithub && JA_EXISTE.test(erro.message) && !/parent/i.test(erro.message)) continue;
         faltam.push({ repo: item.repo, etapa: 'sub-issue', erro: erro instanceof Error ? erro.message : String(erro) });
       }
     }

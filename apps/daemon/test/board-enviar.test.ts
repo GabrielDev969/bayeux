@@ -123,6 +123,8 @@ describe('enviar ao GitHub', () => {
     expect(r.tarefa.tarefa.issues[0]).toMatchObject({ repo: REPO, numero: 1, quadroId: q.id, itemId: board.itens[0]!.itemId, pontos: 3, papel: 'filha' });
     expect(r.tarefa.tarefa.issues[0]!.issueId).toBeTruthy();
     expect(r.tarefa.tarefa.colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'Ready').id);
+    // "Só no Bayeux" some do Kanban pelo filtro da Task 12; aqui a tarefa tem a coluna do quadro github.
+    expect(r.tarefa.tarefa.colunas.some((c) => c.quadroId === q.id && c.colunaId === colunaNomeada(q, 'Ready').id)).toBe(true);
   });
 
   it('envia tarefa de dois repositórios: uma issue por repositório', async () => {
@@ -198,7 +200,7 @@ describe('enviar ao GitHub', () => {
     }
   });
 
-  it('falha no Project deixa a issue ligada e o envio de novo só completa', async () => {
+  it('falha nos campos deixa a issue ligada e o envio de novo só completa', async () => {
     const q = await ligar();
     const t = await novaTarefa(projetoId, { campos });
     const corpo = { ...(await previaDe(projetoId, t.id)), colunaId: colunaNomeada(q, 'Ready').id };
@@ -239,6 +241,53 @@ describe('enviar ao GitHub', () => {
     expect(JSON.stringify(r.body)).toContain('nao-existe');
     expect(github.issues).toHaveLength(0);
     expect(github.mutacoes).toHaveLength(0);
+  });
+
+  it('reenviar com outra coluna escreve a coluna nova no GitHub', async () => {
+    const q = await ligar();
+    const t = await novaTarefa(projetoId, { campos });
+    const corpo = { ...(await previaDe(projetoId, t.id)), colunaId: colunaNomeada(q, 'Ready').id };
+    await enviar(projetoId, t.id, corpo).expect(200);
+    expect(board.itens[0]!.valores[campo('Status').id]!.valor).toBe('Ready');
+    const antes = mutacoes('AtualizarCampo').length;
+    const r = ResultadoEnvio.parse((await enviar(projetoId, t.id, { ...corpo, colunaId: colunaNomeada(q, 'Backlog').id }).expect(200)).body);
+    expect(r.faltam).toEqual([]);
+    const novas = mutacoes('AtualizarCampo').slice(antes);
+    expect(novas.map((m) => m.variaveis.valor)).toEqual([{ singleSelectOptionId: 'st-backlog' }]);
+    expect(board.itens[0]!.valores[campo('Status').id]!.valor).toBe('Backlog');
+    expect(r.tarefa.tarefa.colunas.find((c) => c.quadroId === q.id)?.colunaId).toBe(colunaNomeada(q, 'Backlog').id);
+    expect(issuesDe(REPO)).toHaveLength(1);
+  });
+
+  it('issue já ligada a outro board é dita em faltam, não ignorada', async () => {
+    const q = await ligar();
+    const segundo = boardDoPainel(github);
+    segundo.numero = 2;
+    segundo.id = 'PVT_outro';
+    segundo.titulo = 'Outro';
+    await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: 'https://github.com/orgs/GroupWave-Painel-3-0/projects/2' }).expect(201);
+    const outro = (await quadros(projetoId)).find((x) => x.nome === 'Outro')!;
+    const t = await novaTarefa(projetoId, { campos });
+    const corpo = { ...(await previaDe(projetoId, t.id, q.id)), colunaId: colunaNomeada(q, 'Ready').id };
+    await enviar(projetoId, t.id, corpo).expect(200);
+    banco().update(tarefasIssues).set({ quadroId: outro.id }).where(eq(tarefasIssues.tarefaId, t.id)).run();
+    const r = ResultadoEnvio.parse((await enviar(projetoId, t.id, corpo).expect(200)).body);
+    expect(r.faltam).toHaveLength(1);
+    expect(r.faltam[0]).toMatchObject({ repo: REPO, etapa: 'project' });
+    expect(r.faltam[0]!.erro).toContain('Outro');
+  });
+
+  it('issue importada sem id do GitHub é dita em faltam', async () => {
+    github.issues.push({ repo: REPO, number: 9, title: 'Solta', body: '', autor: 'ana', associacao: 'MEMBER', labels: [] });
+    const importada = TarefaDetalhe.parse((await http.post(`/projetos/${projetoId}/github/issues/importar`).set(amb.auth).send({ issues: [{ repo: REPO, numero: 9 }] }).expect(201)).body[0]).tarefa;
+    expect(importada.issues[0]!.issueId).toBe('');
+    const q = await ligar();
+    const corpo = { ...(await previaDe(projetoId, importada.id, q.id)), colunaId: colunaNomeada(q, 'Ready').id };
+    const r = ResultadoEnvio.parse((await enviar(projetoId, importada.id, corpo).expect(200)).body);
+    expect(r.faltam).toHaveLength(1);
+    expect(r.faltam[0]).toMatchObject({ repo: REPO, etapa: 'project' });
+    expect(r.faltam[0]!.erro).toContain('sem id do GitHub');
+    expect(r.criadas).toEqual([]);
   });
 
   it('board sem configurar é recusado com o motivo (409)', async () => {
