@@ -64,3 +64,56 @@ export function gruposSugeridos(previa: PreviaIssue[]): PreviaIssue[][] {
 export function gruposParaEnvio(grupos: PreviaIssue[][]): { repo: string; numero: number }[][] {
   return grupos.map((g) => g.map((i) => ({ repo: i.repo, numero: i.numero })));
 }
+
+const CHAVES_FILTRO = [
+  'project',
+  'status',
+  'responsavel',
+  'label',
+  'milestone',
+  'prioridade',
+  'itemType',
+  'tamanho',
+  'consulta',
+] as const;
+
+/** Chave das últimas escolhas do Importar deste projeto no `localStorage`. */
+export const chaveFiltroImportar = (projetoId: string) => `bayeux.importar.${projetoId}`;
+
+/** Escolhas guardadas, só as chaves conhecidas com texto (o que vier quebrado é ignorado). */
+export function lerFiltroGuardado(texto: string | null): EscolhasFiltro {
+  if (!texto) return {};
+  try {
+    const dado: unknown = JSON.parse(texto);
+    if (!dado || typeof dado !== 'object') return {};
+    const saida: EscolhasFiltro = {};
+    for (const k of CHAVES_FILTRO) {
+      const v = (dado as Record<string, unknown>)[k];
+      if (typeof v === 'string' && v.trim() && v.length <= 500) saida[k] = v;
+    }
+    return saida;
+  } catch {
+    return {};
+  }
+}
+
+/** O que guardar: as escolhas sem a visão (ela já virou listas e consulta) e sem vazios. */
+export function filtroParaGuardar(escolhas: EscolhasFiltro): string {
+  const { visao: _visao, ...resto } = escolhas;
+  return JSON.stringify(filtroDasListas(resto));
+}
+
+/**
+ * Escolhas depois de uma leitura do board. Ao abrir (`automatica`), as escolhas que o usuário já tinha
+ * ficam; o link só preenche quando não havia nada. Ao clicar "Ler o board", o link lido vale.
+ */
+export function escolhasAposLeitura(
+  atuais: EscolhasFiltro,
+  projeto: string | undefined,
+  doLink: FiltroIssues | null,
+  automatica: boolean,
+): EscolhasFiltro {
+  const temEscolha = CHAVES_FILTRO.some((k) => k !== 'project' && atuais[k]);
+  if (automatica && temEscolha) return projeto && !atuais.project ? { ...atuais, project: projectDoLink(projeto.trim()) } : atuais;
+  return escolhasDoLink(projeto, doLink);
+}

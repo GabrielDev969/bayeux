@@ -12,7 +12,7 @@ import {
   type TipoTarefa,
 } from '@bayeux/core';
 import { ExternalLink, ShieldAlert, X } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
@@ -20,8 +20,11 @@ import { Entrada, Rotulo } from '@/componentes/ui/campo';
 import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialogo';
 import { useApp } from '@/estado/AppContexto';
 import {
-  escolhasDoLink,
+  chaveFiltroImportar,
+  escolhasAposLeitura,
   filtroDasListas,
+  filtroParaGuardar,
+  lerFiltroGuardado,
   podeJuntar,
   gruposParaEnvio,
   gruposSugeridos,
@@ -35,6 +38,17 @@ interface Escolha {
   tipo: TipoTarefa;
   complexidade: Complexidade;
   locais: LocalTarefa[];
+}
+
+/** Listas da última leitura do board, por projeto: reabrir o Importar já mostra as listas. */
+const listasLidas = new Map<string, FiltrosDoBoard>();
+
+function filtroGuardado(projetoId: string): EscolhasFiltro {
+  try {
+    return lerFiltroGuardado(window.localStorage.getItem(chaveFiltroImportar(projetoId)));
+  } catch {
+    return {};
+  }
 }
 
 const seletor = 'h-7 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto';
@@ -58,8 +72,9 @@ export function ImportarIssues({
   boardLink?: string | null;
 }) {
   const { cliente } = useApp();
-  const [filtro, setFiltro] = useState<EscolhasFiltro>({});
-  const [listas, setListas] = useState<FiltrosDoBoard | null>(null);
+  const [filtro, setFiltro] = useState<EscolhasFiltro>(() => filtroGuardado(projetoId));
+  const trocouDeProjeto = useRef(false);
+  const [listas, setListas] = useState<FiltrosDoBoard | null>(() => listasLidas.get(projetoId) ?? null);
   const [grupos, setGrupos] = useState<string[][]>([]);
   const [previa, setPrevia] = useState<PreviaIssue[] | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -69,17 +84,22 @@ export function ImportarIssues({
   const [acao, setAcao] = useState<'ler' | 'buscar' | 'importar' | null>(null);
   const ocupado = acao !== null;
 
-  async function lerBoard(link?: string) {
+  /** `automatica`: a leitura ao abrir, que atualiza as listas sem trocar as escolhas já feitas. */
+  async function lerBoard(link?: string, automatica = false) {
     if (!cliente) return;
     setAcao('ler');
     setErro(null);
     try {
       const l = await cliente.filtrosDoBoard(projetoId, link);
+      listasLidas.set(projetoId, l);
       setListas(l);
       // O filtro da visão ou do link preenche as listas; o usuário pode mudar.
-      setFiltro((f) => escolhasDoLink(f.project || link || boardLink || undefined, l.filtroDoLink));
+      setFiltro((f) =>
+        escolhasAposLeitura(f, f.project || link || boardLink || undefined, l.filtroDoLink, automatica),
+      );
     } catch (e) {
-      setListas(null);
+      // Na leitura ao abrir, as listas da última leitura continuam valendo.
+      if (!automatica || !listasLidas.has(projetoId)) setListas(null);
       setErro(mensagem(e, 'Não foi possível ler o board.'));
     } finally {
       setAcao(null);
@@ -87,8 +107,10 @@ export function ImportarIssues({
   }
 
   useEffect(() => {
-    setListas(null);
-    setFiltro({});
+    setListas(listasLidas.get(projetoId) ?? null);
+    setFiltro(filtroGuardado(projetoId));
+    // O filtro do projeto anterior ainda está no estado neste ciclo: não gravar com a chave nova.
+    trocouDeProjeto.current = true;
     setPrevia(null);
     setEscolhas({});
     setGrupos([]);
@@ -96,8 +118,21 @@ export function ImportarIssues({
 
   useEffect(() => {
     if (!aberto || !board) return;
-    void lerBoard(boardLink ?? undefined);
+    void lerBoard(boardLink ?? undefined, true);
   }, [aberto, board, boardLink, projetoId]);
+
+  // As escolhas ficam guardadas por projeto: reabrir o Importar (ou o app) volta com elas.
+  useEffect(() => {
+    if (trocouDeProjeto.current) {
+      trocouDeProjeto.current = false;
+      return;
+    }
+    try {
+      window.localStorage.setItem(chaveFiltroImportar(projetoId), filtroParaGuardar(filtro));
+    } catch {
+      // Sem localStorage (modo privado): só não guarda.
+    }
+  }, [filtro, projetoId]);
 
   async function buscar(e?: FormEvent) {
     e?.preventDefault();
