@@ -1,7 +1,7 @@
 'use client';
 
 import { ROTULO_ESFORCO, ROTULO_MODELO, rotuloPadraoDaEtapa, type Orquestracao } from '@bayeux/core';
-import { Check, CircleDot, Hand, Play, Users, X } from 'lucide-react';
+import { Check, CircleDot, Hand, Play, ShieldAlert, Users, X } from 'lucide-react';
 import { Botao } from '@/componentes/ui/botao';
 import { cn } from '@/lib/utils';
 import {
@@ -23,6 +23,7 @@ export function FaixaEquipe({
   aoVer,
   aoContinuar,
   aoAssumir,
+  aoVerificar,
   ocupado,
 }: {
   orquestracao: Orquestracao;
@@ -31,6 +32,8 @@ export function FaixaEquipe({
   aoVer: (sessaoId: string | null) => void;
   aoContinuar: () => void;
   aoAssumir: () => void;
+  /** "Rodar verificação mesmo assim" (manifestos alterados pelo agente, D-018). */
+  aoVerificar: () => void;
   ocupado: boolean;
 }) {
   const o = orquestracao;
@@ -102,6 +105,18 @@ export function FaixaEquipe({
       )}
       {(podeContinuar(o.estado) || (podeAssumir(o.estado) && o.estado !== 'rodando')) && (
         <div className="mt-1.5 flex flex-wrap gap-1">
+          {o.estado === 'aguardando' && o.verificacaoPendente && (
+            <Botao
+              tamanho="pequeno"
+              variante="secundaria"
+              disabled={ocupado}
+              onClick={aoVerificar}
+              title={`Arquivos alterados: ${o.verificacaoPendente.join(', ')}`}
+            >
+              <ShieldAlert strokeWidth={1.5} />
+              Rodar verificação mesmo assim
+            </Botao>
+          )}
           {podeContinuar(o.estado) && (
             <Botao tamanho="pequeno" variante="secundaria" disabled={ocupado} onClick={aoContinuar}>
               <Play strokeWidth={1.5} />

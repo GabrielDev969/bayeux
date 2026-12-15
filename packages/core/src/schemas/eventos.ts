@@ -8,6 +8,7 @@ import { Projeto } from './projeto.js';
 import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
 import { MensagemQuadro, Orquestracao } from './equipes.js';
+import { AcaoBay, EstadoFala, EstadoVoz, MensagemBay } from './bay.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
 export type StatusDaemon = z.infer<typeof StatusDaemon>;
@@ -113,6 +114,14 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('orquestracao.atualizada'), projetoId: z.uuid(), orquestracao: Orquestracao }),
   /** Pergunta de um agente a outro, registrada no quadro (`enviar_mensagem`, v0.10). */
   z.object({ tipo: z.literal('quadro.mensagem'), projetoId: z.uuid(), mensagem: MensagemQuadro }),
+  /** Ação do Bay mudou de estado (confirmada, cancelada, falhou, v0.11). */
+  z.object({ tipo: z.literal('bay.acao'), conversaId: z.uuid(), acao: AcaoBay }),
+  /** Modelo de voz: download e estado (v0.11). */
+  z.object({ tipo: z.literal('bay.voz'), voz: EstadoVoz }),
+  /** Download e estado da voz do Bay (faber, D-020). */
+  z.object({ tipo: z.literal('bay.fala'), fala: EstadoFala }),
+  /** O Bay anuncia algo (v0.11); `falar`: interruptor e categoria ligados e fora do horário de silêncio. */
+  z.object({ tipo: z.literal('bay.aviso'), conversaId: z.uuid(), mensagem: MensagemBay, falar: z.boolean() }),
 ]);
 export type Evento = z.infer<typeof Evento>;
 

@@ -418,3 +418,159 @@ O usuário pediu equipes e agentes que qualquer pessoa consiga montar: etapas no
 - Editar pelo formulário regrava o YAML sem os comentários; a tela avisa antes.
 - Uma etapa própria de escrita depois da revisão (ex.: documentação) não passa por uma nova revisão automática, a menos que a equipe ponha outra depois dela.
 - O chat custa uma chamada Sonnet por mensagem (duas quando corrige a proposta), registrada no uso como "Montar com IA".
+
+## D-017 — Voz do Bay: Whisper small local pelo transformers.js e fala pela voz do sistema
+
+- **Data:** 2026-12-14
+- **Versão:** v0.11 (voz no desktop, a pedido do usuário)
+- **Status:** aceita
+
+**Contexto**
+
+O usuário quer falar com o Bay como com uma assistente de voz: clicar no botão e falar. O reconhecimento de fala do Chromium (`webkitSpeechRecognition`) não funciona no Electron, e a especificação pede que o áudio não saia do computador. A escolha da transcrição local estava prevista para a v1.1 (reuniões).
+
+**Decisão**
+
+- A tela grava o microfone e manda um WAV PCM 16 bits, mono, 16 kHz (até 60 s) para `POST /bay/voz/transcrever`. O daemon transcreve na máquina e não guarda o áudio.
+- Transcrição com **Whisper small multilíngue (q8)** pelo `@huggingface/transformers` com `onnxruntime-node`, que já vem com binários prontos para as três plataformas (sem compilar). No teste num Mac com Apple Silicon: 7 s de fala em português em ~1,1 s, com o texto certo ("Começa a tarefa T003 do projeto Personal Organizer"). O `whisper-base` era 2× mais rápido, mas errava palavras comuns ("atareir", "Organizair"). A primeira carga do modelo leva ~8 s; o daemon o carrega em segundo plano quando o painel do Bay abre.
+- O modelo (~250 MB) **só é baixado com confirmação do usuário**, para `~/.bayeux/modelos/voz/`. Fora desse download, o transformers.js roda com `allowRemoteModels = false`: nada sai da máquina.
+- A resposta falada usa o `speechSynthesis` da tela, com uma voz pt-BR do sistema, e pode ser desligada.
+- Testes usam um transcritor falso (`BAYEUX_VOZ=fake` ou injetado), nunca o modelo real.
+- A v1.1 reaproveita esta transcrição nas reuniões; whisper.cpp fica como alternativa se a qualidade ou a velocidade não bastarem em áudios longos.
+- **Atender quando chamado ("Ei, Bay")**, ampliação de 2026-12-14: com o interruptor ligado no painel (desligado de início), a tela mantém o microfone aberto e corta trechos de fala por volume (0,25 a 20 s, com ~0,3 s antes para não perder o "Ei"; o trecho só termina depois de 1,5 s de silêncio, para uma pausa de respiração não cortar o pedido). O silêncio não sai da tela. Cada trecho vai para `POST /bay/voz/despertar`, que usa o mesmo Whisper e procura o nome no começo da frase ("ei/oi/olá/hey + Bay/bei/bai"). Trecho sem o nome é descartado, sem registro. Com outra transcrição em andamento, o trecho é descartado sem transcrever, para não acumular CPU. A escuta pausa enquanto o Bay ouve, pensa ou fala.
+- Quando a resposta falada termina em pergunta, o Bay volta a ouvir sozinho (conversa contínua), sem precisar do nome.
+
+**Consequência**
+
+- O `onnxruntime-node` traz binários de todas as plataformas (~290 MB); o `preparar-daemon` deixa só o da plataforma do instalador (~85 MB no Mac). O `onnxruntime-web` (~140 MB) continua no pacote porque o transformers.js o importa ao carregar (anotado em "Ideias para depois").
+- A primeira vez que o usuário fala depende de um download de ~250 MB.
+- Com a escuta ligada, o macOS mostra o indicador do microfone o tempo todo, e conversas no ambiente gastam CPU (cerca de 1 s de Whisper por trecho). Um modelo de palavra de ativação dedicado (tipo openWakeWord) fica como ideia se isso pesar.
+
+**Chamar pelo nome (atualização de 2026-12-14; substituída pela D-021)**
+
+Sem contexto, o Whisper escreve "Bay" como ouve ("B, pode abrir...", "Olá, bem, ..."). Por isso o "Ei, Bay" usa duas passagens:
+- a primeira, sem contexto, filtra: ruído e silêncio viram "e" ou "E aí" e param ali;
+- se o começo soa como o nome, a segunda repete a transcrição com o contexto " Bay, abre o grafo. Ei, Bay.", que ensina a grafia;
+- quando a segunda só repete o contexto (eco, comum em silêncio), ela é descartada.
+
+Medido com o whisper-small: 6 de 6 chamados reconhecidos e 0 de 8 falsos (silêncio, ruído, "Bem...", "bebê", "Beleza"). A segunda passagem custa ~1 s, e só quando o trecho soa como o nome.
+
+## D-018 — Verificação segura: ambiente mínimo, pausa em manifestos alterados e modo Planejar que não sobe sozinho
+
+- **Data:** 2026-12-14
+- **Versão:** v0.11 (correção de achados da revisão de segurança da v0.10)
+- **Status:** aceita
+
+**Contexto**
+
+A revisão de segurança automática da v0.10 apontou dois problemas. A verificação determinística rodava os comandos confirmados (`pnpm install`, lint, testes) com todo o ambiente do daemon, mesmo quando o agente tinha mudado `package.json` ou o lockfile no worktree: um `postinstall` escrito pelo agente rodaria com os tokens da máquina. E uma equipe iniciada no modo Planejar passava sozinha para "aceitar edições" nas etapas de escrita.
+
+**Decisão**
+
+- Os comandos da verificação recebem só uma lista de variáveis permitidas (`PATH`, `HOME`, idioma, temporários e as equivalentes do Windows), mais `CI=1` e `FORCE_COLOR=0`.
+- Antes de rodar, o daemon olha os arquivos alterados desde a base. Se algum `package.json`, lockfile, `.npmrc`, `.yarnrc*`, `pnpm-workspace.yaml`, `.pnpmfile.cjs` ou `bunfig.toml` mudou, a verificação não roda: a equipe fica em Aguardando você com a lista, e o usuário escolhe "Rodar verificação mesmo assim" (`POST .../orquestracao/verificar`), "Continuar" (refaz a etapa) ou "Assumir eu".
+- Uma equipe com etapa que não é de leitura não começa no modo Planejar: o daemon responde 409 explicando. O modo escolhido vale para todas as etapas, sem troca silenciosa.
+
+**Consequência**
+
+- Rodar testes sempre executa código escrito pelo agente; o isolamento vem do worktree e do ambiente mínimo, não de uma sandbox. Ferramentas que dependem de variáveis fora da lista (ex.: um registro privado com token no ambiente) precisam de configuração no próprio projeto.
+- Tarefas que mexem em dependências param uma vez antes da revisão, esperando o usuário.
+
+## D-019 — Bay: resumo montado pelo daemon e ações só com confirmação
+
+- **Data:** 2026-12-14
+- **Versão:** v0.11
+- **Status:** aceita
+
+**Contexto**
+
+O Bay precisa olhar todos os projetos e agir neles (criar, iniciar, pausar tarefas, montar equipes). Dar ferramentas MCP de leitura e escrita a ele deixaria cada resposta mais lenta e cara, e uma ação poderia rodar sem o usuário ver.
+
+**Decisão**
+
+- A cada mensagem, o daemon monta um resumo de todos os projetos (tarefas por status, equipes em andamento, o que aconteceu nas últimas 24 horas, limites das contas), com os ids reais e um teto de tamanho. A chamada é sem ferramentas, pelo mesmo motor do "Montar com IA" (decisão do usuário).
+- O Bay propõe ações em blocos `<acao tipo="...">{json}</acao>`, validados por schemas zod em `packages/core` e conferidos no daemon (projeto e tarefa existem, o estado permite). Ação inválida volta à IA uma vez para correção.
+- Toda ação nasce pendente e só roda quando o usuário confirma no cartão; roda uma única vez, e o resultado volta para a conversa. Nada que gasta tokens ou muda arquivos roda por conta do Bay.
+- O resumo, as tarefas e as mensagens dos agentes entram como dado, nunca como instrução.
+- **Secretário** (ampliação de 2026-12-14):
+  - **Confirmar falando:** um "sim" também confirma, com trava. A confirmação vale só para os cartões da última resposta do Bay, que terminou perguntando (`MensagemBay.pergunta`). A frase do usuário precisa passar por um teste determinístico no daemon: curta, com um sim claro e sem "não", "espera" ou pedido de mudança. Com um único cartão esperando, o "sim" roda sem nova chamada à IA. A IA pode marcar `<confirmar n="N"/>`, mas o daemon só roda se a frase do usuário passar no mesmo teste. O cartão registra se foi por clique, voz ou texto. Antes de iniciar ou continuar uma tarefa, a pergunta traz a estimativa.
+  - **Confirmação falada desligada (revisão de 2026-12-14):** a revisão mostrou que o Whisper inventa "Isso.", "Pode.", "Certo." a partir de ruído, e uma dessas frases criou uma tarefa sozinha. Até a escuta nova (VAD por modelo, palavra de ativação dedicada e a trava por lista fechada, com prazo e vinda da escuta da própria pergunta), um "sim" por voz não roda nada: o Bay pede o botão Confirmar ou o "sim" digitado.
+  - **Criar tarefa conversando:** o Bay monta um rascunho com blocos `<rascunho>`, perguntando uma coisa por vez. O rascunho é guardado na conversa, com o que falta calculado pelo daemon a partir dos campos obrigatórios do formulário da v0.4. O "onde" é procurado no grafo. Completo, o rascunho vira o cartão `criar_tarefa`, com a prévia do gerador.
+  - **Abrir telas:** a ação `abrir` só navega e roda sem confirmação.
+  - **Detalhe das tarefas citadas:** quando o pedido cita uma tarefa (T-xxx), entram também o pedido, o histórico, as últimas falas do agente e as perguntas pendentes dela, com teto de tamanho. Entra ainda um guia fixo das telas do Bayeux.
+- **Avisos falados** (ampliação de 2026-12-14):
+  - **O que dispara:** o daemon ouve os próprios eventos e transforma em aviso do Bay: agente terminou (entrega), esperando você (pergunta, permissão, plano), falhas (tarefa, CI, equipe pausada) e PR e CI. O texto é montado pelo daemon, sem IA e sem tokens, chama o usuário pelo nome que ele deu nas configurações (nunca deduzido da conta) e termina perguntando.
+  - **Onde entra:** o aviso vira mensagem na conversa mais recente do Bay. Como cita o código da tarefa, a resposta seguinte já leva o detalhe dela.
+  - **Quando fala:** só com os avisos falados ligados, a categoria ligada e fora do horário de silêncio. Com várias janelas, só uma fala. Depois de falar, o Bay ouve por uns segundos; sem resposta, o aviso fica marcado no boneco. A notificação do sistema continua saindo.
+  - **Responder ao agente:** pela ação `responder_pergunta`, com a mesma trava do "sim". O cartão guarda a pergunta da vez; se ela mudou ou já foi respondida, nada roda. Por voz não existe "permitir sempre", e a entrega só pode ser devolvida com ajustes: aprovar faz commit, push e PR, e fica no app, vendo o diff.
+
+**Consequência**
+
+- Perguntas que pedem detalhes fora do resumo e do detalhe da tarefa (ex.: o diff) o Bay não responde de cabeça: oferece abrir a tarefa.
+- Um "sim" errado do reconhecimento de voz pode confirmar o cartão que acabou de ser perguntado; por isso só vale logo depois da pergunta, e o cartão mostra a estimativa antes.
+- Cada mensagem custa uma chamada Sonnet (duas quando corrige), registrada no uso como "Bay". Os avisos não custam nada; só a conversa que vem depois.
+
+## D-020 — A voz do Bay: "faber" da Piper, local, com o espeak-ng baixado à parte
+
+**Contexto**
+
+A voz do sistema (`speechSynthesis`) muda de máquina para máquina e soa robótica. O usuário escolheu a voz pt-BR "faber" da Piper (CC0). Ela é um modelo ONNX que recebe ids de fonemas do espeak-ng, e o espeak-ng é GPL-3, enquanto o Bayeux vai ser MIT.
+
+**Decisão** (do usuário, 2026-12-14)
+
+- A síntese roda no daemon:
+  - os fonemas vêm do `piper_phonemize` (espeak-ng em WebAssembly), numa `worker_thread` à parte, porque o Emscripten mexe em globais e em `process`;
+  - o áudio sai do `onnxruntime-node`, o mesmo do Whisper;
+  - a tela recebe um WAV por `POST /bay/fala` e toca num `<audio>`; o volume anima o boneco.
+- Nada disso vai no instalador. Com a confirmação do usuário, o daemon baixa uns 82 MB para `~/.bayeux/modelos/fala/`:
+  - o modelo e o `.onnx.json` de uma revisão fixa do Hugging Face, conferidos por sha256;
+  - o tarball `@diffusionstudio/piper-wasm@1.0.0` do registro do npm, conferido pelo `integrity` sha512.
+  - Hash diferente apaga tudo. O espeak-ng fica fora do código e do pacote do Bayeux, que continuam MIT. As licenças aparecem antes do download.
+- Sem a voz baixada, se o usuário escolher "Voz do sistema" ou se a síntese falhar, a tela fala com a voz do sistema.
+
+**Consequência**
+
+- Uma frase leva ~0,2 s no Mac (5 s de fala), e a primeira carga leva ~1 s. Depois do download, funciona sem rede.
+- O modelo é carregado uma vez e fica na memória do daemon (~100 MB), como o Whisper.
+
+
+## D-021 — Escuta do Bay: detector de voz (Silero) no daemon e o nome conferido no começo de cada trecho de fala
+
+- **Data:** 2026-12-14
+- **Versão:** v0.11 (revisão da voz pedida pelo usuário)
+- **Status:** aceita; substitui a escuta por volume e as duas passagens da D-017
+
+**Contexto**
+
+No uso real, a escuta da D-017 falhou de vários jeitos:
+- o "Bay" saía "Bebe", "E aí" ou "B" e não chamava;
+- o teclado e o silêncio viravam frases ("O que é isso?"), e uma delas criou uma tarefa sozinha;
+- a fala era cortada numa respiração;
+- uma pergunta podia abrir duas gravações.
+
+A revisão concluiu que o desenho estava errado, não os ajustes. O volume não separa tecla de voz, e o Whisper inventa texto a partir de ruído e erra justamente palavras curtas e soltas.
+
+O protótipo com 13 gravações do usuário mediu as opções:
+- **Silero VAD:** zero trechos de voz no minuto de teclado e no de silêncio. Nos mesmos áudios, o Whisper escrevia "O que é isso?".
+- **Detector de palavra genérico (sherpa-onnx, inglês e fonemas):** reconheceu 4 a 8 de 10 "Bay", 0 a 1 de 7 nos pedidos, e chamou sozinho até 3 vezes na conversa.
+- **Whisper só nos trechos que o Silero separa:** o "Bay" do usuário sai sempre do mesmo jeito: "B", "Be", "Bei", "A B"/"ABI" no "Ei, Bay" e "Bem," no começo do pedido. Pela regra abaixo, todas as 9 gravações com o nome chamaram, e nenhuma da conversa, do teclado ou do silêncio.
+
+**Decisão**
+
+- **A tela só capta o som.** Ela abre o microfone a 16 kHz e manda PCM 16 bits pelo WebSocket `/bay/microfone`, com o token conferido no upgrade. Uma tela por vez: a conexão nova derruba a anterior. O microfone só fica aberto com "Atender quando eu chamar" ligado, ou durante uma gravação.
+- **O daemon separa a voz com o Silero VAD v6.3** (MIT, 2,2 MB, vai no instalador, `apps/daemon/modelos/`). Ele roda no `onnxruntime-node`, o mesmo runtime do Whisper, com cerca de 0,4 ms por janela de 32 ms. Silêncio, teclado e ruído não chegam ao Whisper.
+- **Escuta pelo nome:**
+  - cada trecho de fala que começa depois de um silêncio termina com 0,5 s de silêncio, ou é cortado em 4 s;
+  - o Whisper transcreve o trecho, e ele chama o Bay se a primeira palavra for o nome, sozinha ou depois de uma saudação (`acharChamado`);
+  - um trecho cortado no meio que não chamou faz a escuta ignorar o resto da frase até o próximo silêncio;
+  - enquanto o trecho é conferido, o áudio que chega fica guardado: se chamou, vira o começo do pedido; se não, volta para a escuta.
+- **Pedido:** grava até 1,5 s de silêncio, para uma respiração não cortar, com no máximo 120 s. Depois do nome, o pedido é transcrito junto com o trecho do nome, de uma vez, e o nome sai do texto. Assim o corte entre os dois não repete pedaços. Sem fala nenhuma, a resposta é "nada", sem chamar o Whisper.
+- **Enquanto o Bay fala,** a escuta fica em pausa e volta 300 ms depois, para ele não ouvir a própria voz.
+- **Sem o sherpa-onnx e sem modelo de palavra de ativação genérico.** O Porcupine exige uma chave validada na internet, e o openWakeWord exige treinar um modelo (só inglês). Um detector pessoal, que aprende o nome com gravações do usuário, fica em "Ideias para depois" caso apareçam chamados falsos no uso.
+- **Confirmação por voz desligada até o usuário validar a escuta nova (D-019).**
+
+**Consequência**
+
+- O nome é uma lista de formas medidas com a voz do usuário. Uma frase de verdade que comece com "Bem, ..." abre o pedido à toa. Nada roda sozinho, porque a confirmação por voz está desligada e as ações pedem o cartão.
+- Saem a rota `POST /bay/voz/despertar`, o corte por volume da tela e o boneco 3D (o Bay virou o rosto dele no pé da barra lateral).
+- `BAYEUX_VOZ_DIAGNOSTICO=/pasta` guarda os trechos e o que se entendeu, para calibrar com a voz do usuário. `BAYEUX_ESCUTA_REAL` roda a escuta de verdade em gravações, fora do CI.

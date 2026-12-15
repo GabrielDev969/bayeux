@@ -519,6 +519,8 @@ export const Orquestracao = z.object({
    * por IA é pulada e a etapa antes dela entrega para revisão.
    */
   testesVerificados: z.boolean(),
+  /** Manifestos e lockfiles alterados pelo agente: a verificação espera o usuário liberar (D-018). */
+  verificacaoPendente: z.array(z.string()).nullable().default(null),
   /** Degrau de escalada do agente da vez (0 = o modelo e o esforço do agente). */
   degrau: z.number().int().nonnegative(),
   /** Reprovações e falhas por etapa (escalada). */

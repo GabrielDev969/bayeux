@@ -1,0 +1,1 @@
+ALTER TABLE `orquestracoes` ADD `verificacao_pendente` text;

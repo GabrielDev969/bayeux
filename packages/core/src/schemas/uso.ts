@@ -43,6 +43,7 @@ export const ETAPAS_USO = [
   'ci',
   'item-biblioteca',
   'assistente',
+  'bay',
 ] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;

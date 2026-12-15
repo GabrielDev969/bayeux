@@ -16,10 +16,13 @@ export function SeletorModo({
   modo,
   aoEscolher,
   desativado = false,
+  avisos = {},
 }: {
   modo: ModoPermissao;
   aoEscolher: (modo: ModoPermissao) => void;
   desativado?: boolean;
+  /** Observação por modo, mostrada abaixo da descrição (ex.: por que Planejar não serve para equipes que escrevem). */
+  avisos?: Partial<Record<ModoPermissao, string>>;
 }) {
   const Icone = ICONE_MODO[modo];
   return (
@@ -57,6 +60,7 @@ export function SeletorModo({
                 <span className="flex-1">
                   <span className="block">{ROTULO_MODO[m]}</span>
                   <span className="block text-[12px] text-texto-2">{DESCRICAO_MODO[m]}</span>
+                  {avisos[m] && <span className="mt-0.5 block text-[12px] text-texto">Atenção: {avisos[m]}</span>}
                 </span>
                 {m === modo && <Check size={14} strokeWidth={1.5} className="mt-0.5" aria-label="atual" />}
               </DropdownMenu.Item>

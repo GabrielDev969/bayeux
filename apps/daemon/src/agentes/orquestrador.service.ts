@@ -142,6 +142,11 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       const sessao = await this.sessoes.iniciar(projetoId, tarefaId, corpo.modo, corpo.contaId);
       return { orquestracao: null, sessao };
     }
+    if (corpo.modo === 'plano' && equipe.etapas.some((e) => e.tipo !== 'leitura')) {
+      throw new ConflictException({
+        mensagem: `No modo Planejar o agente não edita arquivos, e a equipe "${equipe.nome}" tem etapas que escrevem. Escolha "Aceitar edições" ou outro modo, ou use o agente único para só planejar.`,
+      });
+    }
     const atual = this.linha(tarefaId);
     if (atual && EM_ANDAMENTO.includes(EstadoOrquestracao.parse(atual.estado))) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já está com a equipe. Use "Continuar" ou fale com o agente da vez.` });
@@ -214,9 +219,27 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     this.limparTimer(tarefaId);
     this.forcadas.add(tarefaId);
-    this.atualizar(tarefaId, { estado: 'fila', filaDesde: new Date().toISOString(), retomarEm: null, aviso: null });
+    this.atualizar(tarefaId, { estado: 'fila', filaDesde: new Date().toISOString(), retomarEm: null, aviso: null, verificacaoPendente: null });
     this.emitir(tarefaId);
     await this.admitir();
+    return this.obter(projetoId, tarefaId);
+  }
+
+  /** "Rodar verificação mesmo assim": o usuário viu os manifestos alterados e libera a verificação (D-018). */
+  async liberarVerificacao(projetoId: string, tarefaId: string): Promise<Orquestracao> {
+    const atual = this.obter(projetoId, tarefaId);
+    const linha = this.linha(tarefaId)!;
+    if (atual.estado !== 'aguardando' || !linha.verificacaoPendente || !linha.sessaoId || !atual.etapa) {
+      throw new ConflictException({ mensagem: 'Não há verificação à espera nesta tarefa.' });
+    }
+    const sessaoId = linha.sessaoId;
+    const etapa = atual.etapa;
+    await this.porTarefa.rodar(tarefaId, async () => {
+      this.atualizar(tarefaId, { estado: 'rodando', verificacaoPendente: null, aviso: null });
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'trabalhando', 'usuario', 'Verificação liberada pelo usuário.').catch(() => undefined);
+      this.emitir(tarefaId);
+      await this.depoisDaEtapa(sessaoId, etapa, true);
+    });
     return this.obter(projetoId, tarefaId);
   }
 
@@ -564,13 +587,38 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       }
     }
 
+    await this.depoisDaEtapa(sessaoId, etapa, false);
+  }
+
+  /**
+   * Depois que a etapa concluiu: verificação determinística no fim da escrita e a próxima etapa.
+   * `liberada` = o usuário mandou rodar a verificação mesmo com manifestos alterados (D-018).
+   */
+  private async depoisDaEtapa(sessaoId: string, etapa: NomeEtapa, liberada: boolean): Promise<void> {
+    const s = this.sessoes.sessao(sessaoId);
+    const orq = this.linha(s.tarefaId)!;
+    const equipe = this.equipeDe(orq);
+    const def = this.defEtapa(equipe, etapa);
+    const detalhe = this.tarefas.obter(s.projetoId, s.tarefaId);
     // Fim da escrita (a próxima etapa que roda não escreve): verificação determinística antes de julgar.
     const proxima = this.proximaQueRoda(equipe, etapa, orq, detalhe.tarefa);
     if (def.tipo === 'escrita' && (!proxima || proxima.tipo !== 'escrita')) {
       const { tarefa } = detalhe;
       const projeto = buscarProjeto(this.banco, s.projetoId);
       const raiz = raizDaTarefa(this.banco, s.tarefaId, projeto.caminho);
-      const v = await this.verificacao.rodar(tarefa, raiz, this.git.obter(s.tarefaId)?.base);
+      const v = await this.verificacao.rodar(tarefa, raiz, this.git.obter(s.tarefaId)?.base, liberada);
+      if (v.aConfirmar.length) {
+        const lista = v.aConfirmar.slice(0, 8).join(', ') + (v.aConfirmar.length > 8 ? ` e mais ${v.aConfirmar.length - 8}` : '');
+        this.atualizar(s.tarefaId, {
+          estado: 'aguardando',
+          verificacaoPendente: JSON.stringify(v.aConfirmar),
+          aviso: `O agente mexeu em arquivos que mudam o que a verificação roda (${lista}). Confira o diff e use "Rodar verificação mesmo assim", ou assuma a tarefa.`,
+        });
+        this.sessoes.avisar(sessaoId, `Verificação em espera: o agente alterou ${lista}. Ela só roda quando você liberar.`, 'erro');
+        await this.tarefas.mudarStatus(s.projetoId, s.tarefaId, 'aguardando', 'sistema', 'Verificação à espera do usuário (manifestos alterados).').catch(() => undefined);
+        this.emitir(s.tarefaId);
+        return;
+      }
       if (v.rodou) {
         this.sessoes.avisar(sessaoId, v.ok ? `Verificação determinística passou (${v.comandos.map((c) => c.nome).join(', ') || 'sem comandos'}). Detalhes em ${ARQUIVO_VERIFICACAO}.` : `Verificação determinística falhou. Detalhes em ${ARQUIVO_VERIFICACAO}.`, v.ok ? 'info' : 'erro');
         for (const aviso of [v.gitleaks.aviso, v.audit.aviso]) if (aviso) this.sessoes.avisar(sessaoId, aviso);
@@ -734,7 +782,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       ...(querDiff ? (diff ? { diff } : { alterados: [] }) : {}),
       verificacao: verificacao?.slice(0, 12_000) ?? null,
     });
-    const modo: ModoPermissao = orq.modo === 'plano' && def.tipo !== 'leitura' ? 'aceitar-edicoes' : (orq.modo as ModoPermissao);
+    // O modo 'plano' nunca sobe sozinho: equipes com escrita em 'plano' são recusadas em iniciar().
+    const modo = orq.modo as ModoPermissao;
 
     this.atualizar(orq.tarefaId, {
       estado: 'rodando',
@@ -1055,8 +1104,12 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     };
   }
 
-  private extras(l: LinhaOrq): Pick<Orquestracao, 'sessaoId' | 'testesVerificados'> {
-    return { sessaoId: l.sessaoId, testesVerificados: l.testesVerificados };
+  private extras(l: LinhaOrq): Pick<Orquestracao, 'sessaoId' | 'testesVerificados' | 'verificacaoPendente'> {
+    return {
+      sessaoId: l.sessaoId,
+      testesVerificados: l.testesVerificados,
+      verificacaoPendente: l.verificacaoPendente ? (JSON.parse(l.verificacaoPendente) as string[]) : null,
+    };
   }
 
   private paraOrquestracao(l: LinhaOrq): Orquestracao {

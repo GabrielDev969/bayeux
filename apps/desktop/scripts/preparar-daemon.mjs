@@ -2,7 +2,7 @@
 // que o electron-builder copia para Resources/daemon do app.
 // O better-sqlite3 13 usa N-API: o mesmo binário funciona no Node e no Electron, sem recompilar.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +19,8 @@ execFileSync('pnpm', ['--filter', '@bayeux/daemon', 'deploy', '--prod', '--legac
 const OBRIGATORIOS = [
   'dist/main.js',
   'drizzle',
+  // Detector de voz do Bay (Silero VAD v6.3, MIT, D-021): vai no instalador.
+  'modelos/silero_vad.onnx',
   'node_modules/better-sqlite3',
   'node_modules/@bayeux/core/dist/index.js',
   // Indexador do grafo: o código, as gramáticas e o runtime WASM do tree-sitter (D-004).
@@ -43,6 +45,11 @@ const OBRIGATORIOS = [
   'node_modules/unpdf/package.json',
   'node_modules/@bayeux/mcp-server/dist/bayeux-docs.js',
   'node_modules/@modelcontextprotocol/sdk/package.json',
+  // Voz do Bay falando (faber, D-020): a thread dos fonemas (o espeak-ng é baixado à parte, nunca vai aqui).
+  'dist/bay/fonemas.worker.js',
+  // Voz do Bay (v0.11, D-017): transformers.js e o runtime ONNX nativo da plataforma.
+  'node_modules/@huggingface/transformers/package.json',
+  `node_modules/onnxruntime-node/bin/napi-v6/${process.platform}/${process.arch}/onnxruntime_binding.node`,
 ];
 for (const obrigatorio of OBRIGATORIOS) {
   if (!existsSync(join(destino, obrigatorio))) {
@@ -54,5 +61,16 @@ for (const obrigatorio of OBRIGATORIOS) {
 if (process.platform !== 'win32') {
   const helper = join(destino, 'node_modules/node-pty/prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
   chmodSync(helper, statSync(helper).mode | 0o755);
+}
+// O onnxruntime-node (voz do Bay, D-017) traz binários de todas as plataformas: fica só o desta.
+const binOnnx = join(destino, 'node_modules/onnxruntime-node/bin/napi-v6');
+for (const plataforma of readdirSync(binOnnx)) {
+  if (plataforma !== process.platform) {
+    rmSync(join(binOnnx, plataforma), { recursive: true, force: true });
+    continue;
+  }
+  for (const arq of readdirSync(join(binOnnx, plataforma))) {
+    if (arq !== process.arch) rmSync(join(binOnnx, plataforma, arq), { recursive: true, force: true });
+  }
 }
 console.log(`preparar-daemon: daemon pronto em ${destino}`);

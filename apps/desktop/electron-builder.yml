@@ -37,5 +37,8 @@ mac:
   identity: '-'
   hardenedRuntime: false
   gatekeeperAssess: false
+  # Bay (v0.11): o macOS pede a permissão do microfone com este texto.
+  extendInfo:
+    NSMicrophoneUsageDescription: O Bayeux usa o microfone só quando você clica no Bay para falar. A fala é transcrita no seu computador.
 dmg:
   title: Bayeux ${version}

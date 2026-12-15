@@ -18,6 +18,10 @@ export interface PonteBayeux {
   arrastarPrint?(caminho: string): void;
   /** Mostra o print da tarefa no Finder (ou no gerenciador de arquivos). */
   mostrarPrint?(caminho: string): Promise<void>;
+  /** Permissão do microfone no sistema; no macOS, pede na primeira vez (Bay, v0.11). */
+  microfone?(): Promise<string>;
+  /** Abre os Ajustes do Sistema no acesso ao microfone. */
+  ajustesMicrofone?(): Promise<void>;
 }
 
 declare global {

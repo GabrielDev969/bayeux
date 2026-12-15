@@ -426,6 +426,13 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
       setOrq(await cliente.continuarEquipe(projetoId, tarefaId));
     }, 'Não foi possível continuar a equipe.');
 
+  const verificar = () =>
+    cliente &&
+    void acao(async () => {
+      setVendo(null);
+      setOrq(await cliente.liberarVerificacao(projetoId, tarefaId));
+    }, 'Não foi possível rodar a verificação.');
+
   const assumir = () =>
     cliente &&
     void acao(async () => {
@@ -493,6 +500,7 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
           }}
           aoContinuar={continuar}
           aoAssumir={assumir}
+          aoVerificar={verificar}
           ocupado={ocupado}
         />
       )}
@@ -532,7 +540,12 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
                 rotulo="Conta da conversa"
               />
             )}
-            <SeletorModo modo={modoInicial} aoEscolher={setModoInicial} desativado={ocupado} />
+            <SeletorModo
+              modo={modoInicial}
+              aoEscolher={setModoInicial}
+              desativado={ocupado}
+              avisos={{ plano: 'Equipes com etapas que escrevem (como a padrão) não iniciam neste modo: só equipes de leitura.' }}
+            />
             <Botao variante="primaria" tamanho="pequeno" disabled={ocupado} onClick={iniciar}>
               <Play strokeWidth={1.5} />
               {ocupado ? 'Iniciando…' : 'Iniciar com agente'}

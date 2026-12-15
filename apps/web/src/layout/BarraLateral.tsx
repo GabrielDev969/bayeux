@@ -2,6 +2,7 @@
 
 import { BookText, FolderClosed, FolderOpen, FolderPlus, LayoutGrid, Library, ListTodo, PanelLeft, Plus, Settings, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { Bay } from '@/bay/Bay';
 import { Logo } from '@/componentes/Logo';
 import { Dica } from '@/componentes/ui/dica';
 import { useApp } from '@/estado/AppContexto';
@@ -160,6 +161,8 @@ export function BarraLateral({ recolhida, aoCriarProjeto }: { recolhida: boolean
       </Secao>
 
       <div className="flex-1" />
+      {/* Bay (v0.11): o assistente fica à vista, no pé da barra, sem cobrir nada. */}
+      <Bay recolhida={recolhida} />
       <AneisContas recolhida={recolhida} ativo={em('limites')} />
       <SeletorEspaco recolhida={recolhida} />
       <Item

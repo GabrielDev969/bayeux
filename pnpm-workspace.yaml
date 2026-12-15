@@ -15,3 +15,7 @@ allowBuilds:
   # Só os .wasm das gramáticas são usados; o binário nativo não é compilado.
   tree-sitter-javascript: false
   tree-sitter-typescript: false
+  # Transcrição local do Bay (D-017): o binário vem pronto no pacote; o script só baixa extras de CUDA no Linux.
+  onnxruntime-node: false
+  # Só confere a versão do Node; nada a compilar.
+  protobufjs: false

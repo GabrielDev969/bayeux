@@ -1,3 +1,7 @@
+import type { Sintetizador } from './bay/fala.service';
+import type { TEMPOS_ESCUTA } from './bay/escuta';
+import type { DetectorVoz } from './bay/vad';
+import type { Transcritor } from './bay/voz.service';
 import type { AIProvider } from '@bayeux/providers';
 import type { Cofre } from './contas/cofre';
 import { readFileSync } from 'node:fs';
@@ -35,6 +39,14 @@ export interface OpcoesDaemon {
    * local (`BAYEUX_DOCS_REDE_LOCAL=1` no e2e); fora disso a coleta recusa esses endereços (SSRF).
    */
   permitirRedeLocal?: boolean;
+  /** Transcrição da voz do Bay (testes injetam uma falsa); sem ela, vale `BAYEUX_VOZ=fake` ou o Whisper local. */
+  transcritor?: Transcritor;
+  /** Detector de voz da escuta (testes injetam um falso); sem ele, vale `BAYEUX_VOZ=fake` ou o Silero. */
+  detectorVoz?: () => DetectorVoz;
+  /** Tempos da escuta (os testes encurtam). */
+  temposEscuta?: Partial<typeof TEMPOS_ESCUTA>;
+  /** Voz do Bay (testes injetam uma falsa); sem ela, vale `BAYEUX_VOZ=fake` ou a Piper local (D-020). */
+  sintetizador?: Sintetizador;
 }
 
 export const ORIGENS_PADRAO = ['app://bayeux', 'http://localhost:3210', 'http://127.0.0.1:3210'];

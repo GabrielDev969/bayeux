@@ -37,7 +37,7 @@ describe('autenticação', () => {
   it('responde /saude com versão e status', async () => {
     const res = await http().get('/saude').set(amb.auth);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ versao: '0.10.0', status: 'pronto' });
+    expect(res.body).toEqual({ versao: '0.11.0', status: 'pronto' });
   });
 
   it('libera CORS só para as origens configuradas', async () => {
@@ -181,7 +181,20 @@ describe('GET /projetos, GET e DELETE /projetos/:id', () => {
 describe('GET e PATCH /configuracoes', () => {
   it('devolve os padrões', async () => {
     const res = await http().get('/configuracoes').set(amb.auth);
-    expect(res.body).toEqual({ tema: 'sistema', idioma: 'pt-BR', posicaoAbas: 'topo', barraLateralRecolhida: false, iconeApp: 'escuro', bibliotecaPorConta: true, maxAgentesSimultaneos: 3 });
+    expect(res.body).toEqual({
+      tema: 'sistema',
+      idioma: 'pt-BR',
+      posicaoAbas: 'topo',
+      barraLateralRecolhida: false,
+      iconeApp: 'escuro',
+      bibliotecaPorConta: true,
+      maxAgentesSimultaneos: 3,
+      bayNome: '',
+      bayAvisosFalados: true,
+      bayAvisos: ['terminou', 'esperando', 'falhou', 'pr'],
+      baySilencio: { inicio: '22:00', fim: '08:00' },
+      bayVoz: 'faber',
+    });
   });
 
   it('salva alterações parciais', async () => {
@@ -194,5 +207,7 @@ describe('GET e PATCH /configuracoes', () => {
   it('recusa valores e chaves inválidos', async () => {
     expect((await http().patch('/configuracoes').set(amb.auth).send({ tema: 'roxo' })).status).toBe(400);
     expect((await http().patch('/configuracoes').set(amb.auth).send({ outra: true })).status).toBe(400);
+    expect((await http().patch('/configuracoes').set(amb.auth).send({ baySilencio: { inicio: '25:00', fim: '08:00' } })).status).toBe(400);
+    expect((await http().patch('/configuracoes').set(amb.auth).send({ bayAvisos: ['tudo'] })).status).toBe(400);
   });
 });

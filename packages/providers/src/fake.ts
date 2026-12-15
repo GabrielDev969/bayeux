@@ -359,6 +359,8 @@ export class FakeProvider implements AIProvider {
   readonly resultados: { nome: string; texto: string; erro: boolean }[] = [];
   /** Pedidos de resumo recebidos, na ordem. */
   readonly resumos: OpcoesResumo[] = [];
+  /** Testes: troca a resposta dos resumos (ex.: o Bay tentando confirmar sozinho). */
+  respostaResumo?: (opts: OpcoesResumo) => string;
   /** Limites que o agente simulado informa a cada vez e no "Atualizar agora" (`null` = não informa). */
   limites: JanelaLimite[] | null = null;
   /** Servidores MCP que a sessão simulada "carrega" (além do Bayeux). */
@@ -420,9 +422,11 @@ export class FakeProvider implements AIProvider {
   resumir(opts: OpcoesResumo): Promise<Resumo> {
     if (opts.sinal?.aborted) return Promise.reject(new ErroProvedor('Resumo cancelado.'));
     this.resumos.push(opts);
+    if (this.respostaResumo) return Promise.resolve({ texto: this.respostaResumo(opts), usd: 0.001 });
     const pesquisa = respostaDoPesquisador(opts);
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
+    if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
     if (item) {
       // Item simulado: o pedido e o início da primeira página da fonte, no formato do tipo.
@@ -804,7 +808,7 @@ export class FakeProvider implements AIProvider {
  * etapa própria na 1ª vez (o daemon pede a correção com `<erros>`).
  */
 export function respostaDoAssistente(opts: OpcoesResumo): string {
-  const pedido = /<pedido>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
+  const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   if (/pergunte/i.test(pedido)) return 'Em quais telas a revisão de UX deve rodar?';
   const agente = `<proposta tipo="agente" id="revisor-ux">
 ---
@@ -838,4 +842,113 @@ orcamento_por_tarefa_usd: 2
 max_retornos: 3
 </proposta>`;
   return `Coloquei uma etapa de UX e acessibilidade depois da execução, com um revisor próprio.\n\n${agente}\n\n${equipe}`;
+}
+
+/**
+ * Bay simulado (v0.11): lê o resumo dos projetos e responde pelas palavras do pedido.
+ * "hoje"/"esperando" lista as pendências; "começa"/"inicia" propõe iniciar a tarefa citada (ou a primeira
+ * a fazer); "cria" propõe uma tarefa; "pausa" propõe pausar a primeira em andamento; "fake-invalida"
+ * propõe uma tarefa que não existe (até receber os erros).
+ */
+/** Rótulos do "Falta:" do rascunho (CAMPOS_TAREFA_BAY) e o campo que a resposta preenche, no roteiro do Bay. */
+const CAMPOS_FAKE: Record<string, string> = {
+  Título: 'titulo',
+  'O que acontece': 'atual',
+  'Como deveria funcionar': 'esperado',
+  'Resultado desejado': 'desejado',
+};
+const PERGUNTA_FAKE: Record<string, string> = {
+  'O que acontece': 'O que acontece hoje?',
+  'Como deveria funcionar': 'E como deveria funcionar?',
+  'Resultado desejado': 'Qual o resultado que você quer?',
+};
+
+const ORDINAIS: Record<string, number> = { primeira: 0, '1': 0, segunda: 1, '2': 1, terceira: 2, '3': 2 };
+
+/** O agente simulado do Bay lendo e respondendo a pergunta pendente de um agente (v0.11). */
+function respostaAoAgente(prompt: string, pedido: string): string | null {
+  const detalhe = /<detalhe_tarefas>\n([\s\S]*?)\n<\/detalhe_tarefas>/.exec(prompt)?.[1] ?? '';
+  const cab = /^### (T-\d{3,}) .* \(projeto: ([0-9a-f-]{36})\)$/m.exec(detalhe);
+  const bloco = /O agente está esperando o usuário[^\n]*:\n- ([\s\S]*)$/.exec(detalhe)?.[1];
+  if (!cab || !bloco) return null;
+  const [, codigo, projeto] = cab;
+  const opcoes = [...bloco.matchAll(/^ {2}\d+\. (.+?)(?: — .*)?$/gm)].map((m) => m[1]!);
+  const tipo = /^(escolha|pergunta|permissão|plano|entrega)/.exec(bloco)?.[1];
+  if (/quer saber|o que ele|qual a pergunta|l[eê] (a|pra)/i.test(pedido)) {
+    const texto = bloco.split('\n')[0]!.replace(/^[^:]+: /, '');
+    return `O agente da ${codigo} ${tipo === 'permissão' ? 'pede' : 'pergunta'}: ${texto}${opcoes.length ? ` As opções: ${opcoes.map((o, i) => `${i + 1}, ${o}`).join('; ')}. Qual?` : ' O que respondo?'}`;
+  }
+  const ordinal = /\b(primeira|segunda|terceira|[123])\b/i.exec(pedido)?.[1]?.toLowerCase();
+  const acao = (resposta: Record<string, unknown>, fala: string) =>
+    `Respondo ${fala} para o agente da ${codigo}?\n\n<acao tipo="responder_pergunta">${JSON.stringify({ projeto, tarefa: codigo, resposta })}</acao>`;
+  if (tipo === 'permissão' || tipo === 'plano' || tipo === 'entrega') {
+    if (/permit|aprova|pode usar|libera/i.test(pedido)) return acao({ tipo: 'permissao', decisao: 'permitir' }, 'permitir');
+    if (/nega|n[ãa]o deixa|bloqueia|devolve/i.test(pedido)) return acao({ tipo: 'permissao', decisao: 'negar', motivo: pedido }, 'negar');
+    return null;
+  }
+  if (ordinal === undefined || !opcoes.length) return null;
+  const opcao = opcoes[ORDINAIS[ordinal]!];
+  if (!opcao) return null;
+  if (tipo === 'pergunta') return acao({ tipo: 'ajuda', texto: opcao }, `"${opcao}"`);
+  const pergunta = /^escolha: "(.+)"/.exec(bloco)?.[1];
+  return pergunta ? acao({ tipo: 'escolha', respostas: { [pergunta]: opcao } }, `"${opcao}"`) : null;
+}
+
+export function respostaDoBay(opts: OpcoesResumo): string {
+  const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
+  const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
+  const projetos = [...resumo.matchAll(/^## Projeto (.+) \(projeto: ([0-9a-f-]{36})\)$/gm)].map((m) => ({ nome: m[1]!, id: m[2]!, inicio: m.index }));
+  const projeto = projetos.find((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())) ?? projetos[0];
+  if (!projeto) return 'Você ainda não tem projetos abertos no Bayeux.';
+  const fim = projetos.find((p) => p.inicio > projeto.inicio)?.inicio ?? resumo.length;
+  const trecho = resumo.slice(projeto.inicio, fim);
+  const grupo = (titulo: string) => {
+    const m = new RegExp(`^${titulo}[^\\n]*:\\n((?:- .*\\n?)*)`, 'm').exec(trecho);
+    return m ? m[1]!.trim().split('\n').map((l) => l.slice(2)) : [];
+  };
+  const acao = (tipo: string, dados: Record<string, unknown>) => `<acao tipo="${tipo}">${JSON.stringify({ projeto: projeto.id, ...dados })}</acao>`;
+  // Agente esperando (v0.11): ler a pergunta pendente do <detalhe_tarefas> e responder pela escolha do usuário.
+  const espera = respostaAoAgente(opts.prompt, pedido);
+  if (espera) return espera;
+  if (/fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt)) return `Preparei, é só confirmar.\n\n${acao('iniciar_tarefa', { tarefa: 'T-999' })}`;
+  if (/come[çc]a|inicia/i.test(pedido)) {
+    const codigo = /T-\d{3,}/.exec(pedido)?.[0] ?? /^(T-\d{3,})/.exec(grupo('A fazer')[0] ?? '')?.[1];
+    if (!codigo) return `Não achei tarefa a fazer no ${projeto.nome}.`;
+    return `Preparei o início da ${codigo} do ${projeto.nome}, é só confirmar.\n\n${acao('iniciar_tarefa', { tarefa: codigo })}`;
+  }
+  // Tarefa montada conversando: o rascunho atual diz o que falta; a resposta do usuário preenche o primeiro.
+  const atual = /<rascunho_atual>\n([\s\S]*?)\n<\/rascunho_atual>/.exec(opts.prompt)?.[1];
+  const rascunho = (dados: Record<string, unknown>) => `<rascunho>${JSON.stringify(dados)}</rascunho>`;
+  const novoTitulo = /muda o t[ií]tulo para (.+)/i.exec(pedido)?.[1]?.trim();
+  if (atual && novoTitulo) return `Mudei o título para ${novoTitulo}. Posso criar?\n\n${rascunho({ titulo: novoTitulo })}`;
+  if (atual && /Falta: (?!nada)/.test(atual)) {
+    const falta = /Falta: (.+)/.exec(atual)![1]!.split(', ');
+    const campo = CAMPOS_FAKE[falta[0]!];
+    if (campo) {
+      const mudanca = campo === 'titulo' ? { titulo: pedido } : { campos: { [campo]: pedido } };
+      const proxima = falta[1];
+      return `${proxima ? `Anotado. ${PERGUNTA_FAKE[proxima] ?? `E ${proxima.toLowerCase()}?`}` : 'Ficou assim: um bug com o que acontece e como deveria ficar. Posso criar?'}\n\n${rascunho(mudanca)}`;
+    }
+  }
+  if (atual && /Falta: nada/.test(atual) && !/cria/i.test(pedido)) return 'Tudo bem. O rascunho continua como estava: posso criar?';
+  if (/cria/i.test(pedido) && !/ para /i.test(pedido)) {
+    return `Bora. Qual o título da tarefa?\n\n${rascunho({ projeto: projeto.id, tipoTarefa: /melhoria/i.test(pedido) ? 'melhoria' : 'bug' })}`;
+  }
+  if (/cria/i.test(pedido)) {
+    return `Preparei a tarefa, é só confirmar.\n\n${acao('criar_tarefa', { titulo: 'Botão de exportar', tipoTarefa: 'feature', descricao: 'Exportar a lista em CSV.' })}`;
+  }
+  if (/abre|abrir|mostra/i.test(pedido) && /grafo/i.test(pedido)) {
+    return `Abrindo o grafo do ${projeto.nome}.\n\n<acao tipo="abrir">${JSON.stringify({ destino: 'grafo', projeto: projeto.id })}</acao>`;
+  }
+  if (/pausa/i.test(pedido)) {
+    const codigo = /^(T-\d{3,})/.exec(grupo('Em andamento')[0] ?? '')?.[1];
+    if (!codigo) return 'Nenhuma tarefa está em andamento agora.';
+    return `Preparei a pausa da ${codigo}, é só confirmar.\n\n${acao('pausar', { tarefa: codigo })}`;
+  }
+  const esperando = [...grupo('Esperando você'), ...grupo('Falhou')];
+  const fazer = grupo('A fazer');
+  const partes = [`No ${projeto.nome}:`];
+  partes.push(esperando.length ? `esperando você: ${esperando.map((l) => l.split(' · ')[0]).join(', ')}.` : 'nada esperando você.');
+  if (fazer.length) partes.push(`A fazer: ${fazer.map((l) => l.split(' · ')[0]).join(', ')}.`);
+  return partes.join(' ');
 }

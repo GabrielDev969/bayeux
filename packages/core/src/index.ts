@@ -17,3 +17,4 @@ export * from './stack.js';
 export * from './contraste.js';
 export * from './uso.js';
 export * from './schemas/assistente.js';
+export * from './schemas/bay.js';

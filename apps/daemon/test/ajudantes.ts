@@ -1,3 +1,7 @@
+import type { TEMPOS_ESCUTA } from '../src/bay/escuta';
+import { DetectorFalso, type DetectorVoz } from '../src/bay/vad';
+import { SintetizadorFalso, type Sintetizador } from '../src/bay/fala.service';
+import { TranscritorFalso, type Transcritor } from '../src/bay/voz.service';
 import type { INestApplication } from '@nestjs/common';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,6 +33,13 @@ export interface OpcoesAmbiente {
   cofre?: CofreEmMemoria;
   /** Coleta de docs liberada para sites em 127.0.0.1 (padrão: ligada nos testes). */
   permitirRedeLocal?: boolean;
+  /** Transcrição falsa da voz do Bay (v0.11). */
+  transcritor?: Transcritor;
+  /** Voz falsa do Bay (v0.11, D-020). */
+  sintetizador?: Sintetizador;
+  /** Escuta do Bay (D-021): detector de voz e tempos (os testes usam o falso, por volume, e tempos curtos). */
+  detectorVoz?: () => DetectorVoz;
+  temposEscuta?: Partial<typeof TEMPOS_ESCUTA>;
 }
 
 /** App do daemon com `BAYEUX_HOME` e pastas temporárias (nunca toca o `~/.bayeux` real). */
@@ -50,6 +61,13 @@ export async function criarAmbiente(opcoes: OpcoesAmbiente = {}): Promise<Ambien
     logger: false,
     permitirRedeLocal: opcoes.permitirRedeLocal ?? true,
     ...(opcoes.provedor ? { provedor: opcoes.provedor } : {}),
+    // Nunca o Whisper real nos testes: sem download nem modelo.
+    transcritor: opcoes.transcritor ?? new TranscritorFalso(),
+    // Nem a Piper real: sem download nem espeak-ng.
+    sintetizador: opcoes.sintetizador ?? new SintetizadorFalso(),
+    // Nem o Silero real: voz é volume alto (o detector falso).
+    detectorVoz: opcoes.detectorVoz ?? (() => new DetectorFalso()),
+    ...(opcoes.temposEscuta ? { temposEscuta: opcoes.temposEscuta } : {}),
   });
   if (opcoes.escutar) await app.listen(0, '127.0.0.1');
   let fechado = false;

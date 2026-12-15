@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('bayeux', {
   /** Arrasta um print da tarefa como arquivo (soltar na descrição do PR no navegador). */
   arrastarPrint: (caminho: string): void => ipcRenderer.send('bayeux:arrastar-print', caminho),
   mostrarPrint: (caminho: string): Promise<void> => ipcRenderer.invoke('bayeux:mostrar-print', caminho),
+  /** Permissão do microfone no sistema (pede no macOS na primeira vez): granted, denied, restricted... */
+  microfone: (): Promise<string> => ipcRenderer.invoke('bayeux:microfone'),
+  /** Abre os Ajustes do Sistema na lista de apps com acesso ao microfone. */
+  ajustesMicrofone: (): Promise<void> => ipcRenderer.invoke('bayeux:ajustes-microfone'),
   /** Clique num alerta de limite: abrir o painel de limites. */
   aoAbrirLimites: (ouvinte: () => void): (() => void) => {
     const tratar = () => ouvinte();

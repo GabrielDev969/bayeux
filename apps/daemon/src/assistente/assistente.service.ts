@@ -12,7 +12,7 @@ import {
   type TipoProposta,
 } from '@bayeux/core';
 import { verificarTexto } from '@bayeux/docs';
-import type { AIProvider, UsoModelo } from '@bayeux/providers';
+import type { AIProvider } from '@bayeux/providers';
 import { desc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -28,9 +28,8 @@ import { ContasService } from '../contas/contas.service';
 import { lerAgenteNeutro } from '../instrucoes/claude-code';
 import { InstrucoesService } from '../instrucoes/instrucoes.service';
 import { UsoService } from '../uso/uso.service';
+import { conversarComIa, ErroMotor, type RespostaMotor } from './motor';
 
-/** Modelo médio: montar uma equipe boa vale a qualidade (e cada vez é uma chamada curta, sem ferramentas). */
-const MODELO_ASSISTENTE = 'sonnet';
 /** Mensagens anteriores que vão em cada vez (o rascunho atual já resume o resto). */
 const HISTORICO = 12;
 const PROPOSTA = /<proposta\s+tipo="(equipe|agente)"\s+id="([a-z0-9]+(?:-[a-z0-9]+)*)"\s*>\n?([\s\S]*?)<\/proposta>/g;
@@ -111,31 +110,31 @@ export class AssistenteService {
         .map((m) => `<${m.papel}>\n${m.texto}\n</${m.papel}>`)
         .join('\n');
       const rascunho = corpo.rascunho?.trim() ? `<rascunho>\n${corpo.rascunho}\n</rascunho>\n\n` : '';
-      let prompt = `${historico ? `<historico>\n${historico}\n</historico>\n\n` : ''}${rascunho}<pedido>\n${corpo.texto}\n</pedido>`;
+      const prompt = `${historico ? `<historico>\n${historico}\n</historico>\n\n` : ''}${rascunho}<pedido>\n${corpo.texto}\n</pedido>`;
 
-      let custo = 0;
-      const usos: UsoModelo[] = [];
-      let resposta = '';
-      let propostas: PropostaAssistente[] = [];
+      let r: RespostaMotor<PropostaAssistente>;
       try {
-        for (let tentativa = 0; tentativa < 2; tentativa++) {
-          const r = await this.provedor.resumir({ sistema, prompt, modelo: MODELO_ASSISTENTE, cwd: this.opcoes.dirBase, ambiente });
-          custo += r.usd;
-          usos.push(...(r.uso?.length ? r.uso : [{ modelo: MODELO_ASSISTENTE, tokensEntrada: 0, tokensSaida: 0, tokensCacheLido: 0, tokensCacheCriado: 0, usd: r.usd, estimado: true }]));
-          resposta = r.texto;
-          propostas = await this.lerPropostas(linha, r.texto, conversa.propostas.length);
-          const erros = propostas.filter((p) => p.erros.length);
-          if (!erros.length || tentativa === 1) break;
-          // Uma correção automática: a IA recebe os erros e manda a proposta de novo.
-          prompt = `${prompt}\n\n<resposta_anterior>\n${r.texto}\n</resposta_anterior>\n\n<erros>\n${erros.map((p) => `${p.tipo} ${p.id}:\n- ${p.erros.join('\n- ')}`).join('\n')}\n</erros>\n\nCorrija as propostas com erro e mande a resposta inteira de novo.`;
-        }
+        r = await conversarComIa({
+          provedor: this.provedor,
+          uso: this.uso,
+          dono: { contaId, ...(linha.projetoId ? { projetoId: linha.projetoId } : {}) },
+          etapa: 'assistente',
+          ambiente,
+          cwd: this.opcoes.dirBase,
+          sistema,
+          prompt,
+          ler: (texto) => this.lerPropostas(linha, texto, conversa.propostas.length),
+          erros: (lista) => {
+            const comErro = lista.filter((p) => p.erros.length);
+            return comErro.length ? comErro.map((p) => `${p.tipo} ${p.id}:\n- ${p.erros.join('\n- ')}`).join('\n') : null;
+          },
+        });
       } catch (erro) {
         conversa.mensagens.push({ papel: 'erro', texto: `Não foi possível falar com a IA: ${(erro as Error).message}`, propostas: [], em: agora() });
-        this.gravar(this.linha(id), conversa, custo);
+        this.gravar(this.linha(id), conversa, erro instanceof ErroMotor ? erro.custo : 0);
         return this.obter(id);
-      } finally {
-        if (usos.length) this.uso.registrarAvulso({ contaId, ...(linha.projetoId ? { projetoId: linha.projetoId } : {}) }, 'assistente', usos);
       }
+      const { texto: resposta, itens: propostas, custo } = r;
       const texto = resposta.replace(PROPOSTA, '').replace(/\n{3,}/g, '\n\n').trim();
       const inicio = conversa.propostas.length;
       conversa.propostas.push(...propostas);
@@ -171,9 +170,7 @@ export class AssistenteService {
               .filter((x) => x.tipo === 'agente' && x.estado !== 'aplicada' && !x.erros.length && p.texto.includes(`agente: ${x.id}`))
           : [];
       for (const x of [...irmas, p]) {
-        x.anterior = await lerTexto(projeto.caminho, this.caminho(x.tipo, x.id));
-        if (x.tipo === 'agente') await this.equipes.salvarAgente(linha.projetoId, x.id, x.texto);
-        else await this.equipes.salvar(linha.projetoId, x.id, { yaml: x.texto });
+        x.anterior = await this.gravarProposta(projeto.id, x.tipo, x.id, x.texto);
         x.estado = 'aplicada';
       }
       this.gravar(linha, conversa, 0);
@@ -188,12 +185,7 @@ export class AssistenteService {
       const p = conversa.propostas[n];
       if (!p) throw new NotFoundException({ mensagem: 'Proposta não encontrada.' });
       if (p.estado !== 'aplicada' || !linha.projetoId) throw new ConflictException({ mensagem: 'A proposta não está aplicada.' });
-      const caminho = this.caminho(p.tipo, p.id);
-      await this.instrucoes.aplicarFontes(linha.projetoId, async (raiz) => {
-        if (p.anterior === null) await apagar(raiz, caminho, '.bayeux');
-        else await gravar(raiz, caminho, p.anterior);
-        return [caminho];
-      });
+      await this.voltarProposta(linha.projetoId, p.tipo, p.id, p.anterior);
       p.estado = 'desfeita';
       this.gravar(linha, conversa, 0);
       return this.obter(id);
@@ -218,47 +210,7 @@ Como trabalhar:
 
 ${alvo}
 
-## Formato da equipe (equipe.yaml)
-nome: <id da equipe>
-etapas:                         # em ordem; cada item tem UMA etapa
-  - estudo:   { agente: analista }
-  - execucao: { agente: dev }
-  - ux:                         # etapa própria: precisa de tipo
-      tipo: julgamento          # ${TIPOS_ETAPA.map((t) => `${t} (${ROTULO_TIPO_ETAPA[t]})`).join('; ')}
-      nome: UX e acessibilidade
-      agente: revisor-ux
-      entregavel: ux.md         # opcional (padrão <id>.md)
-      se_reprovar: execucao     # só em julgamento; se_falhar só em teste; sempre para uma etapa de escrita anterior
-      quando:                   # opcional: todas precisam bater
-        complexidade: [media, complexa]
-        tipos: [bug, melhoria, feature, refatoracao, documentacao, outro]
-        caminhos: ["apps/web/**"]
-      instrucoes: "texto extra só desta etapa"
-  - revisao:  { agente: revisor, se_reprovar: execucao }
-  - testes:   { agente: testador, se_falhar: execucao }
-max_paralelo: 3
-orcamento_por_tarefa_usd: 2.00
-max_retornos: 3
-Regras: etapas embutidas: estudo (leitura), execucao (escrita), revisao (julgamento), seguranca (julgamento), testes (teste); o tipo e o entregável delas não mudam. Pelo menos uma etapa de escrita. Etapa que recebe retornos não pode ter "quando".
-
-## Formato do agente (.bayeux/agentes/<id>.md)
----
-papel: frase curta com o que o agente faz
-nivel_modelo: pequeno | medio | grande
-esforco: baixo | medio | alto
-ferramentas: [leitura, escrita, terminal, web]
-modelo: haiku | sonnet | opus          # opcional, vale mais que o nível
-seguir_complexidade: true              # opcional: modelo e esforço pela complexidade da tarefa
-max_voltas: 12                         # opcional
-skills: [id-da-skill]                  # opcional, só as do catálogo
-docs: [pacote@versao]                  # opcional, só as do catálogo
-mcp: [id-do-conjunto]                  # opcional, só as do catálogo
-recebe: { diff: true, verificacao: true, entregaveis: anteriores }  # opcional
----
-Instruções do agente em texto livre (curtas, práticas).
-
-## Modelos de equipe prontos
-${Object.entries(MODELOS_EQUIPE).map(([id, m]) => `- ${id}: ${m.descricao}`).join('\n')}
+${formatoEquipeEAgente()}
 
 ## Catálogo do projeto (dado)
 ${catalogo}`;
@@ -298,44 +250,67 @@ ${catalogo}`;
 
   private async lerPropostas(linha: Linha, texto: string, inicio: number): Promise<PropostaAssistente[]> {
     const lista: PropostaAssistente[] = [];
-    const novosAgentes = new Map<string, string>();
     const blocos = [...texto.matchAll(PROPOSTA)].map((m) => ({ tipo: m[1] as TipoProposta, id: m[2]!, conteudo: m[3]!.trim() }));
-    for (const b of blocos) if (b.tipo === 'agente') novosAgentes.set(b.id, b.conteudo);
+    const novosAgentes = new Set(blocos.filter((b) => b.tipo === 'agente').map((b) => b.id));
     for (const b of blocos) {
-      const erros: string[] = [];
-      let conteudo = `${b.conteudo}\n`;
-      if (b.tipo === 'agente') {
-        try {
-          lerAgenteNeutro(conteudo);
-        } catch (e) {
-          erros.push((e as Error).message);
-        }
-      } else {
-        const r = await this.equipes.validarYamlSemAgentes(conteudo);
-        erros.push(...r.erros);
-        if (r.equipe) {
-          conteudo = textoDaEquipe(r.equipe);
-          if (r.equipe.nome !== b.id) erros.push(`O nome da equipe ("${r.equipe.nome}") precisa ser igual ao id da proposta ("${b.id}").`);
-          // Agentes que vêm na mesma resposta ainda não existem no projeto: não contam como faltando.
-          if (linha.projetoId) {
-            const projeto = buscarProjeto(this.banco, linha.projetoId);
-            const faltando = await this.equipes.agentesFaltando(projeto.caminho, r.equipe);
-            erros.push(...faltando.filter((x) => ![...novosAgentes.keys()].some((id) => x.includes(`"${id}"`))));
-          }
-        }
-      }
-      lista.push({
-        n: inicio + lista.length,
-        tipo: b.tipo,
-        id: b.id,
-        texto: conteudo,
-        erros,
-        achados: verificarTexto(b.id, conteudo).map((a) => `linha ${a.linha}: ${a.trecho}`),
-        estado: 'pendente',
-        anterior: null,
-      });
+      const v = await this.validar(linha.projetoId, b.tipo, b.id, b.conteudo, novosAgentes);
+      lista.push({ n: inicio + lista.length, tipo: b.tipo, id: b.id, ...v, estado: 'pendente', anterior: null });
     }
     return lista;
+  }
+
+  /**
+   * Valida uma equipe ou um agente proposto pela IA (também usado pelo Bay). `novosAgentes`: agentes que
+   * vêm na mesma resposta e ainda não existem no projeto (não contam como faltando).
+   */
+  async validar(
+    projetoId: string | null,
+    tipo: TipoProposta,
+    id: string,
+    conteudoBruto: string,
+    novosAgentes: Set<string> = new Set(),
+  ): Promise<{ texto: string; erros: string[]; achados: string[] }> {
+    const erros: string[] = [];
+    let conteudo = `${conteudoBruto.trim()}\n`;
+    if (tipo === 'agente') {
+      try {
+        lerAgenteNeutro(conteudo);
+      } catch (e) {
+        erros.push((e as Error).message);
+      }
+    } else {
+      const r = await this.equipes.validarYamlSemAgentes(conteudo);
+      erros.push(...r.erros);
+      if (r.equipe) {
+        conteudo = textoDaEquipe(r.equipe);
+        if (r.equipe.nome !== id) erros.push(`O nome da equipe ("${r.equipe.nome}") precisa ser igual ao id da proposta ("${id}").`);
+        if (projetoId) {
+          const projeto = buscarProjeto(this.banco, projetoId);
+          const faltando = await this.equipes.agentesFaltando(projeto.caminho, r.equipe);
+          erros.push(...faltando.filter((x) => ![...novosAgentes].some((novo) => x.includes(`"${novo}"`))));
+        }
+      }
+    }
+    return { texto: conteudo, erros, achados: verificarTexto(id, conteudo).map((a) => `linha ${a.linha}: ${a.trecho}`) };
+  }
+
+  /** Grava a equipe ou o agente no projeto e devolve o que havia (`null` = não existia), para desfazer. */
+  async gravarProposta(projetoId: string, tipo: TipoProposta, id: string, texto: string): Promise<string | null> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const anterior = await lerTexto(projeto.caminho, this.caminho(tipo, id));
+    if (tipo === 'agente') await this.equipes.salvarAgente(projetoId, id, texto);
+    else await this.equipes.salvar(projetoId, id, { yaml: texto });
+    return anterior;
+  }
+
+  /** Volta o arquivo ao que havia antes de gravar a proposta. */
+  async voltarProposta(projetoId: string, tipo: TipoProposta, id: string, anterior: string | null): Promise<void> {
+    const caminho = this.caminho(tipo, id);
+    await this.instrucoes.aplicarFontes(projetoId, async (raiz) => {
+      if (anterior === null) await apagar(raiz, caminho, '.bayeux');
+      else await gravar(raiz, caminho, anterior);
+      return [caminho];
+    });
   }
 
   private caminho(tipo: TipoProposta, id: string): string {
@@ -377,4 +352,49 @@ ${catalogo}`;
       atualizadaEm: l.atualizadaEm,
     });
   }
+}
+
+/** Formato da equipe e do agente para a IA ("Montar com IA" e Bay). */
+export function formatoEquipeEAgente(): string {
+  return `## Formato da equipe (equipe.yaml)
+nome: <id da equipe>
+etapas:                         # em ordem; cada item tem UMA etapa
+  - estudo:   { agente: analista }
+  - execucao: { agente: dev }
+  - ux:                         # etapa própria: precisa de tipo
+      tipo: julgamento          # ${TIPOS_ETAPA.map((t) => `${t} (${ROTULO_TIPO_ETAPA[t]})`).join('; ')}
+      nome: UX e acessibilidade
+      agente: revisor-ux
+      entregavel: ux.md         # opcional (padrão <id>.md)
+      se_reprovar: execucao     # só em julgamento; se_falhar só em teste; sempre para uma etapa de escrita anterior
+      quando:                   # opcional: todas precisam bater
+        complexidade: [media, complexa]
+        tipos: [bug, melhoria, feature, refatoracao, documentacao, outro]
+        caminhos: ["apps/web/**"]
+      instrucoes: "texto extra só desta etapa"
+  - revisao:  { agente: revisor, se_reprovar: execucao }
+  - testes:   { agente: testador, se_falhar: execucao }
+max_paralelo: 3
+orcamento_por_tarefa_usd: 2.00
+max_retornos: 3
+Regras: etapas embutidas: estudo (leitura), execucao (escrita), revisao (julgamento), seguranca (julgamento), testes (teste); o tipo e o entregável delas não mudam. Pelo menos uma etapa de escrita. Etapa que recebe retornos não pode ter "quando".
+
+## Formato do agente (.bayeux/agentes/<id>.md)
+---
+papel: frase curta com o que o agente faz
+nivel_modelo: pequeno | medio | grande
+esforco: baixo | medio | alto
+ferramentas: [leitura, escrita, terminal, web]
+modelo: haiku | sonnet | opus          # opcional, vale mais que o nível
+seguir_complexidade: true              # opcional: modelo e esforço pela complexidade da tarefa
+max_voltas: 12                         # opcional
+skills: [id-da-skill]                  # opcional, só as do catálogo
+docs: [pacote@versao]                  # opcional, só as do catálogo
+mcp: [id-do-conjunto]                  # opcional, só as do catálogo
+recebe: { diff: true, verificacao: true, entregaveis: anteriores }  # opcional
+---
+Instruções do agente em texto livre (curtas, práticas).
+
+## Modelos de equipe prontos
+${Object.entries(MODELOS_EQUIPE).map(([id, m]) => `- ${id}: ${m.descricao}`).join('\n')}`;
 }
