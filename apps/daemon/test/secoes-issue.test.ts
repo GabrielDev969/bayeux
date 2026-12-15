@@ -43,6 +43,13 @@ describe('seções da issue', () => {
     expect(s[2]!.texto).toBe('B');
   });
 
+  it('título com fechamento ## e linhas longas e maliciosas não travam', () => {
+    expect(secoesDaIssue('## Contexto ##\nA').map((x) => x.titulo)).toEqual(['Contexto']);
+    const inicio = Date.now();
+    secoesDaIssue(`# a${' '.repeat(50_000)}x\n**${' '.repeat(50_000)}`);
+    expect(Date.now() - inicio).toBeLessThan(200);
+  });
+
   it('reconhece as seções do modelo pelo nome, com ou sem acento', () => {
     expect(papelDaSecao('O que está acontecendo')).toBe('atual');
     expect(papelDaSecao('Por que acontece')).toBe('causa');

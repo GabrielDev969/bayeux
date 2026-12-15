@@ -20,9 +20,18 @@ export interface SecaoIssue {
   texto: string;
 }
 
-const TITULO_MD = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/;
+const TITULO_MD = /^ {0,3}#{1,6}[ \t]+(\S.*)$/;
+/** Título é curto: linhas longas nem passam pelas expressões (texto de fora, sem custo quadrático). */
+const MAX_TITULO = 200;
 const TITULO_NEGRITO = /^ {0,3}\*\*([^*\n]{1,80}?):?\*\*:?\s*$/;
 const CERCA = /^ {0,3}(```|~~~)/;
+
+/** `Título ##` → `Título` (o fechamento opcional do Markdown), sem expressão regular. */
+function semCerquilhasNoFim(t: string): string {
+  let fim = t.trimEnd();
+  while (fim.endsWith('#')) fim = fim.slice(0, -1);
+  return fim.trimEnd();
+}
 
 export function secoesDaIssue(corpo: string): SecaoIssue[] {
   const secoes: SecaoIssue[] = [];
@@ -34,10 +43,12 @@ export function secoesDaIssue(corpo: string): SecaoIssue[] {
   };
   for (const linha of corpo.replace(/\r\n/g, '\n').split('\n')) {
     if (CERCA.test(linha)) emCodigo = !emCodigo;
-    const titulo = emCodigo ? null : (TITULO_MD.exec(linha) ?? TITULO_NEGRITO.exec(linha));
-    if (titulo) {
+    const titulo =
+      emCodigo || linha.length > MAX_TITULO ? null : (TITULO_MD.exec(linha) ?? TITULO_NEGRITO.exec(linha));
+    const nome = titulo ? semCerquilhasNoFim(titulo[1]!).replace(/\*\*/g, '').trim() : '';
+    if (nome) {
       fechar();
-      atual = { titulo: titulo[1]!.replace(/\*\*/g, '').trim(), linhas: [] };
+      atual = { titulo: nome, linhas: [] };
     } else atual.linhas.push(linha);
   }
   fechar();
