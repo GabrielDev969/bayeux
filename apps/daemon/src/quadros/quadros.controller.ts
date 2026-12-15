@@ -1,15 +1,16 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
-import { ConfigurarBoard, CriarColuna, LigarBoard, type PropostaBoard, type ResultadoLeituraBoard, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
+import { ConfigurarBoard, EnviarAoGithub, type PreviaEnvio, type ResultadoEnvio, CriarColuna, LigarBoard, type PropostaBoard, type ResultadoLeituraBoard, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { BoardService } from './board.service';
+import { EnvioService } from './envio.service';
 import { QuadrosService } from './quadros.service';
 
 @ApiBearerAuth()
 @Controller('projetos/:id')
 export class QuadrosController {
-  constructor(private readonly quadros: QuadrosService, private readonly board: BoardService) {}
+  constructor(private readonly quadros: QuadrosService, private readonly board: BoardService, private readonly envio: EnvioService) {}
 
   @Get('quadros')
   @ApiOperation({ summary: 'Quadros do projeto (o local "Só no Bayeux" e os do GitHub) com as colunas; o repositório de um workspace usa os do workspace' })
@@ -75,5 +76,19 @@ export class QuadrosController {
   @ApiOperation({ summary: 'Tira o board do projeto; as tarefas e as issues ficam' })
   tirar(@Param('id') id: string, @Param('quadroId') quadroId: string): void {
     this.board.tirar(id, quadroId);
+  }
+
+  @Get('tarefas/:tarefaId/github')
+  @ApiOperation({ summary: 'Prévia do envio ao GitHub: uma issue por repositório da tarefa, com modelo, labels, milestones e quadros para escolher' })
+  previaEnvio(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Query('quadroId') quadroId?: string): Promise<PreviaEnvio> {
+    return this.envio.previa(id, tarefaId, quadroId);
+  }
+
+  @Post('tarefas/:tarefaId/github')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Envia a tarefa ao GitHub: cria as issues, põe no Project e preenche os campos; o que falhar vem em `faltam` e o envio de novo retoma sem recriar' })
+  @ApiBody({ schema: esquemaOpenApi(EnviarAoGithub) })
+  enviar(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Body(new ZodPipe(EnviarAoGithub)) corpo: z.infer<typeof EnviarAoGithub>): Promise<ResultadoEnvio> {
+    return this.envio.enviar(id, tarefaId, corpo);
   }
 }

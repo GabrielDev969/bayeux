@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { StatusTarefa } from './tarefas.js';
+import { StatusTarefa, TarefaDetalhe } from './tarefas.js';
 
 // ── Papéis e colunas (v0.13) ──────────────────────────────────────────────────
 
@@ -186,3 +186,44 @@ export type TirarColuna = z.infer<typeof TirarColuna>;
 
 export const MoverColuna = z.object({ quadroId: z.uuid(), colunaId: z.uuid() });
 export type MoverColuna = z.infer<typeof MoverColuna>;
+
+// ── Enviar ao GitHub (v0.13) ──────────────────────────────────────────────────
+
+/** Uma issue a criar: uma por repositório da tarefa, com o que o usuário editou no diálogo. */
+export const IssueAEnviar = z.object({
+  repoId: z.string(),
+  repo: z.string(),
+  titulo: z.string().trim().min(1).max(256),
+  corpo: z.string().max(60000),
+  labels: z.array(z.string()),
+  pontos: z.number().nullable(),
+  responsaveis: z.array(z.string()),
+  milestone: z.number().int().nullable(),
+});
+export type IssueAEnviar = z.infer<typeof IssueAEnviar>;
+
+export const EnviarAoGithub = z.object({
+  quadroId: z.uuid(),
+  colunaId: z.uuid(),
+  issues: z.array(IssueAEnviar).min(1),
+  /** Issue raiz com as filhas como sub-issues; `repoId` é o repositório onde ela nasce. */
+  raiz: z.object({ repoId: z.string(), titulo: z.string().trim().min(1).max(256), corpo: z.string().max(60000) }).nullable().default(null),
+});
+export type EnviarAoGithub = z.infer<typeof EnviarAoGithub>;
+
+/** O diálogo "Enviar ao GitHub" já preenchido, com as listas para escolher. */
+export const PreviaEnvio = EnviarAoGithub.extend({
+  modelos: PadraoBoard.shape.modelos,
+  labelsDisponiveis: z.record(z.string(), z.array(z.string())),
+  milestonesDisponiveis: z.record(z.string(), z.array(z.object({ numero: z.number().int(), titulo: z.string() }))),
+  quadros: z.array(z.object({ id: z.uuid(), nome: z.string() })),
+});
+export type PreviaEnvio = z.infer<typeof PreviaEnvio>;
+
+export const ResultadoEnvio = z.object({
+  tarefa: TarefaDetalhe,
+  criadas: z.array(z.object({ repo: z.string(), numero: z.number().int(), url: z.string() })),
+  /** O que não deu certo; o envio de novo retoma daqui sem recriar o que existe. */
+  faltam: z.array(z.object({ repo: z.string(), etapa: z.enum(['issue', 'project', 'campos', 'sub-issue']), erro: z.string() })),
+});
+export type ResultadoEnvio = z.infer<typeof ResultadoEnvio>;

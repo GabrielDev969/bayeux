@@ -4,6 +4,7 @@ import { GithubModule } from '../git/github.module';
 import { TarefasModule } from '../tarefas/tarefas.module';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { BoardService } from './board.service';
+import { EnvioService } from './envio.service';
 import { QuadrosController } from './quadros.controller';
 import { QuadrosService } from './quadros.service';
 
@@ -11,7 +12,7 @@ import { QuadrosService } from './quadros.service';
 @Module({
   imports: [EventosModule, TarefasModule, WorkspacesModule, GithubModule],
   controllers: [QuadrosController],
-  providers: [QuadrosService, BoardService],
-  exports: [QuadrosService, BoardService],
+  providers: [QuadrosService, BoardService, EnvioService],
+  exports: [QuadrosService, BoardService, EnvioService],
 })
 export class QuadrosModule {}

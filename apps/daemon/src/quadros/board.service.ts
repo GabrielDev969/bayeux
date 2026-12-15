@@ -15,7 +15,7 @@ import {
   type QuadroBoard,
   type ResultadoLeituraBoard,
 } from '@bayeux/core';
-import { and, asc, eq, isNotNull, isNull, max } from 'drizzle-orm';
+import { and, asc, eq, isNull, max } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { BANCO, type Banco } from '../banco/banco';
 import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
@@ -262,7 +262,7 @@ export class BoardService {
         })
         .onConflictDoUpdate({
           target: [tarefasIssues.projetoId, tarefasIssues.repo, tarefasIssues.numero],
-          set: { quadroId: p.quadroId, itemId: p.item.itemId, colunaId: p.colunaId, valores, sincronizadaEm: em },
+          set: { quadroId: p.quadroId, itemId: p.item.itemId, issueId: p.item.issue.issueId, pontos: p.pontos, colunaId: p.colunaId, valores, sincronizadaEm: em },
           setWhere: and(eq(tarefasIssues.tarefaId, p.tarefaId), isNull(tarefasIssues.quadroId)),
         })
         .run();
@@ -339,30 +339,44 @@ export class BoardService {
     const repos = await reposDoProjeto(this.banco, this.workspaces, dono);
     const idDoStatus = lido.campoStatus?.id;
     const porItem = new Map(itens.map((i) => [`${i.issue.repo.toLowerCase()}#${i.issue.numero}`, i]));
-    const linhas = this.banco.select({ id: tarefas.id, origem: tarefas.origem, status: tarefas.status }).from(tarefas).where(and(eq(tarefas.projetoId, dono), isNotNull(tarefas.origem))).all();
+    const linhas = this.banco.select({ id: tarefas.id, origem: tarefas.origem, status: tarefas.status }).from(tarefas).where(eq(tarefas.projetoId, dono)).all();
+    const soltas = this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.projetoId, dono), isNull(tarefasIssues.quadroId))).all();
     const em = new Date().toISOString();
     const emOutroBoard = new Map<string, number>();
+    const pontosDe = (item: ItemProject) => {
+      const bruto = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
+      return Number.isFinite(bruto) ? bruto : null;
+    };
     for (const l of linhas) {
-      const o = OrigemTarefa.safeParse(JSON.parse(l.origem!));
-      const item = o.success ? porItem.get(`${o.data.repo.toLowerCase()}#${o.data.numero}`) : undefined;
-      if (!o.success || !item) continue;
-      const status = idDoStatus ? item.valores[idDoStatus]?.valor : null;
-      const coluna = (status ? cols.find((c) => c.nome === status) : undefined) ?? cols.find((c) => c.papel === PAPEL_DO_STATUS[StatusTarefa.catch('na-fila').parse(l.status)]);
-      const repoDoProjeto = repos.find((r) => r.repo?.toLowerCase() === o.data.repo.toLowerCase()) ?? (repos.length === 1 && repos[0]!.repoId === '' ? repos[0] : undefined);
-      if (!repoDoProjeto) continue;
-      const existente = this.banco
-        .select({ quadroId: tarefasIssues.quadroId, tarefaId: tarefasIssues.tarefaId })
-        .from(tarefasIssues)
-        .where(and(eq(tarefasIssues.projetoId, dono), eq(tarefasIssues.repo, item.issue.repo), eq(tarefasIssues.numero, item.issue.numero)))
-        .get();
-      // Uma issue só tem um board (v0.13): a que já está noutro fica nele.
-      if (existente?.quadroId && existente.quadroId !== quadroId) {
-        const nome = this.banco.select({ n: quadros.nome }).from(quadros).where(eq(quadros.id, existente.quadroId)).get()?.n ?? 'outro board';
-        emOutroBoard.set(nome, (emOutroBoard.get(nome) ?? 0) + 1);
-        continue;
+      // Candidatas da tarefa: a issue de `origem` (v0.9) e toda linha dela ainda fora de board.
+      const candidatas = new Map<string, { repo: string; numero: number; repoId: string | null; papel: 'filha' | 'raiz'; daOrigem: boolean }>();
+      const o = l.origem === null ? null : OrigemTarefa.safeParse(JSON.parse(l.origem));
+      if (o?.success) candidatas.set(`${o.data.repo.toLowerCase()}#${o.data.numero}`, { repo: o.data.repo, numero: o.data.numero, repoId: null, papel: 'filha', daOrigem: true });
+      for (const s of soltas.filter((x) => x.tarefaId === l.id)) {
+        const chave = `${s.repo.toLowerCase()}#${s.numero}`;
+        const antes = candidatas.get(chave);
+        candidatas.set(chave, { repo: s.repo, numero: s.numero, repoId: s.repoId, papel: s.papel, daOrigem: antes?.daOrigem ?? false });
       }
-      const pontos = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
-      this.ligarItem({ dono, quadroId, tarefaId: l.id, repoId: repoDoProjeto.repoId, item, colunaId: coluna?.id ?? null, pontos: Number.isFinite(pontos) ? pontos : null, papel: 'filha', em });
+      for (const [chave, c] of candidatas) {
+        const item = porItem.get(chave);
+        if (!item) continue;
+        const status = idDoStatus ? item.valores[idDoStatus]?.valor : null;
+        const coluna = (status ? cols.find((x) => x.nome === status) : undefined) ?? cols.find((x) => x.papel === PAPEL_DO_STATUS[StatusTarefa.catch('na-fila').parse(l.status)]);
+        const repoId = c.repoId ?? (repos.find((r) => r.repo?.toLowerCase() === c.repo.toLowerCase()) ?? (repos.length === 1 && repos[0]!.repoId === '' ? repos[0] : undefined))?.repoId;
+        if (repoId === undefined) continue;
+        const existente = this.banco
+          .select({ quadroId: tarefasIssues.quadroId })
+          .from(tarefasIssues)
+          .where(and(eq(tarefasIssues.projetoId, dono), eq(tarefasIssues.repo, item.issue.repo), eq(tarefasIssues.numero, item.issue.numero)))
+          .get();
+        // Uma issue só tem um board (v0.13): a que já está noutro fica nele.
+        if (existente?.quadroId && existente.quadroId !== quadroId) {
+          const nome = this.banco.select({ n: quadros.nome }).from(quadros).where(eq(quadros.id, existente.quadroId)).get()?.n ?? 'outro board';
+          emOutroBoard.set(nome, (emOutroBoard.get(nome) ?? 0) + 1);
+          continue;
+        }
+        this.ligarItem({ dono, quadroId, tarefaId: l.id, repoId, item, colunaId: coluna?.id ?? null, pontos: pontosDe(item), papel: c.papel, em });
+      }
     }
     return [...emOutroBoard].map(([nome, n]) => `${n} issue(s) já estão ligadas ao board ${nome} e ficam nele.`);
   }
