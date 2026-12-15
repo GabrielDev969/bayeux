@@ -209,6 +209,8 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     texto: z.string(),
     opcoes: z.array(OpcaoEscolha).default([]),
     multipla: z.boolean().default(false),
+    /** Passo `usuario: confirmar` do processo de entrega (v0.14) que fez a pergunta: a resposta vai ao processo, não ao agente. */
+    passo: z.string().optional(),
   }),
   /**
    * Entrega para revisão: a tarefa fica em "Para revisar". Responde-se como `permissao`: permitir aprova

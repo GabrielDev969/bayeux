@@ -61,6 +61,7 @@ import { arquivosAlterados, diffDaTarefa, LIMITE_DIFF_REVISOR } from './entrega'
 import { EconomiaService } from '../uso/economia.service';
 import { EquipesService } from './equipes.service';
 import { QuadrosService } from '../quadros/quadros.service';
+import { ExecucaoService } from '../processo/execucao.service';
 import { mensagemDaEtapa, mensagemDeRetorno, promptDaEtapa } from './fluxo';
 import { PROVEDOR } from './provedor';
 import type { AIProvider } from '@bayeux/providers';
@@ -108,6 +109,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     private readonly eventos: EventosService,
     private readonly economia: EconomiaService,
     private readonly quadros: QuadrosService,
+    private readonly execucao: ExecucaoService,
   ) {}
 
   onModuleInit(): void {
@@ -163,6 +165,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new NotFoundException({ mensagem: 'Conta não encontrada.' });
     const contaId = this.contas.resolver(corpo.contaId, tarefa.contaId, projeto.contaId ?? null);
+    // Processo de entrega (v0.14): congela o processo na tarefa e começa o passo `equipe` (esta orquestração).
+    await this.execucao.comecar(projetoId, tarefaId);
     const agora = new Date().toISOString();
     const valores = {
       projetoId,
@@ -552,7 +556,9 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
 
     const detalhe = this.tarefas.obter(s.projetoId, s.tarefaId);
-    if (detalhe.tarefa.status === 'para-revisar') {
+    // Entregou: para a revisão do usuário (como sempre) ou, no processo de entrega (v0.14), gravada para o próximo passo.
+    const gravada = this.execucao.consumirEntregaGravada(s.tarefaId);
+    if (detalhe.tarefa.status === 'para-revisar' || gravada) {
       const testeFinal = this.testeFinal(equipe);
       if (orq.testesVerificados && testeFinal && detalhe.etapas.some((e) => e.etapa === testeFinal.etapa && e.status === 'pendente')) {
         await this.concluirTestesPelaVerificacao(detalhe.tarefa, testeFinal).catch(() => undefined);
@@ -560,6 +566,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       await this.marcarPuladas(equipe, detalhe.tarefa, etapa, null);
       this.atualizar(s.tarefaId, { estado: 'concluida', aviso: null });
       this.emitir(s.tarefaId);
+      // Fim do passo `equipe`: o processo segue para o próximo passo.
+      await this.execucao.aoFimDaEquipe(s.tarefaId);
       return;
     }
     const linhaEtapa = detalhe.etapas.find((e) => e.etapa === etapa);

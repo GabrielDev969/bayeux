@@ -114,25 +114,40 @@ export class ProcessoService {
   }
 
   /** Congela o processo atual do projeto na tarefa (uma vez só: chamar de novo devolve o que já está). */
-  async congelar(projetoId: string, tarefaId: string): Promise<AndamentoProcesso> {
-    const existente = this.andamento(tarefaId);
-    if (existente) return existente;
-    let lido: { processo: Processo; padrao: boolean };
+  congelar(projetoId: string, tarefaId: string): Promise<AndamentoProcesso> {
+    return this.fila.rodar(`tarefa:${tarefaId}`, async () => this.andamento(tarefaId) ?? this.inserir(projetoId, tarefaId));
+  }
+
+  /** Começo de novo (tarefa iniciada outra vez): apaga o andamento e congela o processo atual do projeto. */
+  recongelar(projetoId: string, tarefaId: string): Promise<AndamentoProcesso> {
+    return this.fila.rodar(`tarefa:${tarefaId}`, async () => {
+      const lido = await this.lerParaCongelar(projetoId);
+      this.banco.delete(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).run();
+      return this.inserir(projetoId, tarefaId, lido);
+    });
+  }
+
+  /** Processo do projeto para congelar; arquivo inválido vira 409 (a tarefa não começa). */
+  private async lerParaCongelar(projetoId: string): Promise<{ processo: Processo; padrao: boolean }> {
     try {
-      lido = await this.doProjeto(projetoId);
+      return await this.doProjeto(projetoId);
     } catch (e) {
       if (e instanceof UnprocessableEntityException) throw new ConflictException({ mensagem: (e.getResponse() as { mensagem: string }).mensagem });
       throw e;
     }
+  }
+
+  private async inserir(projetoId: string, tarefaId: string, lido?: { processo: Processo; padrao: boolean }): Promise<AndamentoProcesso> {
+    const { processo, padrao } = lido ?? (await this.lerParaCongelar(projetoId));
     const agora = new Date().toISOString();
-    const passos = lido.processo.passos.map((s) => ({ id: s.id, estado: 'pendente' as const, rodadas: 0, iniciadoEm: null, terminadoEm: null, aviso: null }));
+    const passos = processo.passos.map((s) => ({ id: s.id, estado: 'pendente' as const, rodadas: 0, iniciadoEm: null, terminadoEm: null, aviso: null }));
     this.banco
       .insert(tarefasProcesso)
       .values({
         tarefaId,
         projetoId,
-        processo: JSON.stringify(lido.processo),
-        padrao: lido.padrao,
+        processo: JSON.stringify(processo),
+        padrao,
         passoAtual: null,
         passos: JSON.stringify(passos),
         aprovacao: null,
@@ -140,7 +155,9 @@ export class ProcessoService {
         atualizadoEm: agora,
       })
       .run();
-    return { processo: lido.processo, padrao: lido.padrao, passoAtual: null, passos };
+    const novo: AndamentoProcesso = { processo, padrao, passoAtual: null, passos };
+    this.eventos.emitir({ tipo: 'tarefa.processo', projetoId, tarefaId, andamento: novo });
+    return novo;
   }
 
   /** Andamento da tarefa; `null` se o processo ainda não foi congelado. */

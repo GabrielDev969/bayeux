@@ -1,13 +1,16 @@
 import { Module } from '@nestjs/common';
 import { EventosModule } from '../eventos/eventos.module';
+import { GitModule } from '../git/git.module';
+import { TarefasModule } from '../tarefas/tarefas.module';
+import { ExecucaoService } from './execucao.service';
 import { ProcessoController, ProcessoTarefaController } from './processo.controller';
 import { ProcessoService } from './processo.service';
 
-/** Processo de entrega por projeto (v0.14): arquivo, cópia congelada e andamento. */
+/** Processo de entrega por projeto (v0.14): arquivo, cópia congelada, andamento e execução dos passos. */
 @Module({
-  imports: [EventosModule],
+  imports: [EventosModule, TarefasModule, GitModule],
   controllers: [ProcessoController, ProcessoTarefaController],
-  providers: [ProcessoService],
-  exports: [ProcessoService],
+  providers: [ProcessoService, ExecucaoService],
+  exports: [ProcessoService, ExecucaoService],
 })
 export class ProcessoModule {}

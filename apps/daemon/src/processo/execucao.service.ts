@@ -1,0 +1,383 @@
+import { ConflictException, HttpException, Inject, Injectable, Logger } from '@nestjs/common';
+import { etapaRoda, type AndamentoProcesso, type PassoProcesso } from '@bayeux/core';
+import { eq } from 'drizzle-orm';
+import { BANCO, type Banco } from '../banco/banco';
+import { tarefas } from '../banco/schema';
+import { GitService } from '../git/git.service';
+import { tituloDoCommit } from '../git/repositorio';
+import { TarefasService } from '../tarefas/tarefas.service';
+import { ProcessoService } from './processo.service';
+
+/**
+ * O que a execução pede às sessões (registrado pelo `SessoesService` ao iniciar, como os ganchos do
+ * orquestrador: evita a dependência circular entre os serviços).
+ */
+export interface PonteSessoes {
+  /** Mensagem de sistema na conversa. */
+  avisar(sessaoId: string, texto: string, nivel?: 'info' | 'erro'): void;
+  /** A conversa da vez da tarefa (a mais recente, ou a que o orquestrador marcou); `null` se não houver. */
+  sessaoDaVez(projetoId: string, tarefaId: string): string | null;
+  /** Há uma pergunta `entrega` esperando o usuário na tarefa. */
+  temEntregaPendente(projetoId: string, tarefaId: string): boolean;
+  /** Pergunta `entrega` a partir do `entrega.json` gravado (passo `aprovar-entrega` depois de outro passo). */
+  abrirEntrega(projetoId: string, tarefaId: string): Promise<void>;
+  /** Pergunta `ajuda` do passo `confirmar`, na conversa da vez; a tarefa vai para Aguardando. */
+  perguntarConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string, opcoes: string[]): Promise<void>;
+  /** Devolve a tarefa ao trabalho com os ajustes: pelo `aoPedirAjustes` do orquestrador, ou à conversa do agente único. */
+  devolverAjustes(projetoId: string, tarefaId: string, motivo: string): Promise<void>;
+}
+
+const ESTADOS_NA_VEZ = ['rodando', 'aguardando-usuario', 'esperando-gatilho'];
+export const AVISO_NAO_SUPORTADO = 'Passo ainda não suportado nesta versão do Bayeux.';
+
+/**
+ * Execução do processo de entrega (v0.14, D-026): anda pelos passos da cópia congelada na tarefa. O passo
+ * `equipe` é o orquestrador (ou o agente único) de hoje, sem mudança por dentro; `aprovar-entrega` é a
+ * pergunta de entrega de hoje; `publicar` é o commit, push e PR de hoje. Tarefa sem andamento (de antes da
+ * v0.14) segue o fluxo de antes.
+ */
+@Injectable()
+export class ExecucaoService {
+  private readonly logger = new Logger('Processo');
+  private ponte: PonteSessoes | null = null;
+  /** Tarefas cuja equipe entregou sem pergunta (o próximo passo não é `aprovar-entrega`): o fim da vez fecha o passo. */
+  private readonly entregasGravadas = new Set<string>();
+
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    private readonly processo: ProcessoService,
+    private readonly tarefas: TarefasService,
+    private readonly git: GitService,
+  ) {}
+
+  definirPonte(p: PonteSessoes): void {
+    this.ponte = p;
+  }
+
+  private get sessoes(): PonteSessoes {
+    if (!this.ponte) throw new Error('Execução do processo sem as sessões registradas.');
+    return this.ponte;
+  }
+
+  // ── Leitura ─────────────────────────────────────────────────────────────────
+
+  private projetoDe(tarefaId: string): string {
+    const l = this.banco.select({ projetoId: tarefas.projetoId }).from(tarefas).where(eq(tarefas.id, tarefaId)).get();
+    if (!l) throw new Error(`Tarefa ${tarefaId} não encontrada.`);
+    return l.projetoId;
+  }
+
+  private passoDe(a: AndamentoProcesso, id: string): PassoProcesso {
+    const p = a.processo.passos.find((x) => x.id === id);
+    if (!p) throw new Error(`Passo "${id}" fora do processo.`);
+    return p;
+  }
+
+  private estadoDe(a: AndamentoProcesso, id: string) {
+    return a.passos.find((x) => x.id === id)!;
+  }
+
+  private passoEquipe(a: AndamentoProcesso): PassoProcesso | undefined {
+    return a.processo.passos.find((p) => p.quem === 'equipe');
+  }
+
+  /** Condição `quando` do passo pela tarefa (complexidade e tipo). */
+  private roda(tarefaId: string, passo: PassoProcesso): { roda: true } | { roda: false; motivo: string } {
+    const { tarefa } = this.tarefas.obter(this.projetoDe(tarefaId), tarefaId);
+    return etapaRoda(passo, { complexidade: tarefa.complexidade, tipo: tarefa.tipo, arquivos: [] });
+  }
+
+  /** O primeiro passo pendente depois do índice `i` cuja condição bate. */
+  private proximoDepois(tarefaId: string, a: AndamentoProcesso, i: number): PassoProcesso | null {
+    for (const p of a.processo.passos.slice(i + 1)) {
+      if (this.estadoDe(a, p.id).estado !== 'pendente') continue;
+      if (this.roda(tarefaId, p).roda) return p;
+    }
+    return null;
+  }
+
+  /** O próximo passo que roda depois do atual (ou do último que já andou). */
+  proximoQueRoda(tarefaId: string): PassoProcesso | null {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return null;
+    const ref = a.passoAtual ?? [...a.passos].reverse().find((p) => p.estado !== 'pendente')?.id ?? null;
+    return this.proximoDepois(tarefaId, a, ref === null ? -1 : a.passos.findIndex((p) => p.id === ref));
+  }
+
+  /**
+   * A entrega da equipe vira a pergunta de hoje? Sim quando o passo que roda depois da equipe é
+   * `aprovar-entrega`, quando a tarefa não tem andamento ou quando a equipe não está na vez (por segurança,
+   * como hoje).
+   */
+  entregaVaiAoUsuario(tarefaId: string): boolean {
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    if (!a || !equipe || this.estadoDe(a, equipe.id).estado !== 'rodando') return true;
+    const prox = this.proximoDepois(tarefaId, a, a.processo.passos.indexOf(equipe));
+    return prox?.acao === 'aprovar-entrega';
+  }
+
+  /** Texto devolvido ao agente quando a entrega fica gravada sem pergunta. */
+  textoEntregaGravada(tarefaId: string): string {
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    const prox = a && equipe ? this.proximoDepois(tarefaId, a, a.processo.passos.indexOf(equipe)) : null;
+    return prox ? `Entrega gravada; o processo segue para o passo ${prox.nome}.` : 'Entrega gravada; o processo termina aqui.';
+  }
+
+  marcarEntregaGravada(tarefaId: string): void {
+    this.entregasGravadas.add(tarefaId);
+  }
+
+  /** A equipe entregou sem pergunta nesta vez (consome a marca). */
+  consumirEntregaGravada(tarefaId: string): boolean {
+    return this.entregasGravadas.delete(tarefaId);
+  }
+
+  // ── Andamento ───────────────────────────────────────────────────────────────
+
+  /**
+   * Começo da tarefa (Iniciar): congela o processo atual do projeto (de novo, se a tarefa já tinha começado
+   * antes) e começa o primeiro passo que roda. Nesta versão ele precisa ser o passo `equipe`, que quem chamou
+   * roda em seguida; outro passo no começo recusa (409) sem iniciar nada.
+   */
+  async comecar(projetoId: string, tarefaId: string): Promise<void> {
+    this.entregasGravadas.delete(tarefaId);
+    const a = await this.processo.recongelar(projetoId, tarefaId);
+    const primeiro = this.proximoDepois(tarefaId, a, -1);
+    this.pularAte(tarefaId, a, -1, primeiro);
+    if (!primeiro) return;
+    if (primeiro.quem !== 'equipe') {
+      this.processo.marcar(tarefaId, primeiro.id, { estado: 'falhou', aviso: AVISO_NAO_SUPORTADO, terminadoEm: new Date().toISOString() });
+      throw new ConflictException({ mensagem: `O processo desta tarefa começa pelo passo "${primeiro.nome}", que esta versão do Bayeux ainda não executa.` });
+    }
+    this.iniciarPasso(tarefaId, primeiro.id, 'rodando');
+  }
+
+  private iniciarPasso(tarefaId: string, passoId: string, estado: 'rodando' | 'aguardando-usuario'): void {
+    const a = this.processo.andamento(tarefaId)!;
+    const atual = this.estadoDe(a, passoId);
+    this.processo.marcar(tarefaId, passoId, { estado, rodadas: atual.rodadas + 1, iniciadoEm: new Date().toISOString(), terminadoEm: null, aviso: null });
+  }
+
+  /** Marca como pulados os passos pendentes entre `i` (exclusivo) e `ate` cuja condição não bate. */
+  private pularAte(tarefaId: string, a: AndamentoProcesso, i: number, ate: PassoProcesso | null): void {
+    const j = ate ? a.processo.passos.indexOf(ate) : a.processo.passos.length;
+    for (const p of a.processo.passos.slice(i + 1, j)) {
+      const r = this.roda(tarefaId, p);
+      if (!r.roda && this.estadoDe(a, p.id).estado === 'pendente') this.processo.marcar(tarefaId, p.id, { estado: 'pulado', aviso: `Pulado: ${r.motivo}.` });
+    }
+  }
+
+  /** Um passo terminou: guarda o resultado e começa o próximo que roda (ou fecha o processo). */
+  async aoFimDoPasso(tarefaId: string, passoId: string, resultado: 'concluido' | 'falhou', aviso?: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return;
+    // Só o passo da vez termina (o fim da equipe pode chegar depois de o usuário já ter aprovado).
+    if (!ESTADOS_NA_VEZ.includes(this.estadoDe(a, passoId).estado)) return;
+    this.processo.marcar(tarefaId, passoId, { estado: resultado, terminadoEm: new Date().toISOString(), aviso: aviso ?? null });
+    if (resultado === 'falhou') return;
+    await this.seguir(tarefaId, a.processo.passos.findIndex((p) => p.id === passoId));
+  }
+
+  private async seguir(tarefaId: string, i: number): Promise<void> {
+    const a = this.processo.andamento(tarefaId)!;
+    const prox = this.proximoDepois(tarefaId, a, i);
+    this.pularAte(tarefaId, a, i, prox);
+    if (prox) return this.comecarPasso(tarefaId, prox);
+    // Fim do processo: a tarefa fica Pronto (o `publicar` já põe; sem ele, põe aqui).
+    const projetoId = this.projetoDe(tarefaId);
+    if (this.tarefas.obter(projetoId, tarefaId).tarefa.status !== 'pronto') {
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'pronto', 'sistema', 'Processo de entrega concluído.').catch(() => undefined);
+    }
+  }
+
+  private async comecarPasso(tarefaId: string, passo: PassoProcesso): Promise<void> {
+    const projetoId = this.projetoDe(tarefaId);
+    if (passo.quem === 'equipe') {
+      // A equipe só volta por um pedido de ajustes (`voltarParaEquipe`); daqui para a frente não há como acordá-la.
+      return this.naoSuportado(projetoId, tarefaId, passo);
+    }
+    if (passo.quem === 'usuario' && passo.acao === 'aprovar-entrega') {
+      this.iniciarPasso(tarefaId, passo.id, 'aguardando-usuario');
+      // A entrega da equipe já virou pergunta quando este é o passo logo depois dela.
+      if (!this.sessoes.temEntregaPendente(projetoId, tarefaId)) await this.sessoes.abrirEntrega(projetoId, tarefaId);
+      return;
+    }
+    if (passo.quem === 'usuario' && passo.acao === 'confirmar') {
+      this.iniciarPasso(tarefaId, passo.id, 'aguardando-usuario');
+      const a = this.processo.andamento(tarefaId)!;
+      const anterior = a.processo.passos[a.processo.passos.indexOf(this.passoDe(a, passo.id)) - 1];
+      const opcoes = ['Feito', ...(anterior ? [`Voltar ao passo ${anterior.id}`] : [])];
+      await this.sessoes.perguntarConfirmacao(projetoId, tarefaId, passo.id, passo.texto ?? `Confirme o passo ${passo.nome}.`, opcoes);
+      return;
+    }
+    if (passo.quem === 'bayeux' && passo.acao === 'publicar') {
+      this.iniciarPasso(tarefaId, passo.id, 'rodando');
+      const erro = await this.publicar(projetoId, tarefaId);
+      return this.aoFimDoPasso(tarefaId, passo.id, erro ? 'falhou' : 'concluido', erro ?? undefined);
+    }
+    return this.naoSuportado(projetoId, tarefaId, passo);
+  }
+
+  /** Passos `agente` e os outros `bayeux` chegam na Task 6: por ora a tarefa espera o usuário com o aviso. */
+  private async naoSuportado(projetoId: string, tarefaId: string, passo: PassoProcesso): Promise<void> {
+    this.processo.marcar(tarefaId, passo.id, { estado: 'falhou', aviso: AVISO_NAO_SUPORTADO, terminadoEm: new Date().toISOString() });
+    await this.tarefas.mudarStatus(projetoId, tarefaId, 'aguardando', 'sistema', `${passo.nome}: ${AVISO_NAO_SUPORTADO}`).catch(() => undefined);
+  }
+
+  /**
+   * O usuário aprovou a entrega: conclui o `aprovar-entrega` da vez e anda (o `publicar` roda na mesma
+   * requisição). Se a aprovação chega antes de a vez da equipe acabar, a equipe conclui junto. Sem andamento
+   * (tarefa de antes da v0.14), publica como antes.
+   */
+  async aprovado(tarefaId: string): Promise<void> {
+    const projetoId = this.projetoDe(tarefaId);
+    const a = this.processo.andamento(tarefaId);
+    if (!a) {
+      await this.publicar(projetoId, tarefaId);
+      return;
+    }
+    let alvo = a.processo.passos.find((p) => p.acao === 'aprovar-entrega' && this.estadoDe(a, p.id).estado === 'aguardando-usuario');
+    if (!alvo) {
+      const equipe = this.passoEquipe(a);
+      const prox = equipe && this.estadoDe(a, equipe.id).estado === 'rodando' ? this.proximoDepois(tarefaId, a, a.processo.passos.indexOf(equipe)) : null;
+      if (equipe && prox?.acao === 'aprovar-entrega') {
+        this.processo.marcar(tarefaId, equipe.id, { estado: 'concluido', terminadoEm: new Date().toISOString() });
+        this.pularAte(tarefaId, a, a.processo.passos.indexOf(equipe), prox);
+        this.iniciarPasso(tarefaId, prox.id, 'aguardando-usuario');
+        alvo = prox;
+      }
+    }
+    if (!alvo) {
+      // Entrega fora do andamento (ex.: o agente entregou de novo depois de o processo andar): como antes.
+      this.logger.warn(`Aprovação fora do processo em ${tarefaId}: publicando como antes.`);
+      await this.publicar(projetoId, tarefaId);
+      return;
+    }
+    await this.aoFimDoPasso(tarefaId, alvo.id, 'concluido');
+  }
+
+  /**
+   * "Pedir ajustes" (ou "Voltar ao passo" da equipe): os passos da equipe em diante voltam a pendente, a
+   * equipe começa uma rodada nova e a tarefa volta ao trabalho pelo caminho de hoje.
+   */
+  async voltarParaEquipe(tarefaId: string, motivo: string): Promise<void> {
+    const projetoId = this.projetoDe(tarefaId);
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    if (a && equipe) {
+      this.entregasGravadas.delete(tarefaId);
+      this.reabrirDesde(tarefaId, a, a.processo.passos.indexOf(equipe));
+      this.iniciarPasso(tarefaId, equipe.id, 'rodando');
+    }
+    await this.sessoes.devolverAjustes(projetoId, tarefaId, motivo);
+  }
+
+  private reabrirDesde(tarefaId: string, a: AndamentoProcesso, i: number): void {
+    for (const p of a.processo.passos.slice(i)) {
+      if (this.estadoDe(a, p.id).estado !== 'pendente') this.processo.marcar(tarefaId, p.id, { estado: 'pendente', terminadoEm: null, aviso: null });
+    }
+  }
+
+  /** Resposta à pergunta do passo `confirmar`: "Feito" conclui; "Voltar ao passo X" refaz dali em diante. */
+  async respostaDoPasso(tarefaId: string, passoId: string, texto: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return;
+    const passo = this.passoDe(a, passoId);
+    const voltar = /^Voltar ao passo (.+)$/.exec(texto.trim())?.[1];
+    if (!voltar) return this.aoFimDoPasso(tarefaId, passoId, 'concluido');
+    const alvo = this.passoDe(a, voltar);
+    if (alvo.quem === 'equipe') return this.voltarParaEquipe(tarefaId, `O usuário pediu para voltar ao passo ${alvo.nome} na confirmação "${passo.nome}".`);
+    this.reabrirDesde(tarefaId, a, a.processo.passos.indexOf(alvo));
+    await this.comecarPasso(tarefaId, alvo);
+  }
+
+  /** Respostas que a pergunta do passo `confirmar` aceita. */
+  respostaValida(tarefaId: string, passoId: string, texto: string): boolean {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return false;
+    const i = a.processo.passos.findIndex((p) => p.id === passoId);
+    const anterior = a.processo.passos[i - 1];
+    return texto.trim() === 'Feito' || (!!anterior && texto.trim() === `Voltar ao passo ${anterior.id}`);
+  }
+
+  /** Fim da vez do agente único: se ele entregou, o passo `equipe` termina. */
+  async aoFimDaVezUnica(projetoId: string, tarefaId: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    if (!a || !equipe) return;
+    const gravada = this.consumirEntregaGravada(tarefaId);
+    if (!gravada && this.tarefas.obter(projetoId, tarefaId).tarefa.status !== 'para-revisar') return;
+    await this.aoFimDoPasso(tarefaId, equipe.id, 'concluido');
+  }
+
+  /** Fim da equipe (o orquestrador marcou a orquestração como concluída). */
+  async aoFimDaEquipe(tarefaId: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    const equipe = a && this.passoEquipe(a);
+    if (equipe) await this.aoFimDoPasso(tarefaId, equipe.id, 'concluido');
+  }
+
+  // ── Passo `publicar` ────────────────────────────────────────────────────────
+
+  /**
+   * Commit, push e PR da tarefa (no workspace, um PR em cada repositório que mudou) e Pronto, com as mesmas
+   * mensagens da aprovação de antes da v0.14. Devolve a mensagem do erro, se não publicou.
+   */
+  private async publicar(projetoId: string, tarefaId: string): Promise<string | null> {
+    const sessaoId = this.sessoes.sessaoDaVez(projetoId, tarefaId);
+    const avisar = (texto: string, nivel: 'info' | 'erro') => {
+      if (sessaoId) this.sessoes.avisar(sessaoId, texto, nivel);
+    };
+    if (!this.git.temWorktree(tarefaId)) {
+      await this.tarefas.mudarStatus(projetoId, tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
+      avisar('Entrega aprovada. Tarefa em Pronto.', 'info');
+      return null;
+    }
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    try {
+      const gits = await this.git.publicar(tarefa);
+      const comPr = gits.filter((g) => g.pr);
+      await this.tarefas.mudarStatus(
+        projetoId,
+        tarefaId,
+        'pronto',
+        'usuario',
+        comPr.length > 1
+          ? `Entrega aprovada. PRs ${comPr.map((g) => `#${g.pr!.numero}`).join(', ')} abertos.`
+          : comPr.length
+            ? `Entrega aprovada. PR #${comPr[0]!.pr!.numero} aberto.`
+            : 'Entrega aprovada. Nenhum repositório mudou: nada foi enviado.',
+      );
+      const commit = tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo);
+      const git = gits[0]!;
+      avisar(
+        git.repoId
+          ? [
+              `Entrega aprovada. Branch ${git.branch} em cada repositório:`,
+              ...gits.map((g) =>
+                g.pr
+                  ? `- ${g.repoId}: commit${g.sha ? ` ${g.sha.slice(0, 7)}` : ''}, PR #${g.pr.numero}: ${g.pr.url}`
+                  : `- ${g.repoId}: sem mudanças, sem commit nem PR.`,
+              ),
+              comPr.length > 1 ? 'Os PRs citam uns aos outros ("Parte de:").' : '',
+              'Tarefa em Pronto. O CI de cada PR é acompanhado e o resultado aparece aqui.',
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : [
+              `Entrega aprovada. Commit "${commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
+              `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
+              'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
+            ].join('\n'),
+        'info',
+      );
+      return null;
+    } catch (erro) {
+      const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
+      avisar(`${mensagem} A tarefa continua em Para revisar: corrija e use "Tentar de novo" no detalhe da tarefa.`, 'erro');
+      return mensagem;
+    }
+  }
+}

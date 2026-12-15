@@ -47,7 +47,7 @@ import { randomUUID } from 'node:crypto';
 import { join, relative, sep } from 'node:path';
 import { BANCO, type Banco } from '../banco/banco';
 import { mensagens, orquestracoes, perguntas, sessoes, tarefas } from '../banco/schema';
-import { gravar } from '../comum/arquivos';
+import { gravar, lerTexto } from '../comum/arquivos';
 import { buscarProjeto, dadosDe, vizinhosParaLeitura } from '../comum/projeto';
 import { ContasService } from '../contas/contas.service';
 import { EFFORT } from '../instrucoes/claude-code';
@@ -58,10 +58,10 @@ import { UsoService } from '../uso/uso.service';
 import { EventosService } from '../eventos/eventos.service';
 import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
 import { linhasGit, raizDaTarefa } from '../git/linha';
-import { tituloDoCommit } from '../git/repositorio';
 import { PrService } from '../git/pr.service';
 import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
 import { QuadrosService } from '../quadros/quadros.service';
+import { ExecucaoService } from '../processo/execucao.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
@@ -133,6 +133,9 @@ export interface NovaSessaoEtapa {
 }
 
 const ESPERA_ENCERRAMENTO_MS = 6_000;
+
+/** Cópia estruturada da entrega na pasta da tarefa (v0.14): a `EntradaEntrega` e os arquivos alterados. */
+export const ARQUIVO_ENTREGA_JSON = 'entrega.json';
 
 /** A entrega para revisão não depende do agente vivo: não expira ao fechar o app nem segura "Aguardando você". */
 const NAO_E_ENTREGA = sql`json_extract(${perguntas.conteudo}, '$.tipo') <> 'entrega'`;
@@ -243,6 +246,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly git: GitService,
     private readonly prs: PrService,
     private readonly quadros: QuadrosService,
+    private readonly execucao: ExecucaoService,
   ) {}
 
   /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
@@ -323,6 +327,14 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
 
   /** Depois de reiniciar, nada está rodando: o que estava fica interrompido e as perguntas abertas expiram. */
   onModuleInit(): void {
+    this.execucao.definirPonte({
+      avisar: (sessaoId, texto, nivel) => this.avisar(sessaoId, texto, nivel),
+      sessaoDaVez: (projetoId, tarefaId) => this.linhaDaTarefa(projetoId, tarefaId)?.id ?? null,
+      temEntregaPendente: (projetoId, tarefaId) => this.temEntregaPendente(projetoId, tarefaId),
+      abrirEntrega: (projetoId, tarefaId) => this.abrirEntrega(projetoId, tarefaId),
+      perguntarConfirmacao: (projetoId, tarefaId, passo, texto, opcoes) => this.perguntarConfirmacao(projetoId, tarefaId, passo, texto, opcoes),
+      devolverAjustes: (projetoId, tarefaId, motivo) => this.devolverAjustes(projetoId, tarefaId, motivo),
+    });
     this.eventos.ouvir((e) => {
       if (e.tipo === 'tarefa.git') this.aoGitDaTarefa(e);
       if (e.tipo === 'tarefa.pr') this.aoPrDaTarefa(e);
@@ -516,6 +528,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     }
     this.iniciando.add(tarefaId);
     try {
+      // Processo de entrega (v0.14): congela e começa o passo `equipe`, que aqui é o agente único.
+      await this.execucao.comecar(projetoId, tarefaId);
       return await this.iniciarAgenteUnico(projeto, tarefa, modo, contaEscolhida);
     } finally {
       this.iniciando.delete(tarefaId);
@@ -647,6 +661,18 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       throw new BadRequestException({ mensagem: 'Esta permissão não pode ser lembrada.' });
     }
 
+    // Pergunta de um passo `confirmar` do processo (v0.14): a resposta vai ao processo, não ao agente.
+    if (pergunta.conteudo.tipo === 'ajuda' && pergunta.conteudo.passo && resposta.tipo === 'ajuda') {
+      const passo = pergunta.conteudo.passo;
+      if (!this.execucao.respostaValida(tarefaId, passo, resposta.texto)) {
+        throw new BadRequestException({ mensagem: `Responda com uma das opções: ${pergunta.conteudo.opcoes.map((o) => o.rotulo).join(', ')}.` });
+      }
+      this.marcarPergunta(pergunta, 'respondida', resposta);
+      if (!this.vivas.has(linha.id) && this.linha(linha.id).estado === 'aguardando') this.mudarEstado(linha.id, 'ociosa');
+      await this.execucao.respostaDoPasso(tarefaId, passo, resposta.texto);
+      return this.detalhe(this.linhaDaTarefa(projetoId, tarefaId) ?? this.linha(linha.id));
+    }
+
     if (pergunta.conteudo.tipo === 'entrega' && resposta.tipo === 'permissao') {
       if (pergunta.estado !== 'pendente') {
         throw new ConflictException({ mensagem: 'Esta entrega foi substituída por uma mais nova; revise a última.' });
@@ -704,72 +730,64 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private async revisar(linha: LinhaSessao, pergunta: Pergunta, aprovada: boolean, motivo: string): Promise<SessaoDetalhe> {
     this.marcarPergunta(pergunta, 'respondida', { tipo: 'permissao', decisao: aprovada ? 'permitir' : 'negar', motivo });
     if (aprovada) {
-      // v0.9: com worktree, aprovar faz o commit, o push e abre o PR antes de pôr Pronto (no workspace, um PR
-      // em cada repositório que mudou).
-      if (this.git.temWorktree(linha.tarefaId)) {
-        const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
-        try {
-          const gits = await this.git.publicar(tarefa);
-          const comPr = gits.filter((g) => g.pr);
-          await this.tarefas.mudarStatus(
-            linha.projetoId,
-            linha.tarefaId,
-            'pronto',
-            'usuario',
-            comPr.length > 1
-              ? `Entrega aprovada. PRs ${comPr.map((g) => `#${g.pr!.numero}`).join(', ')} abertos.`
-              : comPr.length
-                ? `Entrega aprovada. PR #${comPr[0]!.pr!.numero} aberto.`
-                : 'Entrega aprovada. Nenhum repositório mudou: nada foi enviado.',
-          );
-          const commit = tituloDoCommit(tarefa.tipo, tarefa.codigo, tarefa.titulo);
-          const git = gits[0]!;
-          this.gravarMensagem(linha.id, {
-            papel: 'sistema',
-            nivel: 'info',
-            texto: git.repoId
-              ? [
-                  `Entrega aprovada. Branch ${git.branch} em cada repositório:`,
-                  ...gits.map((g) =>
-                    g.pr
-                      ? `- ${g.repoId}: commit${g.sha ? ` ${g.sha.slice(0, 7)}` : ''}, PR #${g.pr.numero}: ${g.pr.url}`
-                      : `- ${g.repoId}: sem mudanças, sem commit nem PR.`,
-                  ),
-                  comPr.length > 1 ? 'Os PRs citam uns aos outros ("Parte de:").' : '',
-                  'Tarefa em Pronto. O CI de cada PR é acompanhado e o resultado aparece aqui.',
-                ]
-                  .filter(Boolean)
-                  .join('\n')
-              : [
-                  `Entrega aprovada. Commit "${commit}"${git.sha ? ` (${git.sha.slice(0, 7)})` : ''} enviado para ${git.branch}.`,
-                  `PR #${git.pr?.numero ?? ''}: ${git.pr?.url ?? ''}`,
-                  'Tarefa em Pronto. O CI é acompanhado e o resultado aparece aqui.',
-                ].join('\n'),
-          });
-        } catch (erro) {
-          const mensagem = erro instanceof HttpException ? ((erro.getResponse() as { mensagem?: string }).mensagem ?? erro.message) : (erro as Error).message;
-          this.gravarMensagem(linha.id, {
-            papel: 'sistema',
-            nivel: 'erro',
-            texto: `${mensagem} A tarefa continua em Para revisar: corrija e use "Tentar de novo" no detalhe da tarefa.`,
-          });
-        }
-        return this.detalhe(this.linha(linha.id));
-      }
-      await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'pronto', 'usuario', 'Entrega aprovada na revisão.');
-      this.gravarMensagem(linha.id, { papel: 'sistema', nivel: 'info', texto: 'Entrega aprovada. Tarefa em Pronto.' });
+      // Processo de entrega (v0.14): conclui o passo `aprovar-entrega`; o passo `publicar` faz o commit, o push
+      // e o PR (v0.9) e põe Pronto, na mesma requisição.
+      await this.execucao.aprovado(linha.tarefaId);
       return this.detalhe(this.linha(linha.id));
     }
-    if (await this.daEquipe(linha)?.aoPedirAjustes(linha, motivo || 'Ajustes pedidos na revisão.')) {
-      return this.detalhe(this.linhaDaTarefa(linha.projetoId, linha.tarefaId) ?? this.linha(linha.id));
-    }
+    // Os passos da equipe em diante voltam a pendente, e a tarefa volta ao trabalho pelo caminho de antes.
+    await this.execucao.voltarParaEquipe(linha.tarefaId, motivo);
+    return this.detalhe(this.linhaDaTarefa(linha.projetoId, linha.tarefaId) ?? this.linha(linha.id));
+  }
+
+  /** Pedir ajustes: com equipe, o orquestrador começa uma rodada nova; sem, a mesma conversa recebe os ajustes. */
+  private async devolverAjustes(projetoId: string, tarefaId: string, motivo: string): Promise<void> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    if (await this.daEquipe(linha)?.aoPedirAjustes(linha, motivo || 'Ajustes pedidos na revisão.')) return;
     await this.tarefas.mudarStatus(linha.projetoId, linha.tarefaId, 'trabalhando', 'usuario', motivo || 'Ajustes pedidos na revisão.');
     const texto = mensagemDeAjustes(motivo);
     this.gravarMensagem(linha.id, { papel: 'usuario', texto });
     const viva = this.vivas.get(linha.id);
     if (viva) viva.fila.push(texto);
     else await this.retomarEComecar(this.linha(linha.id), texto);
-    return this.detalhe(this.linha(linha.id));
+  }
+
+  private temEntregaPendente(projetoId: string, tarefaId: string): boolean {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) return false;
+    return this.banco
+      .select()
+      .from(perguntas)
+      .where(and(eq(perguntas.sessaoId, linha.id), eq(perguntas.estado, 'pendente')))
+      .all()
+      .some((p) => paraPergunta(p).conteudo.tipo === 'entrega');
+  }
+
+  /**
+   * Passo `aprovar-entrega` depois de outro passo (v0.14): a entrega gravada (`entrega.json`) vira a pergunta
+   * de hoje, na conversa da vez, e a tarefa vai para Para revisar.
+   */
+  async abrirEntrega(projetoId: string, tarefaId: string): Promise<void> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const texto = await lerTexto(this.raiz(projetoId, tarefaId), `${tarefa.pasta}/${ARQUIVO_ENTREGA_JSON}`);
+    if (texto === null) {
+      this.avisar(linha.id, 'O processo chegou à aprovação, mas não há entrega gravada nesta tarefa. Peça ao agente para entregar com `entregar_para_revisao`.', 'erro');
+      return;
+    }
+    const conteudo = ConteudoPergunta.parse({ ...(JSON.parse(texto) as object), tipo: 'entrega' });
+    this.expirarEntregas(linha.id);
+    await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'sistema');
+    await this.criarPergunta(linha, randomUUID(), conteudo, false);
+  }
+
+  /** Passo `confirmar` (v0.14): pergunta com as opções na conversa da vez; a tarefa vai para Aguardando. */
+  private async perguntarConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string, opcoes: string[]): Promise<void> {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    await this.criarPergunta(linha, randomUUID(), { tipo: 'ajuda', texto, opcoes: opcoes.map((rotulo) => ({ rotulo, descricao: '' })), multipla: false, passo });
   }
 
   /** Diff de um arquivo listado na entrega (só os da lista). */
@@ -986,6 +1004,9 @@ ${r.resumo}
         const ganchos = linha && !this.encerrando ? this.daEquipe(linha) : null;
         if (ganchos) {
           ganchos.aoFimDaVez(sessaoId, resultado).catch((erro: unknown) => this.logger.error(`Orquestrador: ${(erro as Error).message}`));
+        } else if (linha && !this.encerrando && !linha.etapa && resultado === 'sucesso') {
+          // Agente único (v0.14): se ele entregou nesta vez, o passo `equipe` do processo termina.
+          this.execucao.aoFimDaVezUnica(linha.projetoId, linha.tarefaId).catch((erro: unknown) => this.logger.error(`Processo: ${(erro as Error).message}`));
         }
       });
   }
@@ -1381,6 +1402,7 @@ ${r.resumo}
           throw new ErroFerramenta('Só a última etapa da equipe entrega para revisão. Conclua a sua etapa com `concluir_etapa`.');
         }
         await validarProvas(raiz, tarefa.pasta, entrega.provas).catch(comoErroDaFerramenta);
+        const vaiAoUsuario = this.execucao.entregaVaiAoUsuario(tarefaId);
         // Tarefa de workspace (v0.12): as mudanças de todos os repositórios, cada caminho com o repositório na frente.
         const repos = this.git.dosRepositorios(tarefa).filter((g) => g.worktree);
         const alterados = repos.length
@@ -1390,6 +1412,13 @@ ${r.resumo}
         await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data, pastaDados)).catch(comoErroDaFerramenta);
         // Textos de git no padrão do projeto: o commit e o PR da aprovação usam (fora do commit).
         await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_GIT_ENTREGA}`, `${JSON.stringify(entrega.git ?? {}, null, 2)}\n`).catch(comoErroDaFerramenta);
+        // Cópia estruturada (v0.14): o passo `aprovar-entrega` monta a pergunta dela quando vem depois de outro passo.
+        await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_ENTREGA_JSON}`, `${JSON.stringify({ ...entrega, ...alterados }, null, 2)}\n`).catch(comoErroDaFerramenta);
+        // Processo de entrega (v0.14): o próximo passo não é a aprovação; a entrega fica gravada e o processo segue.
+        if (!vaiAoUsuario) {
+          this.execucao.marcarEntregaGravada(tarefaId);
+          return this.execucao.textoEntregaGravada(tarefaId);
+        }
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
