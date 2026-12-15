@@ -135,7 +135,8 @@ export function juntarTarefa(tarefas: Tarefa[], tarefa: Tarefa): Tarefa[] {
 
 /**
  * O que falta enviar ao GitHub: `enviar` (tarefa sem issue, com board no projeto), `concluir` (um envio que parou no
- * meio: issue sem item no Project ou tarefa ainda sem coluna num board) ou `null`.
+ * meio: issue sem item no Project ou tarefa ainda sem coluna num board) ou `null`. Issue importada sem board (sem id do
+ * GitHub e sem quadro) não conta: o envio não a concluiria.
  */
 export function envioPendente(
   tarefa: Tarefa,
@@ -144,7 +145,10 @@ export function envioPendente(
   const boards = new Set(quadros.filter((q) => q.tipo === 'github').map((q) => q.id));
   if (boards.size === 0) return null;
   if (tarefa.issues.length === 0) return 'enviar';
-  const semItem = tarefa.issues.some((i) => !i.itemId);
+  // Importada sem board (sem id do nó e sem quadro): o envio não consegue pô-la no Project; ligar o board resolve.
+  const concluiveis = tarefa.issues.filter((i) => i.issueId || i.quadroId);
+  if (concluiveis.length === 0) return null;
+  const semItem = concluiveis.some((i) => !i.itemId);
   const semColuna = !tarefa.colunas.some((c) => boards.has(c.quadroId));
   return semItem || semColuna ? 'concluir' : null;
 }

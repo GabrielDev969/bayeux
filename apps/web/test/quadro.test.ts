@@ -310,4 +310,24 @@ describe('envio ao GitHub pendente', () => {
     };
     expect(envioPendente(completa, [local, board])).toBeNull();
   });
+
+  it('issue importada sem board (sem id do GitHub e sem quadro) não é envio pendente: não daria para concluir', () => {
+    const importada = { ...issue(null, null), issueId: '' };
+    expect(envioPendente({ ...tarefa(1), issues: [importada] }, [local, board])).toBeNull();
+    // Com uma issue de verdade sem item ao lado, ainda há o que concluir.
+    expect(
+      envioPendente(
+        { ...tarefa(1), issues: [importada, { ...issue(null, null), repo: 'org/front' }] },
+        [local, board],
+      ),
+    ).toBe('concluir');
+  });
+
+  it('issue no board mas a tarefa só com coluna no quadro local: concluir', () => {
+    const t = {
+      ...tarefa(1, 'na-fila', [linha(LOCAL, naFila.id)]),
+      issues: [issue('PVTI_1', GITHUB)],
+    };
+    expect(envioPendente(t, [local, board])).toBe('concluir');
+  });
 });

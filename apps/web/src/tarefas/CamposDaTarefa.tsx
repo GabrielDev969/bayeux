@@ -9,14 +9,17 @@ const caixa =
   'h-7 w-full min-w-0 rounded-md border border-borda bg-superficie px-1.5 text-[12px] text-texto disabled:opacity-50';
 
 /** Texto (labels, datas, pontos) que só vira mudança ao sair do campo: digitar não normaliza o que está no meio. */
-function useTextoAoSair(valor: string, aoSalvar: (v: string, campo: HTMLInputElement) => void) {
+function useTextoAoSair(
+  valor: string,
+  aoSalvar: (v: string, campo: HTMLInputElement, mudou: boolean) => void,
+) {
   const [texto, setTexto] = useState(valor);
   useEffect(() => setTexto(valor), [valor]);
   return {
     value: texto,
     onChange: (e: { target: { value: string } }) => setTexto(e.target.value),
     onBlur: (e: { target: HTMLInputElement }) => {
-      if (texto !== valor || e.target.validity.badInput) aoSalvar(texto, e.target);
+      aoSalvar(texto, e.target, texto !== valor);
     },
   };
 }
@@ -106,23 +109,28 @@ export function CamposDaTarefa({
 }) {
   const base = useId();
   const id = (c: string) => `${base}-${c}`;
-  const labelsTexto = useTextoAoSair(valor.labels.join(', '), (t) =>
-    aoMudar({ labels: labelsDoTexto(t) }),
+  const labelsTexto = useTextoAoSair(
+    valor.labels.join(', '),
+    (t, _campo, mudou) => mudou && aoMudar({ labels: labelsDoTexto(t) }),
   );
   const [erroPontos, setErroPontos] = useState<string | null>(null);
-  const pontos = useTextoAoSair(valor.pontos === null ? '' : String(valor.pontos), (t, campo) => {
-    // `badInput`: o navegador não entendeu o número e entrega '' (não é "sem pontos").
-    const r = pontosDoTexto(t, campo.validity.badInput);
-    setErroPontos(r.ok ? null : r.erro);
-    if (r.ok) aoMudar({ pontos: r.valor });
-  });
+  const pontos = useTextoAoSair(
+    valor.pontos === null ? '' : String(valor.pontos),
+    (t, campo, mudou) => {
+      // `badInput`: o navegador não entendeu o número e entrega '' (não é "sem pontos").
+      const r = pontosDoTexto(t, campo.validity.badInput);
+      // Todo sair válido limpa o erro, inclusive voltando ao valor de antes.
+      setErroPontos(r.ok ? null : r.erro);
+      if (r.ok && mudou) aoMudar({ pontos: r.valor });
+    },
+  );
   const inicio = useTextoAoSair(
     valor.inicio ?? '',
-    (t, campo) => !campo.validity.badInput && aoMudar({ inicio: t || null }),
+    (t, campo, mudou) => mudou && !campo.validity.badInput && aoMudar({ inicio: t || null }),
   );
   const entrega = useTextoAoSair(
     valor.entrega ?? '',
-    (t, campo) => !campo.validity.badInput && aoMudar({ entrega: t || null }),
+    (t, campo, mudou) => mudou && !campo.validity.badInput && aoMudar({ entrega: t || null }),
   );
 
   const labelsDisponiveis = opcoes.labels

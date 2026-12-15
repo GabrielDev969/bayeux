@@ -237,12 +237,18 @@ export function TelaTarefa({
     }
   }
 
-  const mudarCampos = (campos: EditarCamposTarefa) =>
-    cliente &&
-    void executar(
-      () => cliente.editarCamposTarefa(projetoId, tarefaId, campos),
-      'Não foi possível salvar os campos.',
+  // Os campos ficam editáveis enquanto salvam: as gravações vão em fila, uma de cada vez, para a resposta de uma
+  // mais antiga nunca chegar depois (e por cima) da mais nova.
+  const filaCampos = useRef<Promise<unknown>>(Promise.resolve());
+  const mudarCampos = (campos: EditarCamposTarefa) => {
+    if (!cliente) return;
+    filaCampos.current = filaCampos.current.then(() =>
+      executar(
+        () => cliente.editarCamposTarefa(projetoId, tarefaId, campos),
+        'Não foi possível salvar os campos.',
+      ),
     );
+  };
 
   async function salvarPrompt() {
     if (!cliente || rascunho === null) return;

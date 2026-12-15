@@ -9,7 +9,7 @@ import type {
   TarefaDetalhe,
 } from '@bayeux/core';
 import { ExternalLink, RotateCcw, Send } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Carregando } from '@/componentes/Carregando';
@@ -19,6 +19,7 @@ import { ConteudoDialogo, Dialogo, FecharDialogo } from '@/componentes/ui/dialog
 import { useApp } from '@/estado/AppContexto';
 import { useQuadros } from '@/quadros/useQuadros';
 import { cn } from '@/lib/utils';
+import { pontosDoTexto } from './campos';
 import { colunasOrdenadas } from './quadro';
 
 const mensagem = (e: unknown, padrao: string) => (e instanceof ErroDaemon ? e.message : padrao);
@@ -37,11 +38,16 @@ function CaixaIssue({
   issue,
   previa,
   aoMudar,
+  aoValidar,
 }: {
   issue: IssueAEnviar;
   previa: PreviaEnvio;
   aoMudar: (m: Partial<IssueAEnviar>) => void;
+  /** Avisa se os pontos digitados não são um número (o envio fica bloqueado até corrigir). */
+  aoValidar: (valido: boolean) => void;
 }) {
+  const [erroPontos, setErroPontos] = useState<string | null>(null);
+  const idErro = useId();
   const labels = [...new Set([...issue.labels, ...(previa.labelsDisponiveis[issue.repo] ?? [])])];
   const milestones = previa.milestonesDisponiveis[issue.repo] ?? [];
   return (
@@ -108,13 +114,21 @@ function CaixaIssue({
             step="any"
             className="h-8"
             value={issue.pontos ?? ''}
+            aria-invalid={erroPontos ? true : undefined}
+            aria-describedby={erroPontos ? idErro : undefined}
             onChange={(e) => {
-              // Número que o navegador não entendeu chega como '': não vira "sem pontos".
-              if (e.target.validity.badInput) return;
-              const n = e.target.value === '' ? null : Number(e.target.value);
-              if (n === null || Number.isFinite(n)) aoMudar({ pontos: n });
+              // Número que o navegador não entendeu chega como '': não vira "sem pontos", vira erro.
+              const r = pontosDoTexto(e.target.value, e.target.validity.badInput);
+              setErroPontos(r.ok ? null : r.erro);
+              aoValidar(r.ok);
+              if (r.ok) aoMudar({ pontos: r.valor });
             }}
           />
+          {erroPontos && (
+            <span id={idErro} role="alert" className="text-[11px] font-normal text-texto">
+              {erroPontos}
+            </span>
+          )}
         </label>
         <label className={rotuloCampo}>
           Responsável
@@ -181,6 +195,8 @@ export function EnviarAoGithub({
   const [resultado, setResultado] = useState<ResultadoEnvio | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  /** Repositórios com pontos inválidos na caixa. */
+  const [invalidos, setInvalidos] = useState<string[]>([]);
 
   // O board de partida é o de quando o diálogo abriu: depois do envio a tarefa muda (e o board sugerido também),
   // e recarregar ali apagaria o resultado ("Criadas", "Falta", "Tentar de novo").
@@ -198,6 +214,7 @@ export function EnviarAoGithub({
       try {
         const p = await cliente.previaEnvio(projetoId, tarefaId, quadro ?? undefined);
         setPrevia(p);
+        setInvalidos([]);
         const raizLigada = ligadasRef.current.find((i) => i.papel === 'raiz');
         const primeira = p.issues[0];
         const raiz =
@@ -342,6 +359,11 @@ export function EnviarAoGithub({
                   issue={issue}
                   previa={previa}
                   aoMudar={(m) => mudarIssue(i, m)}
+                  aoValidar={(ok) =>
+                    setInvalidos((l) =>
+                      ok ? l.filter((r) => r !== issue.repoId) : [...new Set([...l, issue.repoId])],
+                    )
+                  }
                 />
               ))}
               <div className="flex flex-col gap-2 rounded-lg border border-borda p-3">
@@ -427,7 +449,7 @@ export function EnviarAoGithub({
                 <Botao
                   tamanho="pequeno"
                   variante="primaria"
-                  disabled={ocupado || !envio || semTitulo}
+                  disabled={ocupado || !envio || semTitulo || invalidos.length > 0}
                   onClick={() => void enviar()}
                 >
                   <Send strokeWidth={1.5} />
