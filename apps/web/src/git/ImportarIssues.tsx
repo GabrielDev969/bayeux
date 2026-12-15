@@ -77,6 +77,8 @@ export function ImportarIssues({ projetoId, aberto, mudarAberto, aoImportar }: {
       const criadas = await cliente.importarIssues(projetoId, {
         issues: escolhidas.map((i) => ({ repo: i.repo, numero: i.numero, ...escolhas[chave(i)]! })),
         confirmarAchados: confirmar,
+        juntar: [],
+        comFilhas: true,
       });
       aoImportar(criadas.length);
       mudarAberto(false);

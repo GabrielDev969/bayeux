@@ -7,9 +7,14 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import {
+  CamposTarefa,
   ListaPreviaIssues,
   OrigemTarefa,
+  codigoDaTarefa,
+  lerLinkDoProject,
   type AchadoInjecao,
+  type CampoBoard,
+  type FiltrosDoBoard,
   type DetalhesTarefa,
   type FiltroIssues,
   type FormularioTarefa,
@@ -17,23 +22,28 @@ import {
   type LocalTarefa,
   type NoResumo,
   type PreviaIssue,
+  type QuadroBoard,
   type TarefaDetalhe,
   type TipoTarefa,
 } from '@bayeux/core';
 import { verificarTexto } from '@bayeux/docs';
-import { eq, isNotNull, and } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
-import { tarefas } from '../banco/schema';
+import { tarefas, tarefasIssues } from '../banco/schema';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { GrafoService } from '../grafo/grafo.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { BoardService } from '../quadros/board.service';
+import { camposDoItem, complexidadeDoTamanho, statusDoItem, tipoDoBoard, type ContextoBoard } from '../quadros/campos-do-item';
+import { propor } from '../quadros/proposta';
+import { QuadrosService } from '../quadros/quadros.service';
 import { reposDoProjeto, temBoardGithub } from '../quadros/repos';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
-import { MAX_ITENS_PROJECT } from './github/cliente';
+import { ErroGithub, MAX_ITENS_PROJECT, type ItemProject } from './github/cliente';
 import type { IssueRemota } from './provedores';
 
 export { issueExterna } from './externa';
@@ -50,6 +60,44 @@ interface RepoComGithub {
 }
 type IssueDoRepo = IssueRemota & { dono: RepoComGithub };
 const MAX_LOCAIS = 3;
+
+const chave = (repo: string, numero: number): string => `${repo.toLowerCase()}#${numero}`;
+
+/** Issue de um board que a busca devolveu, com os campos do Project. */
+type ItensPorIssue = Map<string, ItemProject>;
+
+interface ResultadoBusca {
+  issues: IssueRemota[];
+  aviso: string | null;
+  itens: ItensPorIssue;
+  ctx: ContextoBoard | null;
+}
+
+/** Membro de uma tarefa a importar: a issue e o papel dela na tarefa. */
+interface Membro {
+  repo: string;
+  numero: number;
+  papel: 'filha' | 'raiz';
+}
+
+/** Filtros da consulta do board (`status:Ready assignee:@me`) como filtros da prévia; o que não se reconhece sobra em `consulta`. */
+export function filtroDaConsulta(texto: string): FiltroIssues | null {
+  const f: Record<string, string> = {};
+  const resto: string[] = [];
+  for (const m of texto.matchAll(/("[^"]+"|[^\s:]+):("[^"]*"|\S+)|(\S+)/g)) {
+    if (m[3] !== undefined) {
+      resto.push(m[3]);
+      continue;
+    }
+    const k = m[1]!.replace(/"/g, '').toLowerCase().replace(/\s+/g, '-');
+    const v = m[2]!.replace(/"/g, '');
+    const alvo = { status: 'status', assignee: 'responsavel', label: 'label', milestone: 'milestone', priority: 'prioridade', 'item-type': 'itemType', size: 'tamanho' }[k];
+    if (alvo && f[alvo] === undefined) f[alvo] = v;
+    else if (k !== 'is' && k !== 'type') resto.push(m[0]);
+  }
+  if (resto.length) f.consulta = resto.join(' ');
+  return Object.keys(f).length ? (f as FiltroIssues) : null;
+}
 
 /**
  * Junta as listas de cada repositório uma de cada vez (1ª de cada, 2ª de cada...) e ordena pela data de
@@ -140,9 +188,11 @@ export function citarIssue(issue: IssueRemota): string {
   );
 }
 
-export function detalhesDaIssue(issue: IssueRemota, tipo: TipoTarefa): DetalhesTarefa {
-  const texto = citarIssue(issue);
-  const criterios = criteriosDaIssue(issue.corpo);
+export function detalhesDaIssue(issue: IssueRemota, tipo: TipoTarefa, adicionais: IssueRemota[] = []): DetalhesTarefa {
+  // O campo aceita 10 mil caracteres: com várias issues, cada uma ganha a sua parte.
+  const parte = Math.floor(9_900 / (1 + adicionais.length));
+  const texto = [issue, ...adicionais].map((i) => citarIssue(i).slice(0, parte)).join('\n\n');
+  const criterios = [issue, ...adicionais].flatMap((i) => criteriosDaIssue(i.corpo)).slice(0, 30);
   switch (tipo) {
     case 'bug':
       return {
@@ -186,6 +236,8 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     private readonly tarefas: TarefasService,
     private readonly grafo: GrafoService,
     private readonly workspaces: WorkspacesService,
+    private readonly board: BoardService,
+    private readonly quadros: QuadrosService,
   ) {}
 
   onModuleInit(): void {
@@ -225,20 +277,6 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     ).marcarStatus(origem.repo, origem.numero, tarefa.status, modo, tarefa.codigo);
   }
 
-  private importadas(projetoId: string): Set<string> {
-    const linhas = this.banco
-      .select({ origem: tarefas.origem })
-      .from(tarefas)
-      .where(and(eq(tarefas.projetoId, projetoId), isNotNull(tarefas.origem)))
-      .all();
-    const chaves = new Set<string>();
-    for (const l of linhas) {
-      const o = OrigemTarefa.safeParse(JSON.parse(l.origem!));
-      if (o.success) chaves.add(`${o.data.repo.toLowerCase()}#${o.data.numero}`);
-    }
-    return chaves;
-  }
-
   /**
    * Repositórios de um workspace (v0.12) com o `dono/nome` do GitHub de cada um (`null` sem remoto do GitHub).
    * Projeto de um repositório só: `null`.
@@ -261,7 +299,8 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
   private async buscarNoWorkspace(
     repos: RepoComGithub[],
     filtro: FiltroIssues,
-  ): Promise<{ issues: IssueDoRepo[]; aviso: string | null }> {
+    quadro: QuadroBoard | null,
+  ): Promise<{ issues: IssueDoRepo[]; aviso: string | null; itens: ItensPorIssue; ctx: ContextoBoard | null }> {
     const avisos: string[] = [];
     const indisponiveis = repos.filter((r) => r.indisponivel).map((r) => r.repoId);
     if (indisponiveis.length) avisos.push(`Pasta não encontrada no disco, ficaram de fora: ${indisponiveis.join(', ')}.`);
@@ -276,10 +315,14 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       });
     const provedor = await this.github.provedor();
     let lista: IssueRemota[];
+    let itens: ItensPorIssue = new Map();
+    let ctx: ContextoBoard | null = null;
     if (filtro.project) {
-      const { issues, aviso } = await this.buscar('', filtro);
-      if (aviso) avisos.push(aviso);
-      lista = issues;
+      const r = await this.buscar('', filtro, quadro);
+      if (r.aviso) avisos.push(r.aviso);
+      lista = r.issues;
+      itens = r.itens;
+      ctx = r.ctx;
     } else {
       const porRepo: IssueRemota[][] = [];
       const erros: string[] = [];
@@ -302,24 +345,25 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
       else foraDoWorkspace++;
     }
     if (foraDoWorkspace) avisos.push(`${foraDoWorkspace} issue(s) de repositórios que não fazem parte do workspace ficaram de fora.`);
-    return { issues, aviso: avisos.join(' ') || null };
+    return { issues, aviso: avisos.join(' ') || null, itens, ctx };
   }
 
-  private async buscar(
-    projetoId: string,
-    filtro: FiltroIssues,
-  ): Promise<{ issues: IssueRemota[]; aviso: string | null }> {
+  private async buscar(projetoId: string, filtro: FiltroIssues, quadro: QuadroBoard | null): Promise<ResultadoBusca> {
     const provedor = await this.github.provedor();
     if (filtro.project) {
       let lista: IssueRemota[];
       let cortado: boolean;
+      const itens: ItensPorIssue = new Map();
+      let ctx: ContextoBoard | null;
       try {
+        // Sem os campos do board (Project que o token só lê pelos itens), a prévia segue sem eles.
+        ctx = (await this.contextoDe(filtro.project, quadro).catch(() => null))?.ctx ?? null;
         const r = await provedor.itensDoProject(filtro.project, filtro);
         cortado = r.cortado;
-        // Só issues abertas, sem os campos do board.
-        lista = r.itens
-          .filter((i) => !i.issue.fechada)
-          .map(({ issue: { issueId: _id, pai: _pai, fechada: _f, ...issue } }) => issue);
+        // Só issues abertas.
+        const abertos = r.itens.filter((i) => !i.issue.fechada);
+        for (const i of abertos) itens.set(chave(i.issue.repo, i.issue.numero), i);
+        lista = abertos.map(({ issue: { issueId: _id, pai: _pai, fechada: _f, ...issue } }) => issue);
       } catch (erro) {
         const aviso = filtro.project.startsWith('@me/')
           ? ' Projects de usuário podem não aceitar o token do GitHub App: use um token clássico com read:project.'
@@ -334,8 +378,10 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
           (i) =>
             (!l || i.rotulos.some((x) => x.toLowerCase() === l)) &&
             (!m || i.milestone?.toLowerCase() === m) &&
-            (!r || i.responsaveis.some((x) => x.toLowerCase() === r)),
+            (!r || r === '@me' || i.responsaveis.some((x) => x.toLowerCase() === r)),
         ),
+        itens,
+        ctx,
         aviso: cortado
           ? `O board tem muitos itens com esses filtros: li os primeiros ${MAX_ITENS_PROJECT}. Use responsável, label ou status para chegar nas que faltam.`
           : null,
@@ -351,7 +397,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
           'O projeto não tem um remoto origin do GitHub. Informe um Project (dono/número) ou configure o remoto.',
       });
     try {
-      return { issues: await provedor.issues(git.repo, filtro), aviso: null };
+      return { issues: await provedor.issues(git.repo, filtro), aviso: null, itens: new Map(), ctx: null };
     } catch (erro) {
       throw new BadRequestException({ mensagem: (erro as Error).message });
     }
@@ -362,11 +408,12 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     tipo: TipoTarefa,
     locais: LocalTarefa[],
     complexidade?: FormularioTarefa['complexidade'],
+    adicionais: IssueRemota[] = [],
   ): FormularioTarefa {
     return {
       titulo: issue.titulo.trim().slice(0, 200) || `Issue #${issue.numero}`,
       locais,
-      detalhes: detalhesDaIssue(issue, tipo),
+      detalhes: detalhesDaIssue(issue, tipo, adicionais),
       ...(complexidade ? { complexidade } : {}),
     };
   }
@@ -378,30 +425,104 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     return dono ? locais.map((l) => ({ ...l, projetoId: dono.projetoId })) : locais;
   }
 
-  async previa(projetoId: string, filtro: FiltroIssues): Promise<ListaPreviaIssues> {
+  /**
+   * Como ler os itens de um Project: o do quadro ligado (se é o mesmo Project) ou uma leitura avulsa com a
+   * correspondência proposta. Também devolve as opções do Status e as visões salvas.
+   */
+  private async contextoDe(
+    project: string,
+    quadro: QuadroBoard | null,
+  ): Promise<{ ctx: ContextoBoard; status: string[]; visoes: { numero: number; filtro: string }[]; campos: CampoBoard[] }> {
+    if (quadro?.project && quadro.project.toLowerCase() === project.toLowerCase())
+      return {
+        ctx: this.board.contextoDoQuadro(quadro),
+        status: quadro.colunas.filter((c) => c.opcaoId).map((c) => c.nome),
+        visoes: quadro.visoes,
+        campos: quadro.campos,
+      };
+    const lido = await (await this.github.cliente()).lerProject(project);
+    const opcoes = lido.campoStatus?.opcoes ?? [];
+    const correspondencia = propor(opcoes, lido.campos).correspondencia;
+    return {
+      ctx: { project, statusId: lido.campoStatus?.id ?? null, correspondencia, campos: lido.campos },
+      status: opcoes.map((o) => o.nome),
+      visoes: lido.visoes,
+      campos: lido.campos,
+    };
+  }
+
+  /**
+   * Sem `project`, a prévia usa o board ligado do projeto (a tela de importar abre com ele); `visao` vira a
+   * consulta do filtro salvo na visão, e uma `consulta` que já veio vale mais.
+   */
+  private async comBoard(filtro: FiltroIssues, quadro: QuadroBoard | null): Promise<FiltroIssues> {
+    const f: FiltroIssues = { ...filtro };
+    if (!f.project && quadro?.project) f.project = quadro.project;
+    if (f.visao !== undefined && f.consulta === undefined) {
+      if (!f.project) throw new BadRequestException({ mensagem: 'A visão é de um board: informe também o GitHub Project.' });
+      let visoes: { numero: number; filtro: string }[];
+      try {
+        visoes = (await this.contextoDe(f.project, quadro)).visoes;
+      } catch (erro) {
+        if (erro instanceof ErroGithub) throw new BadRequestException({ mensagem: erro.message });
+        throw erro;
+      }
+      const achada = visoes.find((x) => x.numero === f.visao);
+      if (!achada) throw new BadRequestException({ mensagem: `O board não tem a visão ${f.visao}.` });
+      f.consulta = achada.filtro;
+    }
+    return f;
+  }
+
+  /** Tarefa que já tem cada issue: pelas ligações com o board e, nas importadas antes do board, pela `origem`. */
+  private ligadas(dono: string): Map<string, { tarefaId: string; codigo: string }> {
+    const codigos = new Map<string, string>();
+    const mapa = new Map<string, { tarefaId: string; codigo: string }>();
+    const linhas = this.banco.select({ id: tarefas.id, numero: tarefas.numero, origem: tarefas.origem }).from(tarefas).where(eq(tarefas.projetoId, dono)).all();
+    for (const l of linhas) codigos.set(l.id, codigoDaTarefa(l.numero));
+    for (const l of linhas) {
+      if (!l.origem) continue;
+      const o = OrigemTarefa.safeParse(JSON.parse(l.origem));
+      if (o.success) mapa.set(chave(o.data.repo, o.data.numero), { tarefaId: l.id, codigo: codigos.get(l.id)! });
+    }
+    for (const r of this.banco.select({ tarefaId: tarefasIssues.tarefaId, repo: tarefasIssues.repo, numero: tarefasIssues.numero }).from(tarefasIssues).where(eq(tarefasIssues.projetoId, dono)).all())
+      if (codigos.has(r.tarefaId)) mapa.set(chave(r.repo, r.numero), { tarefaId: r.tarefaId, codigo: codigos.get(r.tarefaId)! });
+    return mapa;
+  }
+
+  async previa(projetoId: string, filtroPedido: FiltroIssues): Promise<ListaPreviaIssues> {
     buscarProjeto(this.banco, projetoId);
+    const quadro = this.board.quadroGithub(projetoId);
+    const filtro = await this.comBoard(filtroPedido, quadro);
     const repos = await this.doWorkspace(projetoId);
     const achadas: { issue: IssueRemota; dono?: RepoComGithub }[] = [];
     let aviso: string | null;
+    let itens: ItensPorIssue;
+    let ctx: ContextoBoard | null;
     if (repos) {
-      const r = await this.buscarNoWorkspace(repos, filtro);
+      const r = await this.buscarNoWorkspace(repos, filtro, quadro);
       aviso = r.aviso;
+      itens = r.itens;
+      ctx = r.ctx;
       achadas.push(...r.issues.map((i) => ({ issue: i, dono: i.dono })));
     } else {
-      const r = await this.buscar(projetoId, filtro);
+      const r = await this.buscar(projetoId, filtro, quadro);
       aviso = r.aviso;
+      itens = r.itens;
+      ctx = r.ctx;
       achadas.push(...r.issues.map((i) => ({ issue: i })));
     }
-    const importadas = this.importadas(projetoId);
+    const ligadas = this.ligadas(this.quadros.dono(projetoId));
     const repoDoProjeto = repos ? null : (await this.gitService.doProjeto(projetoId)).repo;
     const previas: PreviaIssue[] = [];
     for (const { issue, dono } of achadas.slice(0, 100)) {
-      const tipo = tipoPelosRotulos(issue.rotulos);
+      const item = itens.get(chave(issue.repo, issue.numero));
+      const lidos = item && ctx ? camposDoItem(ctx, item, issue.rotulos) : null;
+      const campos = lidos?.campos ?? CamposTarefa.parse({ labels: issue.rotulos });
+      const tipo = tipoDoBoard(campos.tipoNoBoard) ?? tipoPelosRotulos(issue.rotulos);
       const locais = this.locaisSugeridos(projetoId, dono, issue);
-      const gerado = await this.tarefas.gerarPrompt(
-        projetoId,
-        this.formulario(issue, tipo, locais),
-      );
+      const gerado = await this.tarefas.gerarPrompt(projetoId, this.formulario(issue, tipo, locais));
+      const ligada = ligadas.get(chave(issue.repo, issue.numero));
       previas.push({
         repo: issue.repo,
         numero: issue.numero,
@@ -413,80 +534,286 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
         trecho: issue.corpo.replace(/\s+/g, ' ').trim().slice(0, 280),
         tipoSugerido: tipo,
         locaisSugeridos: locais,
-        complexidadeSugerida: gerado.complexidadeSugerida,
+        complexidadeSugerida: complexidadeDoTamanho(campos.tamanho) ?? gerado.complexidadeSugerida,
         achados: achadosDaIssue(issue),
-        jaImportada: importadas.has(`${issue.repo.toLowerCase()}#${issue.numero}`),
+        jaImportada: !!ligada,
+        tarefaLigada: ligada ? { id: ligada.tarefaId, codigo: ligada.codigo } : null,
+        issueId: item?.issue.issueId ?? '',
+        coluna: item && ctx ? statusDoItem(ctx, item) : null,
+        campos,
+        pai: item?.issue.pai ?? null,
         ...(dono ? { repoId: dono.repoId } : {}),
       });
     }
     return ListaPreviaIssues.parse({ issues: previas, aviso });
   }
 
-  /** Cria as tarefas "Na fila"; as já importadas ficam de fora. Achados de injeção exigem confirmação. */
+  /** Opções para filtrar a prévia pelo board: colunas com contagem, pessoas, labels e valores dos campos. */
+  async filtros(projetoId: string, link?: string): Promise<FiltrosDoBoard> {
+    buscarProjeto(this.banco, projetoId);
+    const quadro = this.board.quadroGithub(projetoId);
+    const doLink = link ? lerLinkDoProject(link) : null;
+    const project = doLink?.project ?? link?.trim() ?? quadro?.project;
+    if (!project) throw new BadRequestException({ mensagem: 'Ligue um board ao projeto ou cole o link do GitHub Project.' });
+    if (!/^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/.test(project)) throw new BadRequestException({ mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.' });
+    const ligado = quadro && quadro.project?.toLowerCase() === project.toLowerCase() ? quadro : null;
+    try {
+      const cliente = await this.github.cliente();
+      const { ctx, status, visoes, campos } = await this.contextoDe(project, ligado);
+      const [{ itens }, usuario] = await Promise.all([cliente.itensDoProject(project, {}), cliente.usuario().catch(() => null)]);
+      const abertos = itens.filter((i) => !i.issue.fechada);
+      const quantidade = new Map<string, number>();
+      for (const i of abertos) {
+        const st = statusDoItem(ctx, i);
+        if (st) quantidade.set(st, (quantidade.get(st) ?? 0) + 1);
+      }
+      const unicos = (valores: string[]) => [...new Set(valores)].sort((a, b) => a.localeCompare(b));
+      const login = usuario?.login ?? null;
+      const pessoas = unicos(abertos.flatMap((i) => i.issue.responsaveis)).filter((r) => r.toLowerCase() !== login?.toLowerCase());
+      const opcoesDe = (id: string | undefined) => campos.find((c) => c.id === id)?.opcoes.map((o) => o.nome) ?? [];
+      const consulta = doLink?.filterQuery ?? (doLink?.visao != null ? visoes.find((v) => v.numero === doLink.visao)?.filtro : undefined);
+      return {
+        quadroId: ligado?.id ?? null,
+        colunas: status.map((nome) => ({ nome, quantidade: quantidade.get(nome) ?? 0 })),
+        responsaveis: login ? [login, ...pessoas] : pessoas,
+        labels: unicos(abertos.flatMap((i) => i.issue.rotulos)),
+        milestones: unicos(abertos.flatMap((i) => (i.issue.milestone ? [i.issue.milestone] : []))),
+        prioridades: opcoesDe(ctx.correspondencia.prioridade),
+        itemTypes: opcoesDe(ctx.correspondencia.tipoNoBoard),
+        tamanhos: opcoesDe(ctx.correspondencia.tamanho),
+        filtroDoLink: consulta ? filtroDaConsulta(consulta) : null,
+      };
+    } catch (erro) {
+      if (erro instanceof ErroGithub) throw new BadRequestException({ mensagem: erro.message });
+      throw erro;
+    }
+  }
+
+  // ── Importar ──────────────────────────────────────────────────────────────────
+
+  /** Divide o pedido em tarefas: os grupos de `juntar`, a raiz com as filhas (se marcada) e as issues soltas. */
+  private unidades(corpo: ImportarIssues, itens: ItensPorIssue): Membro[][] {
+    const pedidas = new Map(corpo.issues.map((i) => [chave(i.repo, i.numero), i]));
+    const emGrupo = new Set<string>();
+    const unidades: Membro[][] = [];
+    for (const grupo of corpo.juntar) {
+      const repos = new Set(grupo.map((m) => m.repo.toLowerCase()));
+      if (repos.size !== grupo.length)
+        throw new BadRequestException({ mensagem: 'Para juntar, use uma issue de cada repositório: duas do mesmo repositório não entram na mesma tarefa.' });
+      for (const m of grupo) {
+        if (emGrupo.has(chave(m.repo, m.numero))) throw new BadRequestException({ mensagem: `A issue ${m.repo}#${m.numero} está em mais de um grupo.` });
+        emGrupo.add(chave(m.repo, m.numero));
+      }
+      unidades.push(grupo.map((m) => ({ repo: m.repo, numero: m.numero, papel: 'filha' as const })));
+    }
+    const filhasDe = (repo: string, numero: number): ItemProject[] =>
+      corpo.comFilhas ? [...itens.values()].filter((i) => i.issue.pai && chave(i.issue.pai.repo, i.issue.pai.numero) === chave(repo, numero)) : [];
+    const filhasMarcadas = new Set<string>();
+    for (const i of pedidas.values()) {
+      if (emGrupo.has(chave(i.repo, i.numero))) continue;
+      for (const f of filhasDe(i.repo, i.numero)) filhasMarcadas.add(chave(f.issue.repo, f.issue.numero));
+    }
+    for (const i of pedidas.values()) {
+      const k = chave(i.repo, i.numero);
+      if (emGrupo.has(k)) continue;
+      const filhas = filhasDe(i.repo, i.numero);
+      if (!filhas.length) {
+        if (!filhasMarcadas.has(k)) unidades.push([{ repo: i.repo, numero: i.numero, papel: 'filha' }]);
+        continue;
+      }
+      unidades.push([{ repo: i.repo, numero: i.numero, papel: 'raiz' }, ...filhas.map((f) => ({ repo: f.issue.repo, numero: f.issue.numero, papel: 'filha' as const }))]);
+    }
+    return unidades;
+  }
+
+  /** Cria as tarefas "Na fila"; as já importadas só se atualizam. Achados de injeção exigem confirmação. */
   async importar(projetoId: string, corpo: ImportarIssues): Promise<TarefaDetalhe[]> {
     buscarProjeto(this.banco, projetoId);
     const provedor = await this.github.provedor();
-    const importadas = this.importadas(projetoId);
-    const issues: IssueRemota[] = [];
-    for (const item of corpo.issues) {
-      if (importadas.has(`${item.repo.toLowerCase()}#${item.numero}`)) continue;
+    const dono = this.quadros.dono(projetoId);
+    const quadro = this.board.quadroGithub(projetoId);
+    const ctx = quadro ? this.board.contextoDoQuadro(quadro) : null;
+    let itens: ItensPorIssue = new Map();
+    if (quadro) {
       try {
-        issues.push(await provedor.issue(item.repo, item.numero));
+        itens = new Map((await provedor.itensDoProject(quadro.project!, {})).itens.map((i) => [chave(i.issue.repo, i.issue.numero), i]));
       } catch (erro) {
-        throw new BadRequestException({
-          mensagem: `Issue ${item.repo}#${item.numero}: ${(erro as Error).message}`,
-        });
+        throw new BadRequestException({ mensagem: (erro as Error).message });
       }
     }
+    const unidades = this.unidades(corpo, itens);
+    const ligadas = this.ligadas(dono);
     const repos = await this.doWorkspace(projetoId);
-    for (const issue of issues) {
-      if (repos && !repos.some((r) => r.repo?.toLowerCase() === issue.repo.toLowerCase()))
-        throw new BadRequestException({
-          mensagem: `A issue ${issue.repo}#${issue.numero} é de um repositório que não faz parte do workspace.`,
-        });
+    const donoDe = (repo: string) => repos?.find((r) => r.repo?.toLowerCase() === repo.toLowerCase());
+
+    // Lê as issues novas antes de gravar qualquer coisa.
+    const dadosDe = new Map<string, { issue: IssueRemota; item?: ItemProject }>();
+    for (const m of unidades.flat()) {
+      const k = chave(m.repo, m.numero);
+      if (ligadas.has(k)) continue;
+      const item = itens.get(k);
+      if (item) {
+        const { issueId: _id, pai: _pai, fechada: _f, ...issue } = item.issue;
+        dadosDe.set(k, { issue, item });
+        continue;
+      }
+      try {
+        dadosDe.set(k, { issue: await provedor.issue(m.repo, m.numero) });
+      } catch (erro) {
+        throw new BadRequestException({ mensagem: `Issue ${m.repo}#${m.numero}: ${(erro as Error).message}` });
+      }
     }
-    const comAchados = issues.filter((i) => achadosDaIssue(i).length > 0);
+    for (const { issue } of dadosDe.values()) {
+      if (repos && !donoDe(issue.repo))
+        throw new BadRequestException({ mensagem: `A issue ${issue.repo}#${issue.numero} é de um repositório que não faz parte do workspace.` });
+    }
+    for (const grupo of corpo.juntar) {
+      const ja = grupo.find((m) => ligadas.has(chave(m.repo, m.numero)));
+      if (ja) throw new BadRequestException({ mensagem: `A issue ${ja.repo}#${ja.numero} já está numa tarefa: não dá para juntá-la a outras.` });
+    }
+    const comAchados = [...dadosDe.values()].map((d) => d.issue).filter((i) => achadosDaIssue(i).length > 0);
     if (comAchados.length && !corpo.confirmarAchados) {
       throw new BadRequestException({
         mensagem: `Trechos suspeitos de prompt injection em ${comAchados.map((i) => `#${i.numero}`).join(', ')}. Leia na prévia e confirme para importar.`,
       });
     }
+
     const repoDoProjeto = repos ? null : (await this.gitService.doProjeto(projetoId)).repo;
-    const criadas: TarefaDetalhe[] = [];
-    for (const issue of issues) {
-      const item = corpo.issues.find(
-        (i) => i.repo.toLowerCase() === issue.repo.toLowerCase() && i.numero === issue.numero,
-      )!;
-      const tipo = item.tipo ?? tipoPelosRotulos(issue.rotulos);
-      // No workspace, a issue é do repositório cujo GitHub é o dela: a tarefa nasce no workspace, só nele.
-      const dono = repos?.find((r) => r.repo?.toLowerCase() === issue.repo.toLowerCase());
-      const locais = item.locais ?? this.locaisSugeridos(projetoId, dono, issue);
-      const form = this.formulario(issue, tipo, locais, item.complexidade);
-      const gerado = await this.tarefas.gerarPrompt(projetoId, form);
-      const origem: OrigemTarefa = {
-        tipo: 'github-issue',
-        repo: issue.repo,
-        numero: issue.numero,
-        url: issue.url,
-        autor: issue.autor,
-        externa: issueExterna(issue.associacao, issue.repo, dono ? dono.repo : repoDoProjeto),
-        aprovadaEm: null,
-      };
-      const criada = await this.tarefas.criar(
-        projetoId,
-        { ...form, prompt: gerado.prompt, ...(dono ? { repositorios: [dono.repoId] } : {}) },
-        origem,
-      );
-      criadas.push(criada);
+    const resultado: string[] = [];
+    const novas = new Set<string>();
+    for (const unidade of unidades) {
+      const ligados = unidade.filter((m) => ligadas.has(chave(m.repo, m.numero)));
+      const novos = unidade.filter((m) => !ligadas.has(chave(m.repo, m.numero)));
+      const tarefasLigadas = [...new Set(ligados.map((m) => ligadas.get(chave(m.repo, m.numero))!.tarefaId))];
+      if (novos.length && ligados.length) {
+        // Raiz já importada: as filhas novas entram na tarefa dela.
+        const alvo = ligadas.get(chave(ligados[0]!.repo, ligados[0]!.numero))!.tarefaId;
+        if (quadro && ctx) for (const m of novos) this.ligarMembro(dono, quadro, ctx, alvo, m, itens, repos);
+      } else if (novos.length) {
+        const criada = await this.criarTarefa(projetoId, dono, quadro, ctx, novos, dadosDe, itens, corpo, repos, repoDoProjeto);
+        novas.add(criada);
+        resultado.push(criada);
+      }
+      // Sem board não há o que atualizar: a issue já importada fica como está.
+      if (quadro && ctx) {
+        for (const id of tarefasLigadas) {
+          this.atualizar(projetoId, dono, quadro, ctx, id, unidade, itens, repos);
+          if (!resultado.includes(id)) resultado.push(id);
+        }
+      }
+    }
+    for (const id of novas) {
       // Label `bayeux:na-fila` (ou comentário) na issue.
       this.pendentes.push(
-        this.fila
-          .rodar(criada.tarefa.id, () => this.mostrarStatus(projetoId, criada.tarefa.id))
-          .catch((erro: unknown) =>
-            this.logger.warn(`Status na issue: ${(erro as Error).message}`),
-          ),
+        this.fila.rodar(id, () => this.mostrarStatus(projetoId, id)).catch((erro: unknown) => this.logger.warn(`Status na issue: ${(erro as Error).message}`)),
       );
     }
-    return criadas;
+    return resultado.map((id) => this.tarefas.obter(projetoId, id));
+  }
+
+  private colunaDoItem(quadro: QuadroBoard, ctx: ContextoBoard, item: ItemProject): string | null {
+    const status = statusDoItem(ctx, item);
+    return (status ? quadro.colunas.find((c) => c.nome === status)?.id : undefined) ?? quadro.reserva ?? null;
+  }
+
+  /** Liga a issue (com o item do board) à tarefa; sem item no board, nada a ligar. */
+  private ligarMembro(dono: string, quadro: QuadroBoard, ctx: ContextoBoard, tarefaId: string, m: Membro, itens: ItensPorIssue, repos: RepoComGithub[] | null): void {
+    const item = itens.get(chave(m.repo, m.numero));
+    if (!item) return;
+    const pontos = camposDoItem(ctx, item, []).campos.pontos;
+    const repoId = repos?.find((r) => r.repo?.toLowerCase() === m.repo.toLowerCase())?.repoId ?? '';
+    this.board.ligarItem({ dono, quadroId: quadro.id, tarefaId, repoId, item, colunaId: this.colunaDoItem(quadro, ctx, item), pontos, papel: m.papel });
+  }
+
+  private async criarTarefa(
+    projetoId: string,
+    dono: string,
+    quadro: QuadroBoard | null,
+    ctx: ContextoBoard | null,
+    membros: Membro[],
+    dadosDe: Map<string, { issue: IssueRemota; item?: ItemProject }>,
+    itens: ItensPorIssue,
+    corpo: ImportarIssues,
+    repos: RepoComGithub[] | null,
+    repoDoProjeto: string | null,
+  ): Promise<string> {
+    const dados = membros.map((m) => dadosDe.get(chave(m.repo, m.numero))!);
+    const prim = dados[0]!;
+    const pedido = corpo.issues.find((i) => chave(i.repo, i.numero) === chave(prim.issue.repo, prim.issue.numero));
+    const labels = [...new Set(dados.flatMap((d) => d.issue.rotulos))].slice(0, 30);
+    const lidos = prim.item && ctx ? camposDoItem(ctx, prim.item, labels) : null;
+    const campos = lidos?.campos ?? CamposTarefa.parse({ labels });
+    const tipo = pedido?.tipo ?? tipoDoBoard(campos.tipoNoBoard) ?? tipoPelosRotulos(prim.issue.rotulos);
+    // No workspace, a issue é do repositório cujo GitHub é o dela: a tarefa nasce no workspace, só nele.
+    const donoDe = (repo: string) => repos?.find((r) => r.repo?.toLowerCase() === repo.toLowerCase());
+    const locais =
+      pedido?.locais ??
+      [...new Map(dados.flatMap((d) => this.locaisSugeridos(projetoId, donoDe(d.issue.repo), d.issue)).map((l) => [`${l.projetoId ?? ''}:${l.noId}`, l])).values()].slice(0, 50);
+    const complexidade = pedido?.complexidade ?? complexidadeDoTamanho(campos.tamanho) ?? undefined;
+    const form = this.formulario(prim.issue, tipo, locais, complexidade, dados.slice(1).map((d) => d.issue));
+    const gerado = await this.tarefas.gerarPrompt(projetoId, form);
+    const origem: OrigemTarefa = {
+      tipo: 'github-issue',
+      repo: prim.issue.repo,
+      numero: prim.issue.numero,
+      url: prim.issue.url,
+      autor: prim.issue.autor,
+      // Uma issue de fora do repositório basta para pedir aprovação antes do agente rodar.
+      externa: dados.some((d) => issueExterna(d.issue.associacao, d.issue.repo, repos ? (donoDe(d.issue.repo)?.repo ?? null) : repoDoProjeto)),
+      aprovadaEm: null,
+    };
+    const repositorios = repos ? [...new Set(dados.map((d) => donoDe(d.issue.repo)!.repoId))] : [];
+    const criada = await this.tarefas.criar(
+      projetoId,
+      { ...form, prompt: gerado.prompt, campos, ...(repositorios.length ? { repositorios } : {}) },
+      origem,
+    );
+    const id = criada.tarefa.id;
+    if (quadro && ctx) {
+      for (const m of membros) this.ligarMembro(dono, quadro, ctx, id, m, itens, repos);
+      if (lidos) this.board.gravarCamposDoBoard(id, lidos.camposDoBoard);
+    }
+    return id;
+  }
+
+  /** Tarefa já importada: campos, campos só para ver e coluna vêm do board de novo, sem criar nada. */
+  private atualizar(
+    projetoId: string,
+    dono: string,
+    quadro: QuadroBoard,
+    ctx: ContextoBoard,
+    tarefaId: string,
+    unidade: Membro[],
+    itens: ItensPorIssue,
+    repos: RepoComGithub[] | null,
+  ): void {
+    const linhas = this.banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, tarefaId)).all();
+    const daTarefa = [...linhas.map((l) => ({ repo: l.repo, numero: l.numero, papel: l.papel })), ...unidade.filter((m) => !linhas.some((l) => chave(l.repo, l.numero) === chave(m.repo, m.numero)))];
+    // Uma issue só tem um board (v0.13): a que já está noutro fica nele.
+    const livres = daTarefa.filter((m) => {
+      const l = linhas.find((x) => chave(x.repo, x.numero) === chave(m.repo, m.numero));
+      return !l || !l.quadroId || l.quadroId === quadro.id;
+    });
+    const lidos = livres.map((m) => ({ m, item: itens.get(chave(m.repo, m.numero)) })).filter((x): x is { m: Membro; item: ItemProject } => !!x.item);
+    const prim = lidos.find((x) => x.m.papel === 'raiz') ?? lidos[0];
+    if (!prim) return;
+    const labels = [...new Set(lidos.flatMap((x) => x.item.issue.rotulos))].slice(0, 30);
+    const { campos, camposDoBoard } = camposDoItem(ctx, prim.item, labels);
+    this.tarefas.editarCampos(projetoId, tarefaId, campos, 'board');
+    this.board.gravarCamposDoBoard(tarefaId, camposDoBoard);
+    const colunaPrim = this.colunaDoItem(quadro, ctx, prim.item);
+    if (colunaPrim) this.quadros.mover(dono, tarefaId, { quadroId: quadro.id, colunaId: colunaPrim }, 'board');
+    for (const { m, item } of lidos) {
+      const existe = linhas.find((l) => chave(l.repo, l.numero) === chave(m.repo, m.numero));
+      const colunaId = this.colunaDoItem(quadro, ctx, item);
+      if (existe?.quadroId === quadro.id) {
+        const pontos = camposDoItem(ctx, item, []).campos.pontos;
+        this.banco
+          .update(tarefasIssues)
+          .set({ itemId: item.itemId, issueId: item.issue.issueId, pontos, colunaId, valores: JSON.stringify(item.valores), sincronizadaEm: new Date().toISOString() })
+          .where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.repo, existe.repo), eq(tarefasIssues.numero, existe.numero)))
+          .run();
+      } else this.ligarMembro(dono, quadro, ctx, tarefaId, m, itens, repos);
+    }
   }
 }

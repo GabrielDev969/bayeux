@@ -11,6 +11,7 @@ import {
   type PadraoBoard,
   type PermissoesBoard,
   type PropostaBoard,
+  type CampoLidoDoBoard,
   type QuadroBoard,
   type ResultadoLeituraBoard,
 } from '@bayeux/core';
@@ -21,6 +22,7 @@ import { colunas, quadros, tarefas, tarefasColunas, tarefasIssues } from '../ban
 import { ErroGithub, type ClienteGithub, type ItemProject, type ProjectLido } from '../git/github/cliente';
 import { GithubService } from '../git/github.service';
 import { WorkspacesService } from '../workspaces/workspaces.service';
+import { type ContextoBoard } from './campos-do-item';
 import { propor } from './proposta';
 import { QuadrosService } from './quadros.service';
 import { reposDoProjeto } from './repos';
@@ -206,6 +208,59 @@ export class BoardService {
     });
   }
 
+  /** Primeiro quadro do projeto (ou do workspace dele) ligado a um Project do GitHub; `null` sem board. */
+  quadroGithub(projetoId: string): QuadroBoard | null {
+    const dono = this.quadros.dono(projetoId);
+    const linha = this.banco.select({ id: quadros.id }).from(quadros).where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github'))).orderBy(asc(quadros.ordem)).get();
+    return linha ? this.quadros.obterQuadro(dono, linha.id) : null;
+  }
+
+  /** Como ler os itens do quadro: a correspondência dos campos e o campo Status. */
+  contextoDoQuadro(quadro: QuadroBoard): ContextoBoard {
+    const statusId = this.banco.select({ s: quadros.campoStatusId }).from(quadros).where(eq(quadros.id, quadro.id)).get()?.s ?? null;
+    return { project: quadro.project!, statusId, correspondencia: quadro.correspondencia, campos: quadro.campos };
+  }
+
+  /** Grava os campos do board sem correspondência (só para exibir) da tarefa. */
+  gravarCamposDoBoard(tarefaId: string, lista: CampoLidoDoBoard[]): void {
+    this.banco.update(tarefas).set({ camposDoBoard: JSON.stringify(lista) }).where(eq(tarefas.id, tarefaId)).run();
+  }
+
+  /**
+   * Liga o item do Project à tarefa: linha em `tarefas_issues` (com os valores lidos) e, havendo coluna, a coluna
+   * da tarefa no quadro. Uma linha que já existe só muda se for desta tarefa e estiver fora de qualquer quadro.
+   */
+  ligarItem(p: { dono: string; quadroId: string; tarefaId: string; repoId: string; item: ItemProject; colunaId: string | null; pontos: number | null; papel: 'filha' | 'raiz'; em?: string }): void {
+    const em = p.em ?? new Date().toISOString();
+    const valores = JSON.stringify(p.item.valores);
+    this.banco.transaction((tx) => {
+      tx.insert(tarefasIssues)
+        .values({
+          tarefaId: p.tarefaId,
+          projetoId: p.dono,
+          repo: p.item.issue.repo,
+          numero: p.item.issue.numero,
+          repoId: p.repoId,
+          url: p.item.issue.url,
+          issueId: p.item.issue.issueId,
+          itemId: p.item.itemId,
+          quadroId: p.quadroId,
+          pontos: p.pontos,
+          papel: p.papel,
+          colunaId: p.colunaId,
+          valores,
+          sincronizadaEm: em,
+        })
+        .onConflictDoUpdate({
+          target: [tarefasIssues.projetoId, tarefasIssues.repo, tarefasIssues.numero],
+          set: { quadroId: p.quadroId, itemId: p.item.itemId, colunaId: p.colunaId, valores, sincronizadaEm: em },
+          setWhere: and(eq(tarefasIssues.tarefaId, p.tarefaId), isNull(tarefasIssues.quadroId)),
+        })
+        .run();
+      if (p.colunaId) tx.insert(tarefasColunas).values({ tarefaId: p.tarefaId, quadroId: p.quadroId, colunaId: p.colunaId, mudadaEm: em, origem: 'board' }).onConflictDoNothing().run();
+    });
+  }
+
   // ── Internos ────────────────────────────────────────────────────────────────
 
   /**
@@ -298,32 +353,7 @@ export class BoardService {
         continue;
       }
       const pontos = campoPontos ? Number(item.valores[campoPontos]?.valor) : NaN;
-      this.banco.transaction((tx) => {
-        tx.insert(tarefasIssues)
-          .values({
-            tarefaId: l.id,
-            projetoId: dono,
-            repo: item.issue.repo,
-            numero: item.issue.numero,
-            repoId: repoDoProjeto.repoId,
-            url: item.issue.url,
-            issueId: item.issue.issueId,
-            itemId: item.itemId,
-            quadroId,
-            pontos: Number.isFinite(pontos) ? pontos : null,
-            papel: 'filha',
-            colunaId: coluna?.id ?? null,
-            valores: JSON.stringify(item.valores),
-            sincronizadaEm: em,
-          })
-          .onConflictDoUpdate({
-            target: [tarefasIssues.projetoId, tarefasIssues.repo, tarefasIssues.numero],
-            set: { quadroId, itemId: item.itemId, colunaId: coluna?.id ?? null, valores: JSON.stringify(item.valores), sincronizadaEm: em },
-            setWhere: and(eq(tarefasIssues.tarefaId, l.id), isNull(tarefasIssues.quadroId)),
-          })
-          .run();
-        if (coluna) tx.insert(tarefasColunas).values({ tarefaId: l.id, quadroId, colunaId: coluna.id, mudadaEm: em, origem: 'board' }).onConflictDoNothing().run();
-      });
+      this.ligarItem({ dono, quadroId, tarefaId: l.id, repoId: repoDoProjeto.repoId, item, colunaId: coluna?.id ?? null, pontos: Number.isFinite(pontos) ? pontos : null, papel: 'filha', em });
     }
     return [...emOutroBoard].map(([nome, n]) => `${n} issue(s) já estão ligadas ao board ${nome} e ficam nele.`);
   }

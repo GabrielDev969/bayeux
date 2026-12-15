@@ -317,7 +317,7 @@ export class GithubFalso {
       if (!i) return false;
       return termos.every(([k, v]) => {
         if (k === 'is') return v === 'open' ? !i.fechada : v === 'closed' ? !!i.fechada : true;
-        if (k === 'assignee') return (i.responsaveis ?? []).some((r) => r.toLowerCase() === v);
+        if (k === 'assignee') return (i.responsaveis ?? []).some((r) => r.toLowerCase() === (v === '@me' ? this.login.toLowerCase() : v));
         if (k === 'label') return i.labels.some((l) => l.toLowerCase() === v);
         if (k === 'milestone') return i.milestone?.toLowerCase() === v;
         if (k === 'type') return true;
@@ -516,7 +516,7 @@ export class GithubFalso {
       const passa = (i: IssueFalsa) =>
         termos.every(([k, v]) =>
           k === 'assignee'
-            ? (i.responsaveis ?? []).some((r) => r.toLowerCase() === v)
+            ? (i.responsaveis ?? []).some((r) => r.toLowerCase() === (v === '@me' ? this.login.toLowerCase() : v))
             : k === 'label'
               ? i.labels.some((l) => l.toLowerCase() === v)
               : k === 'milestone'

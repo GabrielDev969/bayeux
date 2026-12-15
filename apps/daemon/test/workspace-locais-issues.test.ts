@@ -185,7 +185,8 @@ describe('issues do workspace', () => {
       github.consultasProject = [];
       const todas = ListaPreviaIssues.parse((await http.get(`/projetos/${ws.id}/github/issues/previa`).query({ project: url }).set(amb.auth).expect(200)).body);
       expect(todas.issues).toHaveLength(10);
-      expect(github.consultasProject).toHaveLength(5);
+      // Cinco páginas de itens (e a leitura dos campos do Project, que não tem `q`).
+      expect(github.consultasProject.filter((c) => 'q' in c)).toHaveLength(5);
 
       // Status sem o Project não faz sentido.
       await http.get(`/projetos/${ws.id}/github/issues/previa`).query({ status: 'Ready' }).set(amb.auth).expect(400);
