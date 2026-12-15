@@ -729,3 +729,37 @@ export const tarefasIssues = sqliteTable(
     uniqueIndex('tarefas_issues_unica').on(t.projetoId, t.repo, t.numero),
   ],
 );
+
+// ── Processo de entrega (v0.14) ───────────────────────────────────────────────
+
+/** Cópia congelada do processo e andamento de cada tarefa. */
+export const tarefasProcesso = sqliteTable('tarefas_processo', {
+  tarefaId: text('tarefa_id')
+    .primaryKey()
+    .references(() => tarefas.id, { onDelete: 'cascade' }),
+  projetoId: text('projeto_id').notNull(),
+  /** JSON: `Processo` congelado quando a tarefa começou. */
+  processo: text('processo').notNull(),
+  padrao: integer('padrao', { mode: 'boolean' }).notNull(),
+  passoAtual: text('passo_atual'),
+  /** JSON: `AndamentoProcesso['passos']`. */
+  passos: text('passos').notNull(),
+  /** JSON: `{ em, assinatura }` da aprovação do usuário; `null` sem aprovação. */
+  aprovacao: text('aprovacao'),
+  criadoEm: text('criado_em').notNull(),
+  atualizadoEm: text('atualizado_em').notNull(),
+});
+
+/** Issues que o Bayeux já avisou (ou o usuário dispensou) por quadro. */
+export const issuesVistas = sqliteTable(
+  'issues_vistas',
+  {
+    quadroId: text('quadro_id')
+      .notNull()
+      .references(() => quadros.id, { onDelete: 'cascade' }),
+    repo: text('repo').notNull(),
+    numero: integer('numero').notNull(),
+    estado: text('estado', { enum: ['avisada', 'dispensada'] }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.quadroId, t.repo, t.numero] })],
+);

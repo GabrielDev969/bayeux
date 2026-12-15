@@ -25,6 +25,9 @@ export const CAMPOS_PASSO = ['responsavel', 'inicio', 'entrega', 'prioridade', '
 export const CampoPasso = z.enum(CAMPOS_PASSO);
 export type CampoPasso = z.infer<typeof CampoPasso>;
 
+/** Agente que roda uma skill do passo "agente" quando o passo não escolhe outro (registrado na Task 6). */
+export const AGENTE_EXECUTOR_SKILL = 'executor-de-skill';
+
 export const IdPasso = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'Use letras minúsculas, números e hífens (ex.: "codigo", "pegar-issue").');
 
 const camposDoPasso = {

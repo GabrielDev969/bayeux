@@ -16,6 +16,7 @@ import { GrafoModule } from './grafo/grafo.module';
 import { ImportacaoModule } from './importacao/importacao.module';
 import { InstrucoesModule } from './instrucoes/instrucoes.module';
 import { NotificacoesModule } from './notificacoes/notificacoes.module';
+import { ProcessoModule } from './processo/processo.module';
 import { QuadrosModule } from './quadros/quadros.module';
 import { ProjetosModule } from './projetos/projetos.module';
 import { SaudeController } from './saude/saude.controller';
@@ -29,7 +30,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, WorkspacesModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, DocsModule, TarefasModule, QuadrosModule, NotificacoesModule, GitModule, AgentesModule, ImportacaoModule],
+      imports: [BancoModule, EventosModule, ProvedorModule, ContasModule, UsoModule, ProjetosModule, WorkspacesModule, ConfiguracoesModule, GrafoModule, InstrucoesModule, BibliotecaModule, DocsModule, TarefasModule, QuadrosModule, NotificacoesModule, GitModule, AgentesModule, ImportacaoModule, ProcessoModule],
       controllers: [SaudeController],
       providers: [
         { provide: OPCOES_DAEMON, useValue: opcoes },

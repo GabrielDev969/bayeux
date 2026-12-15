@@ -1,0 +1,173 @@
+import { ConflictException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import {
+  AGENTE_EXECUTOR_SKILL,
+  AGENTE_UNICO,
+  AndamentoProcesso,
+  ID_EQUIPE_PADRAO,
+  MODELOS_EQUIPE,
+  PROCESSO_PADRAO,
+  Processo,
+  lerProcessoYaml,
+  processoParaYaml,
+  validarProcesso,
+  type ContextoProcesso,
+} from '@bayeux/core';
+import { asc, eq } from 'drizzle-orm';
+import { BANCO, type Banco } from '../banco/banco';
+import { colunas, quadros, tarefasProcesso } from '../banco/schema';
+import { apagar, gravar as gravarArquivo, lerTexto, listarArquivos, listarPastas } from '../comum/arquivos';
+import { FilaPorChave } from '../comum/fila';
+import { buscarProjeto, dadosDe, projetoQueGrava } from '../comum/projeto';
+import { EventosService } from '../eventos/eventos.service';
+import { AGENTES_EMBUTIDOS } from '../agentes/agentes-equipe';
+
+const ARQUIVO = 'processo.yaml';
+const ANTERIOR = '.processo-anterior.yaml';
+const NOME_ITEM = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export interface ProcessoDoProjeto {
+  processo: Processo;
+  padrao: boolean;
+  avisos: string[];
+  /** Preenchido na Task 8 (trechos das skills que conflitam com o processo). */
+  conflitos: never[];
+}
+
+/** Processo de entrega do projeto (`processo.yaml` em `<dados>`), a cópia congelada na tarefa e o andamento dos passos. */
+@Injectable()
+export class ProcessoService {
+  constructor(
+    @Inject(BANCO) private readonly banco: Banco,
+    private readonly eventos: EventosService,
+  ) {}
+
+  private readonly fila = new FilaPorChave();
+
+  /** Contexto da validação: o que o projeto tem (skills do projeto; agentes e equipes do projeto e embutidos). */
+  private async contexto(projetoId: string): Promise<ContextoProcesso> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
+    const nomes = async (pasta: string, ext: RegExp): Promise<string[]> =>
+      dados.raiz
+        ? (await listarArquivos(dados.raiz, `${dados.relativa}/${pasta}`, 1).catch(() => [] as string[]))
+            .map((a) => ext.exec(a)?.[1])
+            .filter((x): x is string => !!x && NOME_ITEM.test(x))
+        : [];
+    const skills = dados.raiz ? (await listarPastas(dados.raiz, `${dados.relativa}/skills`).catch(() => [] as string[])).filter((n) => NOME_ITEM.test(n)) : [];
+    const agentes = [...Object.keys(AGENTES_EMBUTIDOS), AGENTE_EXECUTOR_SKILL, ...(await nomes('agentes', /([^/]+)\.md$/))];
+    const equipes = [AGENTE_UNICO, ID_EQUIPE_PADRAO, ...Object.keys(MODELOS_EQUIPE), ...(await nomes('equipes', /([^/]+)\.yaml$/))];
+    return { skills: [...new Set(skills)], agentes: [...new Set(agentes)], equipes: [...new Set(equipes)], colunas: this.colunasDoQuadro(projetoId) };
+  }
+
+  /** Colunas do quadro do GitHub ligado ao projeto; `null` se não houver. */
+  private colunasDoQuadro(projetoId: string): string[] | null {
+    const quadro = this.banco.select().from(quadros).where(eq(quadros.projetoId, projetoId)).orderBy(asc(quadros.ordem)).all().find((q) => q.tipo === 'github');
+    if (!quadro) return null;
+    return this.banco.select().from(colunas).where(eq(colunas.quadroId, quadro.id)).orderBy(asc(colunas.ordem)).all().map((c) => c.nome);
+  }
+
+  /** Processo do projeto: o do arquivo, ou o padrão. Arquivo inválido: 422 com a mensagem da leitura. */
+  async doProjeto(projetoId: string): Promise<{ processo: Processo; padrao: boolean; caminho: string }> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
+    const caminho = `${dados.pasta}/${ARQUIVO}`;
+    const texto = await lerTexto(dados.pasta, ARQUIVO);
+    if (texto === null) return { processo: PROCESSO_PADRAO, padrao: true, caminho };
+    try {
+      return { processo: lerProcessoYaml(texto), padrao: false, caminho };
+    } catch (e) {
+      throw new UnprocessableEntityException({ mensagem: `processo.yaml inválido: ${(e as Error).message}` });
+    }
+  }
+
+  /** Resposta da rota GET: o processo, se é o padrão e os avisos do arquivo atual. */
+  async estado(projetoId: string): Promise<ProcessoDoProjeto> {
+    const { processo, padrao } = await this.doProjeto(projetoId);
+    const avisos = padrao ? [] : validarProcesso(processo, await this.contexto(projetoId)).avisos;
+    return { processo, padrao, avisos, conflitos: [] };
+  }
+
+  /** Valida e grava o `processo.yaml`, guardando a versão anterior para `desfazer`. */
+  async gravar(projetoId: string, p: Processo): Promise<{ processo: Processo; avisos: string[] }> {
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
+    const { erros, avisos } = validarProcesso(p, await this.contexto(projetoId));
+    if (erros.length) throw new UnprocessableEntityException({ mensagem: `O processo tem erros: ${erros.join(' ')}`, detalhes: { erros } });
+    await this.fila.rodar(projetoId, async () => {
+      const atual = await lerTexto(dados.pasta, ARQUIVO);
+      if (atual !== null) await gravarArquivo(dados.pasta, ANTERIOR, atual);
+      await gravarArquivo(dados.pasta, ARQUIVO, processoParaYaml(p));
+    });
+    return { processo: p, avisos };
+  }
+
+  /** Volta o `processo.yaml` para a versão guardada antes da última gravação. */
+  async desfazer(projetoId: string): Promise<void> {
+    const projeto = projetoQueGrava(this.banco, projetoId);
+    const dados = dadosDe(this.banco, projeto);
+    await this.fila.rodar(projetoId, async () => {
+      const anterior = await lerTexto(dados.pasta, ANTERIOR);
+      if (anterior === null) throw new ConflictException({ mensagem: 'Não há versão anterior do processo para voltar.' });
+      await gravarArquivo(dados.pasta, ARQUIVO, anterior);
+      await apagar(dados.pasta, ANTERIOR, '.');
+    });
+  }
+
+  /** Congela o processo atual do projeto na tarefa (uma vez só: chamar de novo devolve o que já está). */
+  async congelar(projetoId: string, tarefaId: string): Promise<AndamentoProcesso> {
+    const existente = this.andamento(tarefaId);
+    if (existente) return existente;
+    let lido: { processo: Processo; padrao: boolean };
+    try {
+      lido = await this.doProjeto(projetoId);
+    } catch (e) {
+      if (e instanceof UnprocessableEntityException) throw new ConflictException({ mensagem: (e.getResponse() as { mensagem: string }).mensagem });
+      throw e;
+    }
+    const agora = new Date().toISOString();
+    const passos = lido.processo.passos.map((s) => ({ id: s.id, estado: 'pendente' as const, rodadas: 0, iniciadoEm: null, terminadoEm: null, aviso: null }));
+    this.banco
+      .insert(tarefasProcesso)
+      .values({
+        tarefaId,
+        projetoId,
+        processo: JSON.stringify(lido.processo),
+        padrao: lido.padrao,
+        passoAtual: null,
+        passos: JSON.stringify(passos),
+        aprovacao: null,
+        criadoEm: agora,
+        atualizadoEm: agora,
+      })
+      .run();
+    return { processo: lido.processo, padrao: lido.padrao, passoAtual: null, passos };
+  }
+
+  /** Andamento da tarefa; `null` se o processo ainda não foi congelado. */
+  andamento(tarefaId: string): AndamentoProcesso | null {
+    const l = this.banco.select().from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
+    if (!l) return null;
+    return AndamentoProcesso.parse({ processo: JSON.parse(l.processo), padrao: l.padrao, passoAtual: l.passoAtual, passos: JSON.parse(l.passos) });
+  }
+
+  /** Muda um passo do andamento, guarda o passo atual e avisa a tela (`tarefa.processo`). */
+  marcar(tarefaId: string, passoId: string, mudanca: Partial<AndamentoProcesso['passos'][number]>): AndamentoProcesso {
+    const l = this.banco.select().from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
+    const atual = this.andamento(tarefaId);
+    if (!l || !atual) throw new NotFoundException({ mensagem: 'Esta tarefa ainda não tem processo de entrega.' });
+    const i = atual.passos.findIndex((p) => p.id === passoId);
+    if (i < 0) throw new NotFoundException({ mensagem: `O passo "${passoId}" não existe no processo desta tarefa.` });
+    const { id: _id, ...resto } = mudanca;
+    const passos = atual.passos.map((p, n) => (n === i ? { ...p, ...resto } : p));
+    const estado = passos[i]!.estado;
+    const passoAtual = ['rodando', 'aguardando-usuario', 'esperando-gatilho'].includes(estado) ? passoId : atual.passoAtual === passoId ? null : atual.passoAtual;
+    const novo = AndamentoProcesso.parse({ ...atual, passoAtual, passos });
+    this.banco
+      .update(tarefasProcesso)
+      .set({ passos: JSON.stringify(novo.passos), passoAtual, atualizadoEm: new Date().toISOString() })
+      .where(eq(tarefasProcesso.tarefaId, tarefaId))
+      .run();
+    this.eventos.emitir({ tipo: 'tarefa.processo', projetoId: l.projetoId, tarefaId, andamento: novo });
+    return novo;
+  }
+}
