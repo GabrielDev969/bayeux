@@ -9,6 +9,7 @@ import { BANCO, type Banco } from '../src/banco/banco';
 import { tarefas } from '../src/banco/schema';
 import { propor } from '../src/quadros/proposta';
 import { QuadrosService } from '../src/quadros/quadros.service';
+import { SincronizacaoBoardService } from '../src/quadros/sincronizacao.service';
 import { TarefasService } from '../src/tarefas/tarefas.service';
 import { IssuesService } from '../src/git/issues.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
@@ -52,6 +53,13 @@ afterEach(async () => {
 
 const banco = (): Banco => amb.app.get(BANCO);
 const quadrosSvc = (): QuadrosService => amb.app.get(QuadrosService);
+/** Espera a coluna e a escrita no board (que rodam na fila da tarefa) acabarem. */
+async function esperarEscrita() {
+  for (let i = 0; i < 3; i++) {
+    await quadrosSvc().aguardar();
+    await amb.app.get(SincronizacaoBoardService).aguardar();
+  }
+}
 const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!;
 
 function issueNoBoard(numero: number, status: string, titulo = `Issue ${numero}`) {
@@ -125,6 +133,9 @@ describe('ligar', () => {
     expect(quadro.configurado).toBe(false);
     expect(quadro.nome).toBe(board.titulo);
     await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'In progress').id }).expect(200);
+    // A tarefa está ligada à issue do board: só não escreve porque o board não foi configurado.
+    await esperarEscrita();
+    expect((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body.tarefa.issues[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
     expect(github.mutacoes).toEqual([]);
     await http.post(`/projetos/${projetoId}/board`).set(amb.auth).send({ link: LINK }).expect(409);
   });
@@ -152,6 +163,10 @@ describe('ligar', () => {
     const p = await http.get(`/projetos/${projetoId}/board/${quadro.id}/proposta`).set(amb.auth).expect(200);
     await http.put(`/projetos/${projetoId}/board/${quadro.id}/configuracao`).set(amb.auth).send(p.body).expect(200);
     await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/coluna`).set(amb.auth).send({ quadroId: quadro.id, colunaId: colunaNomeada(quadro, 'Done').id }).expect(200);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P0' }).expect(200);
+    // Configurado e com a tarefa ligada: só não escreve porque o token não tem `project`.
+    await esperarEscrita();
+    expect((await http.get(`/projetos/${projetoId}/tarefas/${t.id}`).set(amb.auth).expect(200)).body.tarefa.issues[0]).toMatchObject({ itemId: 'it-7', quadroId: quadro.id });
     expect(github.mutacoes).toEqual([]);
     const q = (await listar()).find((x) => x.id === quadro.id)!;
     expect(q.configurado).toBe(true);

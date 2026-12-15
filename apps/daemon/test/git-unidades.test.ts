@@ -98,20 +98,21 @@ describe('PR', () => {
         '# Entrega T-003 — 2026-12-13\n\nMudei o checkout.\n\n## Critérios de aceite\n\n- [x] ok',
       execucao: '# Execução\n\nAlterei src/a.ts.',
       revisao: null,
-      fecha: 42,
+      fecha: [42],
     });
     expect(corpo).toContain('Tarefa **T-003**');
     expect(corpo).toContain('## Entrega\n\nMudei o checkout.');
     expect(corpo).toContain('## Execução\n\nAlterei src/a.ts.');
     expect(corpo).not.toContain('## Revisão');
     expect(corpo).toMatch(/Closes #42$/);
+    expect(corpoDoPr({ codigo: 'T-003', entrega: null, execucao: null, revisao: null, fecha: [10, 12] })).toMatch(/Closes #10\nCloses #12$/);
     expect(
       corpoDoPr({
         codigo: 'T-1',
         entrega: null,
         execucao: 'x'.repeat(10_000),
         revisao: null,
-        fecha: null,
+        fecha: [],
       }).length,
     ).toBeLessThan(3200);
   });
@@ -122,7 +123,7 @@ describe('PR', () => {
       entrega: null,
       execucao: null,
       revisao: null,
-      fecha: 7,
+      fecha: [7],
       vinculados: [{ repo: 'dono/front', numero: 12 }],
     });
     expect(corpo).toContain('Parte de: tarefa **T-004**, junto com dono/front#12.');

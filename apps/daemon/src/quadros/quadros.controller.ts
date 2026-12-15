@@ -1,16 +1,17 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
-import { ConfigurarBoard, EnviarAoGithub, type PreviaEnvio, type ResultadoEnvio, CriarColuna, LigarBoard, type PropostaBoard, type ResultadoLeituraBoard, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
+import { ConfigurarBoard, EnviarAoGithub, type PreviaEnvio, type ResultadoEnvio, CriarColuna, LigarBoard, type PropostaBoard, type ResultadoLeituraBoard, EditarColuna, MoverColuna, TirarColuna, type Coluna, type ListaQuadros, type QuadroBoard, type ResultadoSincronizacaoBoard, type TarefaDetalhe } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
 import { BoardService } from './board.service';
 import { EnvioService } from './envio.service';
 import { QuadrosService } from './quadros.service';
+import { SincronizacaoBoardService } from './sincronizacao.service';
 
 @ApiBearerAuth()
 @Controller('projetos/:id')
 export class QuadrosController {
-  constructor(private readonly quadros: QuadrosService, private readonly board: BoardService, private readonly envio: EnvioService) {}
+  constructor(private readonly quadros: QuadrosService, private readonly board: BoardService, private readonly envio: EnvioService, private readonly sincronizacao: SincronizacaoBoardService) {}
 
   @Get('quadros')
   @ApiOperation({ summary: 'Quadros do projeto (o local "Só no Bayeux" e os do GitHub) com as colunas; o repositório de um workspace usa os do workspace' })
@@ -51,6 +52,13 @@ export class QuadrosController {
   @ApiBody({ schema: esquemaOpenApi(LigarBoard) })
   ligar(@Param('id') id: string, @Body(new ZodPipe(LigarBoard)) corpo: z.infer<typeof LigarBoard>): Promise<ResultadoLeituraBoard> {
     return this.board.ligar(id, corpo);
+  }
+
+  @Post('board/sincronizar')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Lê agora as issues ligadas nos boards do projeto e traz o que mudou lá (coluna e campos, sem mexer no estado interno); a tela chama ao focar a janela' })
+  async sincronizar(@Param('id') id: string): Promise<ResultadoSincronizacaoBoard> {
+    return { mudadas: await this.sincronizacao.verificar(id) };
   }
 
   @Get('board/:quadroId/proposta')

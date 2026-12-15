@@ -9,12 +9,12 @@ import { GithubService } from '../git/github.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { WorkspacesService } from '../workspaces/workspaces.service';
 import { BoardService } from './board.service';
+import { destinoDaEscrita, escreverCampoDoItem, lerValores, statusDaColuna } from './escrita';
 import { QuadrosService } from './quadros.service';
 import { reposDoProjeto, type RepoDoProjeto } from './repos';
 
 type LinhaIssue = typeof tarefasIssues.$inferSelect;
 type Faltam = ResultadoEnvio['faltam'];
-type Valores = Record<string, { valor: string | null; atualizadoEm: string }>;
 
 const LIMITE_CORPO = 60000;
 const JA_EXISTE = /duplicat|already/i;
@@ -167,12 +167,11 @@ export class EnvioService {
   }
 
   private async executar(dono: string, tarefa: Tarefa, quadro: QuadroBoard, corpo: EnviarAoGithub, itens: ItemDeEnvio[], cliente: ClienteGithub): Promise<ResultadoEnvio> {
-    const linhaQuadro = this.banco.select().from(quadros).where(eq(quadros.id, quadro.id)).get()!;
-    const campoStatus = quadro.campos.find((c) => c.id === linhaQuadro.campoStatusId) ?? quadro.campos.find((c) => c.nome === 'Status');
+    const { projectId, campoStatus } = destinoDaEscrita(this.banco, quadro);
     const criadas: ResultadoEnvio['criadas'] = [];
     const faltam: Faltam = [];
     for (const item of itens) {
-      await this.enviarUma({ dono, tarefa, quadro, projectId: linhaQuadro.projectNodeId!, campoStatus, colunaId: corpo.colunaId, item, cliente, criadas, faltam });
+      await this.enviarUma({ dono, tarefa, quadro, projectId: projectId!, campoStatus, colunaId: corpo.colunaId, item, cliente, criadas, faltam });
     }
     if (corpo.raiz) await this.ligarSubIssues(dono, tarefa.id, itens, cliente, faltam);
     const noQuadro = this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.tarefaId, tarefa.id), eq(tarefasIssues.quadroId, quadro.id))).all();
@@ -237,7 +236,6 @@ export class EnvioService {
       falha('project', new Error(`já está no board ${outro} (uma issue, um board)`));
       return;
     }
-    const atual = (): LinhaIssue => this.banco.select().from(tarefasIssues).where(and(eq(tarefasIssues.tarefaId, p.tarefa.id), eq(tarefasIssues.repo, linha!.repo), eq(tarefasIssues.numero, linha!.numero))).get()!;
     const gravar = (mudancas: Partial<LinhaIssue>) =>
       this.banco.update(tarefasIssues).set(mudancas).where(and(eq(tarefasIssues.tarefaId, p.tarefa.id), eq(tarefasIssues.repo, linha!.repo), eq(tarefasIssues.numero, linha!.numero))).run();
     let itemId = linha.itemId;
@@ -250,21 +248,18 @@ export class EnvioService {
         return;
       }
     }
-    const valores = JSON.parse(atual().valores) as Valores;
+    const chave = { tarefaId: p.tarefa.id, repo: linha.repo, numero: linha.numero };
+    const valores = lerValores(this.banco, chave);
     const coluna = p.quadro.colunas.find((c) => c.id === p.colunaId)!;
-    // O Status vai pela opção da coluna (não pelo nome, que pode ter mudado no GitHub).
-    const nomeDoStatus = p.campoStatus?.opcoes.find((o) => o.id === coluna.opcaoId)?.nome ?? coluna.nome;
-    for (const [campo, valor] of this.camposDe(p.tarefa.campos, p.quadro, p.campoStatus, nomeDoStatus, item.pontos)) {
+    for (const [campo, valor] of this.camposDe(p.tarefa.campos, p.quadro, p.campoStatus, statusDaColuna(p.campoStatus, coluna), item.pontos)) {
       // Só pula o que o GitHub já tem igual; mudou a coluna ou o campo, escreve de novo.
       if (valores[campo.id]?.valor === String(valor)) continue;
       try {
-        await p.cliente.atualizarCampo(p.projectId, itemId, campo, valor);
+        await escreverCampoDoItem({ banco: this.banco, cliente: p.cliente, projectId: p.projectId, itemId, chave, campo, valor });
       } catch (erro) {
         falha('campos', erro);
         return;
       }
-      valores[campo.id] = { valor: String(valor), atualizadoEm: new Date().toISOString() };
-      gravar({ valores: JSON.stringify(valores), sincronizadaEm: new Date().toISOString() });
     }
     gravar({ colunaId: p.colunaId });
   }

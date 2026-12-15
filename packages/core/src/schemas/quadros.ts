@@ -227,3 +227,7 @@ export const ResultadoEnvio = z.object({
   faltam: z.array(z.object({ repo: z.string(), etapa: z.enum(['issue', 'project', 'campos', 'sub-issue']), erro: z.string() })),
 });
 export type ResultadoEnvio = z.infer<typeof ResultadoEnvio>;
+
+/** `POST /projetos/:id/board/sincronizar`: quantas tarefas mudaram pelo que veio do board. */
+export const ResultadoSincronizacaoBoard = z.object({ mudadas: z.number().int().nonnegative() });
+export type ResultadoSincronizacaoBoard = z.infer<typeof ResultadoSincronizacaoBoard>;

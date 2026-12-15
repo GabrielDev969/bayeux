@@ -1,0 +1,322 @@
+import { ListaQuadros, TarefaDetalhe, type Evento, type QuadroBoard, type Tarefa } from '@bayeux/core';
+import { FakeProvider } from '@bayeux/providers';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { EventosService } from '../src/eventos/eventos.service';
+import { QuadrosService } from '../src/quadros/quadros.service';
+import { SincronizacaoBoardService } from '../src/quadros/sincronizacao.service';
+import { TarefasService } from '../src/tarefas/tarefas.service';
+import { criarAmbiente, type Ambiente } from './ajudantes';
+import { boardDoPainel, GithubFalso, type ProjectFalso } from './github-falso';
+import { git, montarWorkspace } from './workspace-ajudantes';
+
+/** Dois sentidos (v0.13): Bayeux → board pela fila da tarefa, board → Bayeux pelo polling, sem eco. */
+
+const github = new GithubFalso();
+let amb: Ambiente;
+let http: ReturnType<typeof request>;
+let fake: FakeProvider;
+let projetoId: string;
+let board: ProjectFalso;
+let eventos: Evento[];
+const REPO = 'GroupWave-Painel-3-0/painel';
+const LINK = 'https://github.com/orgs/GroupWave-Painel-3-0/projects/1';
+const antes = '2026-12-10T10:00:00Z';
+
+beforeAll(async () => {
+  await github.iniciar();
+  process.env.BAYEUX_GITHUB_API = github.url;
+  process.env.BAYEUX_BOARD_INTERVALO_MS = '0';
+  process.env.BAYEUX_BOARD_ESPERA_MS = '0';
+});
+afterAll(async () => {
+  await github.parar();
+  for (const k of ['BAYEUX_GITHUB_API', 'BAYEUX_BOARD_INTERVALO_MS', 'BAYEUX_BOARD_ESPERA_MS']) delete process.env[k];
+});
+beforeEach(async () => {
+  github.issues = [];
+  github.projects = [];
+  github.mutacoes = [];
+  github.escopos = null;
+  github.milestones = [];
+  github.modelos = [];
+  board = boardDoPainel(github);
+  fake = new FakeProvider();
+  amb = await criarAmbiente({ provedor: fake });
+  http = request(amb.app.getHttpServer());
+  eventos = [];
+  amb.app.get(EventosService).ouvir((e) => eventos.push(e));
+  const dir = join(amb.dirProjetos, 'painel');
+  await mkdir(dir);
+  projetoId = (await http.post('/projetos/abrir').set(amb.auth).send({ caminho: dir }).expect(200)).body.projeto.id;
+  await http.post('/github/token').set(amb.auth).send({ token: github.token }).expect(200);
+});
+afterEach(async () => {
+  await amb.fechar();
+});
+
+const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!;
+const v = (valor: string, atualizadoEm = antes) => ({ valor, atualizadoEm });
+const colunaNomeada = (q: QuadroBoard, nome: string) => q.colunas.find((c) => c.nome === nome)!;
+const sinc = (): SincronizacaoBoardService => amb.app.get(SincronizacaoBoardService);
+const item = (numero: number) => board.itens.find((i) => i.numero === numero)!;
+const escritasDeStatus = (itemId?: string) =>
+  github.mutacoes.filter((m) => m.nome === 'AtualizarCampo' && m.variaveis.fieldId === campo('Status').id && (!itemId || m.variaveis.itemId === itemId));
+
+/** Espera as reações aos eventos (coluna pela orquestração e escrita no board) acabarem. */
+async function esperar(): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    await amb.app.get(QuadrosService).aguardar();
+    await sinc().aguardar();
+  }
+}
+
+function issueNoBoard(repo: string, numero: number, status: string, campos: Record<string, string> = {}) {
+  github.issues.push({ repo, number: numero, title: `Issue ${numero}`, body: 'corpo', autor: 'ana', associacao: 'MEMBER', labels: [] });
+  const valores: Record<string, { valor: string; atualizadoEm: string }> = { [campo('Status').id]: v(status) };
+  for (const [nome, valor] of Object.entries(campos)) valores[campo(nome).id] = v(valor);
+  board.itens.push({ itemId: `it-${numero}`, repo, numero, valores, atualizadoPor: null });
+}
+
+async function ligar(id = projetoId): Promise<QuadroBoard> {
+  await http.post(`/projetos/${id}/board`).set(amb.auth).send({ link: LINK }).expect(201);
+  const lista = async () => ListaQuadros.parse((await http.get(`/projetos/${id}/quadros`).set(amb.auth).expect(200)).body).quadros.find((q) => q.tipo === 'github')!;
+  const q = await lista();
+  const proposta = (await http.get(`/projetos/${id}/board/${q.id}/proposta`).set(amb.auth).expect(200)).body;
+  await http.put(`/projetos/${id}/board/${q.id}/configuracao`).set(amb.auth).send(proposta).expect(200);
+  return lista();
+}
+
+async function importar(id: string, issues: { repo: string; numero: number }[], extra: Record<string, unknown> = {}): Promise<Tarefa> {
+  const r = await http.post(`/projetos/${id}/github/issues/importar`).set(amb.auth).send({ issues, ...extra }).expect(201);
+  await esperar();
+  return TarefaDetalhe.parse(r.body[0]).tarefa;
+}
+
+async function ler(id: string, tarefaId: string): Promise<Tarefa> {
+  return TarefaDetalhe.parse((await http.get(`/projetos/${id}/tarefas/${tarefaId}`).set(amb.auth).expect(200)).body).tarefa;
+}
+
+async function arrastar(id: string, tarefaId: string, q: QuadroBoard, nome: string): Promise<void> {
+  await http.patch(`/projetos/${id}/tarefas/${tarefaId}/coluna`).set(amb.auth).send({ quadroId: q.id, colunaId: colunaNomeada(q, nome).id }).expect(200);
+  await esperar();
+}
+
+async function sincronizar(id = projetoId): Promise<number> {
+  const { body } = await http.post(`/projetos/${id}/board/sincronizar`).set(amb.auth).expect(200);
+  await esperar();
+  return (body as { mudadas: number }).mudadas;
+}
+
+const colunaEm = (t: Tarefa, q: QuadroBoard) => t.colunas.find((c) => c.quadroId === q.id)!;
+const daqui = (n: number) => new Date(Date.now() + n).toISOString();
+
+describe('Bayeux → board', () => {
+  it('mover no Bayeux muda a coluna no board', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    expect(github.mutacoes).toEqual([]);
+    await arrastar(projetoId, t.id, q, 'In review');
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([{ singleSelectOptionId: 'st-in-review' }]);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
+    // Já escrito: o polling não traz de volta (o valor gravado é o do board).
+    expect(await sincronizar()).toBe(0);
+  });
+
+  it('orquestração escreve pelo destino', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const tarefas = amb.app.get(TarefasService);
+    await tarefas.mudarStatus(projetoId, t.id, 'estudando', 'agente');
+    await esperar();
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress');
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'In progress').id);
+    // Aprovado e PR aberto: o destino de `pronto` no PainelWave é In review.
+    await tarefas.mudarStatus(projetoId, t.id, 'pronto', 'usuario');
+    await esperar();
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In review');
+    expect(escritasDeStatus('it-1').map((m) => m.variaveis.valor)).toEqual([{ singleSelectOptionId: 'st-in-progress' }, { singleSelectOptionId: 'st-in-review' }]);
+  });
+
+  it('campos mudados no Bayeux vão ao board', async () => {
+    issueNoBoard(REPO, 1, 'Ready', { Priority: 'P1' });
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P2', entrega: '2026-12-30' }).expect(200);
+    await esperar();
+    expect(item(1).valores[campo('Priority').id]!.valor).toBe('P2');
+    expect(item(1).valores[campo('Target date').id]!.valor).toBe('2026-12-30');
+    expect(await sincronizar()).toBe(0);
+  });
+});
+
+describe('labels', () => {
+  it('labels vão à issue e voltam dela, sem inventar label', async () => {
+    github.labels = new Set(['bug', 'api']);
+    issueNoBoard(REPO, 1, 'Ready');
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    // A 1ª leitura guarda os labels vistos na issue.
+    expect(await sincronizar()).toBe(0);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ labels: ['bug', 'inventada'] }).expect(200);
+    await esperar();
+    expect(github.issues[0]!.labels).toEqual(['bug']);
+    expect(await sincronizar()).toBe(0);
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ labels: ['api'] }).expect(200);
+    await esperar();
+    expect(github.issues[0]!.labels).toEqual(['api']);
+    // Mudou na issue: volta para a tarefa.
+    github.issues[0]!.labels = ['api', 'bug'];
+    expect(await sincronizar()).toBe(1);
+    expect((await ler(projetoId, t.id)).campos.labels).toEqual(['api', 'bug']);
+  });
+});
+
+describe('board → Bayeux', () => {
+  it('mudar no board muda no Bayeux, sem eco e sem iniciar nada', async () => {
+    issueNoBoard(REPO, 1, 'Ready', { Priority: 'P1' });
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const mutacoesAntes = github.mutacoes.length;
+    item(1).valores[campo('Status').id] = v('In progress', daqui(0));
+    item(1).valores[campo('Priority').id] = v('P0', daqui(0));
+    item(1).atualizadoPor = 'maria';
+
+    expect(await sincronizar()).toBe(1);
+    const depois = await ler(projetoId, t.id);
+    expect(colunaEm(depois, q)).toMatchObject({ colunaId: colunaNomeada(q, 'In progress').id, origem: 'board' });
+    expect(depois.campos.prioridade).toBe('P0');
+    expect(depois.status).toBe('na-fila');
+    const doBoard = eventos.filter((e) => e.tipo === 'tarefa.board');
+    expect(doBoard).toHaveLength(1);
+    expect(doBoard[0]).toMatchObject({ tarefaId: t.id, quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id, por: 'maria' });
+    expect(fake.chamadas).toHaveLength(0);
+    expect(fake.opcoesRecebidas).toHaveLength(0);
+    expect(github.mutacoes).toHaveLength(mutacoesAntes);
+    expect(await sincronizar()).toBe(0);
+  });
+
+  it('leitura antiga não desfaz o que o Bayeux acabou de escrever', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    // O polling lê o item (ainda Ready) e, antes de aplicar, o Bayeux escreve In progress.
+    const s = sinc() as unknown as { aplicarDoBoard: (...a: unknown[]) => boolean };
+    const lidoEm = new Date(Date.now() - 1000).toISOString();
+    await arrastar(projetoId, t.id, q, 'In progress');
+    const antigo = { ...item(1), valores: { [campo('Status').id]: v('Ready') } };
+    const itemProject = { itemId: 'it-1', issue: { repo: REPO, numero: 1, rotulos: [] }, valores: antigo.valores, atualizadoPor: null };
+    const mudou = s.aplicarDoBoard(projetoId, t.id, q, new Map([['it-1', itemProject]]), lidoEm);
+    expect(mudou).toBe(false);
+    expect(colunaEm(await ler(projetoId, t.id), q).colunaId).toBe(colunaNomeada(q, 'In progress').id);
+  });
+
+  it('issue fechada segue o Status do board', async () => {
+    issueNoBoard(REPO, 1, 'In review');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    github.issues[0]!.fechada = true;
+    item(1).valores[campo('Status').id] = v('Done', daqui(0));
+    expect(await sincronizar()).toBe(1);
+    const depois = await ler(projetoId, t.id);
+    expect(colunaEm(depois, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
+    expect(depois.status).toBe(t.status);
+    expect(github.mutacoes).toEqual([]);
+  });
+
+  it('issue não ligada nunca recebe escrita', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    issueNoBoard(REPO, 2, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    item(2).valores[campo('Status').id] = v('Done', daqui(0));
+    expect(await sincronizar()).toBe(0);
+    await arrastar(projetoId, t.id, q, 'In progress');
+    await http.patch(`/projetos/${projetoId}/tarefas/${t.id}/campos`).set(amb.auth).send({ prioridade: 'P0' }).expect(200);
+    await esperar();
+    expect(escritasDeStatus('it-1')).toHaveLength(1);
+    expect(github.mutacoes.filter((m) => m.variaveis.itemId === 'it-2')).toEqual([]);
+    expect(item(2).valores[campo('Status').id]!.valor).toBe('Done');
+  });
+});
+
+describe('conflito', () => {
+  it('conflito: vale a mais recente', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    issueNoBoard(REPO, 2, 'Ready');
+    const q = await ligar();
+    const [t1] = [await importar(projetoId, [{ repo: REPO, numero: 1 }])];
+    const t2 = await importar(projetoId, [{ repo: REPO, numero: 2 }]);
+
+    // O board mudou depois da mudança do Bayeux: fica a do board, sem escrever.
+    item(1).valores[campo('Status').id] = v('Done', daqui(60_000));
+    await arrastar(projetoId, t1!.id, q, 'In review');
+    const a = await ler(projetoId, t1!.id);
+    expect(colunaEm(a, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
+    expect(a.avisoBoard).toBe('O board mudou também; ficou Done.');
+    expect(escritasDeStatus('it-1')).toEqual([]);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('Done');
+
+    // O board mudou antes (e o polling ainda não viu): o Bayeux escreve e avisa.
+    item(2).valores[campo('Status').id] = v('Blocked', daqui(-60_000));
+    await arrastar(projetoId, t2.id, q, 'In review');
+    const b = await ler(projetoId, t2.id);
+    expect(colunaEm(b, q).colunaId).toBe(colunaNomeada(q, 'In review').id);
+    expect(b.avisoBoard).toBe('O board mudou também; ficou In review.');
+    expect(item(2).valores[campo('Status').id]!.valor).toBe('In review');
+  });
+
+  it('erro ao escrever: tenta de novo e avisa', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    board.podeEscrever = false;
+    await arrastar(projetoId, t.id, q, 'In progress');
+    expect(escritasDeStatus('it-1').length).toBeGreaterThan(1);
+    const depois = await ler(projetoId, t.id);
+    expect(depois.avisoBoard).toMatch(/^Não consegui atualizar o board: /);
+  });
+});
+
+describe('várias issues', () => {
+  let tmp: string;
+  const BACK = 'dono/wave-backend';
+  const FRONT = 'dono/wave-front';
+  afterEach(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  it('duas issues em colunas diferentes', async () => {
+    tmp = await mkdtemp(join(tmpdir(), 'bayeux bs '));
+    const ws = await montarWorkspace(http, amb, tmp);
+    git(ws.api, 'config', 'bayeux.github', BACK);
+    git(ws.web, 'config', 'bayeux.github', FRONT);
+    issueNoBoard(BACK, 10, 'Ready');
+    issueNoBoard(FRONT, 11, 'Ready');
+    const q = await ligar(ws.id);
+    const grupo = [{ repo: BACK, numero: 10 }, { repo: FRONT, numero: 11 }];
+    const t = await importar(ws.id, grupo, { juntar: [grupo] });
+    expect(t.issues).toHaveLength(2);
+
+    item(10).valores[campo('Status').id] = v('Done', daqui(0));
+    item(11).valores[campo('Status').id] = v('In progress', daqui(-30_000));
+    expect(await sincronizar(ws.id)).toBe(1);
+    const depois = await ler(ws.id, t.id);
+    const col = colunaEm(depois, q);
+    expect(col.colunaId).toBe(colunaNomeada(q, 'Done').id);
+    const porRepo = Object.fromEntries(col.porRepositorio.map((p) => [p.repoId, p.colunaId]));
+    const repoDe = (repo: string) => depois.issues.find((i) => i.repo === repo)!.repoId;
+    expect(porRepo).toEqual({ [repoDe(BACK)]: colunaNomeada(q, 'Done').id, [repoDe(FRONT)]: colunaNomeada(q, 'In progress').id });
+
+    await arrastar(ws.id, t.id, q, 'Ready');
+    expect(escritasDeStatus().map((m) => m.variaveis.itemId).sort()).toEqual(['it-10', 'it-11']);
+    expect(item(10).valores[campo('Status').id]!.valor).toBe('Ready');
+    expect(item(11).valores[campo('Status').id]!.valor).toBe('Ready');
+    expect(colunaEm(await ler(ws.id, t.id), q).porRepositorio).toEqual([]);
+  });
+});
