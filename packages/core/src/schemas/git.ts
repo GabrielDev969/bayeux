@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AchadoInjecao } from './docs.js';
-import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
+import { CamposTarefa, Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
 
 /**
  * Git e GitHub (v0.9): branch e worktree por tarefa, PR depois da aprovação do usuário, CI por
@@ -500,38 +500,86 @@ export type ResultadoTesteNotificacao = z.infer<typeof ResultadoTesteNotificacao
 
 // ── Issues como tarefas ─────────────────────────────────────────────────────
 
-/** `https://github.com/orgs/<org>/projects/<n>[/views/...]` (ou `users/<login>`) vira `<dono>/<n>`; o resto fica igual. */
-export function projectDoLink(valor: string): string {
-  const m =
-    /^https?:\/\/(?:www\.)?github\.com\/(?:orgs|users)\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/projects\/(\d{1,6})(?:[/?#].*)?$/i.exec(
-      valor.trim(),
-    );
-  return m ? `${m[1]}/${m[2]}` : valor;
+export interface LinkDoProject {
+  /** `dono/número`. */
+  project: string;
+  /** Número da visão (`/views/<v>`), se o link for de uma. */
+  visao: number | null;
+  /** `filterQuery` do link (já decodificado), se tiver. */
+  filterQuery: string | null;
 }
 
-export const FiltroIssues = z.object({
+/** Lê o link do navegador `orgs|users/<x>/projects/<n>[/views/<v>][?filterQuery=...]`; `null` se não for um link de Project. */
+export function lerLinkDoProject(valor: string): LinkDoProject | null {
+  const m =
+    /^https?:\/\/(?:www\.)?github\.com\/(?:orgs|users)\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/projects\/(\d{1,6})(?:\/views\/(\d{1,6}))?([/?#].*)?$/i.exec(
+      valor.trim(),
+    );
+  if (!m) return null;
+  let filterQuery: string | null = null;
+  const consulta = /[?&]filterQuery=([^&#]*)/.exec(m[4] ?? '');
+  if (consulta) {
+    try {
+      filterQuery = decodeURIComponent(consulta[1]!.replace(/\+/g, ' ')) || null;
+    } catch {
+      filterQuery = null;
+    }
+  }
+  return { project: `${m[1]}/${m[2]}`, visao: m[3] ? Number(m[3]) : null, filterQuery };
+}
+
+/** `https://github.com/orgs/<org>/projects/<n>[/views/...]` (ou `users/<login>`) vira `<dono>/<n>`; o resto fica igual. */
+export function projectDoLink(valor: string): string {
+  return lerLinkDoProject(valor)?.project ?? valor;
+}
+
+const FiltroIssuesCampos = z.object({
   label: z.string().trim().max(100).optional(),
   milestone: z.string().trim().max(100).optional(),
   /** Login do responsável (`assignee`). */
   responsavel: z.string().trim().max(100).optional(),
   /** Valor do campo Status do board (ex.: Ready); só com o GitHub Project. */
   status: z.string().trim().max(100).optional(),
+  /** Número da visão do board; a busca usa o filtro dela. */
+  visao: z.number().int().positive().optional(),
+  /** Consulta livre na sintaxe do filtro do board (ex.: `status:Ready assignee:@me`). */
+  consulta: z.string().trim().max(300).optional(),
+  /** Valor do campo Priority do board (ex.: P1). */
+  prioridade: z.string().trim().max(100).optional(),
+  /** Valor do campo Item Type do board (ex.: Bug). */
+  itemType: z.string().trim().max(100).optional(),
+  /** Valor do campo Size do board (ex.: M). */
+  tamanho: z.string().trim().max(100).optional(),
   /**
    * GitHub Project: `org/12` ou `@me/3` (usuário). Aceita também o link colado do navegador
    * (`https://github.com/orgs/org/projects/12`, com ou sem `/views/...`). Sem ele, as issues do repositório.
    */
-  project: z.preprocess(
-    (v) => (typeof v === 'string' ? projectDoLink(v) : v),
-    z
-      .string()
-      .trim()
-      .regex(
-        /^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/,
-        'Use dono/número, como org/12, ou o link do Project.',
-      )
-      .optional(),
-  ),
+  project: z
+    .string()
+    .trim()
+    .regex(
+      /^(@me|[A-Za-z0-9][A-Za-z0-9-]{0,38})\/\d{1,6}$/,
+      'Use dono/número, como org/12, ou o link do Project.',
+    )
+    .optional(),
 });
+
+/**
+ * Filtros da prévia de issues. O link colado do Project vira `dono/número`; o `/views/N` vira `visao` e o
+ * `filterQuery`, `consulta` (os que o chamador já enviou valem mais). `visao` vindo da query string é texto.
+ */
+export const FiltroIssues = z.preprocess((valor) => {
+  if (!valor || typeof valor !== 'object') return valor;
+  const f: Record<string, unknown> = { ...(valor as Record<string, unknown>) };
+  if (typeof f.visao === 'string' && /^\d+$/.test(f.visao)) f.visao = Number(f.visao);
+  if (typeof f.project !== 'string') return f;
+  const link = lerLinkDoProject(f.project);
+  if (!link) return f;
+  f.project = link.project;
+  if (link.visao !== null && f.visao === undefined) f.visao = link.visao;
+  if (link.filterQuery && f.consulta === undefined) f.consulta = link.filterQuery;
+  return f;
+}, FiltroIssuesCampos);
 export type FiltroIssues = z.infer<typeof FiltroIssues>;
 
 export const PreviaIssue = z.object({
@@ -553,6 +601,16 @@ export const PreviaIssue = z.object({
   jaImportada: z.boolean(),
   /** No workspace (v0.12): repositório (id no workspace) de onde a issue veio; ausente em projeto de um repositório. */
   repoId: z.string().optional(),
+  /** Id global (node id) da issue; vazio quando ela não veio de um board. */
+  issueId: z.string().default(''),
+  /** Status da issue no board ligado (nome da coluna). */
+  coluna: z.string().nullable().default(null),
+  /** Campos lidos do board (pela correspondência) e os labels da issue. */
+  campos: CamposTarefa.default(() => CamposTarefa.parse({})),
+  /** Tarefa que já tem esta issue (por `tarefas_issues`); `jaImportada` é `tarefaLigada !== null`. */
+  tarefaLigada: z.object({ id: z.string(), codigo: z.string() }).nullable().default(null),
+  /** Issue pai nativa. */
+  pai: z.object({ repo: z.string(), numero: z.number().int().positive() }).nullable().default(null),
 });
 export type PreviaIssue = z.infer<typeof PreviaIssue>;
 
@@ -576,6 +634,21 @@ export const ImportarIssues = z.object({
   issues: z.array(ItemImportarIssue).min(1).max(50),
   /** Importa mesmo com trechos suspeitos de prompt injection. */
   confirmarAchados: z.boolean().default(false),
+  /** Grupos de issues que viram uma tarefa só (uma por repositório em cada grupo). */
+  juntar: z
+    .array(
+      z
+        .array(
+          z.object({
+            repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
+            numero: z.number().int().positive(),
+          }),
+        )
+        .min(2),
+    )
+    .default([]),
+  /** A raiz marcada traz as sub-issues ligadas (como `filha`; a raiz entra como `raiz`). */
+  comFilhas: z.boolean().default(true),
 });
 export type ImportarIssues = z.infer<typeof ImportarIssues>;
 
@@ -586,3 +659,22 @@ export const RepositorioGithub = z.object({
   privado: z.boolean(),
 });
 export type RepositorioGithub = z.infer<typeof RepositorioGithub>;
+
+/** Opções para filtrar a prévia pelo board (contagens pelas opções do Status nos itens abertos). */
+export const FiltrosDoBoard = z.object({
+  /** Quadro ligado a este Project; `null` quando só se leu o board. */
+  quadroId: z.uuid().nullable(),
+  colunas: z.array(z.object({ nome: z.string(), quantidade: z.number().int() })),
+  /** O usuário conectado primeiro. */
+  responsaveis: z.array(z.string()),
+  labels: z.array(z.string()),
+  milestones: z.array(z.string()),
+  prioridades: z.array(z.string()),
+  itemTypes: z.array(z.string()),
+  tamanhos: z.array(z.string()),
+  /** Filtros da visão ou do `filterQuery` do link colado. */
+  filtroDoLink: FiltroIssues.nullable(),
+  /** Board grande demais para ler inteiro: as contagens e as listas são parciais. */
+  aviso: z.string().nullable().default(null),
+});
+export type FiltrosDoBoard = z.infer<typeof FiltrosDoBoard>;

@@ -204,6 +204,12 @@ export const tarefas = sqliteTable(
     urgente: integer('urgente', { mode: 'boolean' }).notNull().default(false),
     /** JSON: ids dos repositórios do workspace, na ordem de execução (v0.12); `[]` num projeto de um repositório. */
     repositorios: text('repositorios').notNull().default('[]'),
+    /** JSON: `CamposTarefa` (v0.13). */
+    campos: text('campos').notNull().default('{}'),
+    /** JSON: `CampoLidoDoBoard[]`, campos do board sem correspondência (v0.13). */
+    camposDoBoard: text('campos_do_board').notNull().default('[]'),
+    /** Aviso da última leitura do board (v0.13). */
+    avisoBoard: text('aviso_board'),
     criadaEm: text('criada_em').notNull(),
     atualizadaEm: text('atualizada_em').notNull(),
   },
@@ -629,5 +635,97 @@ export const tarefasGit = sqliteTable(
     primaryKey({ columns: [t.tarefaId, t.repoId] }),
     index('tarefas_git_projeto').on(t.projetoId),
     index('tarefas_git_ci').on(t.ciEstado),
+  ],
+);
+
+// ── Quadros, colunas e issues (v0.13) ─────────────────────────────────────────
+
+/** Quadro do projeto: o local ("Só no Bayeux") ou um Project do GitHub. */
+export const quadros = sqliteTable('quadros', {
+  id: text('id').primaryKey(),
+  projetoId: text('projeto_id')
+    .notNull()
+    .references(() => projetos.id, { onDelete: 'cascade' }),
+  tipo: text('tipo', { enum: ['local', 'github'] }).notNull(),
+  nome: text('nome').notNull(),
+  ordem: integer('ordem').notNull().default(0),
+  project: text('project'),
+  url: text('url'),
+  projectNodeId: text('project_node_id'),
+  campoStatusId: text('campo_status_id'),
+  configurado: integer('configurado', { mode: 'boolean' }).notNull().default(false),
+  /** JSON: `DestinosQuadro`. */
+  destinos: text('destinos').notNull().default('{}'),
+  reserva: text('reserva'),
+  /** JSON: `CorrespondenciaCampos`. */
+  correspondencia: text('correspondencia').notNull().default('{}'),
+  /** JSON: `CampoBoard[]`. */
+  campos: text('campos').notNull().default('[]'),
+  /** JSON: `VisaoBoard[]`. */
+  visoes: text('visoes').notNull().default('[]'),
+  /** JSON: `PadraoBoard`; `null` até a primeira leitura. */
+  padrao: text('padrao'),
+  /** JSON: `PermissoesBoard`; `null` no quadro local. */
+  permissoes: text('permissoes'),
+  lidoEm: text('lido_em'),
+});
+
+export const colunas = sqliteTable('colunas', {
+  id: text('id').primaryKey(),
+  quadroId: text('quadro_id')
+    .notNull()
+    .references(() => quadros.id, { onDelete: 'cascade' }),
+  nome: text('nome').notNull(),
+  cor: text('cor').notNull(),
+  ordem: integer('ordem').notNull(),
+  papel: text('papel').notNull(),
+  /** Opção do campo Status no Project; `null` no quadro local. */
+  opcaoId: text('opcao_id'),
+});
+
+/** Coluna de cada tarefa em cada quadro. */
+export const tarefasColunas = sqliteTable(
+  'tarefas_colunas',
+  {
+    tarefaId: text('tarefa_id')
+      .notNull()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    quadroId: text('quadro_id')
+      .notNull()
+      .references(() => quadros.id, { onDelete: 'cascade' }),
+    colunaId: text('coluna_id').notNull(),
+    mudadaEm: text('mudada_em').notNull(),
+    origem: text('origem').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tarefaId, t.quadroId] })],
+);
+
+/** Issues do GitHub ligadas à tarefa (filha por repositório ou raiz). */
+export const tarefasIssues = sqliteTable(
+  'tarefas_issues',
+  {
+    tarefaId: text('tarefa_id')
+      .notNull()
+      .references(() => tarefas.id, { onDelete: 'cascade' }),
+    projetoId: text('projeto_id').notNull(),
+    repo: text('repo').notNull(),
+    numero: integer('numero').notNull(),
+    repoId: text('repo_id').notNull(),
+    url: text('url').notNull(),
+    issueId: text('issue_id').notNull(),
+    itemId: text('item_id'),
+    quadroId: text('quadro_id').references(() => quadros.id, { onDelete: 'set null' }),
+    pontos: real('pontos'),
+    papel: text('papel', { enum: ['filha', 'raiz'] }).notNull(),
+    colunaId: text('coluna_id'),
+    /** JSON: último valor lido de cada campo, `{ [campoId]: { valor, atualizadoEm } }`. */
+    valores: text('valores').notNull().default('{}'),
+    sincronizadaEm: text('sincronizada_em'),
+    /** Issue pai (sub-issues), `dono/repo#numero`; `null` sem pai ou nas ligadas antes de guardar o pai. */
+    pai: text('pai'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tarefaId, t.repo, t.numero] }),
+    uniqueIndex('tarefas_issues_unica').on(t.projetoId, t.repo, t.numero),
   ],
 );

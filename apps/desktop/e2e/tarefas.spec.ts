@@ -89,19 +89,21 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     for (const c of citados) await access(join(pasta, c));
     expect(await readdir(join(pasta, '.bayeux', 'prompts'))).toHaveLength(1);
 
-    // Kanban: mover pelo menu e arrastando.
+    // Kanban (colunas do projeto, v0.13): mover pelo menu e arrastando.
     await janela.getByRole('button', { name: 'Voltar para as tarefas' }).click();
     const quadro = janela.getByRole('main');
     const cartao = quadro.getByRole('article', { name: /T-001/ });
     await expect(quadro.getByRole('region', { name: 'Na fila' }).getByRole('article')).toHaveCount(1);
     await cartao.hover();
     await quadro.getByRole('button', { name: 'Mover T-001' }).click();
-    await janela.getByRole('menuitem', { name: 'Estudando' }).click();
-    await expect(quadro.getByRole('region', { name: 'Estudando' }).getByRole('article')).toHaveCount(1);
+    await janela.getByRole('menuitem', { name: 'Trabalhando' }).click();
+    await expect(quadro.getByRole('region', { name: 'Trabalhando' }).getByRole('article')).toHaveCount(1);
+    // A coluna "Trabalhando" não inicia o agente: o estado interno continua na fila e o cartão mostra isso.
+    await expect(cartao.getByTestId('selo-estado')).toHaveText('Agente: Na fila');
 
     const alca = quadro.getByRole('button', { name: 'Arrastar T-001' });
     // Coluna vizinha, visível sem rolar o quadro.
-    const destino = quadro.getByRole('region', { name: 'Trabalhando' });
+    const destino = quadro.getByRole('region', { name: 'Aguardando você' });
     const de = (await alca.boundingBox())!;
     const para = (await destino.boundingBox())!;
     await janela.mouse.move(de.x + de.width / 2, de.y + de.height / 2);
@@ -111,10 +113,10 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await janela.mouse.up();
     await expect(destino.getByRole('article')).toHaveCount(1);
 
-    // O cartão abre a página da tarefa com o status novo. Logo depois de soltar, o dnd-kit descarta um clique
+    // O cartão abre a página da tarefa com o status do papel da coluna. Logo depois de soltar, o dnd-kit descarta um clique
     // (para o soltar não virar clique) e libera num setTimeout: com a tela ocupada, o clique imediato do teste
     // pode cair nessa janela. Uma pessoa não clica tão rápido; o teste repete o clique até a tarefa abrir.
-    const status = janela.getByRole('button', { name: 'Status: Trabalhando. Mudar status' });
+    const status = janela.getByRole('button', { name: 'Status: Aguardando você. Mudar status' });
     await expect(async () => {
       if (!(await status.isVisible())) await destino.getByRole('button', { name: /^T-001 Total do carrinho/ }).click({ timeout: 1000 });
       await expect(status).toBeVisible({ timeout: 1000 });

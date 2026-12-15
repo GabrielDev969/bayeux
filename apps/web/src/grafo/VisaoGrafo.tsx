@@ -25,6 +25,8 @@ interface AtributosNo {
   desatualizado: boolean;
   borderColor: string;
   borderSize: number;
+  /** Repositório do nó na visão "Todos" do workspace (índice da cor da borda); `null` fora dela. */
+  grupo: number | null;
 }
 
 interface Props {
@@ -35,6 +37,8 @@ interface Props {
   aoSelecionar: (id: string | null) => void;
   /** Muda quando o tema muda, para reler as cores. */
   tema: string;
+  /** Só na visão "Todos" do workspace: id do nó → índice do repositório (cor da borda e ponto de partida do layout). */
+  grupos?: ReadonlyMap<string, number>;
   ref?: Ref<ControleGrafo>;
 }
 
@@ -78,19 +82,34 @@ interface EstadosSigma {
 
 /**
  * Anel do nó: cromado quando selecionado, âmbar quando desatualizado.
- * Sem destaque, a borda é da própria cor do nó: com 0 ou 1 px o `layerBorder` (4.0) não desenha o nó.
+ * Sem destaque, a borda é da própria cor do nó (ou a do repositório, na visão "Todos" do workspace):
+ * com 0 ou 1 px o `layerBorder` (4.0) não desenha o nó.
  */
-function borda(cores: CoresGrafo, tipo: TipoNo, selecionado: boolean, desatualizado: boolean): { borderColor: string; borderSize: number } {
+function borda(
+  cores: CoresGrafo,
+  tipo: TipoNo,
+  selecionado: boolean,
+  desatualizado: boolean,
+  grupo: number | null = null,
+): { borderColor: string; borderSize: number } {
   if (selecionado) return { borderColor: cores.selecionado, borderSize: 4 };
   if (desatualizado) return { borderColor: cores.desatualizado, borderSize: 3 };
+  if (grupo !== null && cores.grupos.length > 0) return { borderColor: cores.grupos[grupo % cores.grupos.length]!, borderSize: 3 };
   return { borderColor: cores.tipos[tipo], borderSize: 2 };
+}
+
+/** Na visão "Todos", cada repositório parte de um ponto do círculo, para o layout começar com eles separados. */
+function deslocamento(grupo: number | null, total: number): { x: number; y: number } {
+  if (grupo === null || total < 2) return { x: 0, y: 0 };
+  const angulo = (grupo / total) * Math.PI * 2;
+  return { x: Math.cos(angulo) * 300, y: Math.sin(angulo) * 300 };
 }
 
 /**
  * Grafo navegável com Sigma.js (WebGL). O layout ForceAtlas2 roda em lotes por quadro,
  * então a tela não trava e o grafo vai se acomodando.
  */
-export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecionar, tema, ref }: Props) {
+export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecionar, tema, grupos, ref }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [modulos, setModulos] = useState<Modulos | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -163,7 +182,7 @@ export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecio
     const grafo: Graph<AtributosNo> = grafoRef.current ?? new modulos.Graph<AtributosNo>({ type: 'directed', multi: false });
     grafoRef.current = grafo;
     grafo.forEachNode((id, a) =>
-      grafo.mergeNodeAttributes(id, { color: cores.tipos[a.tipo], ...borda(cores, a.tipo, id === selecionadoRef.current, a.desatualizado) }),
+      grafo.mergeNodeAttributes(id, { color: cores.tipos[a.tipo], ...borda(cores, a.tipo, id === selecionadoRef.current, a.desatualizado, a.grupo) }),
     );
     grafo.forEachEdge((aresta) => grafo.setEdgeAttribute(aresta, 'color', cores.aresta));
 
@@ -260,18 +279,23 @@ export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecio
       grau.set(a.origem, (grau.get(a.origem) ?? 0) + 1);
       grau.set(a.destino, (grau.get(a.destino) ?? 0) + 1);
     }
+    const totalGrupos = grupos ? new Set(grupos.values()).size : 0;
     for (const no of nos) {
+      const grupo = grupos?.get(no.id) ?? null;
       const atributos = {
         label: no.nome,
         tipo: no.tipo,
         color: cores.tipos[no.tipo],
         size: tamanhoDoNo(grau.get(no.id) ?? 0),
         desatualizado: no.desatualizado,
-        ...borda(cores, no.tipo, no.id === selecionadoRef.current, no.desatualizado),
+        grupo,
+        ...borda(cores, no.tipo, no.id === selecionadoRef.current, no.desatualizado, grupo),
       };
       if (grafo.hasNode(no.id)) grafo.mergeNodeAttributes(no.id, atributos);
       else {
-        grafo.addNode(no.id, { ...atributos, ...posicaoInicial(no.id, no.tipo) });
+        const inicio = posicaoInicial(no.id, no.tipo);
+        const desvio = deslocamento(grupo, totalGrupos);
+        grafo.addNode(no.id, { ...atributos, x: inicio.x + desvio.x, y: inicio.y + desvio.y });
         novos++;
       }
     }
@@ -287,7 +311,7 @@ export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecio
       if (nos.length > 0) primeiraCarga.current = false;
     }
     // destacar e rodarLayout leem refs
-  }, [modulos, nos, arestas, tema]);
+  }, [modulos, nos, arestas, tema, grupos]);
 
   // Filtro por tipo.
   useEffect(() => {
@@ -311,7 +335,10 @@ export function VisaoGrafo({ nos, arestas, tiposVisiveis, selecionado, aoSelecio
     if (!grafo || !cores) return;
     for (const id of [anterior, selecionado]) {
       if (id && grafo.hasNode(id)) {
-        grafo.mergeNodeAttributes(id, borda(cores, grafo.getNodeAttribute(id, 'tipo'), id === selecionado, grafo.getNodeAttribute(id, 'desatualizado')));
+        grafo.mergeNodeAttributes(
+          id,
+          borda(cores, grafo.getNodeAttribute(id, 'tipo'), id === selecionado, grafo.getNodeAttribute(id, 'desatualizado'), grafo.getNodeAttribute(id, 'grupo')),
+        );
       }
     }
     destacar(selecionado);

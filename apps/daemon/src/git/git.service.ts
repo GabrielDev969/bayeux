@@ -113,14 +113,14 @@ export function comVinculados(corpo: string, codigo: string, vinculados: PrVincu
 
 /**
  * Corpo do PR: resumo da entrega, `execucao.md`, `revisao.md`, os PRs dos outros repositórios da tarefa de
- * workspace ("Parte de:") e `Closes #N` (issue de origem).
+ * workspace ("Parte de:") e um `Closes #N` por issue que o PR fecha (as filhas do repositório, v0.13).
  */
 export function corpoDoPr(dados: {
   codigo: string;
   entrega: string | null;
   execucao: string | null;
   revisao: string | null;
-  fecha: number | null;
+  fecha: number[];
   vinculados?: PrVinculado[];
 }): string {
   const partes = [
@@ -134,8 +134,20 @@ export function corpoDoPr(dados: {
     partes.push(`## Revisão\n\n${cortar(dados.revisao.replace(/^# .*\n+/, ''))}`);
   const vinculados = secaoVinculados(dados.codigo, dados.vinculados ?? []);
   if (vinculados) partes.push(vinculados);
-  if (dados.fecha) partes.push(`Closes #${dados.fecha}`);
+  if (dados.fecha.length) partes.push(dados.fecha.map((n) => `Closes #${n}`).join('\n'));
   return partes.join('\n\n');
+}
+
+/**
+ * Issues que o PR do repositório fecha: as filhas ligadas à tarefa naquele repositório (v0.13) e a de `origem`
+ * (v0.9), sem repetir. A raiz não fecha pelo PR de um repositório.
+ */
+export function issuesQueFecha(tarefa: Pick<Tarefa, 'issues' | 'origem'>, repo: string | null): number[] {
+  if (!repo) return [];
+  const mesmo = (r: string) => r.toLowerCase() === repo.toLowerCase();
+  const numeros = tarefa.issues.filter((i) => i.papel === 'filha' && mesmo(i.repo)).map((i) => i.numero);
+  if (tarefa.origem && mesmo(tarefa.origem.repo)) numeros.push(tarefa.origem.numero);
+  return [...new Set(numeros)];
 }
 
 /** Primeiro parágrafo da entrega, para o corpo do commit. */
@@ -639,10 +651,11 @@ export class GitService {
     // O que o agente mandou na entrega no padrão do projeto (escopo, resumo, título e descrição do PR).
     const doAgente = lerGitDaEntrega(textoGit);
     const vars = variaveisDaTarefa(tarefa, { escopo: doAgente.escopo, resumo: doAgente.resumo });
-    const fecha = repo && tarefa.origem?.repo === repo ? tarefa.origem.numero : null;
+    const fecha = issuesQueFecha(tarefa, repo);
+    const faltam = doAgente.descricaoPr ? fecha.filter((n) => !new RegExp(`#${n}\\b`).test(doAgente.descricaoPr!)) : [];
     const corpoPr = doAgente.descricaoPr
       ? comVinculados(
-          `${doAgente.descricaoPr}${fecha && !new RegExp(`#${fecha}\\b`).test(doAgente.descricaoPr) ? `\n\nCloses #${fecha}` : ''}`,
+          `${doAgente.descricaoPr}${faltam.length ? `\n\n${faltam.map((n) => `Closes #${n}`).join('\n')}` : ''}`,
           tarefa.codigo,
           vinculados,
         )

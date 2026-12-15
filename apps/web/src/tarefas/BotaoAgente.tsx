@@ -1,6 +1,6 @@
 'use client';
 
-import type { Tarefa } from '@bayeux/core';
+import { tarefaDeAcompanhamento, type Tarefa } from '@bayeux/core';
 import { MessageSquare, Play } from 'lucide-react';
 import { useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -9,7 +9,7 @@ import { useApp } from '@/estado/AppContexto';
 import { useConfirmarInicio } from '@/limites/useConfirmarInicio';
 
 /**
- * "Iniciar com agente" numa tarefa sem conversa; "Abrir conversa" quando o agente já trabalhou nela
+ * "Iniciar com agente" numa tarefa sem conversa (a raiz, que só acompanha as sub-issues, mostra um texto no lugar); "Abrir conversa" quando o agente já trabalhou nela
  * (abre a aba do agente e o chat no painel da direita).
  */
 export function BotaoAgente({
@@ -35,6 +35,13 @@ export function BotaoAgente({
         <MessageSquare strokeWidth={1.5} />
         Abrir conversa
       </Botao>
+    );
+  }
+  if (tarefaDeAcompanhamento(tarefa)) {
+    return (
+      <span className="text-[12px] text-texto-2" data-testid="raiz-sem-agente">
+        Tarefa raiz: os agentes trabalham nas sub-issues.
+      </span>
     );
   }
   return (

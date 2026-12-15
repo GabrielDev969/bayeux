@@ -60,7 +60,8 @@ import { ARQUIVO_GIT_ENTREGA, GitService } from '../git/git.service';
 import { linhasGit, raizDaTarefa } from '../git/linha';
 import { tituloDoCommit } from '../git/repositorio';
 import { PrService } from '../git/pr.service';
-import { TarefasService } from '../tarefas/tarefas.service';
+import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service';
+import { QuadrosService } from '../quadros/quadros.service';
 import { ARQUIVO_RESUMO_SESSAO, mensagemInicial, promptDoFluxo } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
 import { registrarMemoria } from './memoria';
@@ -241,6 +242,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly docs: DocsProjetoService,
     private readonly git: GitService,
     private readonly prs: PrService,
+    private readonly quadros: QuadrosService,
   ) {}
 
   /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
@@ -503,6 +505,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
       throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
     }
+    recusarAgenteNaRaiz(tarefa);
     if (tarefa.origem?.externa && !tarefa.origem.aprovadaEm) {
       throw new ConflictException({
         mensagem: `${tarefa.codigo} veio de uma issue de @${tarefa.origem.autor}, de fora do repositório. Leia o pedido e aprove a tarefa antes de iniciar o agente.`,
@@ -1286,7 +1289,7 @@ ${r.resumo}
       cwd: raiz,
       ...(adicionais.length ? { diretoriosAdicionais: adicionais } : {}),
       pastaTarefa,
-      promptSistema: this.traduzir(sessaoId, equipe?.promptSistema ?? promptDoFluxo(vista, this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId))),
+      promptSistema: this.traduzir(sessaoId, equipe?.promptSistema ?? promptDoFluxo(vista, this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId), this.quadros.nomesDasColunas(tarefa.projetoId, tarefa.id))),
       // Entregáveis e memória ficam na pasta da tarefa (raiz do workspace); o diff da entrega, no worktree.
       ferramentas: definirFerramentas(this.contexto(sessaoId, doWorkspace ? projeto.caminho : raiz, tarefa, raiz)),
       regrasPermissao: [...regras],
@@ -1308,6 +1311,13 @@ ${r.resumo}
       atualizarStatus: async (status, motivo) => {
         const d = await this.tarefas.mudarStatus(projetoId, tarefaId, status, 'agente', motivo).catch(comoErroDaFerramenta);
         return `Status de ${codigo}: ${d.tarefa.status}.`;
+      },
+      moverColuna: async (coluna) => {
+        try {
+          return `Tarefa em ${this.quadros.moverPorNome(projetoId, tarefaId, coluna)}.`;
+        } catch (erro) {
+          return comoErroDaFerramenta(erro);
+        }
       },
       concluirEtapa: async (arquivo, extra) => {
         const linha = this.linha(sessaoId);

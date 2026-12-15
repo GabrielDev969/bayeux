@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
+  EditarCamposTarefa,
   EscolhaConta,
   CriarTarefa,
   EditarPrompt,
@@ -70,6 +71,17 @@ export class TarefasController {
     @Body(new ZodPipe(MudarEconomiaTarefa)) corpo: z.infer<typeof MudarEconomiaTarefa>,
   ): TarefaDetalhe {
     return this.tarefas.mudarEconomia(id, tarefaId, corpo);
+  }
+
+  @Patch(':tarefaId/campos')
+  @ApiOperation({ summary: 'Muda os campos da tarefa (labels, datas, prioridade, tamanho, pontos, tipo no board); só os enviados mudam' })
+  @ApiBody({ schema: esquemaOpenApi(EditarCamposTarefa) })
+  editarCampos(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(EditarCamposTarefa)) corpo: z.infer<typeof EditarCamposTarefa>,
+  ): TarefaDetalhe {
+    return this.tarefas.editarCampos(id, tarefaId, corpo, 'usuario');
   }
 
   @Patch(':tarefaId/conta')

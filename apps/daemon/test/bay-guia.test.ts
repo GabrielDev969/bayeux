@@ -30,8 +30,23 @@ describe('guia do Bay', () => {
       'Importar skills e regras',
       'Aprovar e abrir PR',
       'nunca é apagado',
+      'destino "board"',
+      'destino "enviar_tarefa"',
+      'Enviar ao GitHub',
+      'Juntar numa tarefa',
+      'cada sub-issue aberta vira uma tarefa própria',
+      'tarefa de acompanhamento',
+      'Configurar agora',
+      'Ler de novo',
+      'permissão project',
+      'Só no Bayeux',
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
+    expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
+    // O Bay não move cartões (v0.15): quem move é o usuário ou o agente.
+    expect(GUIA_DO_BAYEUX).toContain('seja você ou o agente');
+    expect(GUIA_DO_BAYEUX).not.toContain('eu ou o agente');
+    expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
   });
 });
 

@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.12 — Workspaces** · status: em andamento (plano em `docs/superpowers/plans/2026-12-15-v0.12-workspaces.md`)
+**v0.14 — Processo de entrega por projeto** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -31,9 +31,11 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
-| [v0.12](#v012--workspaces) | Workspaces | em andamento |
-| [v0.13](#v013--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
-| [v0.14](#v014--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
+| [v0.12](#v012--workspaces) | Workspaces | concluída |
+| [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
+| [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
+| [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
+| [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
 
@@ -195,7 +197,7 @@ O grafo é o mapa que todas as versões seguintes usam: o seletor "Onde" da v0.4
 - Hook `PostToolUse` do Claude Code marcando nós desatualizados (v0.3, junto com o `.claude/settings.json`)
 - Outras linguagens além de TypeScript/JavaScript
 - Grafo "planejado" do modo projeto do zero
-- Ligações entre repositórios (v0.14)
+- Ligações entre repositórios (v0.16)
 
 ### Pronto quando
 
@@ -676,7 +678,7 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 ### Fora de escopo
 
-- GitLab, Bitbucket, GitLab CI, Jira, Linear, Trello (depois da 1.0); Jenkins entra na v0.14, pelos status no GitHub
+- GitLab, Bitbucket, GitLab CI, Jira, Linear, Trello (depois da 1.0); Jenkins entra na v0.16, pelos status no GitHub
 - Webhooks de CI pelo túnel (v2.0; até lá, polling)
 - Branches e PRs em vários repositórios ao mesmo tempo (v0.12)
 - Web push (v2.0)
@@ -844,8 +846,8 @@ O projeto real do usuário, o PainelWave, tem três repositórios de um time, e 
 
 ### Fora de escopo
 
-- Processo de entrega por projeto, aprovação configurável e status iguais aos do board (v0.13)
-- Ligações entre repositórios no grafo, Jenkins e Projects da organização (v0.14)
+- Status do board e campos da tarefa nos dois sentidos (v0.13); processo de entrega por projeto e aprovação configurável (v0.14)
+- Ligações entre repositórios no grafo, Jenkins e Projects da organização (v0.16)
 - Migrar automaticamente a pasta antiga do PainelWave (as pastas de tarefa soltas): o usuário cria uma pasta nova
 - GitLab, Jira, Linear e Trello como fonte de tarefas
 - Instalar skills a partir de um repositório do GitHub (a importação é de pastas locais)
@@ -864,39 +866,99 @@ O projeto real do usuário, o PainelWave, tem três repositórios de um time, e 
 
 ---
 
-## v0.13 — Processo de entrega por projeto
+## v0.13 — Tarefas e board
 
-**Objetivo:** cada projeto ter o seu processo de entrega, montado pelo Bay a partir das skills e regras do projeto, com a aprovação antes do push ligada por padrão e os status das tarefas iguais aos do board, nos dois sentidos.
+**Objetivo:** a tarefa do Bayeux e a issue do board serem a mesma coisa em dois lugares: status do jeito de cada projeto, os campos do board na tarefa e ida e volta com o GitHub, nos dois sentidos.
 
-**Status:** a planejar. Ganha seções completas quando chegar a vez. Absorve as ideias "Status e fluxo configuráveis por projeto" e "Provas da entrega definidas pelo agente".
+**Status:** concluída em 2026-12-15 e validada pelo usuário no app com o board Wave Painel do PainelWave (desenho em `docs/superpowers/specs/2026-12-15-tarefas-e-board-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.13-tarefas-e-board.md`). Primeira das três versões em que a antiga v0.13 foi dividida (decisão do usuário em 2026-12-15). Absorve a ideia "Status e fluxo configuráveis por projeto".
 
-Inclui também (pedido do usuário em 2026-12-15, na validação da v0.12), o **Bay que faz tudo**:
+Pedidos do usuário (2026-12-15) que entram aqui:
 
-- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), criar workspace e clonar repositórios, importar skills e regras, e as demais telas.
-- O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
-- Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
+- **Status por projeto:** o padrão do Bayeux (Na fila … Falhou) é o ponto de partida; cada projeto cria, renomeia, reordena e tira status. Cada status tem um nome livre e um papel que o Bayeux entende (esperando começar, agente trabalhando, esperando você, em revisão, pronto, bloqueado), e é pelo papel que a orquestração sabe o que fazer. Com board, os status podem ser as colunas dele (no PainelWave: Triage, Backlog, Refinement, Ready, In progress, In review, Done, Blocked), com a correspondência proposta pelo Bay e confirmada pelo usuário, salva e válida nos dois sentidos.
+- **Campos na tarefa:** labels, data de início, data de entrega, prioridade, tamanho e pontos, editáveis no formulário e no Kanban, também nas tarefas criadas no Bayeux; o repositório (backend, frontend, infra) aparece no cartão. Na importação, os campos do GitHub Project vêm junto (no board Wave Painel: Status, Priority, Item Type, Size, Story points, Start date, Target date, Parent issue, Reviewers); Item Type sugere o tipo e Size a complexidade.
+- **Enviar ao GitHub:** uma tarefa criada no Bayeux vira issue no repositório dela (ou em cada um, se for de vários), entra no GitHub Project escolhido e leva os campos; daí em diante fica ligada como uma importada. Importar e enviar são o mesmo mapeamento ao contrário: o que sai volta igual, sem duplicar.
+- **Dois sentidos:** mudar status ou campo no Bayeux (pelo usuário ou pelo agente) muda no board, e mudar no board muda no Bayeux.
+- **Busca pelo link do board:** ao colar o link do GitHub Project, o Bayeux lê o board e troca os campos de texto por listas com os valores reais (colunas do Status com a contagem, responsáveis, labels, milestones, Priority, Item Type, Size); o link de uma visão salva (`/views/N`) ou com `filterQuery` já preenche os filtros.
 
-E os **campos do board** na importação e na sincronização (pedido em 2026-12-15): hoje a importação traz só título, texto, labels, milestone e responsáveis, e toda issue vira Na fila. Na v0.13, ler e manter em dia os campos do GitHub Project (no board Wave Painel: Status, Priority, Item Type, Size, Story points, Start date, Target date, Parent issue, Reviewers):
+### Contexto
 
-- Status do board vira o status da tarefa (Triage, Backlog, Refinement, Ready, In progress, In review, Done, Blocked), com o mapeamento montado pelo Bay e confirmado pelo usuário.
-- Item Type sugere o tipo da tarefa, Size sugere a complexidade; prioridade, pontos e datas aparecem na tarefa.
-- Datas e campos que o processo do time preenche (ex.: Start date ao começar) são escritos pelo Bayeux nos passos do processo de entrega.
+O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no board Wave Painel (GitHub Project da organização, com milhares de itens). Hoje a tarefa do Bayeux e a issue do board são coisas separadas: a importação traz só título, texto, labels, milestone e responsáveis, toda issue vira "Na fila" e nada volta para o board. O board também mede o usuário: issue sem data de entrega, sem pontos ou parada conta contra, então os campos precisam chegar e voltar certos. Esta versão faz a tarefa e a issue serem a mesma coisa em dois lugares: colunas por projeto com papel (por cima do estado interno, que a orquestração continua usando), campos na tarefa, importação e envio com o mapeamento dos campos, ida e volta por polling e filtros lidos do board. Uma mudança vinda do board só move coluna e campos: nunca inicia agente, aprova entrega nem faz push (D-024 e D-025).
 
-E a **tarefa do Bayeux com os mesmos campos, de ida e volta** (pedido em 2026-12-15):
+### Seções da especificação
 
-- A tarefa ganha labels, data de início, data de entrega, prioridade, tamanho e pontos, editáveis no formulário e no Kanban, também nas tarefas criadas no Bayeux; o repositório (backend, frontend, infra) já existe e passa a aparecer no cartão.
-- Uma tarefa criada no Bayeux pode ser enviada ao GitHub: vira issue no repositório dela (ou em cada um, se for de vários), entra no GitHub Project escolhido e leva os campos preenchidos; daí em diante fica ligada e sincronizada como uma importada.
-- Importar e enviar são o mesmo mapeamento ao contrário: o que sai do Bayeux volta igual ao importar, sem duplicar a tarefa.
+- [Roadmap por versões → v0.13](docs/ESPECIFICACAO.md#v013--tarefas-e-board)
+- [GitHub, CI e notificações](docs/ESPECIFICACAO.md#github-ci-e-notificações) (importar issues, PRs e a ligação com o board)
+- [Gerador de prompt e tarefas](docs/ESPECIFICACAO.md#gerador-de-prompt-e-tarefas) (a tarefa, seus status e o Kanban)
 
-E a **busca pelo link do board** na importação (pedido em 2026-12-15): ao colar o link do GitHub Project, o Bayeux lê o board e troca os campos de texto por listas com os valores reais (colunas do Status com a contagem, responsáveis, labels, milestones, Priority, Item Type, Size); o link de uma visão salva (`/views/N`) ou com `filterQuery` já preenche os filtros.
+### Tarefas
+
+- [x] Documentação da versão: ROADMAP e decisões D-024 e D-025
+- [x] Core: papéis, colunas, quadros e campos da tarefa
+- [x] Banco, quadro local, colunas e a regra do papel na orquestração
+- [x] Cliente GitHub e GitHub falso para Projects v2
+- [x] Ligar o board: proposta de configuração, "Ler de novo" e permissões que faltam
+- [x] Importar com o board: coluna, campos e sem duplicar
+- [x] Enviar ao GitHub: issue por repositório, entrada no Project e campos, retomável
+- [x] Dois sentidos por polling e `Closes` por issue
+- [x] Ferramenta `mover_coluna` do agente
+- [x] Bay: guia e destinos da ação "abrir"
+- [x] Telas: seção Board e editor de colunas
+- [x] Telas: Kanban, cartão, formulário, detalhe e envio
+- [x] Tela: importar com o board
+- [x] Ponta a ponta do "Pronto quando" da v0.13 e `CHANGELOG.md`
+- [x] Verificação manual do usuário no app e tag `v0.13.0`
+
+### Fora de escopo
+
+- Processo de entrega em passos, aprovação configurável e provas da entrega (v0.14)
+- O Bay executando estas ações (v0.15): nesta versão ele só conhece as telas novas
+- Jira, Linear, GitLab e boards que não sejam GitHub Projects (v2)
+- Webhooks: o daemon roda local, sem endereço público; a sincronização é por polling
+- Editar no Bayeux campos do board que ele não conhece: aparecem só para leitura
+- Uma mudança vinda do board iniciar agente, aprovar entrega ou fazer push; o Bayeux escrever em issue que não está ligada a uma tarefa dele
+
+### Pronto quando
+
+> colo o link do board do PainelWave, escolho "Ready" e meu nome nas listas, importo, e as tarefas chegam com status, prioridade, tamanho, pontos e datas do board; mudo uma de status no Bayeux e ela muda de coluna no board, e o contrário; crio uma tarefa no Bayeux com labels e datas, envio, e ela aparece no board como issue do repositório certo, com os campos; importar de novo não duplica nada.
+
+- [x] Colunas locais com papel; a orquestração move pela regra do papel e do destino (integração)
+- [x] Ligar board com proposta; sem configurar não escreve; permissão que falta dita (integração)
+- [x] Importar com coluna, prioridade, tamanho, pontos e datas; importar de novo não duplica (integração)
+- [x] Enviar tarefa de um e de dois repositórios ao Project com os campos; falha no meio retomável (integração)
+- [x] Coluna e campos nos dois sentidos, sem eco, conflito pela mais recente, mudança de fora sem iniciar nada (integração)
+- [x] Fluxo completo no Electron (e2e)
+- [x] Com o board real do PainelWave (verificação do usuário)
 
 ---
 
-## v0.14 — Ligações entre repositórios e CI ampliado
+## v0.14 — Processo de entrega por projeto
+
+**Objetivo:** cada projeto ter o seu processo de entrega, montado pelo Bay a partir das skills e regras do projeto, com a aprovação antes do push ligada por padrão.
+
+**Status:** a planejar. Ganha seções completas quando chegar a vez. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente" e "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+
+---
+
+## v0.15 — Bay que faz tudo
+
+**Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela.
+
+**Status:** a planejar (pedido do usuário em 2026-12-15, na validação da v0.12). Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam.
+
+- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), enviar tarefa ao GitHub (adiantado para a v0.14), criar workspace e clonar repositórios, importar skills e regras, montar o processo de entrega e as demais telas.
+- O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
+- Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
+- O Bay surge por cima de qualquer app: chamado fora do Bayeux, ele "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto dele aparece para ouvir e responder; com o mouse em cima, um X vermelho fecha (ideia "Bay surgindo na tela", decisão do usuário em 2026-12-15).
+
+---
+
+## v0.16 — Ligações entre repositórios e CI ampliado
 
 **Objetivo:** o grafo do workspace ligar frontend, backend e infra; o Jenkins aparecer na tarefa pelos status que ele publica no GitHub; e itens de um Project da organização caírem no repositório certo.
 
 **Status:** a planejar. Ganha seções completas quando chegar a vez.
+
+- **Infra no grafo vem antes de outras linguagens** (decisão do usuário em 2026-12-15): Dockerfile e Compose, Kubernetes, Jenkinsfile, Terraform e Ansible (absorve a ideia "Grafo da infra com Ansible"), ligando cada serviço ao que o implanta. Se a infra entrar como os primeiros pacotes para baixar ou ativar (ideia "Linguagens do grafo como pacotes"), isso se decide no plano da versão; outras linguagens (C#/.NET, Python...) ficam para depois.
 
 ---
 
@@ -978,9 +1040,16 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.6) — Histórico da tarefa compacto.** Quando o agente pergunta várias vezes, o histórico enche de idas e voltas "Estudando ↔ Aguardando você" e pode ficar enorme. Agrupar as repetições seguidas ("Estudando ↔ Aguardando você · 4×, 15:07–15:24"), mostrar só as últimas mudanças com "ver tudo" e manter o motivo de cada mudança.
 - **2026-12-14 (v0.9) — Ver o que o agente está fazendo agora.** _(Entrou na v0.9, a pedido do usuário; a saída ao vivo de um comando ainda rodando ficou de fora: o Agent SDK só entrega o resultado no fim.)_ No teste da v0.9 ("suba as coisas e veja as telas"), o chat mostrou só "Bash docker info…" e nada mais: não dava para saber se o comando ainda rodava, há quanto tempo, nem o que estava em segundo plano. Mostrar na conversa a ferramenta em andamento com um cronômetro (e o tempo total da sessão), a saída do comando ao vivo, a lista de processos em segundo plano que o agente iniciou (comando, há quanto tempo, saída) com um botão para parar cada um, e deixar o botão de interromper o agente mais visível.
 - **2026-12-14 (v0.9) — Instalar skills, agentes e outros itens de repositórios do GitHub.** Hoje a biblioteca (v0.7) só tem itens criados no app, e os pacotes de docs (v0.8) vêm de link ou PDF. Colar a URL de um repositório (ou de uma pasta dele) com skills e agentes no formato do Claude Code (`SKILL.md`, `.claude/agents/*.md`), ver a prévia dos itens com o filtro de injeção, escolher quais instalar e guardar a origem (repositório, commit) para avisar quando houver versão nova. É o começo dos "registries privados" da especificação; o registry público da comunidade continua na v2.x. Conteúdo baixado é dado: nada roda na instalação.
-- **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** _(Entra na v0.13)_ Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
-- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** _(Entra na v0.13)_ Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
+- **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** _(Entra na v0.13; o fluxo do agente entre os status liga com o processo da v0.14)_ Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
+- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** _(Entra na v0.14)_ Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
 - **2026-12-14 (v0.10) — Vários agentes numa etapa e criar equipe a partir de um link ou PDF.** Rodar dois revisores em paralelo numa etapa (custa mais) e montar a equipe com IA a partir de um material externo, como a v0.9 faz com agentes e skills.
 - **2026-12-14 (v0.11) — Enxugar a voz no instalador.** O transformers.js importa o `onnxruntime-web` (~140 MB) mesmo rodando no Node, e o daemon empacotado chegou a ~845 MB (o binário do Claude Code é ~340 MB). Ver se dá para carregar só o `onnxruntime-node` ou trocar por whisper.cpp.
-- **2026-12-15 (v0.12) — Grafo da infra com Ansible.** O PainelWave tem um repositório de infra; se ele usa Ansible (playbooks, inventários, roles), ligar cada serviço ao playbook que o implanta. Ansible não está na especificação (que prevê Docker, Kubernetes, Jenkinsfile e Terraform na v0.14).
+- **2026-12-15 (v0.12) — Grafo da infra com Ansible.** _(Entra na v0.16)_ O PainelWave tem um repositório de infra; se ele usa Ansible (playbooks, inventários, roles), ligar cada serviço ao playbook que o implanta. Ansible não está na especificação (que prevê Docker, Kubernetes, Jenkinsfile e Terraform na v0.16).
 - **2026-12-15 (v0.12) — Migrar a pasta antiga do PainelWave (pastas de tarefa soltas).** A pasta atual tem ~190 pastas de tarefa soltas na raiz (planos, prints, corpos de PR) e 78 worktrees no backend. A v0.12 começa numa pasta nova; uma importação que leve essas tarefas para `tarefas/T-xxx/` fica para depois, se o usuário quiser.
+- **2026-12-15 (v0.13) — Issue em mais de um board ligado.** Na v0.13 uma issue fica num board só: o primeiro em que foi ligada (os outros boards avisam ao ligar e o envio diz "já está no board X"). Uma issue que é item de dois Projects ligados (ex.: o board do time e o de um épico) poderia sincronizar com os dois, cada um com a sua coluna e os seus campos.
+- **2026-12-15 (v0.13) — Conversar com a IA sobre a tarefa antes de rodar.** _(Entra na v0.14)_ Na tela da tarefa (criada no formulário ou importada), uma conversa com a IA sobre o pedido: ela lê o pedido, o grafo e o código citado, aponta o que está ambíguo ou faltando, pergunta o que não dá para deduzir e propõe o que vai fazer (arquivos, passos, o que fica de fora). A cada resposta, ela reescreve o `pedido.md` (cada versão no histórico de prompts, com o diff) e o usuário aceita ou desfaz. A tarefa só inicia com o pedido aceito. Objetivo: evitar que o agente alucine ou faça o que o usuário não quis quando a explicação veio ruim. Não muda código nem inicia agente; a etapa de estudo do fluxo continua existindo.
+- **2026-12-15 (v0.13) — Issues novas para mim.** _(Entra na v0.14)_ Hoje a sincronização com o board acompanha só as issues já ligadas a uma tarefa; issue nova ou em que o usuário vira responsável só chega importando. Junto da sincronização, ver as issues do board em que o usuário conectado é responsável e que ainda não estão no Bayeux, avisar ("3 issues novas para você no Wave Painel") e importar com um clique (ou sozinho, se o usuário ligar essa opção por projeto). O texto continua sendo dado; issue de pessoa de fora continua pedindo aprovação antes do agente.
+- **2026-12-15 (v0.13) — Cartões do Kanban com tamanho padrão.** _(Entra na v0.14)_ No board do PainelWave, um cartão com labels e campos fica bem mais alto que outro sem eles. Altura padrão para todos (título em até duas linhas, uma linha de metadados, campos e labels numa linha só com "+N"), com os detalhes completos na tarefa.
+- **2026-12-15 (v0.13) — Bay envia a tarefa ao GitHub.** _(Entra na v0.14, adiantado da v0.15)_ Ao criar uma tarefa conversando, o Bay oferece "enviar ao GitHub" e, com a confirmação do usuário no cartão, cria a issue no repositório certo e no board, com os campos (o mesmo envio do botão "Enviar ao GitHub").
+- **2026-12-15 (v0.13) — Bay surgindo na tela.** _(Entra na v0.15)_ Com o usuário em outro app, chamar o Bay (pela palavra de ativação da v0.11 ou por um atalho global) abre uma janela transparente por cima de tudo: uma animação "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto do Bay sai dali para ouvir o pedido e responder por voz e texto. Com o mouse em cima, aparece um X vermelho que fecha o Bay e o buraco. A janela não rouba o foco do app em uso, respeita "reduzir movimento" do sistema (aparece sem a animação) e some sozinha depois de responder, se o usuário não interagir. Ações continuam com o cartão de confirmação da v0.15.
+- **2026-12-15 (v0.13) — Linguagens do grafo como pacotes para baixar ou ativar.** Hoje o indexador entende só TypeScript/JavaScript (e Prisma). Cada linguagem nova (Python, Java, C#/.NET, Go, PHP...) viria como um pacote separado: a gramática tree-sitter (WASM, ~0,4–1,5 MB cada, roda isolado) e as regras dos frameworks escritas como dados (consultas do tree-sitter + arquivo de regras: o que é rota, model, serviço), nunca como código executável baixado; com checksum, como os pacotes de docs da v0.8. TypeScript/JavaScript continuam embutidos. Ao abrir um projeto, a detecção de stack (`pom.xml`, `*.csproj`, `requirements.txt`, `go.mod`...) oferece "Baixar suporte a C# (1,2 MB)?"; em Configurações → Linguagens, ativar e remover. Quem não usa uma linguagem não carrega nada dela, e cada pacote atualiza sem nova versão do app. A infra vem primeiro, na v0.16 (decisão do usuário em 2026-12-15); as outras linguagens ainda sem versão.

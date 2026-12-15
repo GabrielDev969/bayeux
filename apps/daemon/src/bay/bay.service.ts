@@ -659,7 +659,7 @@ export class BayService {
         return { ...a, erros: [`${projeto.nome} não é um workspace: use o destino "projeto".`] };
       a.projetoId = projeto.id;
       a.titulo = `Abrir ${d.destino} de ${projeto.nome}`;
-      if (d.destino === 'tarefa') {
+      if (d.destino === 'tarefa' || d.destino === 'enviar_tarefa') {
         const t = d.tarefa ? this.tarefaPorCodigo(projeto.id, d.tarefa) : undefined;
         if (!t) erros.push(`"tarefa" precisa de um código que exista em ${projeto.nome}.`);
         else {
@@ -862,7 +862,7 @@ Ações (o "projeto" é o id que aparece em "(projeto: ...)"; a "tarefa" é o c�
 - interromper: {"projeto": "...", "tarefa": "T-003"}
 - propor_equipe: {"projeto": "...", "id": "id-da-equipe", "conteudo": "equipe.yaml inteiro"}
 - propor_agente: {"projeto": "...", "id": "id-do-agente", "conteudo": "o agente inteiro no formato abaixo"}
-- abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destino tarefa)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "importar_skills" abre a importação de skills e regras. Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
+- abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destinos tarefa e enviar_tarefa)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "board" abre a seção Board da visão geral do projeto ou workspace (ligar o GitHub Project); "enviar_tarefa" abre a tarefa já com o "Enviar ao GitHub" aberto; "importar_skills" abre a importação de skills e regras. Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
 
 ${GUIA_DO_BAYEUX}${comFormato ? `\n\n${formatoEquipeEAgente()}` : ''}`;
 }

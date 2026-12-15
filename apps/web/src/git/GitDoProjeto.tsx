@@ -14,6 +14,8 @@ import { Botao } from '@/componentes/ui/botao';
 import { Entrada } from '@/componentes/ui/campo';
 import { Segmentado } from '@/componentes/ui/segmentado';
 import { useApp } from '@/estado/AppContexto';
+import { temBoardLigado } from '@/quadros/proposta';
+import { useQuadros } from '@/quadros/useQuadros';
 
 /** Liga o projeto a um repositório do GitHub (cria o `origin` se faltar). */
 function LigarRepositorio({
@@ -182,6 +184,8 @@ export function GitDoProjeto({ projetoId }: { projetoId: string }) {
   const { cliente } = useApp();
   const [git, setGit] = useState<EstadoGitProjeto | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const { quadros } = useQuadros(projetoId);
+  const comBoard = quadros !== null && temBoardLigado(quadros);
 
   useEffect(() => {
     cliente
@@ -248,7 +252,10 @@ export function GitDoProjeto({ projetoId }: { projetoId: string }) {
             </span>
           </label>
           <PadroesDoProjeto git={git} aoSalvar={(padroes) => mudar({ padroes })} />
-          {git.repo && (
+          {git.repo && comBoard && (
+            <p className="text-[13px] text-texto-2">Com board ligado, o status vai pelo board.</p>
+          )}
+          {git.repo && !comBoard && (
             <div className="flex items-center justify-between gap-4">
               <span className="text-[13px] text-texto">Status nas issues importadas</span>
               <Segmentado<StatusNaIssue>

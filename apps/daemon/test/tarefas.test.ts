@@ -170,8 +170,10 @@ describe('API das tarefas', () => {
 
     await new Promise((r) => setTimeout(r, 100));
     ws.close();
-    const tipos = eventos.map((e) => e.tipo).filter((t) => t.startsWith('tarefa.'));
-    expect(tipos).toEqual(['tarefa.criada', 'tarefa.status', 'tarefa.atualizada', 'tarefa.status', 'tarefa.atualizada']);
+    // v0.13: cada mudança de estado também move a tarefa de coluna no quadro local (`tarefa.coluna`).
+    const tipos = eventos.map((e) => e.tipo).filter((t) => t.startsWith('tarefa.') && t !== 'tarefa.coluna');
+    expect(tipos.filter((t) => t !== 'tarefa.atualizada')).toEqual(['tarefa.criada', 'tarefa.status', 'tarefa.status']);
+    expect(eventos.filter((e) => e.tipo === 'tarefa.coluna')).toHaveLength(3);
   });
 
   it('edita o prompt: regrava pedido.md e guarda versão nova', async () => {

@@ -297,8 +297,13 @@ export class GithubService implements OnModuleDestroy {
 
   /** Provedor do GitHub com o token atual; sem conexão, erro claro para a tela. */
   async provedor(): Promise<ProvedorGithub> {
+    return new ProvedorGithub(await this.cliente());
+  }
+
+  /** Cliente da API do GitHub com o token atual (boards, v0.13); sem conexão, erro claro para a tela. */
+  async cliente(): Promise<ClienteGithub> {
     const token = await this.token();
     if (!token) throw new BadRequestException({ mensagem: 'Conecte o GitHub nas Configurações.' });
-    return new ProvedorGithub(new ClienteGithub(this.enderecos, token, () => this.recusado()));
+    return new ClienteGithub(this.enderecos, token, () => this.recusado());
   }
 }

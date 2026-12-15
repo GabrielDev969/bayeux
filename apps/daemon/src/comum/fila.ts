@@ -13,4 +13,9 @@ export class FilaPorChave {
       .catch(() => undefined);
     return atual;
   }
+
+  /** Há operação rodando ou esperando nesta chave. */
+  ocupada(chave: string): boolean {
+    return this.filas.has(chave);
+  }
 }

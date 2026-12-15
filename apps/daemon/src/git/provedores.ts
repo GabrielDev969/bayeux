@@ -6,6 +6,7 @@ import type {
   ClienteGithub,
   ComentarioGithub,
   FiltroDoProject,
+  ItemProject,
   IssueGithub,
   RevisaoGithub,
 } from './github/cliente';
@@ -67,10 +68,10 @@ export interface TaskSourceProvider {
     repo: string,
     filtro: { label?: string; milestone?: string; responsavel?: string },
   ): Promise<IssueRemota[]>;
-  issuesDoProject(
+  itensDoProject(
     project: string,
     filtro?: FiltroDoProject,
-  ): Promise<{ issues: IssueRemota[]; cortado: boolean }>;
+  ): Promise<{ itens: ItemProject[]; cortado: boolean }>;
   issue(repo: string, numero: number): Promise<IssueRemota>;
   /** Mostra o status do Bayeux na issue (label `bayeux:<status>` ou comentário). */
   marcarStatus(
@@ -161,11 +162,11 @@ export class ProvedorGithub implements GitProvider, CIProvider, TaskSourceProvid
     return this.cliente.issues(repo, filtro);
   }
 
-  issuesDoProject(
+  itensDoProject(
     project: string,
     filtro?: FiltroDoProject,
-  ): Promise<{ issues: IssueRemota[]; cortado: boolean }> {
-    return this.cliente.issuesDoProject(project, filtro);
+  ): Promise<{ itens: ItemProject[]; cortado: boolean }> {
+    return this.cliente.itensDoProject(project, filtro);
   }
 
   issue(repo: string, numero: number): Promise<IssueRemota> {

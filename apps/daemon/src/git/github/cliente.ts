@@ -1,4 +1,12 @@
-import type { ArquivoPr, CheckCi, CommitPr, EstadoPr, EstadoRevisao } from '@bayeux/core';
+import type {
+  ArquivoPr,
+  CampoBoard,
+  CheckCi,
+  CommitPr,
+  EstadoPr,
+  EstadoRevisao,
+  VisaoBoard,
+} from '@bayeux/core';
 
 /**
  * Cliente mínimo do GitHub (REST e GraphQL) feito com `fetch`, sem Octokit. Os endereços vêm de
@@ -24,6 +32,8 @@ export class ErroGithub extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Tipos dos erros do GraphQL (`NOT_FOUND`, `FORBIDDEN`...), quando a resposta os traz. */
+    readonly tipos: string[] = [],
   ) {
     super(message);
   }
@@ -127,6 +137,131 @@ export interface FiltroDoProject {
   responsavel?: string;
   /** Valor do campo Status do board (ex.: Ready). */
   status?: string;
+  /** Valor do campo Priority, Item Type e Size do board. */
+  prioridade?: string;
+  itemType?: string;
+  tamanho?: string;
+  /** Trecho livre na sintaxe do filtro do board (o filtro de uma visão), somado aos outros. */
+  consulta?: string;
+}
+
+export interface ProjectLido {
+  id: string;
+  titulo: string;
+  url: string;
+  /** `viewerCanUpdate`: o token pode escrever no board. */
+  podeEscrever: boolean;
+  campoStatus: { id: string; opcoes: { id: string; nome: string }[] } | null;
+  campos: CampoBoard[];
+  visoes: VisaoBoard[];
+}
+
+export interface IssueDoProject extends IssueGithub {
+  /** Id global (node id) da issue, para as mutações do GraphQL. */
+  issueId: string;
+  pai: { repo: string; numero: number } | null;
+  fechada: boolean;
+}
+
+export interface ItemProject {
+  itemId: string;
+  issue: IssueDoProject;
+  /** Valor por id do campo (single_select: o nome da opção; number: o número em texto). */
+  valores: Record<string, { valor: string | null; atualizadoEm: string }>;
+  /** Quem mudou o Status por último (`creator` do valor), se o GitHub informar. */
+  atualizadoPor: string | null;
+}
+
+export interface ModeloDeIssue {
+  nome: string;
+  corpo: string;
+  labels: string[];
+}
+
+const CONTEUDO_ISSUE = `id number title body url state authorAssociation
+  author { login }
+  repository { nameWithOwner }
+  labels(first: 20) { nodes { name } }
+  milestone { title }
+  assignees(first: 10) { nodes { login } }
+  parent { number repository { nameWithOwner } }`;
+
+const CAMPO_DO_VALOR = 'field { ... on ProjectV2FieldCommon { id name } }';
+const CAMPOS_DO_ITEM = `id
+  content { __typename ... on Issue { ${CONTEUDO_ISSUE} } }
+  fieldValues(first: 30) { nodes { __typename
+    ... on ProjectV2ItemFieldSingleSelectValue { name optionId updatedAt creator { login } ${CAMPO_DO_VALOR} }
+    ... on ProjectV2ItemFieldDateValue { date updatedAt creator { login } ${CAMPO_DO_VALOR} }
+    ... on ProjectV2ItemFieldNumberValue { number updatedAt creator { login } ${CAMPO_DO_VALOR} }
+    ... on ProjectV2ItemFieldTextValue { text updatedAt creator { login } ${CAMPO_DO_VALOR} }
+  } }`;
+
+interface NoDoItem {
+  id: string;
+  content: {
+    __typename: string;
+    id: string;
+    number: number;
+    title: string;
+    body: string;
+    url: string;
+    state: string;
+    authorAssociation: string;
+    author: { login: string } | null;
+    repository: { nameWithOwner: string };
+    labels: { nodes: { name: string }[] };
+    milestone: { title: string } | null;
+    assignees: { nodes: { login: string }[] };
+    parent?: { number: number; repository: { nameWithOwner: string } } | null;
+  } | null;
+  fieldValues?: {
+    nodes: {
+      __typename?: string;
+      name?: string;
+      date?: string;
+      number?: number;
+      text?: string;
+      updatedAt?: string;
+      creator?: { login: string } | null;
+      field?: { id?: string; name?: string };
+    }[];
+  };
+}
+
+function paraItem(no: NoDoItem | null): ItemProject | null {
+  const c = no?.content;
+  if (!no || !c || c.__typename !== 'Issue') return null;
+  const valores: ItemProject['valores'] = {};
+  let atualizadoPor: string | null = null;
+  for (const v of no.fieldValues?.nodes ?? []) {
+    if (!v.field?.id) continue;
+    const bruto = v.name ?? v.date ?? v.number ?? v.text;
+    valores[v.field.id] = {
+      valor: bruto === undefined || bruto === null ? null : String(bruto),
+      atualizadoEm: v.updatedAt ?? '',
+    };
+    if (v.field.name?.toLowerCase() === 'status') atualizadoPor = v.creator?.login ?? null;
+  }
+  return {
+    itemId: no.id,
+    issue: {
+      repo: c.repository.nameWithOwner,
+      numero: c.number,
+      titulo: c.title,
+      corpo: c.body ?? '',
+      url: c.url,
+      autor: c.author?.login ?? 'desconhecido',
+      associacao: c.authorAssociation,
+      rotulos: c.labels.nodes.map((l) => l.name),
+      milestone: c.milestone?.title ?? null,
+      responsaveis: c.assignees.nodes.map((a) => a.login),
+      issueId: c.id,
+      pai: c.parent ? { repo: c.parent.repository.nameWithOwner, numero: c.parent.number } : null,
+      fechada: c.state !== 'OPEN',
+    },
+    valores,
+    atualizadoPor,
+  };
 }
 
 /** Filtros na sintaxe da busca do board do GitHub: `is:issue is:open assignee:x label:"a b" status:Ready`. */
@@ -140,6 +275,10 @@ export function consultaDoProject(f: FiltroDoProject): string {
   if (f.label) partes.push(`label:${valor(f.label)}`);
   if (f.milestone) partes.push(`milestone:${valor(f.milestone)}`);
   if (f.status) partes.push(`status:${valor(f.status)}`);
+  if (f.prioridade) partes.push(`priority:${valor(f.prioridade)}`);
+  if (f.itemType) partes.push(`item-type:${valor(f.itemType)}`);
+  if (f.tamanho) partes.push(`size:${valor(f.tamanho)}`);
+  if (f.consulta?.trim()) partes.push(f.consulta.trim());
   return partes.join(' ');
 }
 
@@ -162,6 +301,25 @@ const ESTADOS_FALHA = new Set([
   'error',
 ]);
 
+interface ErroGraphql {
+  message: string;
+  type?: string;
+  path?: (string | number)[];
+}
+
+/** Item de uma issue num Project, com o id do Project (a issue pode estar em vários). */
+type NoDoItemComProject = NoDoItem & { project?: { id: string } | null };
+
+/** Erro do GraphQL em que todos os erros são NOT_FOUND (o dono não existe como organização ou usuário). */
+function naoAchou(erro: unknown): boolean {
+  return (
+    erro instanceof ErroGithub &&
+    erro.status === 200 &&
+    erro.tipos.length > 0 &&
+    erro.tipos.every((t) => t === 'NOT_FOUND')
+  );
+}
+
 export class ClienteGithub {
   constructor(
     private readonly enderecos: EnderecosGithub,
@@ -175,6 +333,7 @@ export class ClienteGithub {
     rota: string,
     corpo?: unknown,
     aceitar = 'application/vnd.github+json',
+    aoResponder?: (cabecalhos: Headers) => void,
   ): Promise<T> {
     const r = await fetch(`${this.enderecos.api}${rota}`, {
       method: metodo,
@@ -188,6 +347,7 @@ export class ClienteGithub {
       },
       ...(corpo !== undefined ? { body: JSON.stringify(corpo) } : {}),
     });
+    aoResponder?.(r.headers);
     if (r.status === 204) return undefined as T;
     const texto = await r.text();
     if (!r.ok) {
@@ -210,15 +370,35 @@ export class ClienteGithub {
     return (texto ? JSON.parse(texto) : undefined) as T;
   }
 
-  private async graphql<T>(consulta: string, variaveis: Record<string, unknown>): Promise<T> {
-    const r = await this.req<{ data?: T; errors?: { message: string; type?: string }[] }>(
-      'POST',
-      '/graphql',
-      { query: consulta, variables: variaveis },
+  /** `toleradas`: tipos de erro que não derrubam a chamada quando há `data` (resposta parcial). */
+  private async graphql<T>(
+    consulta: string,
+    variaveis: Record<string, unknown>,
+    toleradas: string[] = [],
+  ): Promise<T> {
+    return (await this.graphqlParcial<T>(consulta, variaveis, toleradas)).data;
+  }
+
+  /** Como `graphql`, devolvendo também os erros tolerados (com o caminho de cada um). */
+  private async graphqlParcial<T>(
+    consulta: string,
+    variaveis: Record<string, unknown>,
+    toleradas: string[] = [],
+  ): Promise<{ data: T; erros: ErroGraphql[] }> {
+    const r = await this.req<{
+      data?: T;
+      errors?: ErroGraphql[];
+    }>('POST', '/graphql', { query: consulta, variables: variaveis });
+    const graves = (r.errors ?? []).filter(
+      (e) => !(r.data && e.type && toleradas.includes(e.type)),
     );
-    if (r.errors?.length)
-      throw new ErroGithub(`GitHub (GraphQL): ${r.errors.map((e) => e.message).join(' — ')}`, 200);
-    return r.data as T;
+    if (graves.length)
+      throw new ErroGithub(
+        `GitHub (GraphQL): ${graves.map((e) => e.message).join(' — ')}`,
+        200,
+        graves.map((e) => e.type ?? 'DESCONHECIDO'),
+      );
+    return { data: r.data as T, erros: r.errors ?? [] };
   }
 
   // ── conta ───────────────────────────────────────────────────────────────
@@ -482,95 +662,402 @@ export class ClienteGithub {
   }
 
   /**
-   * Issues abertas de um GitHub Project (v2) de organização (`org/12`) ou do usuário (`@me/3`). Os filtros vão
-   * para o GitHub na mesma sintaxe da busca do board (boards grandes têm milhares de itens), e as páginas são
-   * lidas até `MAX_ITENS_PROJECT`; `cortado` diz se sobrou item depois disso.
+   * Roda uma consulta sobre `projectV2(number:)` do dono do Project: `@me` é o usuário do token (`viewer`); o resto
+   * tenta organização e, se o GitHub não achar, usuário (`user(login:)`). Devolve `null` se o Project não existe.
    */
-  async issuesDoProject(
+  private async doProject<T>(
+    nome: string,
+    project: string,
+    selecao: string,
+    declaracoes = '',
+    variaveis: Record<string, unknown> = {},
+  ): Promise<T | null> {
+    const [dono, numeroTexto] = project.split('/');
+    const n = Number(numeroTexto);
+    if (!dono || !Number.isInteger(n)) throw new ErroGithub(`Project inválido: ${project}`, 400);
+    const decl = `$n: Int!${declaracoes ? `, ${declaracoes}` : ''}`;
+    if (dono === '@me') {
+      const r = await this.graphql<{ viewer: { projectV2: T | null } }>(
+        `query ${nome}(${decl}) { viewer { projectV2(number: $n) { ${selecao} } } }`,
+        { n, ...variaveis },
+      );
+      return r.viewer.projectV2;
+    }
+    try {
+      const r = await this.graphql<{ organization: { projectV2: T | null } | null }>(
+        `query ${nome}($o: String!, ${decl}) { organization(login: $o) { projectV2(number: $n) { ${selecao} } } }`,
+        { o: dono, n, ...variaveis },
+      );
+      if (r.organization?.projectV2) return r.organization.projectV2;
+    } catch (erro) {
+      if (!naoAchou(erro)) throw erro;
+    }
+    try {
+      const r = await this.graphql<{ user: { projectV2: T | null } | null }>(
+        `query ${nome}($o: String!, ${decl}) { user(login: $o) { projectV2(number: $n) { ${selecao} } } }`,
+        { o: dono, n, ...variaveis },
+      );
+      return r.user?.projectV2 ?? null;
+    } catch (erro) {
+      if (!naoAchou(erro)) throw erro;
+      return null;
+    }
+  }
+
+  private naoEncontrado(project: string): ErroGithub {
+    return new ErroGithub(
+      `Project ${project} não encontrado (ou o token não tem acesso a Projects: use um token com read:project).`,
+      404,
+    );
+  }
+
+  /** Campos, visões e permissão de escrita de um Project (v2). */
+  async lerProject(project: string): Promise<ProjectLido> {
+    type Campo = {
+      __typename: string;
+      id: string;
+      name: string;
+      dataType?: string;
+      options?: { id: string; name: string }[];
+    };
+    const p = await this.doProject<{
+      id: string;
+      title: string;
+      url: string;
+      viewerCanUpdate: boolean;
+      fields: { nodes: (Campo | null)[] };
+      views: { nodes: ({ number: number; name: string; filter: string | null } | null)[] };
+    }>(
+      'LerProject',
+      project,
+      `id title url viewerCanUpdate
+      fields(first: 50) { nodes { __typename
+        ... on ProjectV2Field { id name dataType }
+        ... on ProjectV2SingleSelectField { id name dataType options { id name } }
+        ... on ProjectV2IterationField { id name dataType }
+      } }
+      views(first: 20) { nodes { number name filter } }`,
+    );
+    if (!p) throw this.naoEncontrado(project);
+    const campos: CampoBoard[] = p.fields.nodes
+      .filter((c): c is Campo => !!c?.id)
+      .map((c) => {
+        const tipo: CampoBoard['tipo'] =
+          c.__typename === 'ProjectV2SingleSelectField'
+            ? 'single_select'
+            : c.dataType === 'DATE'
+              ? 'date'
+              : c.dataType === 'NUMBER'
+                ? 'number'
+                : c.dataType === 'TEXT'
+                  ? 'text'
+                  : 'outro';
+        return {
+          id: c.id,
+          nome: c.name,
+          tipo,
+          opcoes: (c.options ?? []).map((o) => ({ id: o.id, nome: o.name })),
+        };
+      });
+    const status = campos.find(
+      (c) => c.tipo === 'single_select' && c.nome.toLowerCase() === 'status',
+    );
+    return {
+      id: p.id,
+      titulo: p.title,
+      url: p.url,
+      podeEscrever: p.viewerCanUpdate,
+      campoStatus: status ? { id: status.id, opcoes: status.opcoes } : null,
+      campos,
+      visoes: p.views.nodes
+        .filter((v): v is NonNullable<typeof v> => !!v)
+        .map((v) => ({ numero: v.number, nome: v.name, filtro: v.filter ?? '' })),
+    };
+  }
+
+  /**
+   * Itens (issues) de um GitHub Project (v2) de organização (`org/12`), de usuário (`login/3`) ou do token (`@me/3`).
+   * Os filtros vão para o GitHub na mesma sintaxe da busca do board (boards grandes têm milhares de itens), e as
+   * páginas são lidas até `MAX_ITENS_PROJECT`; `cortado` diz se sobrou item depois disso.
+   */
+  async itensDoProject(
     project: string,
     filtro: FiltroDoProject = {},
-  ): Promise<{ issues: IssueGithub[]; cortado: boolean }> {
-    const [dono, numeroTexto] = project.split('/');
-    const numero = Number(numeroTexto);
-    const campos = `items(first: 100, after: $c, query: $q) { pageInfo { hasNextPage endCursor } nodes { content { __typename ... on Issue {
-      number title body url state authorAssociation
-      author { login }
-      repository { nameWithOwner }
-      labels(first: 20) { nodes { name } }
-      milestone { title }
-      assignees(first: 10) { nodes { login } }
-    } } } }`;
-    type No = {
-      content: {
-        __typename: string;
-        number: number;
-        title: string;
-        body: string;
-        url: string;
-        state: string;
-        authorAssociation: string;
-        author: { login: string } | null;
-        repository: { nameWithOwner: string };
-        labels: { nodes: { name: string }[] };
-        milestone: { title: string } | null;
-        assignees: { nodes: { login: string }[] };
-      } | null;
+  ): Promise<{ itens: ItemProject[]; cortado: boolean }> {
+    type Pagina = {
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      nodes: (NoDoItem | null)[];
     };
-    type Pagina = { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: No[] };
     const q = consultaDoProject(filtro);
-    const nos: No[] = [];
+    const nos: (NoDoItem | null)[] = [];
     let cursor: string | null = null;
     let cortado = false;
     for (;;) {
-      let pagina: Pagina;
-      if (dono === '@me') {
-        const r = await this.graphql<{ viewer: { projectV2: { items: Pagina } | null } }>(
-          `query($n: Int!, $c: String, $q: String) { viewer { projectV2(number: $n) { ${campos} } } }`,
-          { n: numero, c: cursor, q },
-        );
-        if (!r.viewer.projectV2) throw new ErroGithub(`Project ${project} não encontrado.`, 404);
-        pagina = r.viewer.projectV2.items;
-      } else {
-        const r = await this.graphql<{
-          organization: { projectV2: { items: Pagina } | null } | null;
-        }>(
-          `query($o: String!, $n: Int!, $c: String, $q: String) { organization(login: $o) { projectV2(number: $n) { ${campos} } } }`,
-          { o: dono, n: numero, c: cursor, q },
-        );
-        if (!r.organization?.projectV2)
-          throw new ErroGithub(
-            `Project ${project} não encontrado (ou o token não tem acesso a Projects: use um token com read:project).`,
-            404,
-          );
-        pagina = r.organization.projectV2.items;
-      }
-      nos.push(...pagina.nodes);
-      if (!pagina.pageInfo.hasNextPage || !pagina.pageInfo.endCursor) break;
+      const r: { items: Pagina } | null = await this.doProject<{ items: Pagina }>(
+        'ItensDoProject',
+        project,
+        `items(first: 100, after: $c, query: $q) { pageInfo { hasNextPage endCursor } nodes { ${CAMPOS_DO_ITEM} } }`,
+        '$c: String, $q: String',
+        { c: cursor, q },
+      );
+      if (!r) throw this.naoEncontrado(project);
+      nos.push(...r.items.nodes);
+      if (!r.items.pageInfo.hasNextPage || !r.items.pageInfo.endCursor) break;
       if (nos.length >= MAX_ITENS_PROJECT) {
         cortado = true;
         break;
       }
-      cursor = pagina.pageInfo.endCursor;
+      cursor = r.items.pageInfo.endCursor;
     }
-    const issues = nos
-      .map((n) => n.content)
-      .filter(
-        (c): c is NonNullable<No['content']> =>
-          !!c && c.__typename === 'Issue' && c.state === 'OPEN',
-      )
-      .map((c) => ({
-        repo: c.repository.nameWithOwner,
-        numero: c.number,
-        titulo: c.title,
-        corpo: c.body ?? '',
-        url: c.url,
-        autor: c.author?.login ?? 'desconhecido',
-        associacao: c.authorAssociation,
-        rotulos: c.labels.nodes.map((l) => l.name),
-        milestone: c.milestone?.title ?? null,
-        responsaveis: c.assignees.nodes.map((a) => a.login),
-      }));
-    return { issues, cortado };
+    return { itens: nos.map(paraItem).filter((i): i is ItemProject => !!i), cortado };
+  }
+
+  /**
+   * Relê itens pelo id (polling do board), em lotes de 100. `ausentes` são os ids que o GitHub disse não achar
+   * (`NOT_FOUND`); `semAcesso`, os que ele não mostrou por outro motivo (`FORBIDDEN`, SAML...): esses não contam
+   * como fora do board.
+   */
+  async itensPorIds(
+    itemIds: string[],
+  ): Promise<{ itens: ItemProject[]; ausentes: string[]; semAcesso: string[] }> {
+    const itens: ItemProject[] = [];
+    const ausentes: string[] = [];
+    const semAcesso: string[] = [];
+    for (let i = 0; i < itemIds.length; i += 100) {
+      const lote = itemIds.slice(i, i + 100);
+      const { data, erros } = await this.graphqlParcial<{ nodes: (NoDoItem | null)[] }>(
+        `query ItensPorIds($ids: [ID!]!) { nodes(ids: $ids) { ... on ProjectV2Item { ${CAMPOS_DO_ITEM} } } }`,
+        { ids: lote },
+        ['NOT_FOUND', 'FORBIDDEN'],
+      );
+      const outros = erros.filter((e) => e.type !== 'NOT_FOUND');
+      const indiceDe = (e: ErroGraphql) => (typeof e.path?.[1] === 'number' ? e.path[1] : null);
+      const bloqueados = new Set(outros.map(indiceDe));
+      lote.forEach((id, k) => {
+        const no = data.nodes[k] ?? null;
+        const item = paraItem(no);
+        if (item) itens.push(item);
+        else if (no) return;
+        // Erro sem caminho que não é NOT_FOUND: não dá para saber qual sumiu, então nenhum sumiu.
+        else if (bloqueados.has(k) || bloqueados.has(null)) semAcesso.push(id);
+        else ausentes.push(id);
+      });
+    }
+    return { itens, ausentes, semAcesso };
+  }
+
+  /**
+   * Itens das issues no Project `projectId` (node id), lidos pela issue: não percorre o board, então serve para
+   * boards de qualquer tamanho. `filhas` traz as sub-issues abertas de cada issue (`repo#numero` em minúsculas).
+   * Issue ou repositório que o GitHub não acha fica sem item; os que ele não mostra por outro motivo (`FORBIDDEN`,
+   * SAML) também, e vêm em `semAcesso`. Itens arquivados não contam.
+   */
+  async itensDasIssues(
+    projectId: string,
+    issues: { repo: string; numero: number }[],
+  ): Promise<{
+    itens: ItemProject[];
+    filhas: Map<string, { repo: string; numero: number }[]>;
+    semAcesso: { repo: string; numero: number }[];
+  }> {
+    type NoIssue = {
+      issue: {
+        projectItems: { nodes: (NoDoItemComProject | null)[] };
+        subIssues?: {
+          nodes: ({
+            number: number;
+            state: string;
+            repository: { nameWithOwner: string };
+          } | null)[];
+        };
+      } | null;
+    } | null;
+    const itens: ItemProject[] = [];
+    const filhas = new Map<string, { repo: string; numero: number }[]>();
+    const semAcesso: { repo: string; numero: number }[] = [];
+    const unicas = [
+      ...new Map(issues.map((i) => [`${i.repo.toLowerCase()}#${i.numero}`, i])).values(),
+    ];
+    for (let i = 0; i < unicas.length; i += 25) {
+      const lote = unicas.slice(i, i + 25);
+      const variaveis: Record<string, unknown> = {};
+      const declaracoes: string[] = [];
+      const selecoes = lote.map((x, k) => {
+        const [dono, nome] = x.repo.split('/');
+        variaveis[`o${k}`] = dono;
+        variaveis[`r${k}`] = nome;
+        variaveis[`n${k}`] = x.numero;
+        declaracoes.push(`$o${k}: String!, $r${k}: String!, $n${k}: Int!`);
+        return `i${k}: repository(owner: $o${k}, name: $r${k}) { issue(number: $n${k}) {
+          projectItems(first: 20, includeArchived: false) { nodes { project { id } ${CAMPOS_DO_ITEM} } }
+          subIssues(first: 50) { nodes { number state repository { nameWithOwner } } } } }`;
+      });
+      const { data, erros } = await this.graphqlParcial<Record<string, NoIssue>>(
+        `query ItensDasIssues(${declaracoes.join(', ')}) { ${selecoes.join('\n')} }`,
+        variaveis,
+        ['NOT_FOUND', 'FORBIDDEN'],
+      );
+      const bloqueadas = new Set(
+        erros.filter((e) => e.type !== 'NOT_FOUND').map((e) => String(e.path?.[0] ?? '')),
+      );
+      lote.forEach((x, k) => {
+        const issue = data?.[`i${k}`]?.issue;
+        if (!issue) {
+          if (bloqueadas.has(`i${k}`) || bloqueadas.has('')) semAcesso.push(x);
+          return;
+        }
+        for (const no of issue.projectItems.nodes) {
+          if (no?.project?.id !== projectId) continue;
+          const item = paraItem(no);
+          if (item) itens.push(item);
+        }
+        filhas.set(
+          `${x.repo.toLowerCase()}#${x.numero}`,
+          (issue.subIssues?.nodes ?? [])
+            .filter((f): f is NonNullable<typeof f> => !!f && f.state === 'OPEN')
+            .map((f) => ({ repo: f.repository.nameWithOwner, numero: f.number })),
+        );
+      });
+    }
+    return { itens, filhas, semAcesso };
+  }
+
+  /** Cria a issue (REST) e devolve o número, o link e o id global para as mutações do board. */
+  async criarIssue(
+    repo: string,
+    dados: {
+      titulo: string;
+      corpo: string;
+      labels: string[];
+      responsaveis: string[];
+      milestone: number | null;
+    },
+  ): Promise<{ numero: number; url: string; issueId: string }> {
+    const [dono, nome] = separarRepo(repo);
+    const r = await this.req<{ number: number; html_url: string; node_id: string }>(
+      'POST',
+      `/repos/${dono}/${nome}/issues`,
+      {
+        title: dados.titulo,
+        body: dados.corpo,
+        labels: dados.labels,
+        assignees: dados.responsaveis,
+        ...(dados.milestone !== null ? { milestone: dados.milestone } : {}),
+      },
+    );
+    return { numero: r.number, url: r.html_url, issueId: r.node_id };
+  }
+
+  /** Põe a issue no board e devolve o id do item. */
+  async adicionarAoProject(projectId: string, issueId: string): Promise<string> {
+    const r = await this.graphql<{ addProjectV2ItemById: { item: { id: string } } }>(
+      `mutation AdicionarAoProject($projectId: ID!, $contentId: ID!) {
+        addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) { item { id } } }`,
+      { projectId, contentId: issueId },
+    );
+    return r.addProjectV2ItemById.item.id;
+  }
+
+  /** Escreve um campo do item; `null` limpa o valor. */
+  async atualizarCampo(
+    projectId: string,
+    itemId: string,
+    campo: CampoBoard,
+    valor: string | number | null,
+  ): Promise<void> {
+    if (valor === null) {
+      await this.graphql(
+        `mutation LimparCampo($projectId: ID!, $itemId: ID!, $fieldId: ID!) {
+          clearProjectV2ItemFieldValue(input: { projectId: $projectId, itemId: $itemId, fieldId: $fieldId }) { projectV2Item { id } } }`,
+        { projectId, itemId, fieldId: campo.id },
+      );
+      return;
+    }
+    let v: Record<string, unknown>;
+    if (campo.tipo === 'single_select') {
+      const opcao = campo.opcoes.find((o) => o.nome === String(valor));
+      if (!opcao) throw new ErroGithub(`O campo ${campo.nome} não tem a opção "${valor}".`, 422);
+      v = { singleSelectOptionId: opcao.id };
+    } else if (campo.tipo === 'date') v = { date: String(valor) };
+    else if (campo.tipo === 'number') v = { number: Number(valor) };
+    else if (campo.tipo === 'text') v = { text: String(valor) };
+    else throw new ErroGithub(`O campo ${campo.nome} não pode ser editado pelo Bayeux.`, 422);
+    await this.graphql(
+      `mutation AtualizarCampo($projectId: ID!, $itemId: ID!, $fieldId: ID!, $valor: ProjectV2FieldValue!) {
+        updateProjectV2ItemFieldValue(input: { projectId: $projectId, itemId: $itemId, fieldId: $fieldId, value: $valor }) { projectV2Item { id } } }`,
+      { projectId, itemId, fieldId: campo.id, valor: v },
+    );
+  }
+
+  async adicionarSubIssue(paiIssueId: string, filhaIssueId: string): Promise<void> {
+    await this.graphql(
+      `mutation AdicionarSubIssue($issueId: ID!, $subIssueId: ID!) {
+        addSubIssue(input: { issueId: $issueId, subIssueId: $subIssueId }) { issue { id } } }`,
+      { issueId: paiIssueId, subIssueId: filhaIssueId },
+    );
+  }
+
+  async labelsDoRepo(repo: string): Promise<{ nome: string; cor: string; descricao: string }[]> {
+    const [dono, nome] = separarRepo(repo);
+    const l = await this.req<{ name: string; color: string; description: string | null }[]>(
+      'GET',
+      `/repos/${dono}/${nome}/labels?per_page=100`,
+    );
+    return l.map((x) => ({ nome: x.name, cor: x.color, descricao: x.description ?? '' }));
+  }
+
+  async milestonesDoRepo(repo: string): Promise<{ numero: number; titulo: string }[]> {
+    const [dono, nome] = separarRepo(repo);
+    const l = await this.req<{ number: number; title: string }[]>(
+      'GET',
+      `/repos/${dono}/${nome}/milestones?state=open&per_page=100`,
+    );
+    return l.map((x) => ({ numero: x.number, titulo: x.title }));
+  }
+
+  /** Modelos em markdown de `.github/ISSUE_TEMPLATE` (nome e labels do front matter); sem a pasta, lista vazia. */
+  async modelosDeIssue(repo: string): Promise<ModeloDeIssue[]> {
+    const [dono, nome] = separarRepo(repo);
+    const base = `/repos/${dono}/${nome}/contents/.github/ISSUE_TEMPLATE`;
+    let arquivos: { name: string; type: string }[];
+    try {
+      arquivos = await this.req<{ name: string; type: string }[]>('GET', base);
+    } catch (erro) {
+      if (erro instanceof ErroGithub && erro.status === 404) return [];
+      throw erro;
+    }
+    const modelos: ModeloDeIssue[] = [];
+    for (const a of Array.isArray(arquivos) ? arquivos : []) {
+      if (a.type !== 'file' || !/\.md$/i.test(a.name)) continue;
+      const f = await this.req<{ content: string }>('GET', `${base}/${encodeURIComponent(a.name)}`);
+      const texto = Buffer.from(f.content, 'base64').toString('utf8');
+      const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(texto);
+      const campo = (k: string) =>
+        new RegExp(`^${k}:\\s*(.*)$`, 'm').exec(fm?.[1] ?? '')?.[1]?.trim();
+      const unquote = (v: string | undefined) => (v ?? '').replace(/^["']|["']$/g, '');
+      modelos.push({
+        nome: unquote(campo('name')) || a.name.replace(/\.md$/i, ''),
+        corpo: fm ? fm[2]! : texto,
+        labels: unquote(campo('labels'))
+          .split(',')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      });
+    }
+    return modelos;
+  }
+
+  /** Escopos do token (`X-OAuth-Scopes`); `null` se o GitHub não informar (token fine-grained ou de App). */
+  async escopos(): Promise<string[] | null> {
+    let cabecalho: string | null = null;
+    await this.req('GET', '/user', undefined, undefined, (h) => {
+      cabecalho = h.get('x-oauth-scopes');
+    });
+    if (cabecalho === null) return null;
+    return (cabecalho as string)
+      .split(',')
+      .map((e) => e.trim())
+      .filter(Boolean);
   }
 
   async garantirLabel(repo: string, nome: string, cor: string, descricao: string): Promise<void> {

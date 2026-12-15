@@ -8,9 +8,13 @@ import { useApp } from '@/estado/AppContexto';
 import { ListaRepositorios } from './ListaRepositorios';
 import { StatusNasIssues } from './StatusNasIssues';
 import { Carregando } from '@/componentes/Carregando';
+import { SecaoBoard } from '@/quadros/SecaoBoard';
+import { temBoardLigado } from '@/quadros/proposta';
+import { useQuadros } from '@/quadros/useQuadros';
 
 /** Tela de um workspace: nome, pasta, avisos e os repositórios com o clone ao vivo. */
-export function TelaWorkspace({ id }: { id: string }) {
+export function TelaWorkspace({ id, secao }: { id: string; secao?: 'board' }) {
+  const { quadros } = useQuadros(id);
   const { cliente } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -45,7 +49,8 @@ export function TelaWorkspace({ id }: { id: string }) {
         <Aviso key={a}>{a}</Aviso>
       ))}
       <ListaRepositorios workspaceId={id} repositorios={detalhe.repositorios ?? []} recarregar={recarregar} />
-      <StatusNasIssues projetoId={id} />
+      <SecaoBoard projetoId={id} quadros={quadros} rolar={secao === 'board'} />
+      {quadros && !temBoardLigado(quadros) && <StatusNasIssues projetoId={id} />}
     </div>
   );
 }

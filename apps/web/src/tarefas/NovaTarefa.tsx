@@ -19,8 +19,20 @@ import { useApp } from '@/estado/AppContexto';
 import { contaDoProjeto } from '@/estado/contas';
 import { Editor } from '@/instrucoes/Editor';
 import { cn } from '@/lib/utils';
-import { CAMPOS_DO_TIPO, PASSOS, RASCUNHO_INICIAL, ROTULO_PASSO, erroDoPasso, paraFormulario, type Rascunho } from './formulario';
+import {
+  CAMPOS_DO_TIPO,
+  PASSOS,
+  RASCUNHO_INICIAL,
+  ROTULO_PASSO,
+  erroDoPasso,
+  paraFormulario,
+  type Rascunho,
+} from './formulario';
 import { SeletorEconomia } from './SeletorEconomia';
+import { CamposDaTarefa } from './CamposDaTarefa';
+import { opcoesDosCampos } from './campos';
+import { lerQuadroGuardado } from './quadro';
+import { useQuadros } from '@/quadros/useQuadros';
 import { repositoriosSugeridos, type RepositorioDoOnde } from './repositorios';
 import { RepositoriosDaTarefa } from './RepositoriosDaTarefa';
 import { SeletorLocal } from './SeletorLocal';
@@ -42,27 +54,46 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
   /** Conta da tarefa; `null` usa a do projeto. */
   const [contaTarefa, setContaTarefa] = useState<string | null>(null);
   /** Modelo, esforço e MCP; `null` = automático / padrão do projeto. */
-  const [economia, setEconomia] = useState<EconomiaTarefa>({ modelo: null, esforco: null, mcps: null });
+  const [economia, setEconomia] = useState<EconomiaTarefa>({
+    modelo: null,
+    esforco: null,
+    mcps: null,
+  });
   const { copiado, copiar } = useCopiar();
   /** Workspace (v0.12): os repositórios dele, na ordem por papel; `null` num projeto de um repositório. */
   const [reposDoWorkspace, setReposDoWorkspace] = useState<RepositorioDoOnde[] | null>(null);
   /** Lista escolhida pelo usuário; `null` segue os lugares escolhidos. */
   const [reposEscolhidos, setReposEscolhidos] = useState<string[] | null>(null);
   const workspace = projeto?.tipo === 'workspace';
+  const { quadros } = useQuadros(projetoId);
+  const boards = (quadros ?? []).filter((q) => q.tipo === 'github');
+  const board = boards.find((q) => q.id === lerQuadroGuardado(projetoId)) ?? boards[0] ?? null;
 
   useEffect(() => {
     if (!cliente || !workspace) return;
     let vivo = true;
     cliente
       .obterProjeto(projetoId)
-      .then((d) => vivo && setReposDoWorkspace((d.repositorios ?? []).map((r) => ({ repoId: r.id, projetoId: r.projetoId, papel: r.papel }))))
+      .then(
+        (d) =>
+          vivo &&
+          setReposDoWorkspace(
+            (d.repositorios ?? []).map((r) => ({
+              repoId: r.id,
+              projetoId: r.projetoId,
+              papel: r.papel,
+            })),
+          ),
+      )
       .catch(() => vivo && setReposDoWorkspace([]));
     return () => {
       vivo = false;
     };
   }, [cliente, projetoId, workspace]);
 
-  const reposDaTarefa = reposDoWorkspace ? (reposEscolhidos ?? repositoriosSugeridos(r.locais, reposDoWorkspace)) : [];
+  const reposDaTarefa = reposDoWorkspace
+    ? (reposEscolhidos ?? repositoriosSugeridos(r.locais, reposDoWorkspace))
+    : [];
 
   const atual = PASSOS[passo]!;
   const mudar = (parcial: Partial<Rascunho>) => setR((v) => ({ ...v, ...parcial }));
@@ -138,7 +169,9 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-3 border-b border-borda px-4 py-2">
-        <h1 className="truncate text-sm font-semibold text-texto">Nova tarefa{projeto ? ` · ${projeto.nome}` : ''}</h1>
+        <h1 className="truncate text-sm font-semibold text-texto">
+          Nova tarefa{projeto ? ` · ${projeto.nome}` : ''}
+        </h1>
         <ol aria-label="Passos" className="ml-auto flex items-center gap-1 text-[12px]">
           {PASSOS.map((p, i) => (
             <li key={p} className="flex items-center gap-1">
@@ -150,7 +183,9 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                 onClick={() => void irPara(i)}
                 className={cn(
                   'rounded-md px-2 py-1 transicao transition-colors disabled:opacity-50',
-                  i === passo ? 'bg-azul-claro font-medium text-item-ativo-texto' : 'text-texto-2 hover:bg-superficie-2 hover:text-texto',
+                  i === passo
+                    ? 'bg-azul-claro font-medium text-item-ativo-texto'
+                    : 'text-texto-2 hover:bg-superficie-2 hover:text-texto',
                 )}
               >
                 {i + 1}. {ROTULO_PASSO[p]}
@@ -161,14 +196,23 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
-        <div className={cn('mx-auto flex flex-col gap-4 px-6 py-5', atual === 'saida' ? 'h-full max-w-4xl' : 'max-w-2xl')}>
+        <div
+          className={cn(
+            'mx-auto flex flex-col gap-4 px-6 py-5',
+            atual === 'saida' ? 'h-full max-w-4xl' : 'max-w-2xl',
+          )}
+        >
           {erro && <Aviso>{erro}</Aviso>}
 
           {atual === 'tipo' && (
             <>
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-2 text-[13px] font-medium text-texto">Tipo</legend>
-                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tipo da tarefa">
+                <div
+                  className="grid grid-cols-3 gap-2"
+                  role="radiogroup"
+                  aria-label="Tipo da tarefa"
+                >
                   {TIPOS_TAREFA.map((t) => (
                     <button
                       key={t}
@@ -178,7 +222,9 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                       onClick={() => mudar({ tipo: t })}
                       className={cn(
                         'h-10 rounded-lg border text-[13px] transicao transition-colors',
-                        r.tipo === t ? 'border-primaria bg-azul-claro font-medium text-item-ativo-texto' : 'border-borda text-texto hover:bg-superficie-2',
+                        r.tipo === t
+                          ? 'border-primaria bg-azul-claro font-medium text-item-ativo-texto'
+                          : 'border-borda text-texto hover:bg-superficie-2',
                       )}
                     >
                       {ROTULO_TIPO_TAREFA[t]}
@@ -206,9 +252,14 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
           {atual === 'onde' && (
             <>
               <p className="text-[13px] text-texto-2">
-                Escolha onde o pedido acontece. O prompt vai citar as notas e os arquivos desses lugares, para a IA não sair procurando.
+                Escolha onde o pedido acontece. O prompt vai citar as notas e os arquivos desses
+                lugares, para a IA não sair procurando.
               </p>
-              <SeletorLocal projetoId={projetoId} marcados={r.locais} aoMudar={(locais) => mudar({ locais })} />
+              <SeletorLocal
+                projetoId={projetoId}
+                marcados={r.locais}
+                aoMudar={(locais) => mudar({ locais })}
+              />
               {reposDoWorkspace && reposDoWorkspace.length > 0 && (
                 <RepositoriosDaTarefa
                   repositorios={reposDoWorkspace}
@@ -229,7 +280,8 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                   id,
                   value: r.campos[c.chave] ?? '',
                   placeholder: c.dica,
-                  onChange: (e: { target: { value: string } }) => mudar({ campos: { ...r.campos, [c.chave]: e.target.value } }),
+                  onChange: (e: { target: { value: string } }) =>
+                    mudar({ campos: { ...r.campos, [c.chave]: e.target.value } }),
                 };
                 return (
                   <div key={c.chave} className="flex flex-col gap-1.5">
@@ -268,11 +320,15 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                       onClick={() => mudar({ complexidade: c })}
                       className={cn(
                         'flex h-10 items-center justify-center gap-1.5 rounded-lg border text-[13px] capitalize transicao transition-colors',
-                        complexidadeAtual === c ? 'border-primaria bg-azul-claro font-medium text-item-ativo-texto' : 'border-borda text-texto hover:bg-superficie-2',
+                        complexidadeAtual === c
+                          ? 'border-primaria bg-azul-claro font-medium text-item-ativo-texto'
+                          : 'border-borda text-texto hover:bg-superficie-2',
                       )}
                     >
                       {ROTULO_COMPLEXIDADE[c]}
-                      {sugestao.complexidadeSugerida === c && <Sparkles size={13} strokeWidth={1.5} aria-label="sugerida" />}
+                      {sugestao.complexidadeSugerida === c && (
+                        <Sparkles size={13} strokeWidth={1.5} aria-label="sugerida" />
+                      )}
                     </button>
                   ))}
                 </div>
@@ -287,9 +343,30 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                   ))}
                 </ul>
               </div>
+              <section
+                aria-label="Campos"
+                className="flex flex-col gap-2 border-t border-borda pt-3"
+              >
+                <span className="text-[13px] font-medium text-texto">Campos</span>
+                <CamposDaTarefa
+                  modo="formulario"
+                  valor={r.camposTarefa}
+                  opcoes={opcoesDosCampos(board)}
+                  aoMudar={(m) =>
+                    setR((v) => ({ ...v, camposTarefa: { ...v.camposTarefa, ...m } }))
+                  }
+                  desativado={ocupado}
+                />
+              </section>
               <div className="flex flex-col gap-2 border-t border-borda pt-3">
                 <span className="text-[13px] font-medium text-texto">Modelo e esforço</span>
-                <SeletorEconomia projetoId={projetoId} complexidade={complexidadeAtual} valor={economia} aoMudar={setEconomia} desativado={ocupado} />
+                <SeletorEconomia
+                  projetoId={projetoId}
+                  complexidade={complexidadeAtual}
+                  valor={economia}
+                  aoMudar={setEconomia}
+                  desativado={ocupado}
+                />
               </div>
             </>
           )}
@@ -298,10 +375,18 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
             <div className="flex min-h-[420px] flex-1 flex-col gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-[13px] font-medium text-texto">Prompt gerado</span>
-                <span className="text-[12px] text-texto-2">Editável. É o que vai para o pedido.md da tarefa.</span>
+                <span className="text-[12px] text-texto-2">
+                  Editável. É o que vai para o pedido.md da tarefa.
+                </span>
               </div>
               <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-borda">
-                <Editor key={versaoPrompt} valor={prompt} linguagem="markdown" rotulo="Prompt gerado" aoMudar={setPrompt} />
+                <Editor
+                  key={versaoPrompt}
+                  valor={prompt}
+                  linguagem="markdown"
+                  rotulo="Prompt gerado"
+                  aoMudar={setPrompt}
+                />
               </div>
             </div>
           )}
@@ -309,7 +394,12 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
       </div>
 
       <div className="flex items-center gap-2 border-t border-borda px-4 py-2">
-        <Botao tamanho="pequeno" variante="fantasma" disabled={passo === 0 || ocupado} onClick={() => void irPara(passo - 1)}>
+        <Botao
+          tamanho="pequeno"
+          variante="fantasma"
+          disabled={passo === 0 || ocupado}
+          onClick={() => void irPara(passo - 1)}
+        >
           <ChevronLeft strokeWidth={1.5} />
           Voltar
         </Botao>
@@ -326,20 +416,38 @@ export function NovaTarefa({ projetoId }: { projetoId: string }) {
                 rotulo="Conta da tarefa"
               />
             )}
-            <Botao tamanho="pequeno" disabled={!prompt} onClick={() => prompt && void copiar(prompt)}>
+            <Botao
+              tamanho="pequeno"
+              disabled={!prompt}
+              onClick={() => prompt && void copiar(prompt)}
+            >
               {copiado ? <Check strokeWidth={1.5} /> : <Copy strokeWidth={1.5} />}
               {copiado ? 'Copiado' : 'Copiar'}
             </Botao>
-            <Botao tamanho="pequeno" disabled={ocupado || !prompt?.trim()} onClick={() => void criar()}>
+            <Botao
+              tamanho="pequeno"
+              disabled={ocupado || !prompt?.trim()}
+              onClick={() => void criar()}
+            >
               {ocupado ? 'Criando…' : 'Criar tarefa'}
             </Botao>
-            <Botao tamanho="pequeno" variante="primaria" disabled={ocupado || !prompt?.trim()} onClick={() => void criar(true)}>
+            <Botao
+              tamanho="pequeno"
+              variante="primaria"
+              disabled={ocupado || !prompt?.trim()}
+              onClick={() => void criar(true)}
+            >
               <Play strokeWidth={1.5} />
               Abrir em nova conversa
             </Botao>
           </>
         ) : (
-          <Botao tamanho="pequeno" variante="primaria" disabled={ocupado} onClick={() => void irPara(passo + 1)}>
+          <Botao
+            tamanho="pequeno"
+            variante="primaria"
+            disabled={ocupado}
+            onClick={() => void irPara(passo + 1)}
+          >
             {ocupado ? 'Gerando…' : 'Continuar'}
             <ChevronRight strokeWidth={1.5} />
           </Botao>

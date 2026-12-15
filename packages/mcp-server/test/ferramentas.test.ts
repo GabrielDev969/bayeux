@@ -6,6 +6,7 @@ type Simulado = { [K in keyof ContextoFerramentas]: Mock<ContextoFerramentas[K]>
 function contexto(): Simulado {
   return {
     atualizarStatus: vi.fn(async () => 'ok-status'),
+    moverColuna: vi.fn(async () => 'Tarefa em Done.'),
     concluirEtapa: vi.fn(async () => 'ok-etapa'),
     verQuadro: vi.fn(async () => 'ok-quadro'),
     enviarMensagem: vi.fn(async () => 'resposta do analista'),
@@ -32,6 +33,7 @@ describe('ferramentas MCP do Bayeux', () => {
   it('expõe as ferramentas da v0.5, as de docs da v0.8 e as de equipe da v0.10', () => {
     expect(definirFerramentas(contexto()).map((f) => f.nome)).toEqual([
       'atualizar_status',
+      'mover_coluna',
       'concluir_etapa',
       'ver_quadro',
       'enviar_mensagem',
@@ -44,6 +46,15 @@ describe('ferramentas MCP do Bayeux', () => {
       'exemplo_testado',
     ]);
     expect(nomeNoProvedor('pedir_ajuda')).toBe('mcp__bayeux__pedir_ajuda');
+  });
+
+  it('mover_coluna só move a coluna e valida a entrada', async () => {
+    const ctx = contexto();
+    const f = achar(ctx, 'mover_coluna');
+    expect(f.alteraProjeto).toBe(false);
+    expect(await executarFerramenta(f, { coluna: 'Done', motivo: 'terminei' })).toEqual({ texto: 'Tarefa em Done.', erro: false });
+    expect(ctx.moverColuna).toHaveBeenCalledWith('Done', 'terminei');
+    expect((await executarFerramenta(f, { coluna: '' })).erro).toBe(true);
   });
 
   it('atualizar_status aceita só os status do agente', async () => {

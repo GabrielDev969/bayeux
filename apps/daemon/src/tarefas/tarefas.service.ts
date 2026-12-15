@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ARQUIVO_DA_ETAPA,
   CODIGO_TAREFA,
@@ -23,6 +23,15 @@ import {
   StatusEtapa,
   StatusTarefa,
   codigoDaTarefa,
+  tarefaDeAcompanhamento,
+  CamposTarefa,
+  CampoLidoDoBoard,
+  OrigemColuna,
+  type ColunaDaTarefa,
+  type EditarCamposTarefa,
+  type FilhaDaTarefa,
+  type IssueLigada,
+  type RaizDaTarefa,
   type CriarTarefa,
   type Etapa,
   type FormularioTarefa,
@@ -37,7 +46,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BANCO, type Banco } from '../banco/banco';
-import { etapas, projetos, tarefas } from '../banco/schema';
+import { etapas, projetos, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
 import { gravar, lerTexto, listarPastas, verificarSemLinks } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import type { DadosDoProjeto } from '../projetos/dados';
@@ -53,6 +62,48 @@ import { criarEntregaveis, gravarPedido, pastaDaTarefa, registrarPrompt } from '
 import { montarPrompt, trocarCodigo } from './prompt';
 
 type LinhaTarefa = typeof tarefas.$inferSelect;
+
+/** Issue ligada a uma tarefa do projeto, com o pai e a tarefa dela: base de `raiz` e `filhas`. */
+interface Relacao {
+  tarefaId: string;
+  numeroTarefa: number;
+  titulo: string;
+  status: string;
+  repo: string;
+  numero: number;
+  pai: string | null;
+}
+
+const chaveIssue = (repo: string, numero: number): string => `${repo.toLowerCase()}#${numero}`;
+
+/** A tarefa da issue raiz só acompanha as filhas: os agentes trabalham nelas (409). */
+export function recusarAgenteNaRaiz(tarefa: Tarefa): void {
+  if (tarefaDeAcompanhamento(tarefa))
+    throw new ConflictException({ mensagem: `Esta é a tarefa raiz: os agentes trabalham nas filhas (${tarefa.filhas.map((f) => f.codigo).join(', ')}).` });
+}
+
+/** Raiz (pai das issues da tarefa) e filhas (tarefas das sub-issues dela), pelas ligações do projeto. */
+export function relacoesDaTarefa(tarefaId: string, rel: Relacao[]): { raiz: RaizDaTarefa | null; filhas: FilhaDaTarefa[] } {
+  const minhas = rel.filter((r) => r.tarefaId === tarefaId);
+  const chaves = new Set(minhas.map((r) => chaveIssue(r.repo, r.numero)));
+  // O pai que é issue desta mesma tarefa (raiz e filhas juntas, como antes das sub-issues virarem tarefas) não conta.
+  const pai = minhas
+    .map((r) => r.pai && !chaves.has(r.pai.toLowerCase()) && /^(.+)#(\d+)$/.exec(r.pai))
+    .find((m) => !!m);
+  let raiz: RaizDaTarefa | null = null;
+  if (pai) {
+    const repo = pai[1]!;
+    const numero = Number(pai[2]);
+    const dela = rel.find((r) => r.tarefaId !== tarefaId && chaveIssue(r.repo, r.numero) === chaveIssue(repo, numero));
+    raiz = { tarefaId: dela?.tarefaId ?? null, codigo: dela ? codigoDaTarefa(dela.numeroTarefa) : null, repo, numero };
+  }
+  const filhas = new Map<string, FilhaDaTarefa & { n: number }>();
+  for (const r of rel) {
+    if (r.tarefaId === tarefaId || !r.pai || !chaves.has(r.pai.toLowerCase()) || filhas.has(r.tarefaId)) continue;
+    filhas.set(r.tarefaId, { tarefaId: r.tarefaId, codigo: codigoDaTarefa(r.numeroTarefa), titulo: r.titulo, status: StatusTarefa.parse(r.status), n: r.numeroTarefa });
+  }
+  return { raiz, filhas: [...filhas.values()].sort((a, b) => a.n - b.n).map(({ n: _n, ...f }) => f) };
+}
 
 /** Status em que o agente está numa etapa. */
 const ETAPA_DO_STATUS: Partial<Record<StatusTarefa, NomeEtapa>> = {
@@ -77,32 +128,9 @@ interface ContextoLocais {
   vizinhos: number;
 }
 
-function paraTarefa(l: LinhaTarefa): Tarefa {
-  return {
-    id: l.id,
-    projetoId: l.projetoId,
-    numero: l.numero,
-    codigo: codigoDaTarefa(l.numero),
-    titulo: l.titulo,
-    tipo: DetalhesTarefa.parse(JSON.parse(l.detalhes)).tipo,
-    status: StatusTarefa.parse(l.status),
-    complexidade: Complexidade.parse(l.complexidade),
-    complexidadeSugerida: Complexidade.parse(l.complexidadeSugerida),
-    locais: z.array(LocalTarefa).parse(JSON.parse(l.locais)),
-    detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
-    prompt: l.prompt,
-    pasta: l.pasta,
-    contaId: l.contaId ?? null,
-    modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
-    esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
-    mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
-    origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
-    equipe: l.equipe ?? null,
-    urgente: l.urgente,
-    repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
-    criadaEm: l.criadaEm,
-    atualizadaEm: l.atualizadaEm,
-  };
+function camposDe(json: string): CamposTarefa {
+  const lido = CamposTarefa.safeParse(JSON.parse(json));
+  return lido.success ? lido.data : CamposTarefa.parse({});
 }
 
 /** Tarefas de cada projeto: prompt com endereço, pasta de entregáveis e status (à mão ou pelo agente). */
@@ -118,6 +146,119 @@ export class TarefasService {
     private readonly contas: ContasService,
     private readonly workspaces: WorkspacesService,
   ) {}
+
+  /** Issues ligadas às tarefas do projeto, com pai e tarefa: uma consulta por lista. */
+  private relacoes(projetoId: string): Relacao[] {
+    return this.banco
+      .select({
+        tarefaId: tarefasIssues.tarefaId,
+        numeroTarefa: tarefas.numero,
+        titulo: tarefas.titulo,
+        status: tarefas.status,
+        repo: tarefasIssues.repo,
+        numero: tarefasIssues.numero,
+        pai: tarefasIssues.pai,
+      })
+      .from(tarefasIssues)
+      .innerJoin(tarefas, eq(tarefas.id, tarefasIssues.tarefaId))
+      .where(eq(tarefas.projetoId, projetoId))
+      .all();
+  }
+
+  private paraTarefa(l: LinhaTarefa, rel: Relacao[] = this.relacoes(l.projetoId)): Tarefa {
+    return {
+      id: l.id,
+      projetoId: l.projetoId,
+      numero: l.numero,
+      codigo: codigoDaTarefa(l.numero),
+      titulo: l.titulo,
+      tipo: DetalhesTarefa.parse(JSON.parse(l.detalhes)).tipo,
+      status: StatusTarefa.parse(l.status),
+      complexidade: Complexidade.parse(l.complexidade),
+      complexidadeSugerida: Complexidade.parse(l.complexidadeSugerida),
+      locais: z.array(LocalTarefa).parse(JSON.parse(l.locais)),
+      detalhes: DetalhesTarefa.parse(JSON.parse(l.detalhes)),
+      prompt: l.prompt,
+      pasta: l.pasta,
+      contaId: l.contaId ?? null,
+      modelo: l.modelo === null ? null : ModeloAgente.parse(l.modelo),
+      esforco: l.esforco === null ? null : Esforco.parse(l.esforco),
+      mcps: l.mcps === null ? null : z.array(z.string()).parse(JSON.parse(l.mcps)),
+      origem: l.origem === null ? null : OrigemTarefa.parse(JSON.parse(l.origem)),
+      equipe: l.equipe ?? null,
+      urgente: l.urgente,
+      repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
+      campos: camposDe(l.campos),
+      colunas: this.colunasDe(l.id),
+      issues: this.issuesDe(l.id),
+      ...relacoesDaTarefa(l.id, rel),
+      camposDoBoard: z.array(CampoLidoDoBoard).catch([]).parse(JSON.parse(l.camposDoBoard)),
+      avisoBoard: l.avisoBoard ?? null,
+      criadaEm: l.criadaEm,
+      atualizadaEm: l.atualizadaEm,
+    };
+  }
+
+  /** Coluna da tarefa em cada quadro; `porRepositorio` só quando as issues discordam (desenho §1). */
+  private colunasDe(tarefaId: string): ColunaDaTarefa[] {
+    const issues = this.banco.select().from(tarefasIssues).where(eq(tarefasIssues.tarefaId, tarefaId)).all();
+    return this.banco
+      .select()
+      .from(tarefasColunas)
+      .where(eq(tarefasColunas.tarefaId, tarefaId))
+      .all()
+      .map((c) => {
+        const dasIssues = issues.filter((i) => i.quadroId === c.quadroId && i.colunaId);
+        const discordam = dasIssues.some((i) => i.colunaId !== c.colunaId);
+        return {
+          quadroId: c.quadroId,
+          colunaId: c.colunaId,
+          mudadaEm: c.mudadaEm,
+          origem: OrigemColuna.parse(c.origem),
+          porRepositorio: discordam ? dasIssues.map((i) => ({ repoId: i.repoId, colunaId: i.colunaId! })) : [],
+        };
+      });
+  }
+
+  private issuesDe(tarefaId: string): IssueLigada[] {
+    return this.banco
+      .select()
+      .from(tarefasIssues)
+      .where(eq(tarefasIssues.tarefaId, tarefaId))
+      .all()
+      .map((i) => ({
+        repoId: i.repoId,
+        repo: i.repo,
+        numero: i.numero,
+        url: i.url,
+        issueId: i.issueId,
+        itemId: i.itemId ?? null,
+        quadroId: i.quadroId ?? null,
+        pontos: i.pontos ?? null,
+        papel: i.papel,
+      }));
+  }
+
+  /**
+   * Muda os campos enviados (os demais ficam). Emite `tarefa.campos` com os que de fato mudaram e
+   * `tarefa.atualizada`; sem mudança, não emite nada.
+   */
+  editarCampos(projetoId: string, tarefaId: string, corpo: EditarCamposTarefa, origem: OrigemColuna): TarefaDetalhe {
+    const linha = this.linha(projetoId, tarefaId);
+    const atuais = camposDe(linha.campos);
+    const novos: CamposTarefa = { ...atuais, ...corpo };
+    const mudados = (Object.keys(corpo) as (keyof CamposTarefa)[]).filter((k) => JSON.stringify(atuais[k]) !== JSON.stringify(novos[k]));
+    if (!mudados.length) return this.obter(projetoId, tarefaId);
+    this.banco
+      .update(tarefas)
+      .set({ campos: JSON.stringify(novos), atualizadaEm: new Date().toISOString() })
+      .where(eq(tarefas.id, tarefaId))
+      .run();
+    const detalhe = this.obter(projetoId, tarefaId);
+    this.eventos.emitir({ tipo: 'tarefa.campos', projetoId, tarefaId, campos: mudados, origem });
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
+    return detalhe;
+  }
 
   /** Prévia do prompt; não grava nada. */
   async gerarPrompt(projetoId: string, form: FormularioTarefa): Promise<PromptGerado> {
@@ -193,6 +334,7 @@ export class TarefasService {
             mcps: corpo.mcps ? JSON.stringify(corpo.mcps) : null,
             origem: origem ? JSON.stringify(origem) : null,
             repositorios: JSON.stringify(repositorios),
+            campos: JSON.stringify(corpo.campos ?? CamposTarefa.parse({})),
             criadaEm: em,
             atualizadaEm: em,
           })
@@ -237,7 +379,8 @@ export class TarefasService {
     const filtro = status
       ? and(eq(tarefas.projetoId, projetoId), eq(tarefas.status, status))
       : eq(tarefas.projetoId, projetoId);
-    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map(paraTarefa);
+    const rel = this.relacoes(projetoId);
+    const lista = this.banco.select().from(tarefas).where(filtro).orderBy(asc(tarefas.numero)).all().map((l) => this.paraTarefa(l, rel));
     if (!contaId) return lista;
     return lista.filter((t) => this.contas.resolver(null, t.contaId, projeto.contaId ?? null) === contaId);
   }
@@ -294,7 +437,7 @@ export class TarefasService {
       .sort((a, b) => a.ordem - b.ordem)
       .map(({ ordem: _ordem, ...e }) => e);
     return {
-      tarefa: paraTarefa(linha),
+      tarefa: this.paraTarefa(linha),
       etapas: lista,
       historico: z.array(MudancaStatus).parse(JSON.parse(linha.historico)),
     };
@@ -340,6 +483,18 @@ export class TarefasService {
       this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: detalhe.tarefa });
       return detalhe;
     });
+  }
+
+  /**
+   * Registra no histórico uma mudança que não mexe no estado (ex.: "Movida no board por @ana para Done", v0.13):
+   * `de = para = status atual`. Emite `tarefa.atualizada`.
+   */
+  anotarNoHistorico(projetoId: string, tarefaId: string, origem: OrigemStatus, motivo: string): void {
+    const linha = this.linha(projetoId, tarefaId);
+    const status = StatusTarefa.parse(linha.status);
+    const historico = [...z.array(MudancaStatus).parse(JSON.parse(linha.historico)), { de: status, para: status, em: new Date().toISOString(), origem, motivo }];
+    this.banco.update(tarefas).set({ historico: JSON.stringify(historico) }).where(eq(tarefas.id, tarefaId)).run();
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: this.obter(projetoId, tarefaId).tarefa });
   }
 
   /**

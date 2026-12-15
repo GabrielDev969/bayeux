@@ -6,6 +6,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { BANCO, type Banco } from '../src/banco/banco';
+import { tarefasIssues } from '../src/banco/schema';
 import { EventosService } from '../src/eventos/eventos.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { GithubFalso } from './github-falso';
@@ -449,5 +451,26 @@ describe('entrega da tarefa de workspace', () => {
       [BACKEND, null, false],
       [FRONT, null, false],
     ]);
+  });
+
+  it('PR de cada repositório fecha a sua issue', async () => {
+    const c = await montar(roteiro([BACKEND, FRONT]));
+    // Uma issue filha por repositório (e a raiz no backend, que não fecha pelo PR).
+    const banco = c.amb.app.get<Banco>(BANCO);
+    const ligar = (repoId: string, numero: number, papel: 'filha' | 'raiz') =>
+      banco
+        .insert(tarefasIssues)
+        .values({ tarefaId: c.tarefa.id, projetoId: c.ws.id, repo: REPOS[repoId]!, numero, repoId, url: `https://github.com/${REPOS[repoId]!}/issues/${numero}`, issueId: `I_${numero}`, papel })
+        .run();
+    ligar(BACKEND, 10, 'filha');
+    ligar(FRONT, 11, 'filha');
+    ligar(BACKEND, 12, 'raiz');
+    await aprovar(c, await entregar(c));
+    const [back, front] = [REPOS[BACKEND]!, REPOS[FRONT]!].map((repo) => github.prs.find((p) => p.repo === repo)!);
+    expect(back!.body).toContain('Closes #10');
+    expect(back!.body).not.toContain('Closes #11');
+    expect(back!.body).not.toContain('Closes #12');
+    expect(front!.body).toContain('Closes #11');
+    expect(front!.body).not.toContain('Closes #10');
   });
 });

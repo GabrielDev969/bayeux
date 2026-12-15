@@ -10,12 +10,13 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import {
   ConectarTokenGithub,
   ConfigGitProjetoPatch,
   ConfigGithub,
   FiltroIssues,
+  type FiltrosDoBoard,
   ImportarIssues,
   type ConexaoGithub,
   type GitDaTarefa,
@@ -237,6 +238,16 @@ export class GitProjetoController {
     @Query(new ZodPipe(FiltroIssues)) filtro: z.infer<typeof FiltroIssues>,
   ): Promise<ListaPreviaIssues> {
     return this.issues.previa(id, filtro);
+  }
+
+  @Get('board/filtros')
+  @ApiOperation({
+    summary:
+      'Opções para filtrar a importação pelo board (colunas com contagem, responsáveis, labels, campos); com o link de um board não ligado, lê sem ligar',
+  })
+  @ApiQuery({ name: 'link', required: false })
+  filtrosDoBoard(@Param('id') id: string, @Query('link') link?: string): Promise<FiltrosDoBoard> {
+    return this.issues.filtros(id, link);
   }
 
   @Post('github/issues/importar')
