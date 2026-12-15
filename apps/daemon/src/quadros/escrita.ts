@@ -4,7 +4,8 @@ import type { Banco } from '../banco/banco';
 import { quadros, tarefasIssues } from '../banco/schema';
 import type { ClienteGithub } from '../git/github/cliente';
 
-export type Valores = Record<string, { valor: string | null; atualizadoEm: string }>;
+/** Último valor lido ou escrito de cada campo; `escritoEm` (relógio local) marca o que o Bayeux escreveu. */
+export type Valores = Record<string, { valor: string | null; atualizadoEm: string; escritoEm?: string }>;
 
 /** Chave de uma linha de `tarefas_issues`. */
 export interface ChaveIssue {
@@ -56,7 +57,8 @@ export async function escreverCampoDoItem(p: {
 }): Promise<void> {
   await p.cliente.atualizarCampo(p.projectId, p.itemId, p.campo, p.valor);
   const valores = lerValores(p.banco, p.chave);
-  valores[p.campo.id] = { valor: p.valor === null ? null : String(p.valor), atualizadoEm: new Date().toISOString() };
+  const agora = new Date().toISOString();
+  valores[p.campo.id] = { valor: p.valor === null ? null : String(p.valor), atualizadoEm: agora, escritoEm: agora };
   gravarValores(p.banco, p.chave, valores);
 }
 

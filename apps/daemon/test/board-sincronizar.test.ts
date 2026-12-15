@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventosService } from '../src/eventos/eventos.service';
 import { QuadrosService } from '../src/quadros/quadros.service';
 import { SincronizacaoBoardService } from '../src/quadros/sincronizacao.service';
@@ -43,6 +43,8 @@ beforeEach(async () => {
   github.escopos = null;
   github.milestones = [];
   github.modelos = [];
+  github.falharAtualizarCampo = 0;
+  process.env.BAYEUX_BOARD_ESPERA_MS = '0';
   board = boardDoPainel(github);
   fake = new FakeProvider();
   amb = await criarAmbiente({ provedor: fake });
@@ -96,8 +98,11 @@ async function importar(id: string, issues: { repo: string; numero: number }[], 
   return TarefaDetalhe.parse(r.body[0]).tarefa;
 }
 
+async function detalhe(id: string, tarefaId: string): Promise<TarefaDetalhe> {
+  return TarefaDetalhe.parse((await http.get(`/projetos/${id}/tarefas/${tarefaId}`).set(amb.auth).expect(200)).body);
+}
 async function ler(id: string, tarefaId: string): Promise<Tarefa> {
-  return TarefaDetalhe.parse((await http.get(`/projetos/${id}/tarefas/${tarefaId}`).set(amb.auth).expect(200)).body).tarefa;
+  return (await detalhe(id, tarefaId)).tarefa;
 }
 
 async function arrastar(id: string, tarefaId: string, q: QuadroBoard, nome: string): Promise<void> {
@@ -192,6 +197,7 @@ describe('board → Bayeux', () => {
     expect(colunaEm(depois, q)).toMatchObject({ colunaId: colunaNomeada(q, 'In progress').id, origem: 'board' });
     expect(depois.campos.prioridade).toBe('P0');
     expect(depois.status).toBe('na-fila');
+    expect((await detalhe(projetoId, t.id)).historico.at(-1)).toMatchObject({ de: 'na-fila', para: 'na-fila', origem: 'sistema', motivo: 'Movida no board por @maria para In progress.' });
     const doBoard = eventos.filter((e) => e.tipo === 'tarefa.board');
     expect(doBoard).toHaveLength(1);
     expect(doBoard[0]).toMatchObject({ tarefaId: t.id, quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id, por: 'maria' });
@@ -259,6 +265,7 @@ describe('conflito', () => {
     const a = await ler(projetoId, t1!.id);
     expect(colunaEm(a, q).colunaId).toBe(colunaNomeada(q, 'Done').id);
     expect(a.avisoBoard).toBe('O board mudou também; ficou Done.');
+    expect((await detalhe(projetoId, t1!.id)).historico.at(-1)).toMatchObject({ origem: 'sistema', motivo: 'Movida no board para Done.' });
     expect(escritasDeStatus('it-1')).toEqual([]);
     expect(item(1).valores[campo('Status').id]!.valor).toBe('Done');
 
@@ -269,17 +276,91 @@ describe('conflito', () => {
     expect(colunaEm(b, q).colunaId).toBe(colunaNomeada(q, 'In review').id);
     expect(b.avisoBoard).toBe('O board mudou também; ficou In review.');
     expect(item(2).valores[campo('Status').id]!.valor).toBe('In review');
+
+    // A próxima escrita sem conflito limpa o aviso.
+    await arrastar(projetoId, t2.id, q, 'In progress');
+    expect((await ler(projetoId, t2.id)).avisoBoard).toBeNull();
+    // E a próxima mudança do board aplicada sem conflito também.
+    item(1).valores[campo('Status').id] = v('Blocked', daqui(120_000));
+    expect(await sincronizar()).toBe(1);
+    expect((await ler(projetoId, t1!.id)).avisoBoard).toBeNull();
   });
 
-  it('erro ao escrever: tenta de novo e avisa', async () => {
+  it('erro de permissão falha na hora e avisa', async () => {
     issueNoBoard(REPO, 1, 'Ready');
     const q = await ligar();
     const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
     board.podeEscrever = false;
     await arrastar(projetoId, t.id, q, 'In progress');
-    expect(escritasDeStatus('it-1').length).toBeGreaterThan(1);
+    expect(escritasDeStatus('it-1')).toHaveLength(1);
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board: .*Resource not accessible/);
+  });
+
+  it('erro passageiro: tenta de novo e escreve', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    github.falharAtualizarCampo = 2;
+    await arrastar(projetoId, t.id, q, 'In progress');
+    expect(escritasDeStatus('it-1')).toHaveLength(3);
+    expect(item(1).valores[campo('Status').id]!.valor).toBe('In progress');
+    expect((await ler(projetoId, t.id)).avisoBoard).toBeNull();
+    // Passageiro sempre: depois das 3 novas tentativas, avisa.
+    github.falharAtualizarCampo = 10;
+    await arrastar(projetoId, t.id, q, 'In review');
+    expect(escritasDeStatus('it-1')).toHaveLength(7);
+    expect((await ler(projetoId, t.id)).avisoBoard).toMatch(/^Não consegui atualizar o board: GitHub respondeu 502/);
+  });
+
+  it('escrita esperando nova tentativa não trava o sincronizar nem o fechar', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    issueNoBoard(REPO, 2, 'Ready');
+    const q = await ligar();
+    const t1 = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    const t2 = await importar(projetoId, [{ repo: REPO, numero: 2 }]);
+    process.env.BAYEUX_BOARD_ESPERA_MS = '60000';
+    github.falharAtualizarCampo = 100;
+    await http.patch(`/projetos/${projetoId}/tarefas/${t1.id}/coluna`).set(amb.auth).send({ quadroId: q.id, colunaId: colunaNomeada(q, 'In progress').id }).expect(200);
+    await amb.app.get(QuadrosService).aguardar();
+    await vi.waitFor(() => expect(escritasDeStatus('it-1')).toHaveLength(1));
+    // A t1 espera 60 s pela nova tentativa; a t2 muda no board e o sincronizar volta logo.
+    item(2).valores[campo('Status').id] = v('Done', daqui(0));
+    const inicio = Date.now();
+    const { body } = await http.post(`/projetos/${projetoId}/board/sincronizar`).set(amb.auth).expect(200);
+    expect(body).toEqual({ mudadas: 1 });
+    expect(colunaEm(await ler(projetoId, t2.id), q).colunaId).toBe(colunaNomeada(q, 'Done').id);
+    // Fechar corta a espera e não tenta de novo.
+    await sinc().onApplicationShutdown();
+    expect(Date.now() - inicio).toBeLessThan(5000);
+    expect(escritasDeStatus('it-1')).toHaveLength(1);
+  });
+
+  it('falha ao aplicar não perde a mudança do board', async () => {
+    issueNoBoard(REPO, 1, 'Ready', { Priority: 'P1' });
+    await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    item(1).valores[campo('Priority').id] = v('P0', daqui(0));
+    const espiao = vi.spyOn(amb.app.get(TarefasService), 'editarCampos').mockImplementationOnce(() => {
+      throw new Error('banco ocupado');
+    });
+    expect(await sincronizar()).toBe(0);
+    espiao.mockRestore();
+    expect(await sincronizar()).toBe(1);
+    expect((await ler(projetoId, t.id)).campos.prioridade).toBe('P0');
+  });
+
+  it('item que saiu do board para de sincronizar e avisa', async () => {
+    issueNoBoard(REPO, 1, 'Ready');
+    const q = await ligar();
+    const t = await importar(projetoId, [{ repo: REPO, numero: 1 }]);
+    board.itens = board.itens.filter((i) => i.numero !== 1);
+    expect(await sincronizar()).toBe(1);
     const depois = await ler(projetoId, t.id);
-    expect(depois.avisoBoard).toMatch(/^Não consegui atualizar o board: /);
+    expect(depois.avisoBoard).toBe(`A issue ${REPO}#1 saiu do board.`);
+    expect(depois.issues[0]).toMatchObject({ numero: 1, itemId: null, quadroId: null });
+    expect(await sincronizar()).toBe(0);
+    await arrastar(projetoId, t.id, q, 'In progress');
+    expect(github.mutacoes).toEqual([]);
   });
 });
 

@@ -421,6 +421,18 @@ export class TarefasService {
   }
 
   /**
+   * Registra no histórico uma mudança que não mexe no estado (ex.: "Movida no board por @ana para Done", v0.13):
+   * `de = para = status atual`. Emite `tarefa.atualizada`.
+   */
+  anotarNoHistorico(projetoId: string, tarefaId: string, origem: OrigemStatus, motivo: string): void {
+    const linha = this.linha(projetoId, tarefaId);
+    const status = StatusTarefa.parse(linha.status);
+    const historico = [...z.array(MudancaStatus).parse(JSON.parse(linha.historico)), { de: status, para: status, em: new Date().toISOString(), origem, motivo }];
+    this.banco.update(tarefas).set({ historico: JSON.stringify(historico) }).where(eq(tarefas.id, tarefaId)).run();
+    this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId, tarefa: this.obter(projetoId, tarefaId).tarefa });
+  }
+
+  /**
    * Marca a etapa do entregável como concluída. O arquivo (só o nome, ex.: `estudo.md`) tem que ser
    * um entregável da tarefa e não pode estar vazio. Com `conteudo`, o daemon grava o entregável (agentes
    * só de leitura, v0.10). Com equipe, a sessão da etapa só conclui a própria etapa e, se ela julga

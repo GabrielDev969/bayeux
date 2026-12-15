@@ -5,7 +5,7 @@ import { BANCO, type Banco } from '../banco/banco';
 import { quadros, tarefas, tarefasColunas, tarefasIssues } from '../banco/schema';
 import { FilaPorChave } from '../comum/fila';
 import { EventosService } from '../eventos/eventos.service';
-import type { ClienteGithub, ItemProject } from '../git/github/cliente';
+import { ErroGithub, type ClienteGithub, type ItemProject } from '../git/github/cliente';
 import { GithubService } from '../git/github.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { BoardService } from './board.service';
@@ -28,6 +28,17 @@ interface Alvo {
   de: 'coluna' | CampoDaTarefa;
 }
 
+/**
+ * Erro que vale tentar de novo: rede ou tempo esgotado, 5xx, 429 e limite de taxa (inclusive o secundário).
+ * Token recusado, sem permissão, não achado e validação (401/403/404/422 e erros do GraphQL) falham na hora.
+ */
+export function erroPassageiro(erro: unknown): boolean {
+  if (!(erro instanceof ErroGithub)) return true;
+  if (erro.status >= 500 || erro.status === 429) return true;
+  if (/rate limit/i.test(erro.message) || erro.tipos.includes('RATE_LIMITED')) return true;
+  return false;
+}
+
 const chaveDe = (l: Pick<LinhaIssue, 'tarefaId' | 'repo' | 'numero'>): ChaveIssue => ({ tarefaId: l.tarefaId, repo: l.repo, numero: l.numero });
 const textoDe = (v: string | number | null) => (v === null ? null : String(v));
 const rotulosDe = (item: ItemProject) => JSON.stringify([...item.issue.rotulos].sort());
@@ -46,6 +57,8 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   private temporizador: NodeJS.Timeout | null = null;
   private rodando: Promise<number> | null = null;
   private parado = false;
+  /** Cancela as esperas entre tentativas ao fechar o app. */
+  private readonly fechando = new AbortController();
   private pararDeOuvir: (() => void) | null = null;
 
   constructor(
@@ -76,6 +89,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
 
   async onApplicationShutdown(): Promise<void> {
     this.parado = true;
+    this.fechando.abort();
     this.pararDeOuvir?.();
     if (this.temporizador) clearInterval(this.temporizador);
     await this.rodando?.catch(() => undefined);
@@ -113,16 +127,19 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     if (!ligadas.length) return 0;
     const cliente = await this.github.cliente();
     const lidoEm = new Date().toISOString();
-    const { itens } = await cliente.itensPorIds([...new Set(ligadas.map((l) => l.itemId!))]);
+    const { itens, ausentes } = await cliente.itensPorIds([...new Set(ligadas.map((l) => l.itemId!))]);
     const porItem = new Map(itens.map((i) => [i.itemId, i]));
+    let mudadas = this.saiuDoBoard(ligadas, ausentes);
     const grupos = new Map<string, { tarefaId: string; quadroId: string; dono: string }>();
     for (const l of ligadas) {
       const q = doGithub.find((x) => x.id === l.quadroId)!;
       grupos.set(`${l.tarefaId}|${q.id}`, { tarefaId: l.tarefaId, quadroId: q.id, dono: q.projetoId });
     }
-    let mudadas = 0;
     for (const g of grupos.values()) {
       if (this.parado) break;
+      // Tarefa com escrita na fila (talvez esperando uma nova tentativa): fica para a próxima volta, sem travar
+      // as outras nem o `POST sincronizar` da tela.
+      if (this.fila.ocupada(g.tarefaId)) continue;
       const mudou = await this.fila
         .rodar(g.tarefaId, async () => this.aplicarDoBoard(g.dono, g.tarefaId, this.quadros.obterQuadro(g.dono, g.quadroId), porItem, lidoEm))
         .catch((erro: unknown) => {
@@ -152,10 +169,13 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     let doBoard = false;
     let labels = false;
     let por: string | null = null;
+    // `valores` e pontos de cada issue só se gravam depois de a mudança entrar na tarefa: se algo falhar no
+    // meio, a próxima volta vê a diferença de novo.
+    const depois: (() => void)[] = [];
     for (const l of linhas) {
       const item = porItem.get(l.itemId!)!;
       const guardados = JSON.parse(l.valores) as Valores;
-      const escritoDepois = (id: string) => (guardados[id]?.atualizadoEm ?? '') > lidoEm;
+      const escritoDepois = (id: string) => (guardados[id]?.escritoEm ?? '') > lidoEm;
       const novos: Valores = { ...item.valores, [CHAVE_LABELS]: { valor: rotulosDe(item), atualizadoEm: '' } };
       for (const id of Object.keys(guardados).filter(escritoDepois)) novos[id] = guardados[id]!;
       const ids = new Set([...Object.keys(item.valores), ...Object.keys(guardados)].filter((k) => k !== CHAVE_LABELS && !escritoDepois(k)));
@@ -180,18 +200,19 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         }
         const lido = camposDoItem(ctx, item, []).campos;
         if (campo === 'pontos') {
-          this.banco.update(tarefasIssues).set({ pontos: lido.pontos }).where(this.daLinha(l)).run();
+          depois.push(() => this.banco.update(tarefasIssues).set({ pontos: lido.pontos }).where(this.daLinha(l)).run());
           // Pontos são por repositório: o da tarefa só segue o board quando ela tem uma issue só.
           if (linhas.length > 1) continue;
         }
         (campos as Record<string, unknown>)[campo] = lido[campo];
         nomes.add(campo);
       }
-      gravarValores(this.banco, chaveDe(l), novos);
+      depois.push(() => gravarValores(this.banco, chaveDe(l), novos));
     }
     if (coluna) {
       this.quadros.mover(dono, tarefaId, { quadroId: quadro.id, colunaId: coluna.id }, 'board');
       this.colunasPorIssue(linhas, quadro, campoStatus, porItem);
+      this.anotarMovida(dono, tarefaId, quadro, coluna.id, coluna.por);
     }
     if (Object.keys(campos).length) this.tarefas.editarCampos(dono, tarefaId, campos, 'board');
     if (labels) {
@@ -203,7 +224,9 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       this.board.gravarCamposDoBoard(tarefaId, camposDoItem(ctx, porItem.get(prim.itemId!)!, []).camposDoBoard);
       nomes.add('camposDoBoard');
     }
+    for (const f of depois) f();
     if (!coluna && !nomes.size) return false;
+    this.limparAviso(dono, tarefaId);
     this.eventos.emitir({
       tipo: 'tarefa.board',
       projetoId: dono,
@@ -261,7 +284,9 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     if (!projectId) return;
     try {
       const cliente = await this.github.cliente();
-      const { itens } = await this.tentar(() => cliente.itensPorIds(linhas.map((l) => l.itemId!)));
+      const { itens, ausentes } = await this.tentar(() => cliente.itensPorIds(linhas.map((l) => l.itemId!)));
+      this.saiuDoBoard(linhas, ausentes);
+      let avisou = false;
       const porItem = new Map(itens.map((i) => [i.itemId, i]));
       const lidas = linhas.flatMap((l) => {
         const item = porItem.get(l.itemId!);
@@ -281,6 +306,7 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         const maisNovo = mexidos.filter((x) => x.boardEm > em).sort((a, b) => b.boardEm.localeCompare(a.boardEm))[0];
         if (maisNovo) {
           this.ficarComOBoard(dono, tarefaId, quadro, campoStatus, alvo, maisNovo.item, estados);
+          avisou = true;
           continue;
         }
         for (const x of estados) {
@@ -292,9 +318,13 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         }
         if (alvo.de === 'coluna') this.banco.update(tarefasIssues).set({ colunaId: this.colunaDaTarefa(tarefaId, quadro.id) }).where(and(eq(tarefasIssues.tarefaId, tarefaId), eq(tarefasIssues.quadroId, quadro.id))).run();
         if (alvo.de === 'pontos' && estados.length === 1) this.banco.update(tarefasIssues).set({ pontos: alvo.valor === null ? null : Number(alvo.valor) }).where(this.daLinha(estados[0]!.l)).run();
-        if (mexidos.length) this.avisar(dono, tarefaId, `O board mudou também; ficou ${quer ?? 'vazio'}.`);
+        if (mexidos.length) {
+          this.avisar(dono, tarefaId, `O board mudou também; ficou ${quer ?? 'vazio'}.`);
+          avisou = true;
+        }
       }
       if (labels !== false) await this.escreverLabels(cliente, lidas, labels);
+      if (!avisou && !ausentes.length && lidas.length) this.limparAviso(dono, tarefaId);
     } catch (erro) {
       const mensagem = erro instanceof Error ? erro.message : String(erro);
       this.logger.warn(`Não consegui atualizar o board da tarefa ${tarefaId}: ${mensagem}`);
@@ -313,7 +343,6 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     estados: { l: LinhaIssue; item: ItemProject }[],
   ): void {
     const valor = item.valores[alvo.campo.id]?.valor ?? null;
-    for (const x of estados) this.guardar(x.l, alvo.campo.id, x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' });
     let colunaId: string | null = null;
     if (alvo.de === 'coluna') {
       const coluna = colunaDoStatus(quadro, campoStatus, valor);
@@ -321,11 +350,13 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
         colunaId = coluna.id;
         this.quadros.mover(dono, tarefaId, { quadroId: quadro.id, colunaId: coluna.id }, 'board');
         this.colunasPorIssue(estados.map((x) => x.l), quadro, campoStatus, new Map(estados.map((x) => [x.item.itemId, x.item])));
+        this.anotarMovida(dono, tarefaId, quadro, coluna.id, item.atualizadoPor);
       }
     } else {
       const lido = camposDoItem(this.board.contextoDoQuadro(quadro), item, []).campos;
       this.tarefas.editarCampos(dono, tarefaId, { [alvo.de]: lido[alvo.de] }, 'board');
     }
+    for (const x of estados) this.guardar(x.l, alvo.campo.id, x.item.valores[alvo.campo.id] ?? { valor: null, atualizadoEm: '' });
     const aviso = `O board mudou também; ficou ${valor ?? 'vazio'}.`;
     this.avisar(dono, tarefaId, aviso);
     this.eventos.emitir({ tipo: 'tarefa.board', projetoId: dono, tarefaId, quadroId: quadro.id, colunaId, campos: [alvo.de], por: alvo.de === 'coluna' ? item.atualizadoPor : null, conflito: aviso });
@@ -350,7 +381,8 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
       if (entrar.length) await this.tentar(() => cliente.adicionarLabels(repo, item.issue.numero, entrar));
       for (const x of sair) await this.tentar(() => cliente.removerLabel(repo, item.issue.numero, x));
       const final = [...item.issue.rotulos.filter((x) => !sair.includes(x)), ...entrar].sort();
-      this.guardar(l, CHAVE_LABELS, { valor: JSON.stringify(final), atualizadoEm: new Date().toISOString() });
+      const agora = new Date().toISOString();
+      this.guardar(l, CHAVE_LABELS, { valor: JSON.stringify(final), atualizadoEm: agora, escritoEm: agora });
     }
   }
 
@@ -403,17 +435,60 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
     this.eventos.emitir({ tipo: 'tarefa.atualizada', projetoId: dono, tarefa: this.tarefas.obter(dono, tarefaId).tarefa });
   }
 
-  /** Até 3 novas tentativas, com espera de 1 s, 5 s e 30 s (`BAYEUX_BOARD_ESPERA_MS` é a unidade). */
+  /**
+   * Erro passageiro: até 3 novas tentativas, com espera de 1 s, 5 s e 30 s (`BAYEUX_BOARD_ESPERA_MS` é a
+   * unidade). Os outros erros falham na hora. Fechar o app corta a espera e não tenta de novo.
+   */
   private async tentar<T>(f: () => Promise<T>): Promise<T> {
     const unidade = Number(process.env.BAYEUX_BOARD_ESPERA_MS ?? 1000);
     for (let i = 0; ; i++) {
+      if (this.parado) throw new Error('o Bayeux está fechando');
       try {
         return await f();
       } catch (erro) {
-        if (i >= ESPERAS.length || this.parado) throw erro;
+        if (i >= ESPERAS.length || this.parado || !erroPassageiro(erro)) throw erro;
         const espera = ESPERAS[i]! * (Number.isFinite(unidade) && unidade > 0 ? unidade : 0);
-        if (espera) await new Promise((ok) => setTimeout(ok, espera));
+        if (espera) await this.esperar(espera);
       }
     }
+  }
+
+  private esperar(ms: number): Promise<void> {
+    const sinal = this.fechando.signal;
+    if (sinal.aborted) return Promise.resolve();
+    return new Promise((ok) => {
+      const t = setTimeout(fim, ms);
+      t.unref();
+      function fim() {
+        clearTimeout(t);
+        sinal.removeEventListener('abort', fim);
+        ok();
+      }
+      sinal.addEventListener('abort', fim, { once: true });
+    });
+  }
+
+  /** Item que sumiu do Project: a issue deixa o board (para de sincronizar) e a tarefa avisa. Devolve quantas tarefas. */
+  private saiuDoBoard(linhas: LinhaIssue[], ausentes: string[]): number {
+    const tarefasAvisadas = new Set<string>();
+    for (const l of linhas.filter((x) => x.itemId && ausentes.includes(x.itemId))) {
+      this.banco.update(tarefasIssues).set({ itemId: null, quadroId: null, colunaId: null }).where(this.daLinha(l)).run();
+      this.avisar(l.projetoId, l.tarefaId, `A issue ${l.repo}#${l.numero} saiu do board.`);
+      tarefasAvisadas.add(l.tarefaId);
+    }
+    return tarefasAvisadas.size;
+  }
+
+  /** "Movida no board por @ana para Done." no histórico, sem mudar o estado. */
+  private anotarMovida(dono: string, tarefaId: string, quadro: QuadroBoard, colunaId: string, por: string | null): void {
+    const nome = quadro.colunas.find((c) => c.id === colunaId)?.nome ?? 'outra coluna';
+    this.tarefas.anotarNoHistorico(dono, tarefaId, 'sistema', por ? `Movida no board por @${por} para ${nome}.` : `Movida no board para ${nome}.`);
+  }
+
+  private limparAviso(dono: string, tarefaId: string): void {
+    const atual = this.banco.select({ a: tarefas.avisoBoard }).from(tarefas).where(eq(tarefas.id, tarefaId)).get();
+    if (!atual?.a) return;
+    this.banco.update(tarefas).set({ avisoBoard: null }).where(eq(tarefas.id, tarefaId)).run();
+    this.atualizada(dono, tarefaId);
   }
 }

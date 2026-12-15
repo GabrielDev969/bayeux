@@ -193,6 +193,8 @@ export class GithubFalso {
   milestones: { repo: string; numero: number; titulo: string }[] = [];
   /** Modelos em `.github/ISSUE_TEMPLATE` (markdown com front matter). */
   modelos: { repo: string; arquivo: string; conteudo: string }[] = [];
+  /** Quantas mutações `AtualizarCampo` ainda respondem 502 (erro passageiro do GitHub). */
+  falharAtualizarCampo = 0;
   /** Repositório em que `POST /issues` responde 500. */
   falharCriarIssueEm: string | null = null;
 
@@ -507,6 +509,11 @@ export class GithubFalso {
       const c = await this.corpo(req);
       this.consultasProject.push(c.variables as Record<string, unknown>);
       const operacao = /^\s*(?:query|mutation)\s+(\w+)/.exec(String(c.query))?.[1];
+      if (operacao === 'AtualizarCampo' && this.falharAtualizarCampo > 0) {
+        this.falharAtualizarCampo--;
+        this.mutacoes.push({ nome: operacao, variaveis: (c.variables ?? {}) as Record<string, unknown> });
+        return this.json(res, 502, { message: 'Bad Gateway' });
+      }
       if (operacao && OPERACOES.has(operacao) && !(operacao === 'ItensDoProject' && !this.projects.length))
         return this.json(res, 200, this.operacao(operacao, String(c.query), (c.variables ?? {}) as Record<string, unknown>));
       // A busca do board: `is:issue is:open assignee:x label:y status:z` (valores com aspas se tiverem espaço).
