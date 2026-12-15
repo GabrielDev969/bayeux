@@ -184,6 +184,8 @@ export class GithubFalso {
   falharIssuesDe = new Set<string>();
   /** Projects v2 (v0.13); sem nenhum, o GraphQL antigo serve as `issues` como itens do board. */
   projects: ProjectFalso[] = [];
+  /** Erro GraphQL (HTTP 200) que a consulta de Project de organização devolve, como SAML (`FORBIDDEN`). */
+  erroDeOrganizacao: { type: string; message: string } | null = null;
   /** Mutações GraphQL recebidas, com as variáveis. */
   mutacoes: { nome: string; variaveis: Record<string, unknown> }[] = [];
   /** Cabeçalho `X-OAuth-Scopes` de `GET /user`; `null` = não manda (token fine-grained ou de App). */
@@ -343,8 +345,9 @@ export class GithubFalso {
           : { user: { projectV2: p } };
     switch (nome) {
       case 'LerProject': {
+        if (this.erroDeOrganizacao && query.includes('organization(')) return { errors: [this.erroDeOrganizacao] };
         const p = lerProject();
-        if (p === 'sem-dono') return erro('Could not resolve to an Organization or User with that login.');
+        if (p === 'sem-dono') return { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to an Organization or User with that login.' }] };
         if (!p) return { data: raiz(null) };
         const nos = p.campos.map((c) =>
           c.tipo === 'single_select'
@@ -366,7 +369,7 @@ export class GithubFalso {
       }
       case 'ItensDoProject': {
         const p = lerProject();
-        if (p === 'sem-dono') return erro('Could not resolve to an Organization or User with that login.');
+        if (p === 'sem-dono') return { errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to an Organization or User with that login.' }] };
         if (!p) return { data: raiz(null) };
         const todos = this.filtrarItens(p, String(v.q ?? ''));
         const inicio = Number(v.c ?? 0);
@@ -389,7 +392,10 @@ export class GithubFalso {
           }
           return null;
         });
-        return { data: { nodes: nos } };
+        const erros = (v.ids as string[]).flatMap((id, i) =>
+          nos[i] ? [] : [{ type: 'NOT_FOUND', path: ['nodes', i], message: `Could not resolve to a node with the global id of '${id}'` }],
+        );
+        return { data: { nodes: nos }, ...(erros.length ? { errors: erros } : {}) };
       }
       case 'AdicionarAoProject': {
         this.mutacoes.push({ nome, variaveis: v });

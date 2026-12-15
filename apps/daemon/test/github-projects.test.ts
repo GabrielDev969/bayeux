@@ -80,6 +80,17 @@ describe('lerProject', () => {
     expect((await cliente.lerProject('gabriel/1')).id).toBe(board.id);
     expect((await cliente.lerProject('@me/1')).id).toBe(board.id);
   });
+  it('erro que não é NOT_FOUND na organização (SAML) aparece, sem cair para usuário', async () => {
+    falso.erroDeOrganizacao = {
+      type: 'FORBIDDEN',
+      message: 'Resource protected by organization SAML enforcement.',
+    };
+    try {
+      await expect(cliente.lerProject('GroupWave-Painel-3-0/1')).rejects.toThrow(/SAML enforcement/);
+    } finally {
+      falso.erroDeOrganizacao = null;
+    }
+  });
   it('project inexistente dá erro', async () => {
     await expect(cliente.lerProject('outro/9')).rejects.toThrow(/não encontrado/);
   });
@@ -135,8 +146,9 @@ describe('itensDoProject', () => {
     falso.issues.push({ repo: REPO, number: 5, title: 'x', body: '', autor: 'a', associacao: 'MEMBER', labels: [] });
     board.itens.push({ itemId: 'it-5', repo: REPO, numero: 5, valores: {}, atualizadoPor: null });
     const r = await cliente.itensPorIds(['it-5', 'nao-existe']);
-    expect(r.map((i) => i.itemId)).toEqual(['it-5']);
-    expect(r[0]!.atualizadoPor).toBeNull();
+    expect(r.itens.map((i) => i.itemId)).toEqual(['it-5']);
+    expect(r.itens[0]!.atualizadoPor).toBeNull();
+    expect(r.ausentes).toEqual(['nao-existe']);
   });
 });
 

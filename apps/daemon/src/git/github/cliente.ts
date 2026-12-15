@@ -24,6 +24,8 @@ export class ErroGithub extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Tipos dos erros do GraphQL (`NOT_FOUND`, `FORBIDDEN`...), quando a resposta os traz. */
+    readonly tipos: string[] = [],
   ) {
     super(message);
   }
@@ -291,6 +293,16 @@ const ESTADOS_FALHA = new Set([
   'error',
 ]);
 
+/** Erro do GraphQL em que todos os erros são NOT_FOUND (o dono não existe como organização ou usuário). */
+function naoAchou(erro: unknown): boolean {
+  return (
+    erro instanceof ErroGithub &&
+    erro.status === 200 &&
+    erro.tipos.length > 0 &&
+    erro.tipos.every((t) => t === 'NOT_FOUND')
+  );
+}
+
 export class ClienteGithub {
   constructor(
     private readonly enderecos: EnderecosGithub,
@@ -341,14 +353,23 @@ export class ClienteGithub {
     return (texto ? JSON.parse(texto) : undefined) as T;
   }
 
-  private async graphql<T>(consulta: string, variaveis: Record<string, unknown>): Promise<T> {
-    const r = await this.req<{ data?: T; errors?: { message: string; type?: string }[] }>(
-      'POST',
-      '/graphql',
-      { query: consulta, variables: variaveis },
-    );
-    if (r.errors?.length)
-      throw new ErroGithub(`GitHub (GraphQL): ${r.errors.map((e) => e.message).join(' — ')}`, 200);
+  /** `toleradas`: tipos de erro que não derrubam a chamada quando há `data` (resposta parcial). */
+  private async graphql<T>(
+    consulta: string,
+    variaveis: Record<string, unknown>,
+    toleradas: string[] = [],
+  ): Promise<T> {
+    const r = await this.req<{
+      data?: T;
+      errors?: { message: string; type?: string }[];
+    }>('POST', '/graphql', { query: consulta, variables: variaveis });
+    const graves = (r.errors ?? []).filter((e) => !(r.data && e.type && toleradas.includes(e.type)));
+    if (graves.length)
+      throw new ErroGithub(
+        `GitHub (GraphQL): ${graves.map((e) => e.message).join(' — ')}`,
+        200,
+        graves.map((e) => e.type ?? 'DESCONHECIDO'),
+      );
     return r.data as T;
   }
 
@@ -641,7 +662,7 @@ export class ClienteGithub {
       );
       if (r.organization?.projectV2) return r.organization.projectV2;
     } catch (erro) {
-      if (!(erro instanceof ErroGithub && erro.status === 200)) throw erro;
+      if (!naoAchou(erro)) throw erro;
     }
     try {
       const r = await this.graphql<{ user: { projectV2: T | null } | null }>(
@@ -650,7 +671,7 @@ export class ClienteGithub {
       );
       return r.user?.projectV2 ?? null;
     } catch (erro) {
-      if (!(erro instanceof ErroGithub && erro.status === 200)) throw erro;
+      if (!naoAchou(erro)) throw erro;
       return null;
     }
   }
@@ -753,20 +774,25 @@ export class ClienteGithub {
     return { itens: nos.map(paraItem).filter((i): i is ItemProject => !!i), cortado };
   }
 
-  /** Relê itens pelo id (polling do board), em lotes de 100. */
-  async itensPorIds(itemIds: string[]): Promise<ItemProject[]> {
+  /** Relê itens pelo id (polling do board), em lotes de 100; `ausentes` são os ids que o GitHub não achou mais. */
+  async itensPorIds(itemIds: string[]): Promise<{ itens: ItemProject[]; ausentes: string[] }> {
     const itens: ItemProject[] = [];
+    const ausentes: string[] = [];
     for (let i = 0; i < itemIds.length; i += 100) {
+      const lote = itemIds.slice(i, i + 100);
       const r = await this.graphql<{ nodes: (NoDoItem | null)[] }>(
         `query ItensPorIds($ids: [ID!]!) { nodes(ids: $ids) { ... on ProjectV2Item { ${CAMPOS_DO_ITEM} } } }`,
-        { ids: itemIds.slice(i, i + 100) },
+        { ids: lote },
+        ['NOT_FOUND'],
       );
-      for (const no of r.nodes) {
+      lote.forEach((id, k) => {
+        const no = r.nodes[k] ?? null;
         const item = paraItem(no);
         if (item) itens.push(item);
-      }
+        else if (!no) ausentes.push(id);
+      });
     }
-    return itens;
+    return { itens, ausentes };
   }
 
   /** Cria a issue (REST) e devolve o número, o link e o id global para as mutações do board. */
