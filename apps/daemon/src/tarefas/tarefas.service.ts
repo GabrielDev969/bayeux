@@ -100,6 +100,12 @@ function paraTarefa(l: LinhaTarefa): Tarefa {
     equipe: l.equipe ?? null,
     urgente: l.urgente,
     repositorios: z.array(z.string()).catch([]).parse(JSON.parse(l.repositorios)),
+    // Provisório (v0.13): a Tarefa 3 preenche com os dados reais do banco.
+    campos: { labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null },
+    colunas: [],
+    issues: [],
+    camposDoBoard: [],
+    avisoBoard: null,
     criadaEm: l.criadaEm,
     atualizadaEm: l.atualizadaEm,
   };

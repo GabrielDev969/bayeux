@@ -5,7 +5,8 @@ import { ConexaoGithub, GitTarefa, Notificacao, NovidadePr } from './git.js';
 import { AtividadeSessao, Mensagem, Pergunta, Sessao } from './agente.js';
 import { Alterados, EstadoIndexacao, EstadoResumos } from './grafo.js';
 import { Projeto } from './projeto.js';
-import { OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
+import { CampoTarefaBoard } from './quadros.js';
+import { OrigemColuna, OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
 import { MensagemQuadro, Orquestracao } from './equipes.js';
 import { EventoClone } from './workspace.js';
@@ -61,6 +62,35 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('docs.criacao'), criacao: CriacaoDocs }),
   /** Docs de um projeto mudaram (pacote adicionado, removido, dependência nova, busca sem pacote). */
   z.object({ tipo: z.literal('projeto.docs'), projetoId: z.uuid() }),
+  /** Tarefa mudou de coluna num quadro (v0.13). */
+  z.object({
+    tipo: z.literal('tarefa.coluna'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    quadroId: z.uuid(),
+    de: z.uuid().nullable(),
+    para: z.uuid(),
+    origem: OrigemColuna,
+  }),
+  /** Campos da tarefa mudaram (v0.13). */
+  z.object({
+    tipo: z.literal('tarefa.campos'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    campos: z.array(z.union([CampoTarefaBoard, z.literal('labels')])),
+    origem: OrigemColuna,
+  }),
+  /** Mudança vinda do board do GitHub (v0.13). */
+  z.object({
+    tipo: z.literal('tarefa.board'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    quadroId: z.uuid(),
+    colunaId: z.uuid().nullable(),
+    campos: z.array(z.string()),
+    por: z.string().nullable(),
+    conflito: z.string().nullable(),
+  }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
   /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */
   z.object({ tipo: z.literal('tarefa.atualizada'), projetoId: z.uuid(), tarefa: Tarefa }),

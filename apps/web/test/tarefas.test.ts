@@ -27,6 +27,11 @@ const tarefa = (n: number, status: Tarefa['status'] = 'na-fila'): Tarefa => ({
   equipe: null,
   urgente: false,
   repositorios: [],
+  campos: { labels: [], inicio: null, entrega: null, prioridade: null, tamanho: null, pontos: null, tipoNoBoard: null },
+  colunas: [],
+  issues: [],
+  camposDoBoard: [],
+  avisoBoard: null,
   criadaEm: '2026-12-13T10:00:00.000Z',
   atualizadaEm: '2026-12-13T10:00:00.000Z',
 });

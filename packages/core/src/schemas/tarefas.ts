@@ -260,6 +260,52 @@ export const PromptGerado = z.object({
 });
 export type PromptGerado = z.infer<typeof PromptGerado>;
 
+// ── Campos, colunas e issues (v0.13) ──────────────────────────────────────────
+
+export const CamposTarefa = z.object({
+  labels: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
+  inicio: z.iso.date().nullable().default(null),
+  entrega: z.iso.date().nullable().default(null),
+  prioridade: z.string().trim().max(50).nullable().default(null),
+  tamanho: z.string().trim().max(50).nullable().default(null),
+  pontos: z.number().nonnegative().max(1000).nullable().default(null),
+  tipoNoBoard: z.string().trim().max(50).nullable().default(null),
+});
+export type CamposTarefa = z.infer<typeof CamposTarefa>;
+
+/** `PATCH` dos campos: só os enviados mudam. */
+export const EditarCamposTarefa = CamposTarefa.partial().strict();
+export type EditarCamposTarefa = z.infer<typeof EditarCamposTarefa>;
+
+export const OrigemColuna = z.enum(['usuario', 'agente', 'sistema', 'board']);
+export type OrigemColuna = z.infer<typeof OrigemColuna>;
+
+export const ColunaDaTarefa = z.object({
+  quadroId: z.uuid(),
+  colunaId: z.uuid(),
+  mudadaEm: z.iso.datetime(),
+  origem: OrigemColuna,
+  /** Tarefa com várias issues em colunas diferentes (desenho §1). */
+  porRepositorio: z.array(z.object({ repoId: z.string(), colunaId: z.uuid() })).default([]),
+});
+export type ColunaDaTarefa = z.infer<typeof ColunaDaTarefa>;
+
+export const IssueLigada = z.object({
+  repoId: z.string(),
+  repo: z.string(),
+  numero: z.number().int().positive(),
+  url: z.string(),
+  issueId: z.string(),
+  itemId: z.string().nullable(),
+  quadroId: z.uuid().nullable(),
+  pontos: z.number().nullable(),
+  papel: z.enum(['filha', 'raiz']),
+});
+export type IssueLigada = z.infer<typeof IssueLigada>;
+
+export const CampoLidoDoBoard = z.object({ nome: z.string(), valor: z.string() });
+export type CampoLidoDoBoard = z.infer<typeof CampoLidoDoBoard>;
+
 export const CriarTarefa = FormularioTarefa.extend({
   /** Prompt como o usuário deixou na saída do formulário. */
   prompt: z.string().trim().min(1, 'O prompt está vazio.').max(100_000),
@@ -272,6 +318,8 @@ export const CriarTarefa = FormularioTarefa.extend({
    * dos `locais`, na ordem por papel (infra → backend → frontend → outro).
    */
   repositorios: z.array(z.string().min(1).max(100)).max(50).optional(),
+  /** Campos iniciais (v0.13). */
+  campos: CamposTarefa.optional(),
 });
 export type CriarTarefa = z.infer<typeof CriarTarefa>;
 
@@ -336,6 +384,16 @@ export const Tarefa = z.object({
   urgente: z.boolean().default(false),
   /** Workspace (v0.12): ids dos repositórios da tarefa, na ordem de execução; `[]` num projeto de um repositório. */
   repositorios: z.array(z.string()).default([]),
+  /** Campos do board (v0.13). */
+  campos: CamposTarefa.default(() => CamposTarefa.parse({})),
+  /** Coluna em cada quadro (v0.13); `[]` até a tarefa entrar num quadro. */
+  colunas: z.array(ColunaDaTarefa).default([]),
+  /** Issues ligadas (v0.13). */
+  issues: z.array(IssueLigada).default([]),
+  /** Campos do board sem correspondência, só para exibir (v0.13). */
+  camposDoBoard: z.array(CampoLidoDoBoard).default([]),
+  /** Aviso da última leitura do board; `null` sem aviso (v0.13). */
+  avisoBoard: z.string().nullable().default(null),
   criadaEm: z.iso.datetime(),
   atualizadaEm: z.iso.datetime(),
 });
