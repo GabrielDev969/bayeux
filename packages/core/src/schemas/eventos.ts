@@ -10,6 +10,7 @@ import { OrigemColuna, OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
 import { MensagemQuadro, Orquestracao } from './equipes.js';
 import { EventoClone } from './workspace.js';
+import { AndamentoProcesso } from './processo.js';
 import { AcaoBay, EstadoFala, EstadoVoz, MensagemBay } from './bay.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
@@ -90,6 +91,15 @@ export const Evento = z.discriminatedUnion('tipo', [
     campos: z.array(z.string()),
     por: z.string().nullable(),
     conflito: z.string().nullable(),
+  }),
+  /** Andamento do processo de entrega da tarefa mudou (v0.14). */
+  z.object({ tipo: z.literal('tarefa.processo'), projetoId: z.uuid(), tarefaId: z.uuid(), andamento: AndamentoProcesso }),
+  /** Issues novas atribuídas ao usuário nos quadros ligados (v0.14). */
+  z.object({
+    tipo: z.literal('board.issues-novas'),
+    projetoId: z.uuid(),
+    quadroId: z.uuid(),
+    issues: z.array(z.object({ repo: z.string(), numero: z.number().int(), titulo: z.string(), url: z.string() })),
   }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
   /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */

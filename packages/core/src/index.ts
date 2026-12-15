@@ -13,6 +13,7 @@ export * from './schemas/biblioteca.js';
 export * from './schemas/docs.js';
 export * from './schemas/git.js';
 export * from './schemas/equipes.js';
+export * from './schemas/processo.js';
 export * from './schemas/eventos.js';
 export * from './stack.js';
 export * from './contraste.js';

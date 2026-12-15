@@ -129,7 +129,17 @@ export const EntradaEntrega = z.object({
     .max(20)
     .default([]),
   /** Prints em `<pasta da tarefa>/provas/`, pelo nome do arquivo. */
-  provas: z.array(z.object({ arquivo: z.string().trim().min(1).max(200), legenda: z.string().max(300).default('') })).max(10).default([]),
+  provas: z
+    .array(
+      z.object({
+        arquivo: z.string().trim().min(1).max(200),
+        legenda: z.string().max(300).default(''),
+        /** `texto`: saída de testes guardada como `.txt` (v0.14). */
+        tipo: z.enum(['imagem', 'video', 'texto']).default('imagem'),
+      }),
+    )
+    .max(10)
+    .default([]),
   /** Textos de git no padrão do projeto (ajuste da v0.9): usados no commit e no PR ao aprovar. */
   git: z
     .object({
@@ -210,6 +220,13 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     arquivos: z.array(ArquivoAlterado),
     /** O projeto não é um repositório git: sem lista de arquivos nem diff. */
     semGit: z.boolean(),
+  }),
+  /** Pergunta da porta única (v0.14): o Bayeux só escreve no GitHub depois do sim. `previa` diz o que vai acontecer. */
+  z.object({
+    tipo: z.literal('github'),
+    acao: z.enum(['comentario', 'campos', 'publicar', 'tirar-rascunho']),
+    alvo: z.string(),
+    previa: z.string(),
   }),
   /** Fim do modo plano: aprovar (resposta `permissao` com `permitir`) passa para "aceitar edições"; negar continua planejando. */
   z.object({ tipo: z.literal('plano'), plano: z.string() }),
