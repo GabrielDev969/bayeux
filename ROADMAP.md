@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v1.0 — Versão estável no desktop** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.12 — Workspaces** · status: em andamento (plano em `docs/superpowers/plans/2026-12-15-v0.12-workspaces.md`)
 
 ## Regras do roadmap
 
@@ -31,6 +31,9 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.9](#v09--git-e-github) | Git e GitHub | concluída |
 | [v0.10](#v010--equipes-de-agentes) | Equipes de agentes | concluída |
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
+| [v0.12](#v012--workspaces) | Workspaces | em andamento |
+| [v0.13](#v013--processo-de-entrega-por-projeto) | Processo de entrega por projeto | a planejar |
+| [v0.14](#v014--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
 
@@ -192,7 +195,7 @@ O grafo é o mapa que todas as versões seguintes usam: o seletor "Onde" da v0.4
 - Hook `PostToolUse` do Claude Code marcando nós desatualizados (v0.3, junto com o `.claude/settings.json`)
 - Outras linguagens além de TypeScript/JavaScript
 - Grafo "planejado" do modo projeto do zero
-- Ligações entre repositórios (v1.2)
+- Ligações entre repositórios (v0.14)
 
 ### Pronto quando
 
@@ -249,11 +252,11 @@ Com o grafo da v0.2, o Bayeux já sabe o suficiente para escrever as instruçõe
 
 ### Fora de escopo
 
-- Adaptadores para GPT e OpenRouter (v1.3)
+- Adaptadores para GPT e OpenRouter (v1.2)
 - Opção "não gerar arquivos" com entrega em tempo de execução pelo Agent SDK (v0.5.1)
 - Regras com escopo em `.claude/rules/` e filtro de saída de comandos (v0.6)
 - Itens vindos da biblioteca global (v0.7)
-- `AGENTS.md` de workspace com vários repositórios (v1.2)
+- `AGENTS.md` de workspace com vários repositórios (v0.12)
 
 ### Pronto quando
 
@@ -385,7 +388,7 @@ Até aqui o Bayeux preparava o trabalho para o terminal. Agora ele executa: a ta
 - Anéis de uso, painel de limites e roteamento automático de modelo (v0.6)
 - Equipes de agentes e passagem de bastão entre agentes diferentes (v0.10)
 - Ferramentas MCP `ver_quadro`, `enviar_mensagem` (v0.10) e `buscar_docs` (v0.8)
-- Contas do Codex, OpenAI e OpenRouter (v1.3)
+- Contas do Codex, OpenAI e OpenRouter (v1.2)
 - Notificações no celular (v0.9 por Telegram/ntfy; web push na v2.0)
 
 ### Pronto quando
@@ -453,7 +456,7 @@ A v0.5 provou o fluxo do agente com uma conta só. Esta versão acrescenta as co
 
 ### Fora de escopo
 
-- Contas do Codex, OpenAI e OpenRouter (v1.3)
+- Contas do Codex, OpenAI e OpenRouter (v1.2)
 - Limites por conta no painel (v0.6)
 - Biblioteca global por conta (v0.7)
 - Trocar de conta automaticamente (proibido pela especificação, em qualquer versão)
@@ -519,7 +522,7 @@ Com agentes rodando desde a v0.5 e várias contas desde a v0.5.1, o gasto passa 
 
 ### Fora de escopo
 
-- Limites do ChatGPT/Codex e do OpenRouter (v1.3)
+- Limites do ChatGPT/Codex e do OpenRouter (v1.2)
 - Pausar, reagendar e trocar de modelo automaticamente perto do limite (orquestrador, v0.10)
 - Escalada automática após falhas (v0.10)
 - Trocar de conta automaticamente (proibido pela especificação, em qualquer versão)
@@ -673,9 +676,9 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 ### Fora de escopo
 
-- GitLab, Bitbucket, Jenkins, GitLab CI, Jira, Linear, Trello (depois da 1.0)
+- GitLab, Bitbucket, GitLab CI, Jira, Linear, Trello (depois da 1.0); Jenkins entra na v0.14, pelos status no GitHub
 - Webhooks de CI pelo túnel (v2.0; até lá, polling)
-- Branches e PRs em vários repositórios ao mesmo tempo (v1.2)
+- Branches e PRs em vários repositórios ao mesmo tempo (v0.12)
 - Web push (v2.0)
 
 ### Pronto quando
@@ -729,8 +732,8 @@ Até aqui o agente altera a pasta do projeto diretamente. Esta versão isola cad
 
 ### Fora de escopo
 
-- Tarefas que atravessam vários repositórios (v1.2)
-- Agentes de outros provedores na equipe (v1.3)
+- Tarefas que atravessam vários repositórios (v0.12)
+- Agentes de outros provedores na equipe (v1.2)
 - Vários agentes ao mesmo tempo numa etapa (ex.: dois revisores em paralelo) e colunas do Kanban configuráveis (ideias para depois)
 - Ações do assistente fora dos editores (v0.11, Bay)
 
@@ -804,6 +807,99 @@ O Bay olha todos os projetos: tarefas pendentes, o que as equipes fizeram, o que
 
 ---
 
+## v0.12 — Workspaces
+
+**Objetivo:** trabalhar num projeto de vários repositórios (frontend, backend, infra) como um só: uma pasta por workspace, uma pasta por tarefa e nenhum arquivo do Bayeux dentro dos repositórios do time.
+
+**Status:** concluída em 2026-12-15 e validada pelo usuário no app com o workspace do PainelWave (desenho em `docs/superpowers/specs/2026-12-14-workspaces-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.12-workspaces.md`). Antecipa os workspaces que a especificação tinha na v1.2, a pedido do usuário, para validar a v1.0 usando o PainelWave.
+
+### Contexto
+
+O projeto real do usuário, o PainelWave, tem três repositórios de um time, e as tarefas quase sempre tocam backend e frontend juntos. Abrir cada um como projeto separado dividiria toda tarefa em duas. Esta versão traz o workspace inteiro: criar a pasta a partir dos links do GitHub (o daemon clona) ou com repositórios que já estão no disco, e guardar tudo do Bayeux na raiz do workspace (layout A, D-022), com os repositórios intocados. Cada tarefa ganha uma pasta com o pedido, o plano, as provas e um worktree por repositório tocado, todos na mesma branch, e a entrega abre um PR por repositório, vinculados entre si. O usuário também pode importar as skills e regras que já tem (`~/.claude/skills`, o `CLAUDE.md` da pasta antiga), com a IA sugerindo o destino de cada item. A regra nova, para todo projeto, é que o Bayeux nunca apaga nem reescreve o que não criou (D-023). Projetos de um repositório só continuam como antes.
+
+### Seções da especificação
+
+- [Roadmap por versões → v0.12](docs/ESPECIFICACAO.md#v012--workspaces)
+- [Workspaces com vários repositórios e tarefas do repositório](docs/ESPECIFICACAO.md#workspaces-com-vários-repositórios-e-tarefas-do-repositório) (layout, preservação do que já existia, importação, tarefas que atravessam repositórios)
+- [Estrutura gerada dentro de cada projeto](docs/ESPECIFICACAO.md#estrutura-gerada-dentro-de-cada-projeto) (a regra de preservação muda a geração da v0.3)
+- [GitHub, CI e notificações](docs/ESPECIFICACAO.md#github-ci-e-notificações) (PRs vinculados e CI por repositório)
+
+### Tarefas
+
+- [x] Documentação da versão: ROADMAP, especificação e decisões D-022 e D-023
+- [x] Preservação dos arquivos de fora na geração de instruções: `CLAUDE.md` com trecho entre marcadores, itens existentes intocados e "Deixar o Bayeux cuidar deste arquivo" com prévia do diff
+- [x] Pasta de dados do projeto num lugar só (`dadosDoProjeto`), para o daemon achar `.bayeux/` ou a raiz do workspace
+- [x] Workspace no banco e no core: criar e abrir um workspace com repositórios locais (`bayeux-workspace.json`, id, papel e stack de cada um)
+- [x] Clonar repositório pelo link do GitHub (SSH do usuário ou token só para https), com progresso ao vivo pelo `/eventos`
+- [x] Instruções do workspace na raiz (`AGENTS.md`, `CLAUDE.md`, `.claude/`) e sessões que as recebem
+- [x] Tarefa com vários repositórios: pasta da tarefa, mesma branch e worktrees dentro dela
+- [x] Equipe numa tarefa com vários repositórios: implementação por repositório na ordem infra → backend → frontend, revisão e testes vendo todos
+- [x] Entrega com vários PRs vinculados, CI por repositório e limpeza dos worktrees
+- [x] "Onde" com os nós de todos os repositórios e issues importadas de todo o workspace
+- [x] Importar skills e regras de uma pasta: análise pela IA, confirmação item a item, correção de caminhos e remoção da cópia global (para a lixeira do Bayeux)
+- [x] Telas do workspace: criar, repositórios e clone ao vivo
+- [x] Telas da tarefa de workspace, da importação e do repositório aberto sozinho
+- [x] Ponta a ponta do "Pronto quando" da v0.12
+- [x] Verificação manual do usuário no app, `CHANGELOG.md` e tag `v0.12.0`
+
+### Fora de escopo
+
+- Processo de entrega por projeto, aprovação configurável e status iguais aos do board (v0.13)
+- Ligações entre repositórios no grafo, Jenkins e Projects da organização (v0.14)
+- Migrar automaticamente a pasta antiga do PainelWave (as pastas de tarefa soltas): o usuário cria uma pasta nova
+- GitLab, Jira, Linear e Trello como fonte de tarefas
+- Instalar skills a partir de um repositório do GitHub (a importação é de pastas locais)
+- Web, celular e acesso remoto (v2.0)
+
+### Pronto quando
+
+> crio o workspace do PainelWave numa pasta nova a partir dos três links, importo minhas skills e as regras do `CLAUDE.md` antigo, rodo uma tarefa que mexe no backend e no frontend e recebo dois PRs vinculados, sem nenhum arquivo do Bayeux nos PRs nem no `git status` dos repositórios; e o `CLAUDE.md` de um projeto que eu já tinha continua intacto depois de "Gerar instruções".
+
+- [x] Workspace criado a partir de links (repositórios `bare` locais como remotos) e de pastas locais (integração)
+- [x] Importação de skills e regras com confirmação item a item, sem rodar nada (integração com `FakeProvider`)
+- [x] Tarefa em dois repositórios termina com dois PRs vinculados, sem arquivo do Bayeux nos commits nem no `git status` (integração e e2e)
+- [x] `CLAUDE.md`, regras, agentes e skills que já existiam continuam intactos depois de "Gerar instruções" (integração)
+- [x] Fluxo completo no Electron: criar, importar, tarefa e PRs (e2e)
+- [x] Criar o workspace do PainelWave com os links reais e rodar uma tarefa de verdade (verificação do usuário)
+
+---
+
+## v0.13 — Processo de entrega por projeto
+
+**Objetivo:** cada projeto ter o seu processo de entrega, montado pelo Bay a partir das skills e regras do projeto, com a aprovação antes do push ligada por padrão e os status das tarefas iguais aos do board, nos dois sentidos.
+
+**Status:** a planejar. Ganha seções completas quando chegar a vez. Absorve as ideias "Status e fluxo configuráveis por projeto" e "Provas da entrega definidas pelo agente".
+
+Inclui também (pedido do usuário em 2026-12-15, na validação da v0.12), o **Bay que faz tudo**:
+
+- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), criar workspace e clonar repositórios, importar skills e regras, e as demais telas.
+- O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
+- Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
+
+E os **campos do board** na importação e na sincronização (pedido em 2026-12-15): hoje a importação traz só título, texto, labels, milestone e responsáveis, e toda issue vira Na fila. Na v0.13, ler e manter em dia os campos do GitHub Project (no board Wave Painel: Status, Priority, Item Type, Size, Story points, Start date, Target date, Parent issue, Reviewers):
+
+- Status do board vira o status da tarefa (Triage, Backlog, Refinement, Ready, In progress, In review, Done, Blocked), com o mapeamento montado pelo Bay e confirmado pelo usuário.
+- Item Type sugere o tipo da tarefa, Size sugere a complexidade; prioridade, pontos e datas aparecem na tarefa.
+- Datas e campos que o processo do time preenche (ex.: Start date ao começar) são escritos pelo Bayeux nos passos do processo de entrega.
+
+E a **tarefa do Bayeux com os mesmos campos, de ida e volta** (pedido em 2026-12-15):
+
+- A tarefa ganha labels, data de início, data de entrega, prioridade, tamanho e pontos, editáveis no formulário e no Kanban, também nas tarefas criadas no Bayeux; o repositório (backend, frontend, infra) já existe e passa a aparecer no cartão.
+- Uma tarefa criada no Bayeux pode ser enviada ao GitHub: vira issue no repositório dela (ou em cada um, se for de vários), entra no GitHub Project escolhido e leva os campos preenchidos; daí em diante fica ligada e sincronizada como uma importada.
+- Importar e enviar são o mesmo mapeamento ao contrário: o que sai do Bayeux volta igual ao importar, sem duplicar a tarefa.
+
+E a **busca pelo link do board** na importação (pedido em 2026-12-15): ao colar o link do GitHub Project, o Bayeux lê o board e troca os campos de texto por listas com os valores reais (colunas do Status com a contagem, responsáveis, labels, milestones, Priority, Item Type, Size); o link de uma visão salva (`/views/N`) ou com `filterQuery` já preenche os filtros.
+
+---
+
+## v0.14 — Ligações entre repositórios e CI ampliado
+
+**Objetivo:** o grafo do workspace ligar frontend, backend e infra; o Jenkins aparecer na tarefa pelos status que ele publica no GitHub; e itens de um Project da organização caírem no repositório certo.
+
+**Status:** a planejar. Ganha seções completas quando chegar a vez.
+
+---
+
 ## v1.0 — Versão estável no desktop
 
 **Objetivo:** consolidar, sem funcionalidades novas.
@@ -820,7 +916,7 @@ Fecha o ciclo desktop. Nada novo entra; o foco é estabilidade, instaladores e d
 ### Tarefas
 
 - [ ] Correção dos bugs encontrados no uso real
-- [ ] Testes de ponta a ponta (Playwright) dos fluxos principais: abrir projeto, indexar, gerar instruções, criar tarefa, executar com equipe, abrir PR
+- [ ] Testes de ponta a ponta (Playwright) dos fluxos principais: abrir projeto, indexar, gerar instruções, criar tarefa, executar com equipe, abrir PR e o fluxo do workspace (criar, importar, tarefa em vários repositórios)
 - [ ] Instaladores com electron-builder: `.dmg` (macOS), `.exe` (Windows), `.AppImage` e `.deb` (Linux), sem assinatura da Apple
 - [ ] Ampliar o CI para Windows e Linux (lint, typecheck e testes), gerando os instaladores das três plataformas
 - [ ] README e documentação de uso
@@ -837,7 +933,7 @@ Fecha o ciclo desktop. Nada novo entra; o foco é estabilidade, instaladores e d
 
 > uso o Bayeux no dia a dia em pelo menos dois projetos reais por duas semanas sem precisar abrir o código dele para contornar problemas.
 
-- [ ] Dois projetos reais em uso por duas semanas sem contornos no código do Bayeux (verificação do usuário)
+- [ ] Dois projetos reais em uso por duas semanas, um deles o workspace do PainelWave, sem contornos no código do Bayeux (verificação do usuário)
 - [ ] Testes de ponta a ponta dos fluxos principais passando nas três plataformas
 
 ---
@@ -847,8 +943,7 @@ Fecha o ciclo desktop. Nada novo entra; o foco é estabilidade, instaladores e d
 Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, fora de escopo, pronto quando) quando chegar a vez.
 
 - **v1.1 — Notas e reuniões:** notas em `.bayeux/notas/`, gerar tarefas e issues com prévia, gravação do áudio do sistema e transcrição local ([Notas e reuniões](docs/ESPECIFICACAO.md#notas-e-reuniões)). Decidir entre whisper.cpp e faster-whisper.
-- **v1.2 — Workspaces com vários repositórios e CI ampliado:** `bayeux-workspace.json`, ligações entre repositórios, tarefas que atravessam repositórios, Jenkins ([Workspaces](docs/ESPECIFICACAO.md#workspaces-com-vários-repositórios-e-tarefas-do-repositório)).
-- **v1.3 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`, contas do Codex e limites desses provedores ([Provedores de IA](docs/ESPECIFICACAO.md#provedores-de-ia-e-roadmap)).
+- **v1.2 — Outros provedores:** GPT e OpenRouter pela interface `AIProvider`, contas do Codex e limites desses provedores ([Provedores de IA](docs/ESPECIFICACAO.md#provedores-de-ia-e-roadmap)).
 - **v2.0 — Web, celular e acesso remoto:** app web/PWA, túnel seguro, login, sync com a VPS (PostgreSQL), notificações push; só começa com um modelo de segurança escrito e revisado ([Arquitetura](docs/ESPECIFICACAO.md#arquitetura)).
 - **v2.x — Comunidade:** servidor de pacotes de documentação e da biblioteca, publicação e moderação ([Biblioteca de documentação versionada](docs/ESPECIFICACAO.md#biblioteca-de-documentação-versionada)).
 
@@ -883,7 +978,9 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-13 (v0.6) — Histórico da tarefa compacto.** Quando o agente pergunta várias vezes, o histórico enche de idas e voltas "Estudando ↔ Aguardando você" e pode ficar enorme. Agrupar as repetições seguidas ("Estudando ↔ Aguardando você · 4×, 15:07–15:24"), mostrar só as últimas mudanças com "ver tudo" e manter o motivo de cada mudança.
 - **2026-12-14 (v0.9) — Ver o que o agente está fazendo agora.** _(Entrou na v0.9, a pedido do usuário; a saída ao vivo de um comando ainda rodando ficou de fora: o Agent SDK só entrega o resultado no fim.)_ No teste da v0.9 ("suba as coisas e veja as telas"), o chat mostrou só "Bash docker info…" e nada mais: não dava para saber se o comando ainda rodava, há quanto tempo, nem o que estava em segundo plano. Mostrar na conversa a ferramenta em andamento com um cronômetro (e o tempo total da sessão), a saída do comando ao vivo, a lista de processos em segundo plano que o agente iniciou (comando, há quanto tempo, saída) com um botão para parar cada um, e deixar o botão de interromper o agente mais visível.
 - **2026-12-14 (v0.9) — Instalar skills, agentes e outros itens de repositórios do GitHub.** Hoje a biblioteca (v0.7) só tem itens criados no app, e os pacotes de docs (v0.8) vêm de link ou PDF. Colar a URL de um repositório (ou de uma pasta dele) com skills e agentes no formato do Claude Code (`SKILL.md`, `.claude/agents/*.md`), ver a prévia dos itens com o filtro de injeção, escolher quais instalar e guardar a origem (repositório, commit) para avisar quando houver versão nova. É o começo dos "registries privados" da especificação; o registry público da comunidade continua na v2.x. Conteúdo baixado é dado: nada roda na instalação.
-- **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
-- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
+- **2026-12-14 (v0.9) — Status e fluxo configuráveis por projeto.** _(Entra na v0.13)_ Hoje os status das tarefas e as etapas do agente são fixos. Deixar cada projeto definir seus status (ex.: "Teste", "Revisão 1", "Revisão 2") e o fluxo do agente entre eles (depois da execução vai para Teste, depois para a primeira revisão...). Ao importar tarefas de um GitHub Project, ler a coluna Status de lá e, para cada valor, escolher entre criar um status novo no Bayeux ou mapear para um existente; o mapeamento fica salvo e vale nos dois sentidos (status no Bayeux → coluna no Project). Por enquanto, só Projects da conta do GitHub conectada. Conversa com as equipes da v0.10 (etapas, retornos), que é onde o fluxo do agente passa a ser definido.
+- **2026-12-14 (v0.9) — Provas da entrega definidas pelo agente.** _(Entra na v0.13)_ Hoje a entrega sempre pede testes e prints, do jeito do usuário. Cada pessoa trabalha de um jeito: o que vai para a revisão deve vir da definição do agente (ou da etapa da equipe), por exemplo "prints das telas", "vídeo do fluxo", "só a saída dos testes" ou nada. Antes de começar, o Bayeux confere se a IA em uso tem as ferramentas para gerar a prova pedida (ex.: gravar vídeo exige um MCP de navegador com gravação). Se faltar, avisa e sugere o que instalar. A entrega e a prévia do PR mostram a prova no formato pedido. Liga com as equipes da v0.10 e com a ideia de status e fluxo configuráveis.
 - **2026-12-14 (v0.10) — Vários agentes numa etapa e criar equipe a partir de um link ou PDF.** Rodar dois revisores em paralelo numa etapa (custa mais) e montar a equipe com IA a partir de um material externo, como a v0.9 faz com agentes e skills.
 - **2026-12-14 (v0.11) — Enxugar a voz no instalador.** O transformers.js importa o `onnxruntime-web` (~140 MB) mesmo rodando no Node, e o daemon empacotado chegou a ~845 MB (o binário do Claude Code é ~340 MB). Ver se dá para carregar só o `onnxruntime-node` ou trocar por whisper.cpp.
+- **2026-12-15 (v0.12) — Grafo da infra com Ansible.** O PainelWave tem um repositório de infra; se ele usa Ansible (playbooks, inventários, roles), ligar cada serviço ao playbook que o implanta. Ansible não está na especificação (que prevê Docker, Kubernetes, Jenkinsfile e Terraform na v0.14).
+- **2026-12-15 (v0.12) — Migrar a pasta antiga do PainelWave (pastas de tarefa soltas).** A pasta atual tem ~190 pastas de tarefa soltas na raiz (planos, prints, corpos de PR) e 78 worktrees no backend. A v0.12 começa numa pasta nova; uma importação que leve essas tarefas para `tarefas/T-xxx/` fica para depois, se o usuário quiser.

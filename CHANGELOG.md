@@ -2,6 +2,34 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.12.0] — 2026-12-15
+
+Workspaces: um projeto de vários repositórios (backend, frontend, infra) trabalhado como um só. Tudo do Bayeux fica na raiz do workspace, os repositórios do time ficam intocados, cada tarefa tem uma pasta com um worktree por repositório e a entrega abre um PR por repositório, vinculados entre si. Vale também para todo projeto a regra nova: o Bayeux nunca apaga nem reescreve o que não criou.
+
+### Adicionado
+
+- **Workspace** (D-022): criar numa pasta nova colando os links do GitHub (o daemon clona, com progresso ao vivo) ou escolhendo da conta, ou com repositórios que já estão no disco. `bayeux-workspace.json` com id, papel e stack de cada repositório; grafo, memória, skills, agentes e docs na raiz; nenhum arquivo do Bayeux nos repositórios nem no `git status`. Comandos de verificação por repositório. Repositório do workspace aberto sozinho, com os vizinhos só para leitura (isolamento do sistema).
+- **Preservação** (D-023): o `CLAUDE.md` que já existia fica intacto e ganha só um trecho do Bayeux entre marcadores; regras, agentes e skills de fora não são reescritos; "Deixar o Bayeux cuidar deste arquivo" mostra o diff antes.
+- **Tarefas com vários repositórios**: uma pasta por tarefa em `tarefas/` com o pedido, o plano, as provas e um worktree por repositório, todos na mesma branch. A equipe implementa um repositório por vez (infra → backend → frontend); a revisão vê todos e, se reprovar, devolve só o repositório com problema.
+- **Entrega**: um PR por repositório, cada um citando os outros; repositório sem mudança não ganha PR; CI de cada um na tarefa; prévia da aprovação por repositório.
+- **Importar skills e regras** de uma pasta (`~/.claude/skills`, o `CLAUDE.md` antigo): a IA sugere o destino de cada item (workspace ou biblioteca global), aponta caminhos fixos, trechos que criam worktree e instruções escondidas; você confirma item a item. "Tirar a cópia global" move para `~/.bayeux/lixeira/`.
+- **Issues de todo o workspace** e "Onde" com os nós de todos os repositórios. O filtro por GitHub Project aceita o link colado do navegador, filtra no próprio GitHub (responsável, label, milestone e o novo **Status no board**) e lê todas as páginas (até 2.000 itens). No workspace, o Bayeux não escreve status nas issues do time por padrão (**Issues importadas → Status nas issues**).
+- **Carregamento**: uma agulha costurando a malha, no centro da área que carrega, no lugar dos "Carregando…" de texto.
+- **Bay**: o guia cobre o Bayeux até a v0.12 (GitHub, workspaces, importação, entrega) e a ação `abrir` ganha `workspace`, `importar_issues` e `importar_skills`; o resumo mostra o workspace com os repositórios. Pedido por voz com palavra fora de contexto é confirmado antes de agir, termos em inglês que a transcrição troca são lidos pelo som, e link, pasta ou nome exato ele pede para colar ou digitar. O `AGENTS.md` pede o guia em dia a cada versão.
+- **API e banco**: rotas `/workspaces` (criar; repositórios por pasta ou link, com o clone no evento `workspace.clone`) e `/importacao` (`origens`, `analisar`, `aplicar`, `tirar-globais`); migrações `0017_workspaces` a `0021_workspace_status_na_issue`.
+- **Testes**: integração dos workspaces, clone, preservação, importação, entrega e issues; e2e `workspace.spec.ts` com o "Pronto quando".
+
+### Corrigido
+
+- Clone por https sem GitHub conectado explica como conectar em vez de "could not read Username".
+- Token do GitHub recusado (401) desconecta e pede para conectar de novo, em vez de aparecer como conectado; aviso quando o GitHub App emite tokens que expiram em 8 h.
+- "Verificação" de um repositório do workspace abria um carregamento sem fim; agora abre num diálogo.
+
+### Observações
+
+- Comparando Whisper small, medium, large-v3-turbo e o reconhecimento do macOS 26 com as mesmas frases, todos trocam os termos em inglês; o modelo de voz continua o small.
+- Ficaram para a v0.13: status e campos do board (Start, Target, prioridade, tamanho, pontos) nos dois sentidos, enviar tarefa do Bayeux como issue, filtros que se preenchem pelo link do board e o Bay que faz tudo.
+
 ## [0.11.0] — 2026-12-14
 
 Bay, o assistente geral: um secretário de projeto que olha todos os projetos, conversa por texto e por voz, monta tarefas perguntando, avisa falando quando um agente termina ou espera você, e só faz o que gasta ou muda algo depois da sua confirmação.
