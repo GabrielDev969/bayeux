@@ -60,7 +60,11 @@ export const VOCABULARIO_VOZ = [
 ].join(', ');
 
 /** Primeiros 600 caracteres do corpo da issue para o cartão (o corpo inteiro vai em `dados.envio`). */
-const corpoResumido = (corpo: string): string => (corpo.length > 600 ? `${corpo.slice(0, 600)}… (${corpo.length} caracteres)` : corpo);
+const corpoResumido = (corpo: string): string => {
+  const letras = Array.from(corpo);
+  if (!letras.length) return '(vazio)';
+  return letras.length > 600 ? `${letras.slice(0, 600).join('')}… (${letras.length} caracteres)` : corpo;
+};
 
 /** Mensagens anteriores que vão em cada vez (o resumo dos projetos já traz o estado atual). */
 const HISTORICO = 12;
@@ -830,6 +834,7 @@ export class BayService {
         if (!d.envio) throw new BadRequestException({ mensagem: 'O cartão não tem a prévia do envio: peça um novo cartão.' });
         // Envia exatamente o que o cartão mostrou; se a tarefa (ou o GitHub) mudou desde então, não envia nada.
         const agora = await this.envio.previa(projetoId, acao.tarefaId!, d.envio.quadroId);
+        // A coluna do cartão (a escolhida na validação) é a que vai: só issues, raiz e board são comparados com o agora.
         if (!isDeepStrictEqual(EnviarAoGithub.parse({ ...agora, colunaId: d.envio.colunaId }), EnviarAoGithub.parse(d.envio))) {
           throw new ConflictException({ mensagem: `${d.tarefa} mudou depois deste cartão. Nada foi enviado: peça um novo cartão para ver o envio atualizado.` });
         }

@@ -205,4 +205,19 @@ describe('Bay envia a tarefa ao GitHub', () => {
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     expect(issuesDe(REPO)).toHaveLength(1);
   });
+
+  it('corpo longo: o cartão corta em 600 caracteres sem partir emoji e diz o tamanho', async () => {
+    github.modelos = [{ repo: REPO, arquivo: 'bug.md', conteudo: `---\nname: Bug report\nlabels: bug\n---\n${'😀'.repeat(700)}\n` }];
+    await ligar();
+    const t = await novaTarefa(projetoId);
+    const { falar } = await conversar();
+    const r = await falar(`envia a ${t.codigo} da painel ao GitHub`);
+    const corpo = (r.acoes[0]!.dados['envio'] as { issues: { corpo: string }[] }).issues[0]!.corpo;
+    const total = Array.from(corpo).length;
+    expect(total).toBeGreaterThan(700);
+    const linha = r.acoes[0]!.detalhes.find((d) => d.startsWith('Corpo: '))!;
+    expect(linha.endsWith(`… (${total} caracteres)`)).toBe(true);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(linha)).toBe(false);
+    expect(Array.from(linha).length).toBe(Array.from(`Corpo: ${'x'.repeat(600)}… (${total} caracteres)`).length);
+  });
 });
