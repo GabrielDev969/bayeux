@@ -2,6 +2,7 @@ export * from './tipos.js';
 export * from './permissoes.js';
 export * from './vizinhos.js';
 export { MSG_GITHUB_NEGADO, negarEscritaGithub, ganchoGithub, barreiraDoPush } from './github-negado.js';
+export { MSG_GH_SO_LEITURA, classificarGh, type ResultadoGh } from './gh-leitura.js';
 export { descreverRegra } from '@bayeux/core';
 export { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';
 export { ClaudeCodeProvider } from './claude-code.js';
