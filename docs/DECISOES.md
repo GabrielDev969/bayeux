@@ -735,5 +735,10 @@ Até a v0.14 o Bay só criava, iniciava e respondia tarefas, gravava equipe, age
 
 - O leitor de comandos e a barreira do push continuam como primeira camada; o hook passa a negar também a leitura de `~/.config/gh` e do token do `gh` no chaveiro.
 - A skill `wave-revisao-e-merge` continua lendo o PR (`gh pr view`, `gh api` com GET).
-- **Limite assumido:** sem o isolamento do sistema ligado em toda sessão, um agente decidido ainda poderia achar outra credencial da máquina. O intermediário tira o caminho fácil e normal, não o impossível. O isolamento total ficou em "Ideias para depois" (2026-12-16).
+- **Limite assumido:** sem o isolamento do sistema ligado em toda sessão, um agente decidido ainda poderia achar outra credencial da máquina. O intermediário tira o caminho fácil e normal, não o impossível. O isolamento total ficou em "Ideias para depois" (2026-12-16). Exemplos do risco que sobra, porque o agente roda com o mesmo usuário do sistema que o daemon:
+  - ler outra credencial que já está na máquina: um token num `.env` de outro projeto, no chaveiro de outro app ou num arquivo de configuração de outra ferramenta (o filtro do `security` é uma barreira do leitor de comandos, e um script em Python ou Node o contorna);
+  - ler o token do Bayeux durante a chamada ao `gh` real, pelo ambiente do processo filho (`ps -E` mostra o ambiente de processos do mesmo usuário);
+  - sobrescrever o `~/.bayeux/bin/gh` ou mexer na pasta de configuração do `gh` real entre a conferência e a execução (o daemon grava o próprio `config.yml` numa pasta por chamada, com nome aleatório e permissão só do usuário, o que estreita a janela mas não a fecha).
+
+  Só o isolamento do sistema (sandbox) fecha esses caminhos.
 - Cada ação nova entra no guia do Bay na mesma versão; ação que falha por falta de algo volta com o que falta e a oferta de abrir a tela certa.

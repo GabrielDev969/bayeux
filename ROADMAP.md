@@ -1005,7 +1005,7 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 
 **Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela, e o agente ganhar um `gh` só de leitura de verdade.
 
-**Status:** em andamento (plano aprovado em 2026-12-16; desenho em `docs/superpowers/specs/2026-12-16-bay-que-faz-tudo-design.md`; plano em `docs/superpowers/plans/2026-12-16-v0.15-bay-que-faz-tudo.md`). Pedido do usuário em 2026-12-15, na validação da v0.12. Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam. O item "Bay surgindo na tela" saiu desta versão e virou a [v0.15.1](#v0151--bay-na-tela) (decisão do usuário em 2026-12-16).
+**Status:** implementada, aguardando a validação do usuário no app (plano aprovado em 2026-12-16; desenho em `docs/superpowers/specs/2026-12-16-bay-que-faz-tudo-design.md`; plano em `docs/superpowers/plans/2026-12-16-v0.15-bay-que-faz-tudo.md`). Pedido do usuário em 2026-12-15, na validação da v0.12. Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam. O item "Bay surgindo na tela" saiu desta versão e virou a [v0.15.1](#v0151--bay-na-tela) (decisão do usuário em 2026-12-16).
 
 - Ações do Bay, cada uma com cartão de prévia e confirmação: importar issues, criar workspace e clonar, adicionar repositório, importar skills e regras, ligar board, issues novas (importar e dispensar), abrir pasta de projeto, gerar instruções, reindexar o grafo e mover a tarefa de coluna. A última muda a regra "eu não movo cartões".
 - O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
@@ -1024,19 +1024,20 @@ Hoje o Bay conversa, cria, inicia e responde tarefas, grava equipe, agente e pro
 
 ### Tarefas
 
-- [ ] Documentação da versão: ROADMAP, especificação, D-027 e desenho
-- [ ] Classificador do `gh` só de leitura
-- [ ] Intermediário do `gh` no daemon e sessão sem credencial
-- [ ] Core das ações, do campo e da confirmação
-- [ ] Confirmação certeira
-- [ ] Campo no chat
-- [ ] Ações de GitHub: importar issues, ligar board, issues novas
-- [ ] Ações de workspace e projeto
-- [ ] Ações de instruções e grafo
-- [ ] Mover a tarefa de coluna
-- [ ] Palavras estranhas da transcrição
-- [ ] Prompt e guia do Bay
-- [ ] Ponta a ponta, `CHANGELOG.md`, verificação do usuário no app e tag `v0.15.0`
+- [x] Documentação da versão: ROADMAP, especificação, D-027 e desenho
+- [x] Classificador do `gh` só de leitura
+- [x] Intermediário do `gh` no daemon e sessão sem credencial
+- [x] Core das ações, do campo e da confirmação
+- [x] Confirmação certeira
+- [x] Campo no chat
+- [x] Ações de GitHub: importar issues, ligar board, issues novas
+- [x] Ações de workspace e projeto
+- [x] Ações de instruções e grafo
+- [x] Mover a tarefa de coluna
+- [x] Palavras estranhas da transcrição
+- [x] Prompt e guia do Bay
+- [x] Ponta a ponta do "Pronto quando" da v0.15 e `CHANGELOG.md`
+- [ ] Verificação do usuário no app e tag `v0.15.0`
 
 ### Fora de escopo
 
@@ -1050,12 +1051,12 @@ Hoje o Bay conversa, cria, inicia e responde tarefas, grava equipe, agente e pro
 
 > peço por voz "importa minhas tarefas em Ready do board" e o Bay pede o link num campo (ou usa o board ligado), mostra a prévia no cartão e importa quando eu confirmo; o mesmo para criar um workspace e enviar uma tarefa ao GitHub, sem eu abrir as telas; "o que é isso?" nunca confirma nada; e o agente lê PRs e issues pelo `gh`, mas não consegue escrever no GitHub nem por script.
 
-- [ ] Classificador do `gh` (tabela com leituras e escritas, incluindo `api -X POST`, `-f`, `mutation`, alias e `gh` por caminho absoluto), `ehConfirmacao` com frases reais, detector de segredo no anexo e schemas das ações novas (unitários)
-- [ ] Para cada ação nova: prévia no cartão, nada antes do sim, roda uma vez (integração)
-- [ ] Campo de link, importar com prévia; criar workspace com clone a partir dos links falsos (integração)
-- [ ] "O que é isso?" por voz não roda; "sim" por voz no prazo roda; termo desconhecido volta como pergunta (integração)
-- [ ] Rota `/agente/gh` recusa escrita, aceita leitura e recusa repositório de fora; sessão do agente sem `GH_TOKEN` e com o `gh` do Bayeux no `PATH` (integração)
-- [ ] Pelo chat do Bay: importar do board falso pelo campo, criar um workspace e enviar uma tarefa ao GitHub, sem abrir as telas (e2e)
+- [x] Classificador do `gh` (tabela com leituras e escritas, incluindo `api -X POST`, `-f`, `mutation`, alias e `gh` por caminho absoluto), `ehConfirmacao` com frases reais, detector de segredo no anexo e schemas das ações novas (unitários)
+- [x] Para cada ação nova: prévia no cartão, nada antes do sim, roda uma vez (integração)
+- [x] Campo de link, importar com prévia; criar workspace com clone a partir dos links falsos (integração)
+- [x] "O que é isso?" por voz não roda; "sim" por voz no prazo roda; termo desconhecido volta como pergunta (integração)
+- [x] Rota `/agente/gh` recusa escrita, aceita leitura e recusa repositório de fora; sessão do agente sem `GH_TOKEN` e com o `gh` do Bayeux no `PATH` (integração)
+- [x] Pelo chat do Bay: importar do board falso pelo campo, criar um workspace e enviar uma tarefa ao GitHub, sem abrir as telas (e2e)
 - [ ] Com o board real do PainelWave, por voz; uma tarefa com a skill `wave-revisao-e-merge` lendo o PR pelo `gh` do Bayeux e um `gh pr comment` recusado (verificação do usuário)
 
 ---

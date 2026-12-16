@@ -1125,6 +1125,17 @@ function distancia(a: string, b: string): number {
   return linha[y.length]!;
 }
 
+/** O anexo do pedido atual (logo depois de `</pedido>`), não os do histórico. */
+function anexoDoPedido(prompt: string, tipo: 'link' | 'pasta'): string | undefined {
+  return new RegExp(`</pedido>\\n\\n<anexo tipo="${tipo}">\\n([^\\n]+)\\n</anexo>`).exec(prompt)?.[1];
+}
+
+/** A última fala do usuário antes do pedido atual (o que ele pediu antes de colar o link ou escolher a pasta). */
+function falaAnterior(prompt: string): string {
+  const historico = /<historico>\n([\s\S]*?)\n<\/historico>/.exec(prompt)?.[1] ?? '';
+  return [...historico.matchAll(/<usuario>\n([^\n]*)/g)].at(-1)?.[1] ?? '';
+}
+
 export function respostaDoBay(opts: OpcoesResumo): string {
   const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
@@ -1143,6 +1154,18 @@ export function respostaDoBay(opts: OpcoesResumo): string {
     if (!pasta) return 'Qual pasta?\n\n<campo tipo="pasta" para="abrir_projeto" rotulo="Pasta do projeto"/>';
     return `Abro essa pasta como projeto.\n\n<acao tipo="abrir_projeto">${JSON.stringify({ caminho: pasta })}</acao>`;
   }
+  // Criar um workspace (v0.15): o nome e os links vêm da fala; a pasta, do seletor (campo de pasta).
+  const pastaColada = anexoDoPedido(opts.prompt, 'pasta');
+  const falaWs = /cria o workspace/i.test(pedido) ? pedido : pastaColada ? falaAnterior(opts.prompt) : '';
+  const nomeWs = /cria o workspace (\S+)/i.exec(falaWs)?.[1];
+  if (nomeWs) {
+    if (!pastaColada) return `Em qual pasta crio o workspace ${nomeWs}?\n\n<campo tipo="pasta" para="criar_workspace" rotulo="Pasta do workspace"/>`;
+    const repositorios = [...falaWs.matchAll(/https:\/\/github\.com\/[^\s,]+/g)].map((m) => m[0]);
+    return `Monto o workspace ${nomeWs}.\n\n<acao tipo="criar_workspace">${JSON.stringify({ nome: nomeWs, pasta: pastaColada, repositorios })}</acao>`;
+  }
+  // "O que é isso?" com um cartão pendente (v0.15): explica, sem propor nem confirmar nada.
+  const pendente = /<acoes_pendentes>\n- #\d+ [a-z_]+: ([^\n]+)/.exec(opts.prompt)?.[1];
+  if (pendente && /o que [eé] isso/i.test(pedido)) return `É o cartão "${pendente}": nada acontece até você confirmar.`;
   if (!projeto) return 'Você ainda não tem projetos abertos no Bayeux.';
   const fim = projetos.find((p) => p.inicio > projeto.inicio)?.inicio ?? resumo.length;
   const trecho = resumo.slice(projeto.inicio, fim);
@@ -1161,8 +1184,14 @@ export function respostaDoBay(opts: OpcoesResumo): string {
     return `Preparei o envio da ${codigo} ao GitHub, é só confirmar.\n\n<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: alvo.id, tarefa: codigo })}</acao>`;
   }
   // Ações de GitHub (v0.15): o número de issues vem da prévia do daemon, não daqui.
-  if (/importa.+ready/i.test(pedido)) {
-    return `Vou buscar as suas issues de Ready no ${projeto.nome}.\n\n${acao('importar_issues', { filtro: { status: 'Ready', responsavel: '@me' } })}`;
+  // Sem board ligado, o daemon devolve "falta o link do board": o Bay pede o link no campo; o link colado vira o filtro.
+  const linkColado = anexoDoPedido(opts.prompt, 'link');
+  if (/importa.+ready/i.test(pedido) || (linkColado && /importa.+ready/i.test(falaAnterior(opts.prompt)))) {
+    if (/falta o link do board/i.test(/<erros>\n([\s\S]*?)\n<\/erros>/.exec(opts.prompt)?.[1] ?? '')) {
+      return `O ${projeto.nome} ainda não tem um board ligado. Me passa o link do board?\n\n<campo tipo="link" para="importar_issues" rotulo="Link do board"/>`;
+    }
+    const filtro = { status: 'Ready', responsavel: '@me', ...(linkColado ? { project: linkColado } : {}) };
+    return `Vou buscar as suas issues de Ready no ${projeto.nome}.\n\n${acao('importar_issues', { filtro })}`;
   }
   if (/liga.+board/i.test(pedido)) {
     const link = /<anexo tipo="link">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1] ?? /https?:\/\/\S+/.exec(pedido)?.[0];
