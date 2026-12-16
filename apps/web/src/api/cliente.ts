@@ -35,6 +35,9 @@ import {
   type AplicarImportacao,
   type MudarProjeto,
   ListaTarefas,
+  ConversaPedido,
+  DiffPedido,
+  VersaoPedido,
   PromptGerado,
   TarefaDetalhe,
   ListaSessoes,
@@ -385,6 +388,56 @@ export class ClienteDaemon {
       this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/prompt`),
       TarefaDetalhe,
       { prompt },
+    );
+  }
+
+  private rotaPedido(projetoId: string, tarefaId: string, resto = ''): string {
+    return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/pedido${resto}`);
+  }
+
+  conversaDoPedido(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req('GET', this.rotaPedido(projetoId, tarefaId, '/conversa'), ConversaPedido);
+  }
+
+  conversarSobreOPedido(
+    projetoId: string,
+    tarefaId: string,
+    texto: string,
+  ): Promise<ConversaPedido> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/conversa'), ConversaPedido, {
+      texto,
+    });
+  }
+
+  aceitarPropostaDoPedido(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req(
+      'POST',
+      this.rotaPedido(projetoId, tarefaId, '/conversa/aceitar'),
+      ConversaPedido,
+    );
+  }
+
+  pedidoEstaBom(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/conversa/bom'), ConversaPedido);
+  }
+
+  desfazerPedido(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/desfazer'), TarefaDetalhe);
+  }
+
+  versoesDoPedido(projetoId: string, tarefaId: string): Promise<VersaoPedido[]> {
+    return this.req('GET', this.rotaPedido(projetoId, tarefaId, '/versoes'), z.array(VersaoPedido));
+  }
+
+  diffDoPedido(projetoId: string, tarefaId: string, de: string, para: string): Promise<DiffPedido> {
+    return this.req(
+      'GET',
+      this.rotaPedido(
+        projetoId,
+        tarefaId,
+        `/versoes/diff?de=${encodeURIComponent(de)}&para=${encodeURIComponent(para)}`,
+      ),
+      DiffPedido,
     );
   }
 

@@ -39,6 +39,8 @@ import { useGitDaTarefa } from '@/git/useGitDaTarefa';
 import { SecaoEquipe } from './SecaoEquipe';
 import { Carregando } from '@/componentes/Carregando';
 import { AndamentoProcesso } from '@/processo/AndamentoProcesso';
+import { ConversaPedido } from './ConversaPedido';
+import { HistoricoPedido } from './HistoricoPedido';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
@@ -56,7 +58,7 @@ interface AbaDePr {
   numero: number;
 }
 
-type AbaTarefa = 'prompt' | { repoId: string };
+type AbaTarefa = 'prompt' | 'conversa' | 'historico' | { repoId: string };
 
 function AbasDaTarefa({
   aba,
@@ -84,8 +86,26 @@ function AbasDaTarefa({
       >
         Prompt
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={aba === 'conversa'}
+        className={classe(aba === 'conversa')}
+        onClick={() => aoMudar('conversa')}
+      >
+        Conversar sobre o pedido
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={aba === 'historico'}
+        className={classe(aba === 'historico')}
+        onClick={() => aoMudar('historico')}
+      >
+        Histórico
+      </button>
       {prs.map((pr) => {
-        const ativa = aba !== 'prompt' && aba.repoId === pr.repoId;
+        const ativa = typeof aba === 'object' && aba.repoId === pr.repoId;
         return (
           <button
             key={pr.repoId}
@@ -228,7 +248,7 @@ export function TelaTarefa({
   const prs: AbaDePr[] = git?.pr
     ? [{ repoId: '', numero: git.pr.numero }]
     : repositorios.flatMap((r) => (r.pr ? [{ repoId: r.repoId, numero: r.pr.numero }] : []));
-  const prAberto = aba === 'prompt' ? undefined : prs.find((p) => p.repoId === aba.repoId);
+  const prAberto = typeof aba === 'object' ? prs.find((p) => p.repoId === aba.repoId) : undefined;
   const { copiado, copiar } = useCopiar();
 
   const promptAtual = useRef<string | null>(null);
@@ -423,8 +443,17 @@ export function TelaTarefa({
             />
           </section>
         ) : (
-          <section aria-label="Prompt" className="flex min-w-0 flex-1 flex-col">
-            {prs.length > 0 && <AbasDaTarefa aba="prompt" aoMudar={setAba} prs={prs} />}
+          <section
+            aria-label={aba === 'conversa' ? 'Conversar sobre o pedido' : aba === 'historico' ? 'Histórico do pedido' : 'Prompt'}
+            className="flex min-w-0 flex-1 flex-col"
+          >
+            <AbasDaTarefa aba={aba} aoMudar={setAba} prs={prs} />
+            {aba === 'conversa' && (
+              <ConversaPedido projetoId={projetoId} tarefaId={tarefa.id} pedidoAtual={tarefa.prompt} aoMudarPedido={() => void carregar()} />
+            )}
+            {aba === 'historico' && <HistoricoPedido projetoId={projetoId} tarefaId={tarefa.id} versao={String(versao)} />}
+            {aba === 'prompt' && (
+              <>
             <div className="flex items-center gap-2 px-4 py-2">
               <span className="text-[13px] font-medium text-texto">Prompt</span>
               <span className="truncate font-mono text-[11px] text-texto-2">
@@ -455,6 +484,8 @@ export function TelaTarefa({
                 aoSalvar={() => void salvarPrompt()}
               />
             </div>
+              </>
+            )}
           </section>
         )}
 

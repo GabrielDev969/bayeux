@@ -15,6 +15,7 @@ import { tituloDoCommit } from '../git/repositorio';
 import { QuadrosService } from '../quadros/quadros.service';
 import { EconomiaService } from '../uso/economia.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { PedidoService } from '../tarefas/pedido.service';
 import { EntregaMudou, PortaGithubService, type PontePorta } from './porta-github.service';
 import { ProcessoService, type InicioDaTarefa } from './processo.service';
 import { avisoDasProvas, ferramentasQueFaltam, temPlaywrightNoProjeto, type ProvaSemFerramenta } from './provas';
@@ -81,6 +82,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     @Inject(BANCO) private readonly banco: Banco,
     private readonly processo: ProcessoService,
     private readonly tarefas: TarefasService,
+    private readonly pedido: PedidoService,
     private readonly git: GitService,
     private readonly porta: PortaGithubService,
     private readonly quadros: QuadrosService,
@@ -293,6 +295,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
    * Bayeux, o usuário); a equipe começa quando o processo chegar nela, com o mesmo `inicio`.
    */
   async comecar(projetoId: string, tarefaId: string, inicio: InicioDaTarefa = { modo: 'aceitar-edicoes' }): Promise<'equipe' | 'processo'> {
+    await this.exigirPedidoAceito(projetoId, tarefaId);
     const a = await this.processo.recongelar(projetoId, tarefaId);
     this.processo.gravarInicio(tarefaId, inicio);
     this.alterados.delete(tarefaId);
@@ -313,6 +316,14 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     }
     await this.comecarPasso(tarefaId, primeiro);
     return 'processo';
+  }
+
+  /** Com `pedidoAceito` no processo do projeto, a tarefa só começa depois de aceitar o pedido (proposta aceita ou "está bom"). */
+  private async exigirPedidoAceito(projetoId: string, tarefaId: string): Promise<void> {
+    const { processo } = await this.processo.doProjeto(projetoId).catch(() => ({ processo: null }));
+    if (!processo?.pedidoAceito) return;
+    if (await this.pedido.aceitaEm(projetoId, tarefaId)) return;
+    throw new ConflictException({ mensagem: 'Converse sobre o pedido e aceite antes de iniciar' });
   }
 
   /** O passo começa (rodada nova) e a tarefa vai para a coluna que ele declara. */

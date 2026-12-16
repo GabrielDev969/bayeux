@@ -366,6 +366,38 @@ export type MudarStatus = z.infer<typeof MudarStatus>;
 export const EditarPrompt = z.object({ prompt: z.string().trim().min(1, 'O prompt está vazio.').max(100_000) });
 export type EditarPrompt = z.infer<typeof EditarPrompt>;
 
+/** Conversa sobre o pedido (v0.14): guardada em `conversa-pedido.json` na pasta da tarefa. */
+export const MensagemPedido = z.object({ papel: z.enum(['usuario', 'ia']), texto: z.string(), em: z.string() });
+export type MensagemPedido = z.infer<typeof MensagemPedido>;
+
+export const PropostaPedido = z.object({ pedido: z.string(), resumo: z.string() });
+export type PropostaPedido = z.infer<typeof PropostaPedido>;
+
+export const ConversaPedido = z.object({
+  id: z.string(),
+  tarefaId: z.string(),
+  mensagens: z.array(MensagemPedido),
+  proposta: PropostaPedido.nullable(),
+  aceitaEm: z.string().nullable(),
+});
+export type ConversaPedido = z.infer<typeof ConversaPedido>;
+
+export const EnviarMensagemPedido = z.object({ texto: z.string().trim().min(1, 'A mensagem está vazia.').max(10_000) });
+export type EnviarMensagemPedido = z.infer<typeof EnviarMensagemPedido>;
+
+/** Uma versão do pedido guardada em `.bayeux/prompts/`: o nome do arquivo e quando foi gravada. */
+export const VersaoPedido = z.object({ arquivo: z.string(), em: z.string() });
+export type VersaoPedido = z.infer<typeof VersaoPedido>;
+
+export const DiffVersoesPedido = z.object({ de: z.string().min(1), para: z.string().min(1) });
+export type DiffVersoesPedido = z.infer<typeof DiffVersoesPedido>;
+
+export const LinhaDiffPedido = z.object({ tipo: z.enum(['igual', 'mais', 'menos']), texto: z.string() });
+export type LinhaDiffPedido = z.infer<typeof LinhaDiffPedido>;
+
+export const DiffPedido = z.object({ linhas: z.array(LinhaDiffPedido) });
+export type DiffPedido = z.infer<typeof DiffPedido>;
+
 export const FiltroTarefas = z.object({ status: StatusTarefa.optional(), contaId: z.uuid().optional() });
 export type FiltroTarefas = z.infer<typeof FiltroTarefas>;
 

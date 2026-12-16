@@ -4,24 +4,33 @@ import {
   EditarCamposTarefa,
   EscolhaConta,
   CriarTarefa,
+  ConversaPedido,
+  DiffPedido,
+  DiffVersoesPedido,
   EditarPrompt,
+  EnviarMensagemPedido,
   FiltroTarefas,
   FormularioTarefa,
   MudarEconomiaTarefa,
   MudarStatus,
   type PromptGerado,
+  type VersaoPedido,
   type Tarefa,
   type TarefaDetalhe,
 } from '@bayeux/core';
 import type { z } from 'zod';
 import { esquemaOpenApi, ZodPipe } from '../comum/zod.pipe';
+import { PedidoService } from './pedido.service';
 import { TarefasService } from './tarefas.service';
 
 @ApiBearerAuth()
 // Os parâmetros usam `z.infer<...>` para o Swagger não tentar ler o schema zod como classe.
 @Controller('projetos/:id/tarefas')
 export class TarefasController {
-  constructor(private readonly tarefas: TarefasService) {}
+  constructor(
+    private readonly tarefas: TarefasService,
+    private readonly pedido: PedidoService,
+  ) {}
 
   @Post('prompt')
   @HttpCode(200)
@@ -104,5 +113,58 @@ export class TarefasController {
     @Body(new ZodPipe(EditarPrompt)) corpo: z.infer<typeof EditarPrompt>,
   ): Promise<TarefaDetalhe> {
     return this.tarefas.editarPrompt(id, tarefaId, corpo.prompt);
+  }
+
+  @Get(':tarefaId/pedido/conversa')
+  @ApiOperation({ summary: 'A conversa sobre o pedido (vazia se ainda não começou)' })
+  conversa(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<ConversaPedido> {
+    return this.pedido.obter(id, tarefaId);
+  }
+
+  @Post(':tarefaId/pedido/conversa')
+  @ApiOperation({ summary: 'Manda uma mensagem sobre o pedido; a IA responde e pode propor um pedido novo (não grava nada)' })
+  @ApiBody({ schema: esquemaOpenApi(EnviarMensagemPedido) })
+  conversar(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Body(new ZodPipe(EnviarMensagemPedido)) corpo: z.infer<typeof EnviarMensagemPedido>,
+  ): Promise<ConversaPedido> {
+    return this.pedido.conversar(id, tarefaId, corpo.texto);
+  }
+
+  @Post(':tarefaId/pedido/conversa/aceitar')
+  @ApiOperation({ summary: 'Aceita a proposta: grava o pedido.md pelo editarPrompt (versão em .bayeux/prompts/) e marca o aceite' })
+  aceitarPedido(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<ConversaPedido> {
+    return this.pedido.aceitar(id, tarefaId);
+  }
+
+  @Post(':tarefaId/pedido/conversa/bom')
+  @ApiOperation({ summary: 'Marca "o pedido está bom": o aceite sem proposta' })
+  pedidoBom(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<ConversaPedido> {
+    return this.pedido.bom(id, tarefaId);
+  }
+
+  @Post(':tarefaId/pedido/desfazer')
+  @ApiOperation({ summary: 'Volta o pedido ao texto da versão anterior (pelo editarPrompt)' })
+  desfazerPedido(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<TarefaDetalhe> {
+    return this.pedido.desfazer(id, tarefaId);
+  }
+
+  @Get(':tarefaId/pedido/versoes')
+  @ApiOperation({ summary: 'Versões do pedido guardadas em .bayeux/prompts/, da mais antiga para a mais nova' })
+  versoes(@Param('id') id: string, @Param('tarefaId') tarefaId: string): Promise<VersaoPedido[]> {
+    return this.pedido.versoes(id, tarefaId);
+  }
+
+  @Get(':tarefaId/pedido/versoes/diff')
+  @ApiOperation({ summary: 'Diff de linhas entre duas versões do pedido (de e para são nomes da lista de versões)' })
+  @ApiQuery({ name: 'de' })
+  @ApiQuery({ name: 'para' })
+  diffVersoes(
+    @Param('id') id: string,
+    @Param('tarefaId') tarefaId: string,
+    @Query(new ZodPipe(DiffVersoesPedido)) q: z.infer<typeof DiffVersoesPedido>,
+  ): Promise<DiffPedido> {
+    return this.pedido.diff(id, tarefaId, q.de, q.para);
   }
 }

@@ -122,7 +122,7 @@ function ordemPadrao(etapa: string): number {
 /** Arquivos prováveis no máximo, para o prompt continuar curto. */
 export const MAX_ARQUIVOS = 20;
 
-interface ContextoLocais {
+export interface ContextoLocais {
   notas: string[];
   arquivos: string[];
   vizinhos: number;
@@ -735,7 +735,7 @@ export class TarefasService {
    * Notas e arquivos dos lugares escolhidos, conferidos no grafo. No workspace (v0.12), cada arquivo vem com o
    * id do repositório na frente (`wave-front/src/App.tsx`): o caminho do grafo é relativo ao repositório.
    */
-  private async contexto(projetoId: string, locais: LocalTarefa[]): Promise<ContextoLocais> {
+  async contexto(projetoId: string, locais: LocalTarefa[]): Promise<ContextoLocais> {
     const notas = new Set<string>();
     const arquivos = new Set<string>();
     let vizinhos = 0;

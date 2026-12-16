@@ -540,6 +540,7 @@ export class FakeProvider implements AIProvider {
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:processo')) return Promise.resolve({ texto: respostaDoProcesso(opts), usd: 0.004 });
+    if (opts.sistema.startsWith('bayeux:pedido')) return Promise.resolve({ texto: respostaDoPedido(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
@@ -1076,6 +1077,18 @@ passos:
       skill: wave-revisao-e-merge
       gatilho: revisao-no-pr
 </processo>`;
+}
+
+/**
+ * Conversa sobre o pedido (v0.14): uma pergunta e a proposta de um pedido novo, que é o atual com o que o
+ * usuário acabou de dizer em "Acordado na conversa". `<pedido_atual>` e `<ultima_mensagem>` vêm do daemon.
+ */
+export function respostaDoPedido(opts: OpcoesResumo): string {
+  const atual = /<pedido_atual>\n([\s\S]*?)\n<\/pedido_atual>/.exec(opts.prompt)?.[1] ?? '';
+  const mensagem = /<ultima_mensagem>\n([\s\S]*?)\n<\/ultima_mensagem>/.exec(opts.prompt)?.[1]?.trim() ?? '';
+  const base = atual.replace(/\n+$/, '');
+  const novo = `${base}\n\n## Acordado na conversa\n- ${mensagem}\n`;
+  return `Entendi. Uma pergunta: isso vale também para os outros fluxos?\n\n<pedido resumo="Acrescenta ao pedido: ${mensagem.slice(0, 80).replace(/"/g, "'")}">\n${novo}</pedido>`;
 }
 
 export function respostaDoBay(opts: OpcoesResumo): string {

@@ -1,4 +1,4 @@
-import { PROCESSO_PADRAO, type AndamentoProcesso, type Pergunta, type Processo } from '@bayeux/core';
+import { PROCESSO_PADRAO, type AndamentoProcesso, type ConversaPedido, type Pergunta, type Processo } from '@bayeux/core';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,8 @@ import { MSG_ENTREGA_MUDOU, erroDeRespostaGithub } from '../src/chat/github';
 import { ListaAndamento } from '../src/processo/AndamentoProcesso';
 import { acoesDoPasso, diagnostico, mudarPasso } from '../src/processo/modelo';
 import { VisaoProcesso } from '../src/processo/TelaProcesso';
+import { VisaoConversaPedido } from '../src/tarefas/ConversaPedido';
+import { VisaoHistoricoPedido } from '../src/tarefas/HistoricoPedido';
 
 /** Telas do processo e do andamento (v0.14, Task 9). Sem DOM: renderiza em texto e percorre a árvore dos botões. */
 
@@ -166,5 +168,122 @@ describe('VideoProva', () => {
     renderToStaticMarkup(<VideoProva prova={{ arquivo: 'v.mp4', tipo: 'video/mp4', base64: 'AAAA' }} rotulo="Vídeo" />);
     expect(criar).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('ConversaPedido e HistoricoPedido (v0.14, Task 11)', () => {
+  const conversa = (extra: Partial<ConversaPedido> = {}): ConversaPedido => ({
+    id: 'c1',
+    tarefaId: 't1',
+    mensagens: [
+      {
+        papel: 'usuario',
+        texto: 'Mostre um aviso para o cupom vencido',
+        em: '2026-12-15T10:00:00.000Z',
+      },
+      {
+        papel: 'ia',
+        texto: 'Entendi. Vale para os outros fluxos?',
+        em: '2026-12-15T10:00:05.000Z',
+      },
+    ],
+    proposta: {
+      resumo: 'Acrescenta o aviso',
+      pedido: '# Pedido\nTotal errado\nMostrar aviso do cupom\n',
+    },
+    aceitaEm: null,
+    ...extra,
+  });
+
+  it('mostra a conversa, a proposta com o diff e os botões', () => {
+    const html = renderToStaticMarkup(
+      <VisaoConversaPedido
+        conversa={conversa()}
+        pedidoAtual={'# Pedido\nTotal errado\n'}
+        aoAceitar={() => {}}
+        aoEstaBom={() => {}}
+        aoDesfazer={() => {}}
+        aoEnviar={() => {}}
+      />,
+    );
+    expect(html).toContain('Mostre um aviso para o cupom vencido');
+    expect(html).toContain('Vale para os outros fluxos?');
+    expect(html).toContain('Acrescenta o aviso');
+    // O diff: a linha nova com "+", as que ficaram sem marca.
+    expect(html).toMatch(/\+<\/span>Mostrar aviso do cupom/);
+    expect(html).toContain('Aceitar');
+    expect(html).toContain('O pedido está bom');
+    expect(html).toContain('Desfazer');
+  });
+
+  it('sem proposta não há "Aceitar"; aceito mostra o aviso', () => {
+    const sem = renderToStaticMarkup(
+      <VisaoConversaPedido
+        conversa={conversa({ proposta: null, aceitaEm: '2026-12-15T10:05:00.000Z' })}
+        pedidoAtual="x"
+        aoAceitar={() => {}}
+        aoEstaBom={() => {}}
+        aoDesfazer={() => {}}
+        aoEnviar={() => {}}
+      />,
+    );
+    expect(sem).not.toContain('>Aceitar<');
+    expect(sem).toContain('Pedido aceito');
+  });
+
+  it('os botões chamam as ações', () => {
+    const aoAceitar = vi.fn();
+    const aoEstaBom = vi.fn();
+    const aoDesfazer = vi.fn();
+    const arvore = VisaoConversaPedido({
+      conversa: conversa(),
+      pedidoAtual: 'x',
+      aoAceitar,
+      aoEstaBom,
+      aoDesfazer,
+      aoEnviar: () => {},
+    });
+    achar(arvore, 'Aceitar')!.props.onClick!();
+    achar(arvore, 'O pedido está bom')!.props.onClick!();
+    achar(arvore, 'Desfazer')!.props.onClick!();
+    expect([aoAceitar, aoEstaBom, aoDesfazer].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+
+  it('o histórico lista as versões e mostra o diff entre duas', () => {
+    const versoes = [
+      { arquivo: 'T-001-20261215-100000.md', em: '2026-12-15T10:00:00.000Z' },
+      { arquivo: 'T-001-20261215-110000.md', em: '2026-12-15T11:00:00.000Z' },
+    ];
+    const html = renderToStaticMarkup(
+      <VisaoHistoricoPedido
+        versoes={versoes}
+        de={versoes[0]!.arquivo}
+        para={versoes[1]!.arquivo}
+        diff={[
+          { tipo: 'igual', texto: 'Total errado' },
+          { tipo: 'menos', texto: 'velho' },
+          { tipo: 'mais', texto: 'novo' },
+        ]}
+        aoEscolher={() => {}}
+      />,
+    );
+    expect(html).toContain('T-001-20261215-100000.md');
+    expect(html).toContain('T-001-20261215-110000.md');
+    expect(html).toMatch(/\+<\/span>novo/);
+    expect(html).toMatch(/-<\/span>velho/);
+  });
+
+  it('o histórico vazio explica', () => {
+    expect(
+      renderToStaticMarkup(
+        <VisaoHistoricoPedido
+          versoes={[]}
+          de={null}
+          para={null}
+          diff={null}
+          aoEscolher={() => {}}
+        />,
+      ),
+    ).toContain('Ainda não há versões');
   });
 });
