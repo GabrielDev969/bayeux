@@ -6,7 +6,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventosService } from '../src/eventos/eventos.service';
 import { BayContextoService } from '../src/bay/bay-contexto.service';
-import { BayService, detalhesDaTarefa } from '../src/bay/bay.service';
+import { BayService, detalhesDaTarefa, semPerguntaNoFim } from '../src/bay/bay.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 
 const ambientes: Ambiente[] = [];
@@ -358,6 +358,17 @@ passos:
       expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'texto' });
       // Cartão perguntado de novo: até o "sim" exato passa pela classificação.
       expect(classificacoes(c)).toHaveLength(1);
+    });
+
+    it('semPerguntaNoFim corta as perguntas do fim numa passada, sem travar em texto estranho', () => {
+      expect(semPerguntaNoFim('Temos duas tarefas na fila. Quer que eu leia a próxima?')).toBe('Temos duas tarefas na fila.');
+      expect(semPerguntaNoFim('Ok! Crio? Sigo?')).toBe('Ok!');
+      expect(semPerguntaNoFim('Sem pergunta.')).toBe('Sem pergunta.');
+      expect(semPerguntaNoFim('Só pergunta?')).toBe('');
+      // Casos que travavam o laço anterior (ponto colado na interrogação, interrogações seguidas).
+      for (const t of ['abc.?', 'a.b?', '??', '?', 'x. ?', 'Fim:?', '"?"', 'a?b?'.repeat(2000) + '?']) {
+        expect(typeof semPerguntaNoFim(t)).toBe('string');
+      }
     });
 
     it('ao perguntar de novo, a pergunta da IA é trocada pela do daemon; o "sim" exato não pula a classificação', async () => {

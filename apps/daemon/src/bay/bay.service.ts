@@ -98,11 +98,16 @@ const RASCUNHO = /<rascunho>([\s\S]*?)<\/rascunho>/g;
 const SIM_EXATO = new Set(['sim', 'confirmo', 'pode']);
 
 /** Pergunta que o daemon põe no fim da resposta quando ela não termina perguntando pelo cartão. */
-/** Tira as frases do fim que terminam em "?" (a pergunta que a IA escreveu). */
-const semPerguntaNoFim = (texto: string): string => {
-  let t = texto.trim();
-  while (/\?["'”»)]*$/.test(t)) t = t.replace(/(?:^|(?<=[.!?…:]\s))[^.!?…]*\?["'”»)]*$/, '').trim();
-  return t;
+/**
+ * Tira as frases do fim que terminam em "?" (a pergunta que a IA escreveu), numa passada só: corta depois do
+ * último fim de frase que não é pergunta (".", "!", "…" ou ":" seguido de espaço); sem nenhum, sobra vazio.
+ */
+export const semPerguntaNoFim = (texto: string): string => {
+  const t = texto.trim();
+  if (!/\?["'”»)]*$/.test(t)) return t;
+  let corte = -1;
+  for (const m of t.matchAll(/[.!…:]["'”»)]*\s/g)) corte = m.index + m[0].length;
+  return corte < 0 ? '' : t.slice(0, corte).trim();
 };
 const perguntaSobre = (acoes: AcaoBay[]): string => (acoes.length === 1 ? `Sigo com "${acoes[0]!.titulo}"?` : 'Posso seguir?');
 /** Recusa do "sim" para um cartão que a última resposta não perguntou. */

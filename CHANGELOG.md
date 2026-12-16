@@ -2,6 +2,12 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.15.0-2] — 2026-12-16
+
+### Corrigido
+
+- A troca da pergunta do Bay ao perguntar de novo por um cartão podia travar o daemon num laço sem fim com certos textos da IA (ex.: "abc.?"). Agora corta numa passada só.
+
 ## [0.15.0-1] — 2026-12-16
 
 Correções de segurança achadas pela revisão automática depois do push da v0.15.
