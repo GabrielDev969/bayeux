@@ -935,7 +935,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 **Objetivo:** cada projeto ter o seu processo de entrega, em passos, montado pelo Bay a partir das skills e regras do projeto e aprovado pelo usuário, com a aprovação antes de qualquer coisa visível ao time ligada por padrão.
 
-**Status:** em andamento (desenho em `docs/superpowers/specs/2026-12-15-processo-de-entrega-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.14-processo-de-entrega.md`, aprovado pelo usuário em 2026-12-15). Segunda das três versões em que a antiga v0.13 foi dividida. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente", "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+**Status:** implementada, aguardando a validação do usuário no app (desenho em `docs/superpowers/specs/2026-12-15-processo-de-entrega-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.14-processo-de-entrega.md`, aprovado pelo usuário em 2026-12-15). Segunda das três versões em que a antiga v0.13 foi dividida. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente", "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
 
 Pedidos do usuário (2026-12-15) que entram aqui:
 
@@ -957,22 +957,23 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 
 ### Tarefas
 
-- [ ] Documentação da versão: ROADMAP e decisão D-026
-- [ ] Core: processo, passos, provas e eventos
-- [ ] Banco e `ProcessoService` (arquivo, cópia congelada e andamento)
-- [ ] Execução: passos `equipe`, `aprovar-entrega` e `publicar` (processo padrão igual ao fluxo atual)
-- [ ] GitHub em rascunho, porta única e negação dura no agente
-- [ ] Passos `agente` com skill, `preparar-git`, `tirar-rascunho`, colunas e o gatilho `revisao-no-pr`
-- [ ] Provas por passo e conferência das ferramentas
-- [ ] O Bay propõe o processo e os trechos que conflitam
-- [ ] Telas do processo e do andamento
-- [ ] Telas do React Router 7 + Vite no indexador
-- [ ] Conversa sobre o pedido e histórico de versões
-- [ ] Issues novas para mim
-- [ ] Cartões do Kanban com altura padrão
-- [ ] O Bay envia a tarefa ao GitHub
-- [ ] Bay: guia e destinos da ação "abrir"
-- [ ] Ponta a ponta do "Pronto quando" da v0.14, `CHANGELOG.md`, verificação do usuário e tag `v0.14.0`
+- [x] Documentação da versão: ROADMAP e decisão D-026
+- [x] Core: processo, passos, provas e eventos
+- [x] Banco e `ProcessoService` (arquivo, cópia congelada e andamento)
+- [x] Execução: passos `equipe`, `aprovar-entrega` e `publicar` (processo padrão igual ao fluxo atual)
+- [x] GitHub em rascunho, porta única e negação dura no agente
+- [x] Passos `agente` com skill, `preparar-git`, `tirar-rascunho`, colunas e o gatilho `revisao-no-pr`
+- [x] Provas por passo e conferência das ferramentas
+- [x] O Bay propõe o processo e os trechos que conflitam
+- [x] Telas do processo e do andamento
+- [x] Telas do React Router 7 + Vite no indexador
+- [x] Conversa sobre o pedido e histórico de versões
+- [x] Issues novas para mim
+- [x] Cartões do Kanban com altura padrão
+- [x] O Bay envia a tarefa ao GitHub
+- [x] Bay: guia e destinos da ação "abrir"
+- [x] Ponta a ponta do "Pronto quando" da v0.14 e `CHANGELOG.md`
+- [ ] Verificação do usuário no app e tag `v0.14.0`
 
 ### Fora de escopo
 
@@ -986,15 +987,15 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 
 > o Bay monta o processo do PainelWave a partir das minhas skills, eu aprovo; uma tarefa puxada do board segue esse processo do começo ao PR, mudando de coluna no board a cada passo; nada vai para o GitHub sem a minha aprovação.
 
-- [ ] Schema e YAML do processo (exemplos válidos e inválidos, regra trava e publicar), processo padrão, trechos que conflitam, heurística do React Router 7 (três formas) e cartão do Kanban (unitários)
-- [ ] Processo do PainelWave do começo ao PR em rascunho, com a coluna mudando no board falso a cada passo; nada chega ao GitHub falso antes de "Aprovar" (integração)
-- [ ] Trava desligada num passo publica direto e registra; comentário e campo não declarado viram pergunta; agente sem permissão de push (integração)
-- [ ] Revisão no PR dispara o passo e a correção vai para o mesmo PR (integração)
-- [ ] Projeto sem processo se comporta como na v0.13 (integração)
-- [ ] Provas que faltam seguram o passo (integração)
-- [ ] Bay propõe o processo e só grava com o sim; Bay envia a tarefa ao GitHub com o sim (integração)
-- [ ] Conversa do pedido grava versão e desfaz; issues novas não duplicam e não avisam de novo (integração)
-- [ ] Montar o processo com o Bay, aprovar, importar do board falso e seguir os passos até o PR em rascunho, com o PR só depois de "Aprovar" (e2e)
+- [x] Schema e YAML do processo (exemplos válidos e inválidos, regra trava e publicar), processo padrão, trechos que conflitam, heurística do React Router 7 (três formas) e cartão do Kanban (unitários)
+- [x] Processo do PainelWave do começo ao PR em rascunho, com a coluna mudando no board falso a cada passo; nada chega ao GitHub falso antes de "Aprovar" (integração)
+- [x] Trava desligada num passo publica direto e registra; comentário e campo não declarado viram pergunta; agente sem permissão de push (integração)
+- [x] Revisão no PR dispara o passo e a correção vai para o mesmo PR (integração)
+- [x] Projeto sem processo se comporta como na v0.13 (integração)
+- [x] Provas que faltam seguram o passo (integração)
+- [x] Bay propõe o processo e só grava com o sim; Bay envia a tarefa ao GitHub com o sim (integração)
+- [x] Conversa do pedido grava versão e desfaz; issues novas não duplicam e não avisam de novo (integração)
+- [x] Montar o processo com o Bay, aprovar, importar do board falso e seguir os passos até o PR em rascunho, com o PR só depois de "Aprovar" (e2e)
 - [ ] Com o board real do PainelWave e as skills `wave-*`; grafo do `wave-frontend-next` com as telas do React Router (verificação do usuário)
 
 ---

@@ -322,6 +322,19 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
           void carregar();
           return;
         }
+        // Passo de agente do processo de entrega: cada passo é uma conversa nova da mesma tarefa, e a aba acompanha a da vez.
+        if (
+          e.tipo === 'sessao.atualizada' &&
+          e.sessao.tarefaId === tarefaId &&
+          conversaAtual.current &&
+          e.sessao.id !== conversaAtual.current.detalhe.sessao.id &&
+          !vendoAtual.current &&
+          ESTADOS_VIVOS.includes(e.sessao.estado)
+        ) {
+          pendentes.current = [];
+          void carregar();
+          return;
+        }
         if (!eventoDaTarefa(e, tarefaId)) return;
         if (conversaAtual.current) {
           setConversa((c) => (c ? aplicarEvento(c, tarefaId, e) : c));
