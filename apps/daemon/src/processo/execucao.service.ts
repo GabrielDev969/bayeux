@@ -1,5 +1,5 @@
-import { ConflictException, HttpException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type Evento, type GitTarefa, type NovidadePr, type PassoProcesso, type Tarefa } from '@bayeux/core';
+import { ConflictException, HttpException, NotFoundException, Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { etapaRoda, type AndamentoProcesso, type EntradaEntrega, type Evento, type GitTarefa, type NovidadePr, type PassoProcesso, type Tarefa, type TipoProva } from '@bayeux/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { arquivosAlterados } from '../agentes/entrega';
 import { mensagemDoPasso, textoDaRevisao, type ItemRevisao } from '../agentes/fluxo';
@@ -13,9 +13,11 @@ import { raizDaTarefa } from '../git/linha';
 import { caminhoSeguro, loginSeguro } from '../git/pr.service';
 import { tituloDoCommit } from '../git/repositorio';
 import { QuadrosService } from '../quadros/quadros.service';
+import { EconomiaService } from '../uso/economia.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { EntregaMudou, PortaGithubService, type PontePorta } from './porta-github.service';
 import { ProcessoService, type InicioDaTarefa } from './processo.service';
+import { avisoDasProvas, ferramentasQueFaltam, temPlaywrightNoProjeto, type ProvaSemFerramenta } from './provas';
 
 /**
  * O que a execução pede às sessões (registrado pelo `SessoesService` ao iniciar, como os ganchos do
@@ -70,6 +72,8 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
   private readonly fila = new FilaPorChave();
   /** Arquivos já alterados por tarefa (condições `caminhos`), lidos depois de cada passo que escreve. */
   private readonly alterados = new Map<string, string[]>();
+  /** Revisão do gatilho que chegou quando o passo ficou esperando as ferramentas das provas (por `tarefa:passo`). */
+  private readonly revisoesRetidas = new Map<string, string>();
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
@@ -79,6 +83,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     private readonly porta: PortaGithubService,
     private readonly quadros: QuadrosService,
     private readonly eventos: EventosService,
+    private readonly economia: EconomiaService,
   ) {}
 
   definirPonte(p: PonteSessoes): void {
@@ -368,12 +373,18 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     }
   }
 
-  private async comecarPasso(tarefaId: string, passo: PassoProcesso, revisao?: string): Promise<void> {
+  /** `forcado`: o usuário escolheu "Começar assim mesmo": as ferramentas das provas não são conferidas de novo. */
+  private async comecarPasso(tarefaId: string, passo: PassoProcesso, revisao?: string, forcado = false): Promise<void> {
     const projetoId = this.projetoDe(tarefaId);
     // Gatilho `revisao-no-pr`: o passo espera a revisão de outra pessoa no PR (o polling do PR o acorda).
     if (passo.gatilho && !revisao) {
       this.processo.marcar(tarefaId, passo.id, { estado: 'esperando-gatilho', terminadoEm: null, aviso: null });
       return;
+    }
+    // Provas do passo (v0.14): sem a ferramenta para gerá-las, o passo não começa; o usuário decide.
+    if (!forcado && (passo.quem === 'agente' || passo.quem === 'equipe') && passo.provas.some((p) => p !== 'nenhuma')) {
+      const faltam = await this.provasSemFerramenta(projetoId, tarefaId, passo);
+      if (faltam.length) return this.esperarFerramentas(projetoId, tarefaId, passo, faltam, revisao);
     }
     if (passo.quem === 'equipe') {
       // A equipe depois de outro passo: o orquestrador (ou o agente único) começa como o usuário a iniciou.
@@ -444,6 +455,54 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
       return this.aoFimDoPasso(tarefaId, passo.id, erro ? 'falhou' : 'concluido', erro ?? undefined);
     }
     return this.naoSuportado(projetoId, tarefaId, passo);
+  }
+
+  /** Provas do passo cuja ferramenta falta nesta tarefa (MCP ligados, Playwright no projeto, verificação confirmada). */
+  private async provasSemFerramenta(projetoId: string, tarefaId: string, passo: PassoProcesso): Promise<ProvaSemFerramenta[]> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const ligados = this.economia.ligados(projetoId, tarefa.mcps);
+    return ferramentasQueFaltam(passo.provas, {
+      mcp: ligados ?? this.economia.mcps(projetoId).vistos,
+      temPlaywright: await temPlaywrightNoProjeto(projeto.caminho),
+      verificacaoConfirmada: !!projeto.verificacaoConfirmadaEm,
+    });
+  }
+
+  private async esperarFerramentas(projetoId: string, tarefaId: string, passo: PassoProcesso, faltam: ProvaSemFerramenta[], revisao?: string): Promise<void> {
+    const aviso = avisoDasProvas(faltam);
+    if (revisao) this.revisoesRetidas.set(`${tarefaId}:${passo.id}`, revisao);
+    this.processo.marcar(tarefaId, passo.id, { estado: 'aguardando-usuario', terminadoEm: null, aviso });
+    await this.tarefas.mudarStatus(projetoId, tarefaId, 'aguardando', 'sistema', `${passo.nome}: ${aviso}`).catch(() => undefined);
+  }
+
+  /**
+   * "Começar assim mesmo" (rota do passo): o passo que esperava as ferramentas das provas começa, e o histórico da
+   * tarefa guarda que o usuário o começou sem elas. Só o usuário força (nunca o Bay).
+   */
+  async forcar(projetoId: string, tarefaId: string, passoId: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId);
+    const passo = a?.processo.passos.find((p) => p.id === passoId);
+    if (!a || !passo) throw new NotFoundException({ mensagem: 'Passo não encontrado nesta tarefa.' });
+    if (this.estadoDe(a, passoId).estado !== 'aguardando-usuario' || (passo.quem !== 'agente' && passo.quem !== 'equipe')) {
+      throw new ConflictException({ mensagem: 'Este passo não está esperando as ferramentas das provas.' });
+    }
+    const pedidas = passo.provas.filter((p) => p !== 'nenhuma').join(', ');
+    this.tarefas.anotarNoHistorico(projetoId, tarefaId, 'usuario', `Passo ${passo.nome} começou sem a ferramenta das provas (${pedidas}), por escolha do usuário.`);
+    const chave = `${tarefaId}:${passoId}`;
+    const revisao = this.revisoesRetidas.get(chave);
+    this.revisoesRetidas.delete(chave);
+    await this.comecarPasso(tarefaId, passo, revisao, true);
+  }
+
+  /** Provas que os passos de antes da aprovação pedem (só os que rodaram): a entrega é conferida contra elas. */
+  provasPedidas(tarefaId: string): TipoProva[] {
+    const a = this.processo.andamento(tarefaId);
+    if (!a) return [];
+    const aprovar = a.processo.passos.findIndex((p) => p.acao === 'aprovar-entrega');
+    const antes = aprovar < 0 ? a.processo.passos : a.processo.passos.slice(0, aprovar);
+    const tipos = antes.filter((p) => this.estadoDe(a, p.id).estado !== 'pulado').flatMap((p) => p.provas);
+    return [...new Set(tipos)].filter((p) => p !== 'nenhuma');
   }
 
   private mensagemDe(erro: unknown): string {

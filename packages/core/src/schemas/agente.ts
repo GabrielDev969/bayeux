@@ -115,6 +115,10 @@ export function descreverRegra(regra: RegraPermissao): string {
 
 /** Extensões aceitas como print na entrega. */
 export const EXTENSOES_PROVA = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const;
+/** Extensões aceitas como vídeo (v0.14); o `.gif` também vale como imagem. */
+export const EXTENSOES_VIDEO_PROVA = ['mp4', 'webm', 'gif'] as const;
+/** Saída de testes guardada como texto (v0.14). */
+export const EXTENSOES_TEXTO_PROVA = ['txt'] as const;
 export const PASTA_PROVAS = 'provas';
 
 /** O que o agente manda ao terminar (ferramenta `entregar_para_revisao`). */
@@ -220,6 +224,8 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     tipo: z.literal('entrega'),
     /** Arquivos alterados no projeto (git), fora de `.bayeux/`. */
     arquivos: z.array(ArquivoAlterado),
+    /** Provas que o passo pediu e a entrega não trouxe (v0.14): `prints`, `video` ou `saida-testes`. */
+    faltando: z.array(z.enum(['prints', 'video', 'saida-testes'])).default([]),
     /** O projeto não é um repositório git: sem lista de arquivos nem diff. */
     semGit: z.boolean(),
   }),

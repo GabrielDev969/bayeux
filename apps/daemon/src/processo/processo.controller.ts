@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { Processo, type AndamentoProcesso } from '@bayeux/core';
 import { ZodPipe } from '../comum/zod.pipe';
+import { ExecucaoService } from './execucao.service';
 import { ProcessoService, type ProcessoDoProjeto } from './processo.service';
 
 @ApiBearerAuth()
@@ -34,7 +35,10 @@ export class ProcessoController {
 @ApiBearerAuth()
 @Controller('projetos/:id/tarefas/:tarefaId/processo')
 export class ProcessoTarefaController {
-  constructor(private readonly processo: ProcessoService) {}
+  constructor(
+    private readonly processo: ProcessoService,
+    private readonly execucao: ExecucaoService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Andamento do processo da tarefa (null se ainda não começou)' })
@@ -42,5 +46,11 @@ export class ProcessoTarefaController {
     // `null` precisa sair como JSON (`null`), não como corpo vazio.
     const a: AndamentoProcesso | null = this.processo.andamento(tarefaId);
     res.json(a);
+  }
+
+  @Post('passos/:passo/forcar')
+  @ApiOperation({ summary: '"Começar assim mesmo": começa o passo que esperava as ferramentas das provas (só o usuário)' })
+  async forcar(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('passo') passo: string): Promise<void> {
+    await this.execucao.forcar(id, tarefaId, passo);
   }
 }

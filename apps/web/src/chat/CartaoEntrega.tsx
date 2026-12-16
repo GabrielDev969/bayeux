@@ -12,6 +12,7 @@ import { podeAprovar } from '@/git/estado';
 import { AoAprovar, AoAprovarWorkspace, useLeituraDaPrevia } from '@/git/PreviaPublicacao';
 import { cn } from '@/lib/utils';
 import type { Responder } from './CartaoPergunta';
+import { textoDaProva } from './provas';
 import { Carregando } from '@/componentes/Carregando';
 
 const ROTULO_SITUACAO = { modificado: 'M', novo: 'A', removido: 'D', renomeado: 'R' } as const;
@@ -91,7 +92,10 @@ function Arquivos({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: stri
   );
 }
 
-function Prints({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: string }) {
+const ROTULO_FALTANDO = { prints: 'prints (imagens)', video: 'vídeo', 'saida-testes': 'saída de testes' } as const;
+
+/** Provas da entrega pelo tipo: imagem (`<img>`), vídeo (`<video controls>`; `.gif` como imagem) e saída de testes (`<pre>`). */
+function Provas({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: string }) {
   const { cliente } = useApp();
   const [imagens, setImagens] = useState<Record<string, ImagemProva | 'erro'>>({});
   const c = pergunta.conteudo;
@@ -109,17 +113,25 @@ function Prints({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: string
     <div className="flex flex-col gap-2">
       {c.provas.map((p) => {
         const img = imagens[p.arquivo];
+        const fonte = img && typeof img === 'object' ? `data:${img.tipo};base64,${img.base64}` : '';
+        const rotulo = p.tipo === 'video' ? 'Ver vídeo' : p.tipo === 'texto' ? 'Ver saída de testes' : 'Ver print';
         return (
           <figure key={p.arquivo} className="flex flex-col gap-1">
             {img && typeof img === 'object' ? (
-              <a href={`data:${img.tipo};base64,${img.base64}`} target="_blank" rel="noreferrer" title="Abrir em tamanho real">
-                <img src={`data:${img.tipo};base64,${img.base64}`} alt={p.legenda || p.arquivo} className="max-h-72 rounded border border-borda object-contain" />
-              </a>
+              p.tipo === 'texto' ? (
+                <pre className="max-h-72 overflow-auto rounded border border-borda bg-fundo p-2 font-mono text-[11px] whitespace-pre-wrap text-texto">{textoDaProva(img.base64)}</pre>
+              ) : p.tipo === 'video' && img.tipo !== 'image/gif' ? (
+                <video controls src={fonte} aria-label={p.legenda || p.arquivo} className="max-h-72 rounded border border-borda" />
+              ) : (
+                <a href={fonte} target="_blank" rel="noreferrer" title="Abrir em tamanho real">
+                  <img src={fonte} alt={p.legenda || p.arquivo} className="max-h-72 rounded border border-borda object-contain" />
+                </a>
+              )
             ) : img === 'erro' ? (
               <p className="text-[12px] text-texto-2">Não foi possível abrir {p.arquivo}.</p>
             ) : (
               <Botao type="button" tamanho="pequeno" variante="fantasma" onClick={() => void carregar(p.arquivo)} className="self-start">
-                Ver print: {p.arquivo}
+                {rotulo}: {p.arquivo}
               </Botao>
             )}
             {p.legenda && <figcaption className="text-[12px] text-texto-2">{p.legenda}</figcaption>}
@@ -204,9 +216,15 @@ export function Entrega({ pergunta, projetoId, aberta, responder }: { pergunta: 
         <Arquivos pergunta={pergunta} projetoId={projetoId} />
       </Secao>
       {c.provas.length > 0 && (
-        <Secao titulo="Prints">
-          <Prints pergunta={pergunta} projetoId={projetoId} />
+        <Secao titulo="Provas">
+          <Provas pergunta={pergunta} projetoId={projetoId} />
         </Secao>
+      )}
+      {c.faltando.length > 0 && (
+        <p role="status" className="flex items-start gap-1.5 text-[12px] text-texto">
+          <CircleAlert size={14} strokeWidth={1.5} className="mt-px shrink-0 text-status-falhou" />
+          <span>Prova pedida pelo passo e não entregue: {c.faltando.map((f) => ROTULO_FALTANDO[f]).join(', ')}.</span>
+        </p>
       )}
       {aberta && erroGit && (
         <div role="alert" className="flex flex-col gap-1.5 rounded-md border border-borda bg-superficie-2 p-2 text-[12px] text-texto">

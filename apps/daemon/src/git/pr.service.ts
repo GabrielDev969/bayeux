@@ -223,6 +223,8 @@ export class PrService {
       if (!conteudo.success || conteudo.data.tipo !== 'entrega') continue;
       const provas: ProvaPr[] = [];
       for (const prova of conteudo.data.provas) {
+        // Só imagens para arrastar ao PR (vídeo e saída de testes aparecem no cartão da entrega).
+        if (prova.tipo !== 'imagem') continue;
         try {
           const caminho = join(raiz, caminhoDaProva(tarefa.pasta, prova.arquivo));
           if (existsSync(caminho))

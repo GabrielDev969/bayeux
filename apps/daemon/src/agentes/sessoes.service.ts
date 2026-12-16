@@ -68,6 +68,7 @@ import { PortaGithubService } from '../processo/porta-github.service';
 import { ferramentasPermitidas, resolverAgente } from './agentes-equipe';
 import { ARQUIVO_RESUMO_SESSAO, entregavelDoPasso, mensagemInicial, promptDoFluxo, promptDoPasso } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
+import { completarProvas } from '../processo/provas';
 import { registrarMemoria } from './memoria';
 import { PROVEDOR } from './provedor';
 
@@ -913,9 +914,11 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const alterados = repos.length
       ? await alteradosDosRepositorios(repos, pastaDados)
       : await arquivosAlterados(this.raiz(projetoId, tarefaId), pastaDados, this.git.obter(tarefaId)?.base);
+    // Provas pedidas pelos passos (v0.14): a saída de testes vem da verificação e o que falta vai junto na pergunta.
+    const conferidas = await completarProvas(this.raiz(projetoId, tarefaId), tarefa.pasta, entrega.provas, this.execucao.provasPedidas(tarefaId));
     this.expirarEntregas(linha.id);
     await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'sistema');
-    await this.criarPergunta(linha, randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
+    await this.criarPergunta(linha, randomUUID(), { tipo: 'entrega', ...entrega, provas: conferidas.provas, faltando: conferidas.faltando, ...alterados }, false);
   }
 
   /** Passo `confirmar` (v0.14): pergunta com as opções na conversa da vez; a tarefa vai para Aguardando. */
@@ -943,8 +946,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   /** Print listado na entrega, em base64. */
   async provaDaEntrega(projetoId: string, tarefaId: string, perguntaId: string, arquivo: string): Promise<ImagemProva> {
     const { entrega, raiz, pasta } = this.entrega(projetoId, tarefaId, perguntaId);
-    if (!entrega.provas.some((p) => p.arquivo === arquivo)) throw new NotFoundException({ mensagem: 'Print fora da entrega.' });
-    return lerProva(raiz, pasta, arquivo);
+    const prova = entrega.provas.find((p) => p.arquivo === arquivo);
+    if (!prova) throw new NotFoundException({ mensagem: 'Prova fora da entrega.' });
+    return lerProva(raiz, pasta, arquivo, prova.tipo);
   }
 
   private entrega(projetoId: string, tarefaId: string, perguntaId: string) {
@@ -1637,7 +1641,9 @@ ${r.resumo}
           ? await alteradosDosRepositorios(repos, pastaDados)
           : await arquivosAlterados(raizCodigo, pastaDados, this.git.obter(tarefaId)?.base);
         const data = new Date().toISOString().slice(0, 10);
-        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data, pastaDados)).catch(comoErroDaFerramenta);
+        const pedidas = this.execucao.provasPedidas(tarefaId);
+        const { faltando } = await completarProvas(raiz, tarefa.pasta, entrega.provas, pedidas).catch(comoErroDaFerramenta);
+        await gravar(raiz, `${tarefa.pasta}/entrega.md`, textoDaEntrega(codigo, entrega, alterados, data, pastaDados, faltando)).catch(comoErroDaFerramenta);
         // Textos de git no padrão do projeto: o commit e o PR da aprovação usam (fora do commit).
         await gravar(raiz, `${tarefa.pasta}/${ARQUIVO_GIT_ENTREGA}`, `${JSON.stringify(entrega.git ?? {}, null, 2)}\n`).catch(comoErroDaFerramenta);
         // Cópia estruturada (v0.14), só como registro: a pergunta do passo `aprovar-entrega` sai do banco, nunca daqui.
@@ -1654,7 +1660,8 @@ ${r.resumo}
         // Uma entrega nova substitui a que ainda esperava revisão.
         this.expirarEntregas(sessaoId);
         await this.tarefas.mudarStatus(projetoId, tarefaId, 'para-revisar', 'agente').catch(comoErroDaFerramenta);
-        await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, ...alterados }, false);
+        const conferidas = await completarProvas(raiz, tarefa.pasta, entrega.provas, pedidas).catch(comoErroDaFerramenta);
+        await this.criarPergunta(this.linha(sessaoId), randomUUID(), { tipo: 'entrega', ...entrega, provas: conferidas.provas, faltando: conferidas.faltando, ...alterados }, false);
         const arquivos = alterados.semGit ? 'sem git' : `${alterados.arquivos.length} arquivo(s) alterado(s)`;
         return this.traduzir(
           sessaoId,

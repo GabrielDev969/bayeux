@@ -7,7 +7,7 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../src/banco/banco';
-import { sessoes } from '../src/banco/schema';
+import { projetos, sessoes } from '../src/banco/schema';
 import { EventosService } from '../src/eventos/eventos.service';
 import { QuadrosService } from '../src/quadros/quadros.service';
 import { SincronizacaoBoardService } from '../src/quadros/sincronizacao.service';
@@ -130,6 +130,8 @@ async function montar(opcoes: { processo?: string; roteiros?: Roteiros; board?: 
   const { body } = await http.post('/projetos/abrir').set(amb.auth).send({ caminho: pasta }).expect(200);
   const projetoId = body.projeto.id as string;
   const caminho = body.projeto.caminho as string;
+  // O passo `portoes` pede provas (saida-testes e prints): o projeto tem a verificação confirmada e um MCP de navegador (Task 7).
+  amb.app.get<Banco>(BANCO).update(projetos).set({ verificacaoConfirmadaEm: new Date().toISOString(), mcpsVistos: JSON.stringify(['playwright']) }).where(eq(projetos.id, projetoId)).run();
   await http.post('/github/token').set(amb.auth).send({ token: github.token }).expect(200);
   await http
     .patch(`/projetos/${projetoId}/git`)
