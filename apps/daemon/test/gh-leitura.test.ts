@@ -2,9 +2,9 @@ import { RespostaGhAgente, TarefaDetalhe } from '@bayeux/core';
 import { FakeProvider, MSG_GH_SO_LEITURA, type OpcoesSessao, type PassoRoteiro } from '@bayeux/providers';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { GhLeituraService } from '../src/gh-leitura/gh-leitura.service';
+import { CONFIG_GH_DA_CHAMADA, GhLeituraService } from '../src/gh-leitura/gh-leitura.service';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { criarAmbiente, type Ambiente } from './ajudantes';
@@ -54,6 +54,9 @@ interface Registro {
   GH_CONFIG_DIR: string | null;
   arquivosNoConfig: string[] | null;
   modoConfig: string | null;
+  configYml: string | null;
+  modoConfigYml: string | null;
+  semPager: Record<string, string | null>;
   GH_TOKEN: string | null;
   variaveis: string[];
   GIT_DIR: string | null;
@@ -106,12 +109,17 @@ describe('gh só de leitura pelo daemon', () => {
     expect(visto.argv).toEqual(['pr', 'view', '-R', REPO, '3']);
     // O token do Bayeux vai só no ambiente do gh (nunca num hosts.yml, que o gh migraria para o Keychain do usuário).
     expect(visto.GH_TOKEN).toBe(github.token);
-    expect(visto.variaveis).toEqual(['GH_CONFIG_DIR', 'GH_NO_UPDATE_NOTIFIER', 'GH_PROMPT_DISABLED', 'GH_TOKEN']);
+    expect(visto.variaveis).toEqual(['GH_BROWSER', 'GH_CONFIG_DIR', 'GH_EDITOR', 'GH_NO_UPDATE_NOTIFIER', 'GH_PAGER', 'GH_PROMPT_DISABLED', 'GH_TOKEN']);
+    expect(visto.semPager).toEqual({ GH_PAGER: '', PAGER: 'cat', GH_BROWSER: '', BROWSER: '', GH_EDITOR: '', EDITOR: '' });
     // Uma pasta nova por chamada (0700, vazia) dentro da pasta privada do daemon: GH_CONFIG_DIR e cwd do gh.
     expect(dirname(visto.GH_CONFIG_DIR!)).toBe(c.gh.configDoDaemon);
     expect(basename(visto.GH_CONFIG_DIR!)).toMatch(/^chamada-/);
     expect(visto.modoConfig).toBe('700');
-    expect(visto.arquivosNoConfig).toEqual([]);
+    // Só o config.yml do daemon (0600): sem pager, editor, navegador nem socket.
+    expect(visto.arquivosNoConfig).toEqual(['config.yml']);
+    expect(visto.modoConfigYml).toBe('600');
+    expect(visto.configYml).toBe(CONFIG_GH_DA_CHAMADA);
+    for (const linha of ['git_protocol: https', 'prompt: disabled', 'pager: ""', 'editor: ""', 'browser: ""', 'http_unix_socket: ""']) expect(visto.configYml).toContain(linha);
     expect(visto.cwd).toBe(join(realpathSync(c.gh.configDoDaemon!), basename(visto.GH_CONFIG_DIR!)));
     expect((await stat(c.gh.configDoDaemon!)).mode & 0o777).toBe(0o700);
     // Apagada no fim.
@@ -127,8 +135,10 @@ describe('gh só de leitura pelo daemon', () => {
     const a = JSON.parse((await c.resposta(['pr', 'view', '3'])).saida) as Registro;
     const b = JSON.parse((await c.resposta(['pr', 'view', '4'])).saida) as Registro;
     expect(a.GH_CONFIG_DIR).not.toBe(b.GH_CONFIG_DIR);
-    expect(a.arquivosNoConfig).toEqual([]);
-    expect(b.arquivosNoConfig).toEqual([]);
+    for (const r of [a, b]) {
+      expect(r.arquivosNoConfig).toEqual(['config.yml']);
+      expect(r.configYml).toBe(CONFIG_GH_DA_CHAMADA);
+    }
     const falha = await c.resposta(['issue', 'view', '13']);
     expect(falha.codigo).toBe(1);
     const f = JSON.parse(falha.saida) as Registro;
@@ -143,6 +153,28 @@ describe('gh só de leitura pelo daemon', () => {
     await writeFile(join(velha, 'config.yml'), 'x: 1\n');
     await c.amb.app.get(GhLeituraService).onModuleInit();
     expect(existsSync(velha)).toBe(false);
+  });
+
+  it('pasta do gh do daemon trocada por um link: a chamada é recusada, a limpeza não segue o link e o início a refaz', async () => {
+    const c = await montar();
+    const daemon = c.gh.configDoDaemon!;
+    const outra = join(c.amb.dirProjetos, 'outra');
+    await mkdir(outra);
+    await writeFile(join(outra, 'chamada-alheia'), 'não apagar\n');
+    await rm(daemon, { recursive: true, force: true });
+    await symlink(outra, daemon);
+    const r = await c.resposta(['pr', 'view', '3']);
+    expect(r.codigo).toBe(1);
+    expect(r.erro).toMatch(/não é segura/);
+    expect(existsSync(join(outra, 'gh-falso.jsonl'))).toBe(false);
+    await c.amb.app.get(GhLeituraService).onModuleInit();
+    // O link virou uma pasta de verdade (0700) e o que estava no alvo dele ficou intacto.
+    const info = await lstat(daemon);
+    expect(info.isSymbolicLink()).toBe(false);
+    expect(info.isDirectory()).toBe(true);
+    expect(info.mode & 0o777).toBe(0o700);
+    expect(existsSync(join(outra, 'chamada-alheia'))).toBe(true);
+    expect((await c.resposta(['pr', 'view', '3'])).codigo).toBe(0);
   });
 
   it('o -R entra logo depois do subcomando: uma flag sem valor no fim não o engole', async () => {

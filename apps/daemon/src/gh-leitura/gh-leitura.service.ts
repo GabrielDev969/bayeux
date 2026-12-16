@@ -3,7 +3,7 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { RespostaGhAgente } from '@bayeux/core';
 import { classificarGh, MSG_GH_SO_LEITURA, type OpcoesSessao } from '@bayeux/providers';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -15,6 +15,20 @@ import { instalarScriptGh } from './script';
 const TEMPO_MS = 60_000;
 const MAX_SAIDA = 5 * 1024 * 1024;
 const PREFIXO_CHAMADA = 'chamada-';
+
+/**
+ * `config.yml` do gh de cada chamada, escrito pelo daemon antes de rodar o gh: sem pager, editor, navegador nem socket
+ * (um arquivo plantado no lugar dele faz a chamada ser recusada).
+ */
+export const CONFIG_GH_DA_CHAMADA = [
+  'git_protocol: https',
+  'prompt: disabled',
+  'pager: ""',
+  'editor: ""',
+  'browser: ""',
+  'http_unix_socket: ""',
+  '',
+].join('\n');
 /** Grupos em que o daemon acrescenta `-R <repo>` quando o comando não cita repositório. */
 const COM_REPO = new Set(['pr', 'issue', 'run']);
 
@@ -55,14 +69,35 @@ export class GhLeituraService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     await instalarScriptGh(this.opcoes.dirBase);
-    for (const pasta of [this.configVazia, this.configDoDaemon]) {
-      await mkdir(pasta, { recursive: true, mode: 0o700 });
-      await chmod(pasta, 0o700);
+    await mkdir(this.configVazia, { recursive: true, mode: 0o700 });
+    await chmod(this.configVazia, 0o700);
+    // A pasta do gh do daemon nunca é um link (ele levaria as chamadas e a limpeza para outro lugar): refeita.
+    const atual = await lstat(this.configDoDaemon).catch(() => null);
+    if (atual && !atual.isDirectory()) await unlink(this.configDoDaemon);
+    if (!(await this.pastaDoDaemonSegura())) {
+      this.logger.warn('A pasta do gh do daemon não é uma pasta própria: o gh do agente fica recusado.');
+      return;
     }
-    // Pastas de chamadas que sobraram (o daemon caiu no meio de uma chamada).
+    // Pastas de chamadas que sobraram (o daemon caiu no meio de uma chamada). Só dentro da pasta conferida.
     for (const nome of await readdir(this.configDoDaemon)) {
       if (nome.startsWith(PREFIXO_CHAMADA)) await rm(join(this.configDoDaemon, nome), { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Cria (se falta) e confere a pasta do gh do daemon: uma pasta de verdade (`lstat`, não um link), do usuário do
+   * daemon (POSIX), com permissão 0700.
+   */
+  private async pastaDoDaemonSegura(): Promise<boolean> {
+    let info = await lstat(this.configDoDaemon).catch(() => null);
+    if (!info) {
+      await mkdir(this.configDoDaemon, { mode: 0o700 }).catch(() => undefined);
+      info = await lstat(this.configDoDaemon).catch(() => null);
+    }
+    if (!info || info.isSymbolicLink() || !info.isDirectory()) return false;
+    if (typeof process.getuid === 'function' && info.uid !== process.getuid()) return false;
+    await chmod(this.configDoDaemon, 0o700);
+    return true;
   }
 
   /** Endereço do daemon (127.0.0.1 e a porta em que escuta); sem escutar ainda, um que não responde. */
@@ -105,13 +140,18 @@ export class GhLeituraService implements OnModuleInit {
 
     const token = await this.github.token();
     if (!token) return recusa('Conecte o GitHub nas Configurações do Bayeux.');
-    // Pasta nova por chamada, conferida vazia logo antes de rodar o gh, e apagada no fim (também com erro ou tempo).
-    await mkdir(this.configDoDaemon, { recursive: true, mode: 0o700 });
-    await chmod(this.configDoDaemon, 0o700);
+    // Pasta nova por chamada, conferida vazia, com o `config.yml` do daemon (escrito com `wx`: um arquivo plantado faz
+    // recusar), apagada no fim (também com erro ou tempo).
+    if (!(await this.pastaDoDaemonSegura())) return recusa('A pasta do gh do daemon não é segura (link ou de outro usuário).');
     const chamada = await mkdtemp(join(this.configDoDaemon, PREFIXO_CHAMADA));
     try {
       await chmod(chamada, 0o700);
       if ((await readdir(chamada)).length > 0) return recusa('A pasta do gh do daemon não está vazia.');
+      try {
+        await writeFile(join(chamada, 'config.yml'), CONFIG_GH_DA_CHAMADA, { mode: 0o600, flag: 'wx' });
+      } catch {
+        return recusa('A pasta do gh do daemon foi mexida durante a chamada.');
+      }
       return await this.executar(final, token, chamada);
     } finally {
       await rm(chamada, { recursive: true, force: true });
@@ -154,6 +194,13 @@ export class GhLeituraService implements OnModuleInit {
       GIT_DIR: join(pasta, 'sem-repositorio'),
       GIT_CEILING_DIRECTORIES: this.configDoDaemon,
       GH_PROMPT_DISABLED: '1',
+      // Sem pager, navegador nem editor, qualquer que seja a configuração.
+      GH_PAGER: '',
+      PAGER: 'cat',
+      GH_BROWSER: '',
+      BROWSER: '',
+      GH_EDITOR: '',
+      EDITOR: '',
       NO_COLOR: '1',
       GH_NO_UPDATE_NOTIFIER: '1',
       // Sem o SystemRoot, a rede não funciona no Windows.

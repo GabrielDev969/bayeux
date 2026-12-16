@@ -9,9 +9,13 @@ const env = process.env;
 const dir = env.GH_CONFIG_DIR || "";
 let arquivos = null;
 let modoConfig = null;
+let configYml = null;
+let modoConfigYml = null;
 try {
   arquivos = fs.readdirSync(dir);
   modoConfig = (fs.statSync(dir).mode & 0o777).toString(8);
+  configYml = fs.readFileSync(path.join(dir, "config.yml"), "utf8");
+  modoConfigYml = (fs.statSync(path.join(dir, "config.yml")).mode & 0o777).toString(8);
 } catch {}
 const registro = {
   argv: process.argv.slice(1),
@@ -19,6 +23,9 @@ const registro = {
   GH_CONFIG_DIR: dir || null,
   arquivosNoConfig: arquivos,
   modoConfig,
+  configYml,
+  modoConfigYml,
+  semPager: Object.fromEntries(["GH_PAGER", "PAGER", "GH_BROWSER", "BROWSER", "GH_EDITOR", "EDITOR"].map((k) => [k, env[k] ?? null])),
   GH_TOKEN: env.GH_TOKEN ?? null,
   variaveis: Object.keys(env).filter((k) => /^(GH_|GITHUB_)/i.test(k)).sort(),
   GIT_DIR: env.GIT_DIR ?? null,
