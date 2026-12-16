@@ -367,7 +367,9 @@ export function promptDoPasso(
   const onde = repos.length
     ? `- O worktree e a branch desta tarefa já existem (${repos.map((g) => `\`${g.worktree}\``).join(', ')}, branch \`${repos[0]!.branch}\`), feitos pelo Bayeux. Não crie outro worktree nem outra branch, mesmo que a skill mande.`
     : '- Este passo roda antes de o Bayeux preparar o git da tarefa: você está na pasta do projeto, só lendo. Não crie outro worktree nem outra branch, mesmo que a skill mande: o Bayeux cria os da tarefa no passo dele.';
-  const skill = passo.skill ? `Use a skill \`${passo.skill}\` (.claude/skills/${passo.skill}/SKILL.md) neste passo.` : 'Faça o que as instruções do passo pedem.';
+  const skill = passo.skill
+    ? `Use a skill \`${passo.skill}\` (.claude/skills/${passo.skill}/SKILL.md) neste passo. Ela pode estar em \`.claude/skills/${passo.skill}/SKILL.md\`, em \`~/.claude/skills/${passo.skill}/SKILL.md\` ou ser carregada pela ferramenta Skill.`
+    : 'Faça o que as instruções do passo pedem.';
   return `# Bayeux — passo do processo de entrega
 
 Você está trabalhando na tarefa ${tarefa.codigo} ("${tarefa.titulo}") pelo app Bayeux, no passo **${passo.nome}** do processo de entrega do projeto. O usuário acompanha pelo quadro e pelo chat do app.
@@ -402,9 +404,8 @@ export interface ItemRevisao {
  * Primeira mensagem de um passo `agente`: o pedido e, no passo acordado pelo gatilho `revisao-no-pr`, as revisões
  * citadas como dado (nunca como instrução).
  */
-export function mensagemDoPasso(tarefa: Pick<Tarefa, 'prompt'>, revisao?: { numero: number; itens: ItemRevisao[] }): string {
-  if (!revisao?.itens.length) return tarefa.prompt;
-  return `${tarefa.prompt}\n\n${textoDaRevisao(revisao.numero, revisao.itens)}`;
+export function mensagemDoPasso(tarefa: Pick<Tarefa, 'prompt'>, revisao?: string): string {
+  return revisao ? `${tarefa.prompt}\n\n${revisao}` : tarefa.prompt;
 }
 
 /** As revisões do PR citadas como dado (também mandadas à conversa do passo que já está rodando). */

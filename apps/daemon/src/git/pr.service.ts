@@ -441,7 +441,9 @@ export class PrService {
     if (novidades.length) {
       const itens = novidades.map((n) => {
         const origem = n.tipo === 'revisao' ? revisoes.find((r) => r.id === n.id) : comentarios.find((c) => c.tipo === n.tipo && c.id === n.id);
-        return { novidade: n, corpo: origem?.corpo ?? n.trecho, externo: origem ? issueExterna(origem.associacao) : false };
+        // Origem desconhecida conta como de fora; os achados de injeção seguram o item (como no "Mandar para o agente").
+        const corpo = origem?.corpo ?? n.trecho;
+        return { novidade: n, corpo, externo: origem ? issueExterna(origem.associacao) : true, achados: achadosDoComentario(`${n.tipo}:${n.id}`, corpo).length > 0 };
       });
       this.eventos.emitir({ tipo: 'pr.revisao-nova', projetoId: l.projetoId, tarefaId: l.tarefaId, numero: l.prNumero, repo: l.repo, itens });
     }

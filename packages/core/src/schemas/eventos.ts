@@ -67,7 +67,19 @@ export const Evento = z.discriminatedUnion('tipo', [
     tarefaId: z.uuid(),
     numero: z.number().int(),
     repo: z.string(),
-    itens: z.array(z.object({ novidade: NovidadePr, corpo: z.string(), externo: z.boolean() })),
+    itens: z.array(z.object({ novidade: NovidadePr, corpo: z.string(), externo: z.boolean(), achados: z.boolean() })),
+  }),
+  /**
+   * Revisão no PR que não acordou o passo do processo (v0.14): de pessoa de fora ou com trechos suspeitos de instrução.
+   * O usuário lê na aba do PR e, se quiser, manda ao agente ("Mandar para o agente").
+   */
+  z.object({
+    tipo: z.literal('processo.revisao-retida'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    passo: z.string(),
+    numero: z.number().int(),
+    itens: z.array(z.object({ tipo: z.enum(['revisao', 'conversa', 'linha']), id: z.number().int(), autor: z.string(), motivo: z.string() })),
   }),
   /** Notificação enviada aos canais (Telegram, ntfy); o desktop mostra as de PR e CI (v0.9). */
   z.object({ tipo: z.literal('notificacao'), notificacao: Notificacao }),

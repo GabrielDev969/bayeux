@@ -732,6 +732,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       throw new ConflictException({ mensagem: 'O worktree da tarefa foi removido (PR mergeado ou fechado): crie uma tarefa nova para corrigir.' });
     }
     const texto = await this.prs.pedidoDeCorrecao(projetoId, tarefaId, pedido);
+    // Processo de entrega (v0.14): com um passo de revisão (gatilho `revisao-no-pr`) esperando ou rodando, os
+    // comentários escolhidos (já conferidos e confirmados acima) vão para ele.
+    if (await this.execucao.revisaoPeloUsuario(tarefaId, texto)) return this.detalhe(this.linhaDaTarefa(projetoId, tarefaId) ?? linha);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     if (tarefa.status !== 'trabalhando') {
       await this.tarefas.mudarStatus(projetoId, tarefaId, 'trabalhando', 'usuario', 'Correção pedida pelos comentários do PR.').catch(() => undefined);
@@ -1480,7 +1483,14 @@ ${r.resumo}
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
     const agente = await resolverAgente(projeto.caminho, dadosDe(this.banco, projeto).relativa, agenteId ?? passo.agente ?? AGENTE_EXECUTOR_SKILL);
     const naPasta = raiz === projeto.caminho && this.execucao.antesDoGit(tarefa.id, passoId, false);
-    const permitidas = agente ? ferramentasPermitidas(naPasta ? 'leitura' : 'escrita', agente) : naPasta ? ['Read', 'Grep', 'Glob'] : undefined;
+    // Antes do git: leitura, mais o terminal (para ler a issue com `gh`; escrever no GitHub segue negado e cada comando
+    // pede permissão) e a ferramenta Skill (skills globais). Nada de Edit/Write. `FERRAMENTAS_DO_TIPO.leitura` não muda:
+    // as etapas de leitura das equipes usam a mesma lista.
+    const permitidas = naPasta
+      ? [...((agente && ferramentasPermitidas('leitura', agente)) ?? ['Read', 'Grep', 'Glob']), 'Bash', 'Skill']
+      : agente
+        ? ferramentasPermitidas('escrita', agente)
+        : undefined;
     const prompt = promptDoPasso(vista, passo, naPasta ? null : this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId), this.quadros.nomesDasColunas(tarefa.projetoId, tarefa.id));
     return {
       promptSistema: agente?.instrucoes ? `${prompt}\n\n## Instruções do agente\n${agente.instrucoes}\n` : prompt,

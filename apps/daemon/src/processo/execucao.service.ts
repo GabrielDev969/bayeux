@@ -368,7 +368,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     }
   }
 
-  private async comecarPasso(tarefaId: string, passo: PassoProcesso, revisao?: { numero: number; itens: ItemRevisao[] }): Promise<void> {
+  private async comecarPasso(tarefaId: string, passo: PassoProcesso, revisao?: string): Promise<void> {
     const projetoId = this.projetoDe(tarefaId);
     // Gatilho `revisao-no-pr`: o passo espera a revisão de outra pessoa no PR (o polling do PR o acorda).
     if (passo.gatilho && !revisao) {
@@ -711,28 +711,79 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     }
   }
 
+  /** O passo com o gatilho `revisao-no-pr` que espera ou roda agora; `null` se não houver. */
+  private passoDoGatilho(a: AndamentoProcesso): PassoProcesso | null {
+    return a.processo.passos.find((p) => p.gatilho === 'revisao-no-pr' && ['esperando-gatilho', 'rodando'].includes(this.estadoDe(a, p.id).estado)) ?? null;
+  }
+
+  /** O texto vai ao passo do gatilho: começa o que espera, ou vai para a conversa do que já roda (sem abrir outra). */
+  private async levarAoGatilho(tarefaId: string, passo: PassoProcesso, texto: string): Promise<void> {
+    const a = this.processo.andamento(tarefaId)!;
+    if (this.estadoDe(a, passo.id).estado === 'rodando') {
+      const sessaoId = this.sessoes.sessaoDoPasso(tarefaId, passo.id);
+      if (sessaoId) await this.sessoes.lembrar(sessaoId, texto);
+      return;
+    }
+    await this.comecarPasso(tarefaId, passo, texto);
+  }
+
   /**
-   * Revisão ou comentário novo de outra pessoa no PR (o `pr.service` já filtrou os do Bayeux): o passo que espera o
-   * gatilho começa, com a revisão citada como dado. Com ele já rodando, a revisão vai para a mesma conversa (sem abrir
-   * outra). Mudança vinda do board nunca chega aqui (D-024).
+   * Revisão ou comentário novo de outra pessoa no PR (o `pr.service` já filtrou os do Bayeux). Só os de confiança
+   * (gente do repositório, sem trechos suspeitos de instrução) acordam o passo sozinhos, citados como dado; os outros
+   * ficam retidos (mesma regra do "Mandar para o agente"): o usuário é avisado na conversa e decide pela aba do PR.
+   * Mudança vinda do board nunca chega aqui (D-024).
    */
   private async aoRevisaoNova(e: Extract<Evento, { tipo: 'pr.revisao-nova' }>): Promise<void> {
     const a = this.processo.andamento(e.tarefaId);
     if (!a) return;
-    const passo = a.processo.passos.find((p) => p.gatilho === 'revisao-no-pr' && ['esperando-gatilho', 'rodando'].includes(this.estadoDe(a, p.id).estado));
+    const passo = this.passoDoGatilho(a);
     if (!passo) return;
-    const itens: ItemRevisao[] = e.itens.map((i) => ({
+    const confiaveis = e.itens.filter((i) => !i.externo && !i.achados);
+    const retidos = e.itens.filter((i) => i.externo || i.achados);
+    if (retidos.length) {
+      const itens = retidos.map((i) => ({
+        tipo: i.novidade.tipo,
+        id: i.novidade.id,
+        autor: loginSeguro(i.novidade.autor),
+        motivo: i.externo && i.achados ? 'não é do repositório e tem trechos suspeitos de instrução' : i.externo ? 'não é do repositório' : 'tem trechos suspeitos de instrução',
+      }));
+      const projetoId = this.projetoDe(e.tarefaId);
+      const sessaoId = this.sessoes.sessaoDaVez(projetoId, e.tarefaId);
+      if (sessaoId) {
+        this.sessoes.avisar(
+          sessaoId,
+          [
+            `Revisão no PR #${e.numero} retida: o passo ${passo.nome} não foi acordado por ela.`,
+            ...itens.map((i) => `- @${i.autor}: ${i.motivo}`),
+            'Leia na aba PR da tarefa e, se quiser, use “Mandar para o agente”: o passo começa só com a sua confirmação.',
+          ].join('\n'),
+          'erro',
+        );
+      }
+      this.eventos.emitir({ tipo: 'processo.revisao-retida', projetoId, tarefaId: e.tarefaId, passo: passo.id, numero: e.numero, itens });
+    }
+    if (!confiaveis.length) return;
+    const itens: ItemRevisao[] = confiaveis.map((i) => ({
       autor: loginSeguro(i.novidade.autor),
       acao: ACAO_DA_NOVIDADE(i.novidade),
       caminho: i.novidade.caminho ? caminhoSeguro(i.novidade.caminho) : null,
       corpo: i.corpo,
     }));
-    if (this.estadoDe(a, passo.id).estado === 'rodando') {
-      const sessaoId = this.sessoes.sessaoDoPasso(e.tarefaId, passo.id);
-      if (sessaoId) await this.sessoes.lembrar(sessaoId, textoDaRevisao(e.numero, itens));
-      return;
-    }
-    await this.comecarPasso(e.tarefaId, passo, { numero: e.numero, itens });
+    await this.levarAoGatilho(e.tarefaId, passo, textoDaRevisao(e.numero, itens));
+  }
+
+  /**
+   * "Mandar para o agente" na aba do PR (comentários já conferidos e, se de fora ou suspeitos, confirmados pelo
+   * usuário): com um passo de gatilho esperando ou rodando, o pedido vai para ele. `false` se não há esse passo.
+   */
+  revisaoPeloUsuario(tarefaId: string, texto: string): Promise<boolean> {
+    return this.fila.rodar(tarefaId, async () => {
+      const a = this.processo.andamento(tarefaId);
+      const passo = a && this.passoDoGatilho(a);
+      if (!passo) return false;
+      await this.levarAoGatilho(tarefaId, passo, texto);
+      return true;
+    });
   }
 
   /** PR mesclado ou fechado (todos os da tarefa): o passo que espera o gatilho termina. O que está rodando termina no fim da vez. */
