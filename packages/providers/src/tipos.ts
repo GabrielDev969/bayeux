@@ -23,6 +23,13 @@ export interface OpcoesSessao {
    * `git commit`, `git worktree add` e branch nova. Vale antes de qualquer pergunta, em todo modo.
    */
   negarGithub?: { comProcesso: boolean };
+  /**
+   * `gh` só de leitura (v0.15): a sessão não recebe credencial do GitHub. O `gh` do PATH dela é o script do Bayeux
+   * (`bin`), que repassa o `argv` ao daemon (`url` + `/agente/gh`, com o `token` desta sessão); o daemon só roda o que
+   * é leitura, com a conexão do Bayeux. `configVazia` é o `GH_CONFIG_DIR` da sessão (sem `hosts.yml`) e
+   * `configDoDaemon` a pasta com a credencial do gh do daemon, que o agente nunca lê.
+   */
+  ghLeitura?: { bin: string; configVazia: string; url: string; token: string; configDoDaemon?: string };
   /** Pasta dos entregáveis da tarefa, relativa ao `cwd`. */
   pastaTarefa: string;
   /** Instruções acrescentadas ao prompt de sistema do provedor. */

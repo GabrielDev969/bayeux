@@ -14,7 +14,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
-import { negarEscritaGithub } from './github-negado.js';
+import { negarEscritaGithub, regrasDaSessao } from './github-negado.js';
+import { ambienteDaSessao } from './ambiente.js';
 import { somarUso, zerado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import {
   ErroProvedor,
@@ -460,6 +461,8 @@ export class FakeProvider implements AIProvider {
   readonly modos: ModoPermissao[] = [];
   /** Opções recebidas ao iniciar ou retomar cada sessão (o teste confere agentes e plugins). */
   readonly opcoesRecebidas: OpcoesSessao[] = [];
+  /** Ambiente que o processo do agente receberia em cada sessão iniciada ou retomada (`ambienteDaSessao`). */
+  readonly ambientesRecebidos: Record<string, string>[] = [];
   private readonly sessoes = new Map<string, Registro>();
 
   constructor(
@@ -569,6 +572,7 @@ export class FakeProvider implements AIProvider {
 
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);
+    this.ambientesRecebidos.push(ambienteDaSessao(opts, process.env));
     const id = randomUUID();
     const registro = this.novoRegistro(opts, 0);
     if (opts.etapa || opts.passo) {
@@ -582,6 +586,7 @@ export class FakeProvider implements AIProvider {
 
   retomarSessao(sessaoId: string, opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);
+    this.ambientesRecebidos.push(ambienteDaSessao(opts, process.env));
     const atual = this.sessoes.get(sessaoId);
     if (atual) atual.opts = opts;
     // Depois de reiniciar, a sessão já rodou antes (o daemon só retoma o que existe).
@@ -857,7 +862,8 @@ export class FakeProvider implements AIProvider {
         case 'permissao': {
           const entrada = { command: passo.comando };
           // Push, PR e escrita no GitHub são do Bayeux: negados sem pergunta, em todo modo (como no Claude Code).
-          const doBayeux = r.opts.negarGithub ? negarEscritaGithub('Bash', entrada, r.opts.negarGithub) : null;
+          const regras = regrasDaSessao(r.opts);
+          const doBayeux = regras ? negarEscritaGithub('Bash', entrada, regras) : null;
           if (doBayeux) {
             const id = randomUUID();
             canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });

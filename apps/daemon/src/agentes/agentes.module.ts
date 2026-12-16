@@ -14,6 +14,8 @@ import { DocsModule } from '../docs/docs.module';
 import { GrafoModule } from '../grafo/grafo.module';
 import { EventosModule } from '../eventos/eventos.module';
 import { GitModule } from '../git/git.module';
+import { GhLeituraModule } from '../gh-leitura/gh-leitura.module';
+import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { InstrucoesModule } from '../instrucoes/instrucoes.module';
 import { TarefasModule } from '../tarefas/tarefas.module';
 import { ConfiguracoesModule } from '../configuracoes/configuracoes.module';
@@ -28,7 +30,7 @@ import { SessoesService } from './sessoes.service';
 import { VerificacaoService } from './verificacao.service';
 
 @Module({
-  imports: [EventosModule, GrafoModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule, QuadrosModule, ProcessoModule],
+  imports: [EventosModule, GrafoModule, TarefasModule, InstrucoesModule, DocsModule, GitModule, ConfiguracoesModule, ProjetosModule, QuadrosModule, ProcessoModule, GhLeituraModule, WorkspacesModule],
   controllers: [SessaoTarefaController, SessoesController, OrquestracaoTarefaController, EquipesProjetoController, AssistenteController, BayController, VozController, FalaController],
   providers: [SessoesService, EquipesService, VerificacaoService, OrquestradorService, AssistenteService, BayContextoService, BayService, BayAvisosService, VozService, FalaService, EscutaService],
 })

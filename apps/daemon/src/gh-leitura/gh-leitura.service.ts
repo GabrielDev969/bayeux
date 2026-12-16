@@ -1,0 +1,179 @@
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import type { RespostaGhAgente } from '@bayeux/core';
+import { classificarGh, MSG_GH_SO_LEITURA, type OpcoesSessao } from '@bayeux/providers';
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { homedir } from 'node:os';
+import { join, sep } from 'node:path';
+import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
+import { GithubService } from '../git/github.service';
+import { caminhoReal, type SessaoGh } from './gh-sessoes.service';
+import { instalarScriptGh } from './script';
+
+const TEMPO_MS = 60_000;
+const MAX_SAIDA = 5 * 1024 * 1024;
+/** Token e login que podem ir para o `hosts.yml` sem quebrar o YAML. */
+const SEGURO_NO_YAML = /^[A-Za-z0-9_.-]+$/;
+/** Grupos em que o daemon acrescenta `-R <repo>` quando o comando não cita repositório. */
+const COM_REPO = new Set(['pr', 'issue', 'run']);
+
+const recusa = (motivo: string): RespostaGhAgente => ({ saida: '', erro: `${MSG_GH_SO_LEITURA}\n${motivo}\n`, codigo: 1 });
+
+const mesmo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const dentro = (alvo: string, pasta: string) => alvo === pasta || alvo.startsWith(pasta.endsWith(sep) ? pasta : pasta + sep);
+
+/**
+ * Intermediário do `gh` do agente (v0.15). Instala o script `gh` do Bayeux e roda o gh de verdade (`BAYEUX_GH_REAL`
+ * nos testes) só para leitura (`classificarGh`), num repositório explícito da sessão, com a credencial num
+ * `GH_CONFIG_DIR` privado do daemon (nunca no ambiente: o jq do gh lê o ambiente), um ambiente mínimo e uma pasta
+ * neutra como `cwd`. Falha fechada: o que não dá para conferir é recusado.
+ */
+@Injectable()
+export class GhLeituraService implements OnModuleInit {
+  private readonly logger = new Logger('GhLeitura');
+  readonly bin: string;
+  /** `GH_CONFIG_DIR` da sessão do agente: vazio, sem credencial. */
+  readonly configVazia: string;
+  /**
+   * Pasta privada (0700) do gh do daemon: cada chamada ganha nela um `GH_CONFIG_DIR` próprio, com o `hosts.yml` (0600)
+   * da conexão do Bayeux, apagado quando o gh termina. Também é o `cwd` neutro do gh.
+   */
+  readonly configDoDaemon: string;
+
+  constructor(
+    @Inject(OPCOES_DAEMON) private readonly opcoes: OpcoesDaemon,
+    private readonly github: GithubService,
+    private readonly adaptador: HttpAdapterHost,
+  ) {
+    this.bin = join(opcoes.dirBase, 'bin', 'gh');
+    this.configVazia = join(opcoes.dirBase, 'gh-vazio');
+    this.configDoDaemon = join(opcoes.dirBase, 'gh-daemon');
+  }
+
+  async onModuleInit(): Promise<void> {
+    await instalarScriptGh(this.opcoes.dirBase);
+    for (const pasta of [this.configVazia, this.configDoDaemon]) {
+      await mkdir(pasta, { recursive: true, mode: 0o700 });
+      await chmod(pasta, 0o700);
+    }
+    // Credencial que sobrou de uma execução interrompida (o daemon caiu no meio de uma chamada).
+    for (const nome of await readdir(this.configDoDaemon)) if (nome.startsWith('chamada-')) await rm(join(this.configDoDaemon, nome), { recursive: true, force: true });
+  }
+
+  /** Endereço do daemon (127.0.0.1 e a porta em que escuta); sem escutar ainda, um que não responde. */
+  private url(): string {
+    const servidor = this.adaptador.httpAdapter?.getHttpServer() as { address?: () => AddressInfo | string | null } | undefined;
+    const endereco = servidor?.address?.();
+    const porta = endereco && typeof endereco === 'object' ? endereco.port : 0;
+    return `http://127.0.0.1:${porta}`;
+  }
+
+  /** Opções `ghLeitura` da sessão com o token dela. */
+  paraSessao(token: string): NonNullable<OpcoesSessao['ghLeitura']> {
+    return { bin: this.bin, configVazia: this.configVazia, url: this.url(), token, configDoDaemon: this.configDoDaemon };
+  }
+
+  async rodar(sessao: SessaoGh, argv: string[], cwd: string): Promise<RespostaGhAgente> {
+    const c = classificarGh(argv);
+    if (!c.leitura) return recusa(c.motivo);
+    // Depois de `--`, o `-R` que o daemon acrescenta viraria um argumento posicional.
+    if (argv.includes('--')) return recusa('"--" não é aceito no gh do agente.');
+    // O cwd do agente precisa estar numa pasta da tarefa; é ele que escolhe o repositório quando o comando não cita um.
+    const pasta = caminhoReal(cwd);
+    if (!sessao.pastas.some((p) => dentro(pasta, p))) return recusa(`A pasta ${cwd} não é da tarefa: rode o gh no worktree da tarefa.`);
+    let repo = c.repo;
+    if (repo) {
+      if (!sessao.repos.some((r) => mesmo(r, repo!))) return recusa(`O repositório ${repo} não é desta tarefa (${sessao.repos.join(', ') || 'nenhum'}).`);
+    } else {
+      // O repositório da pasta segundo o banco, nunca o remote do worktree (que o agente controla).
+      const dono = Object.keys(sessao.repoPorPasta)
+        .filter((p) => dentro(pasta, p))
+        .sort((a, b) => b.length - a.length)[0];
+      repo = dono ? sessao.repoPorPasta[dono]! : null;
+      if (!repo) return recusa('Não dá para saber o repositório desta pasta: use -R dono/repo.');
+    }
+    const final = c.repo ? argv : this.comRepo(argv, repo);
+    if (!final) return recusa('Não dá para pôr o repositório no comando: use -R dono/repo ou repos/dono/repo.');
+    // Confere de novo o comando que vai rodar: o mesmo repositório, e de leitura.
+    const conferido = classificarGh(final);
+    if (!conferido.leitura || !conferido.repo || !mesmo(conferido.repo, repo)) return recusa('O comando não passou na conferência final.');
+
+    const config = await this.gravarCredencial();
+    if (!config) return recusa('Conecte o GitHub nas Configurações do Bayeux.');
+    try {
+      return await this.executar(final, config);
+    } finally {
+      await rm(config, { recursive: true, force: true });
+    }
+  }
+
+  /** O argv com o repositório explícito: `-R` (pr, issue, run), o posicional (`repo view`) ou o caminho do `api`. */
+  private comRepo(argv: string[], repo: string): string[] | null {
+    const [grupo] = argv;
+    if (grupo === 'api') {
+      const marcador = /^\/?repos\/\{owner\}\/\{repo\}(?=$|[/?#])/;
+      const i = argv.findIndex((a, n) => n > 0 && marcador.test(a));
+      const novo = argv.map((a, n) => (n === i ? a.replace(marcador, `repos/${repo}`) : a));
+      // Outro `{owner}`, `{repo}` ou `{branch}` (num campo, por exemplo) o gh deduziria do cwd: recusa.
+      if (novo.some((a) => /\{(owner|repo|branch)\}/.test(a))) return null;
+      return novo;
+    }
+    if (grupo === 'repo') return [...argv, repo];
+    if (grupo && COM_REPO.has(grupo)) return [...argv, '-R', repo];
+    return null;
+  }
+
+  /**
+   * `GH_CONFIG_DIR` (0700) desta chamada, com o `hosts.yml` (0600) da conexão do Bayeux de agora (ela pode mudar entre
+   * chamadas); `null` sem conexão. Quem chama apaga a pasta quando o gh termina.
+   */
+  private async gravarCredencial(): Promise<string | null> {
+    const token = await this.github.token();
+    const login = this.github.estado().login;
+    if (!token || !login || !SEGURO_NO_YAML.test(token) || !SEGURO_NO_YAML.test(login)) return null;
+    await mkdir(this.configDoDaemon, { recursive: true, mode: 0o700 });
+    await chmod(this.configDoDaemon, 0o700);
+    const pasta = join(this.configDoDaemon, `chamada-${randomBytes(8).toString('hex')}`);
+    await mkdir(pasta, { mode: 0o700 });
+    await chmod(pasta, 0o700);
+    const arquivo = join(pasta, 'hosts.yml');
+    await writeFile(arquivo, `github.com:\n    oauth_token: ${token}\n    user: ${login}\n    git_protocol: https\n`, { mode: 0o600, flag: 'wx' });
+    await chmod(arquivo, 0o600);
+    return pasta;
+  }
+
+  /** Roda o gh sem shell, com ambiente mínimo (nenhum `GH_*` herdado), na pasta neutra, com tempo e saída limitados. */
+  private executar(argv: string[], config: string): Promise<RespostaGhAgente> {
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH ?? process.env.Path ?? '',
+      HOME: process.env.HOME ?? homedir(),
+      GH_CONFIG_DIR: config,
+      GH_PROMPT_DISABLED: '1',
+      NO_COLOR: '1',
+      GH_NO_UPDATE_NOTIFIER: '1',
+      // Sem o SystemRoot, a rede não funciona no Windows.
+      ...(process.platform === 'win32' && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    };
+    const programa = process.env.BAYEUX_GH_REAL?.trim() || 'gh';
+    return new Promise((ok) => {
+      execFile(
+        programa,
+        argv,
+        { cwd: this.configDoDaemon, env, timeout: TEMPO_MS, maxBuffer: MAX_SAIDA, windowsHide: true, encoding: 'utf8' },
+        (erro, saida, stderr) => {
+          if (!erro) return ok({ saida, erro: stderr, codigo: 0 });
+          const e = erro as NodeJS.ErrnoException & { code?: number | string; killed?: boolean };
+          if (e.code === 'ENOENT') return ok({ saida: '', erro: 'O gh não está instalado na máquina do Bayeux.\n', codigo: 1 });
+          if (e.killed || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            this.logger.warn(`gh interrompido: ${e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'saída grande demais' : 'tempo esgotado'}.`);
+            return ok({ saida: '', erro: 'O gh passou do tempo (60 s) ou da saída (5 MB): use filtros (--limit, --json).\n', codigo: 1 });
+          }
+          ok({ saida, erro: stderr, codigo: typeof e.code === 'number' ? e.code : 1 });
+        },
+      );
+    });
+  }
+}

@@ -367,3 +367,20 @@ export type FiltroSessoes = z.infer<typeof FiltroSessoes>;
 
 export const EnviarMensagem = z.object({ texto: z.string().trim().min(1, 'Escreva a mensagem.').max(20_000) });
 export type EnviarMensagem = z.infer<typeof EnviarMensagem>;
+
+// ── gh só de leitura do agente (v0.15) ───────────────────────────────────────
+
+/** O que o `gh` do Bayeux, no PATH da sessão do agente, manda ao daemon (`POST /agente/gh`). */
+export const PedidoGhAgente = z.object({
+  argv: z.array(z.string().max(10_000)).max(200),
+  cwd: z.string().min(1).max(4_096),
+});
+export type PedidoGhAgente = z.infer<typeof PedidoGhAgente>;
+
+/** Saída, erro e código do `gh` (ou a recusa do daemon, com código 1). */
+export const RespostaGhAgente = z.object({
+  saida: z.string(),
+  erro: z.string(),
+  codigo: z.number().int(),
+});
+export type RespostaGhAgente = z.infer<typeof RespostaGhAgente>;

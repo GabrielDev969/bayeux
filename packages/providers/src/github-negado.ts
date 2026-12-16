@@ -1,4 +1,5 @@
-import { basename } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 
 /**
  * Commit, push e PR são sempre do Bayeux (v0.14, D-026): o agente tem negados, sem pergunta de permissão, o
@@ -7,6 +8,20 @@ import { basename } from 'node:path';
  */
 export const MSG_GITHUB_NEGADO =
   'Push, PR e mudanças no GitHub são do Bayeux, depois da aprovação do usuário: use entregar_para_revisao, mover_coluna ou atualizar_campos_issue.';
+
+/**
+ * A credencial do GitHub não fica com o agente (v0.15): ler a pasta do gh do usuário (`~/.config/gh`), o Keychain
+ * (`security`), `gh auth token` ou a pasta do gh do daemon é negado.
+ */
+export const MSG_CREDENCIAL_NEGADA =
+  'A credencial do GitHub não fica com o agente: o gh dele lê PRs e issues pela conexão do Bayeux.';
+
+/** Regras da negação: `comProcesso` (v0.14) e as pastas com credencial que o agente nunca lê (v0.15). */
+export interface RegrasGithub {
+  comProcesso: boolean;
+  /** Pastas protegidas além das do gh do usuário (a do gh do daemon). */
+  protegidos?: string[];
+}
 
 /** Ferramentas de terminal (o comando vem em `command`). */
 const TERMINAL = new Set(['Bash', 'PowerShell']);
@@ -590,6 +605,8 @@ function ghNegado(resto: string[], ctx: Contexto): boolean {
   if (grupo === 'search' || grupo === 'help' || grupo === 'version' || grupo === 'status') return false;
   if (naoLiteral(grupo)) return true;
   if (depois.includes('--help') || depois.includes('-h')) return false;
+  // `gh auth status --show-token` (ou `-t`) mostra a credencial.
+  if (grupo === 'auth' && depois.some((a) => a === '--show-token' || a.startsWith('--show-token=') || /^-[A-Za-z]*t/.test(a))) return true;
   const acao = depois.find((a) => !a.startsWith('-'));
   return !acao || naoLiteral(acao) || !GH_LEITURA.has(acao);
 }
@@ -727,6 +744,8 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
       if (viaXargs && (texto === undefined || vemDeFora(texto, { ...ctx, troca }))) return true;
       return comandoNegado(texto ?? '', { ...ctx, viaXargs: false, profundidade: ctx.profundidade + 1 });
     }
+    // Keychain do macOS (`security find-generic-password -s gh:github.com -w`): a credencial do gh do usuário.
+    if (prog === 'security') return true;
     if (prog === 'git') return gitNegado(resto, { ...ctx, viaXargs, troca });
     if (prog === 'gh') return ghNegado(resto, { ...ctx, viaXargs, troca });
     return false;
@@ -768,11 +787,60 @@ function ehConta(interno: string): boolean {
   return false;
 }
 
+/** Texto que cita a pasta do gh do usuário, o `hosts.yml` dela ou a pasta do gh do daemon. */
+const CITA_CREDENCIAL = /\.config[\\/]+gh(?![A-Za-z0-9_.-])|\bgh[\\/]+hosts\.ya?ml|gh-daemon/i;
+
+/** Pastas com a credencial do gh: a do usuário (Linux, macOS, Windows, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`) e as da sessão. */
+function pastasProtegidas(protegidos: string[] | undefined): string[] {
+  const env = process.env;
+  return [
+    join(homedir(), '.config', 'gh'),
+    ...(env.XDG_CONFIG_HOME ? [join(env.XDG_CONFIG_HOME, 'gh')] : []),
+    ...(env.APPDATA ? [join(env.APPDATA, 'GitHub CLI')] : []),
+    ...(env.GH_CONFIG_DIR ? [env.GH_CONFIG_DIR] : []),
+    ...(protegidos ?? []),
+  ].map((p) => resolve(p));
+}
+
+/** macOS e Windows não diferenciam maiúsculas nos caminhos. */
+const normalizar = (p: string) => (process.platform === 'darwin' || process.platform === 'win32' ? p.toLowerCase() : p);
+
+/** Caminho de uma ferramenta de arquivo (`~` e `$HOME` expandidos) dentro de uma pasta protegida? */
+function caminhoProtegido(caminho: string, pastas: string[]): boolean {
+  const expandido = caminho.replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, homedir());
+  if (!isAbsolute(expandido)) return false;
+  const alvo = normalizar(resolve(expandido));
+  return pastas.some((p) => {
+    const pasta = normalizar(p);
+    return alvo === pasta || alvo.startsWith(pasta.endsWith(sep) ? pasta : pasta + sep);
+  });
+}
+
 /**
- * Motivo para negar, sem perguntar, o uso de uma ferramenta de terminal que escreve no GitHub (ou, com processo,
- * faz commit, worktree ou branch nova); `null` se o uso segue as regras de sempre.
+ * O uso lê (ou mexe n)a credencial do gh: a pasta do gh do usuário ou a do daemon, por uma ferramenta de arquivo
+ * (`Read`, `Edit`, `Grep`, `Glob`...) ou citada no comando do terminal. Melhor esforço: um caminho montado no
+ * terminal (variável, glob, link) escapa da leitura do texto.
  */
-export function negarEscritaGithub(ferramenta: string, input: Record<string, unknown>, opts: { comProcesso: boolean }): string | null {
+function lerCredencial(ferramenta: string, input: Record<string, unknown>, protegidos: string[] | undefined): boolean {
+  const pastas = pastasProtegidas(protegidos);
+  if (TERMINAL.has(ferramenta)) {
+    const comando = typeof input.command === 'string' ? input.command : '';
+    return CITA_CREDENCIAL.test(comando) || pastas.some((p) => normalizar(comando).includes(normalizar(p)));
+  }
+  const campos = ['file_path', 'path', 'notebook_path', ...(ferramenta === 'Glob' ? ['pattern'] : [])];
+  return campos.some((c) => {
+    const v = input[c];
+    return typeof v === 'string' && (CITA_CREDENCIAL.test(v) || caminhoProtegido(v, pastas));
+  });
+}
+
+/**
+ * Motivo para negar, sem perguntar, o uso de uma ferramenta que lê a credencial do GitHub (v0.15) ou de uma
+ * ferramenta de terminal que escreve no GitHub (ou, com processo, faz commit, worktree ou branch nova); `null` se o
+ * uso segue as regras de sempre.
+ */
+export function negarEscritaGithub(ferramenta: string, input: Record<string, unknown>, opts: RegrasGithub): string | null {
+  if (lerCredencial(ferramenta, input, opts.protegidos)) return MSG_CREDENCIAL_NEGADA;
   if (!TERMINAL.has(ferramenta) || typeof input.command !== 'string') return null;
   const comando = input.command;
   // Mexer nas variáveis da barreira do push (`GIT_CONFIG_*`) é negado de saída.
@@ -787,7 +855,7 @@ export function negarEscritaGithub(ferramenta: string, input: Record<string, unk
 }
 
 /** Gancho `PreToolUse` com a negação (vale em todo modo, inclusive "auto" e regras "permitir" das configurações). */
-export function ganchoGithub(opts: { comProcesso: boolean } | undefined) {
+export function ganchoGithub(opts: RegrasGithub | undefined) {
   if (!opts) return undefined;
   return (entrada: { hook_event_name: string; tool_name?: string; tool_input?: unknown }) => {
     if (entrada.hook_event_name !== 'PreToolUse' || !entrada.tool_name) return Promise.resolve({});
@@ -797,6 +865,13 @@ export function ganchoGithub(opts: { comProcesso: boolean } | undefined) {
       motivo ? { hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: motivo } } : {},
     );
   };
+}
+
+/** Regras da negação de uma sessão: as de `negarGithub` mais a pasta do gh do daemon (`ghLeitura`). */
+export function regrasDaSessao(opts: { negarGithub?: { comProcesso: boolean }; ghLeitura?: { configDoDaemon?: string } }): RegrasGithub | undefined {
+  if (!opts.negarGithub) return undefined;
+  const daemon = opts.ghLeitura?.configDoDaemon;
+  return { ...opts.negarGithub, ...(daemon ? { protegidos: [daemon] } : {}) };
 }
 
 /** Endereços do GitHub que o push do agente nunca alcança (mais o site do GitHub simulado, nos testes). */

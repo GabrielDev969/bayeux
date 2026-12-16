@@ -65,6 +65,10 @@ import { recusarAgenteNaRaiz, TarefasService } from '../tarefas/tarefas.service'
 import { QuadrosService } from '../quadros/quadros.service';
 import { ExecucaoService, type DesfechoPasso } from '../processo/execucao.service';
 import { PortaGithubService } from '../processo/porta-github.service';
+import { GhLeituraService } from '../gh-leitura/gh-leitura.service';
+import { GhSessoesService, type PermitidosGh } from '../gh-leitura/gh-sessoes.service';
+import { reposDoProjeto } from '../quadros/repos';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 import { ferramentasPermitidas, resolverAgente } from './agentes-equipe';
 import { ARQUIVO_RESUMO_SESSAO, entregavelDoPasso, mensagemInicial, promptDoFluxo, promptDoPasso } from './fluxo';
 import { alteradosDosRepositorios, arquivosAlterados, diffDoArquivo, lerProva, textoDaEntrega, validarProvas } from './entrega';
@@ -258,6 +262,9 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     private readonly quadros: QuadrosService,
     private readonly execucao: ExecucaoService,
     private readonly porta: PortaGithubService,
+    private readonly ghLeitura: GhLeituraService,
+    private readonly ghSessoes: GhSessoesService,
+    private readonly workspaces: WorkspacesService,
   ) {}
 
   /** Pasta onde a tarefa trabalha: o worktree dela (v0.9) ou a pasta do projeto. */
@@ -394,6 +401,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const rodando = [...this.vivas.entries()].map(([id, viva]) => {
       const linha = this.banco.select().from(sessoes).where(eq(sessoes.id, id)).get();
       this.cancelarAjudas(viva, 'O app foi fechado antes da resposta.');
+      this.ghSessoes.revogar(id);
       return Promise.all([linha ? this.provedor.encerrar(linha.sessaoExterna) : undefined, viva.rodando]);
     });
     const tempo = new Promise((ok) => setTimeout(ok, ESPERA_ENCERRAMENTO_MS).unref());
@@ -489,6 +497,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const opts = await this.opcoes(id, raizDaEtapa(preparo, n.etapa), n.tarefa, [], n.modo, n.contaId, fixos, {}, linhaPrevia);
     const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
       this.paraCwd.delete(id);
+      this.ghSessoes.revogar(id);
       throw erro;
     });
     const agora = new Date().toISOString();
@@ -548,6 +557,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const opts = await this.opcoes(id, preparo.raiz, tarefa, [], modo, contaId, fixos, {}, linhaPrevia);
     const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
       this.paraCwd.delete(id);
+      this.ghSessoes.revogar(id);
       throw erro;
     });
     const agora = new Date().toISOString();
@@ -603,6 +613,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     if (!viva) return;
     viva.fila.length = 0;
     this.cancelarAjudas(viva, 'O Bayeux parou o agente.');
+    // O gh só de leitura da sessão deixa de valer (um processo que o agente deixou rodando perde o acesso).
+    this.ghSessoes.revogar(linha.id);
     await this.provedor.interromper(linha.sessaoExterna);
     await viva.rodando;
   }
@@ -672,7 +684,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     // v0.9: a tarefa trabalha no worktree dela (branch bayeux/T-xxx), quando o projeto é git.
     const preparo = await this.git.preparar(tarefa);
     const opts = await this.opcoes(id, preparo.raiz, tarefa, [], modo, contaId, fixos, {});
-    const externa = await this.provedor.iniciarSessao(opts);
+    const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
+      this.ghSessoes.revogar(id);
+      throw erro;
+    });
     const agora = new Date().toISOString();
     try {
       this.banco
@@ -695,6 +710,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     } catch (erro) {
       // Dois cliques ao mesmo tempo: o índice único da tarefa barra o segundo.
       this.paraCwd.delete(id);
+      this.ghSessoes.revogar(id);
       await this.provedor.encerrar(externa.id);
       if (this.linhaDaTarefa(projetoId, tarefaId)) {
         throw new ConflictException({ mensagem: `${tarefa.codigo} já tem uma conversa com o agente. Continue por ela.` });
@@ -1022,6 +1038,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   async interromper(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
+    // O gh só de leitura da sessão deixa de valer; a próxima mensagem registra a sessão de novo, com um token novo.
+    this.ghSessoes.revogar(linha.id);
     const viva = this.vivas.get(linha.id);
     if (viva) {
       viva.fila.length = 0;
@@ -1102,7 +1120,8 @@ ${r.resumo}
     if (!this.contas.existe(linha.contaId)) {
       throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
     }
-    if (!this.registradas.has(linha.sessaoExterna)) {
+    // Sem o token do gh (sessão interrompida), as opções são montadas de novo: o token novo vai no ambiente.
+    if (!this.registradas.has(linha.sessaoExterna) || !this.ghSessoes.ativo(linha.id)) {
       const projeto = buscarProjeto(this.banco, linha.projetoId);
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
       // Conversa de tarefa com branch: retoma no worktree (recriado se foi removido depois do merge).
@@ -1494,6 +1513,8 @@ ${r.resumo}
       ...(vizinhos.length ? { vizinhosSomenteLeitura: vizinhos } : {}),
       // Push e `gh` que escreve são sempre do Bayeux; com processo próprio, também commit, worktree e branch (v0.14).
       negarGithub: { comProcesso: this.execucao.comProcesso(tarefa.id) },
+      // `gh` só de leitura (v0.15): sem credencial na sessão; o gh do PATH repassa ao daemon, com o token desta sessão.
+      ghLeitura: this.ghLeitura.paraSessao(this.ghSessoes.registrar(sessaoId, await this.permitidosGh(tarefa, projeto, raiz, worktrees, pastaDaTarefa))),
       cwd: raiz,
       ...(adicionais.length ? { diretoriosAdicionais: adicionais } : {}),
       pastaTarefa,
@@ -1503,6 +1524,33 @@ ${r.resumo}
       regrasPermissao: [...regras],
       // Passo de antes do git (v0.14), também ao retomar ou depois de trocar o modo: sempre pergunta.
       modo: (equipe as { semprePerguntar?: boolean } | null)?.semprePerguntar ? 'perguntar' : modo,
+    };
+  }
+
+  /**
+   * O que o `gh` só de leitura da sessão alcança (v0.15), segundo o banco: o repositório de cada worktree da tarefa
+   * (antes do git, o de cada pasta do projeto), mais os repositórios das issues dela. As pastas são o `cwd`, os
+   * worktrees, a pasta da tarefa e as pastas com repositório; o comando sem repositório usa o da pasta, nunca o remote
+   * que o agente pode mudar.
+   */
+  private async permitidosGh(tarefa: Tarefa, projeto: Pick<ReturnType<typeof buscarProjeto>, 'id' | 'tipo' | 'caminho'>, raiz: string, worktrees: string[], pastaDaTarefa: string): Promise<PermitidosGh> {
+    const repoPorPasta: Record<string, string> = {};
+    const linhas = projeto.tipo === 'workspace' ? this.git.dosRepositorios(tarefa) : [this.git.obter(tarefa.id)].filter((l) => !!l);
+    for (const l of linhas) if (l.worktree && l.repo) repoPorPasta[l.worktree] = l.repo;
+    // Antes do git (nenhum worktree ainda), o repositório de cada pasta do projeto.
+    if (!linhas.some((l) => l.worktree)) {
+      for (const r of await reposDoProjeto(this.banco, this.workspaces, projeto.id)) {
+        if (!r.repo || r.indisponivel || (projeto.tipo === 'workspace' && !tarefa.repositorios.includes(r.repoId))) continue;
+        repoPorPasta[buscarProjeto(this.banco, r.projetoId).caminho] = r.repo;
+      }
+    }
+    // Projeto de um repositório só: o `cwd`, a pasta do projeto e a da tarefa são todos desse repositório.
+    const unico = projeto.tipo !== 'workspace' ? Object.values(repoPorPasta)[0] : undefined;
+    if (unico) for (const p of [raiz, projeto.caminho, pastaDaTarefa]) repoPorPasta[p] ??= unico;
+    return {
+      repos: [...Object.values(repoPorPasta), ...this.git.issuesDaTarefa(tarefa).map((i) => i.repo)],
+      pastas: [raiz, ...worktrees, pastaDaTarefa, ...Object.keys(repoPorPasta)],
+      repoPorPasta,
     };
   }
 

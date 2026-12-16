@@ -19,7 +19,8 @@ import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conve
 import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
-import { barreiraDoPush, ganchoGithub, negarEscritaGithub } from './github-negado.js';
+import { ganchoGithub, negarEscritaGithub, regrasDaSessao } from './github-negado.js';
+import { ambienteDaSessao } from './ambiente.js';
 import {
   comandosForaDoIsolamento,
   configuracoesComVizinhos,
@@ -353,7 +354,8 @@ export class ClaudeCodeProvider implements AIProvider {
         }
       : undefined;
     const ganchoVizinhos = ganchoDosVizinhos(vizinhos);
-    const ganchoNegacao = ganchoGithub(opts.negarGithub);
+    const regrasGithub = regrasDaSessao(opts);
+    const ganchoNegacao = ganchoGithub(regrasGithub);
     // Um gancho só: a negação do GitHub primeiro (vale em todo modo), depois a dos vizinhos.
     const gancho =
       ganchoNegacao && ganchoVizinhos
@@ -373,7 +375,7 @@ export class ClaudeCodeProvider implements AIProvider {
         return { behavior: 'allow' };
       }
       // Push, PR e escrita no GitHub são do Bayeux: negados sem perguntar, antes de qualquer regra (v0.14, D-026).
-      const doBayeux = opts.negarGithub ? negarEscritaGithub(ferramenta, input, opts.negarGithub) : null;
+      const doBayeux = regrasGithub ? negarEscritaGithub(ferramenta, input, regrasGithub) : null;
       if (doBayeux) return { behavior: 'deny', message: doBayeux };
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
       // Vizinho só para leitura: escrever ou rodar comando nele é negado sem perguntar.
@@ -459,9 +461,8 @@ export class ClaudeCodeProvider implements AIProvider {
         // escreve o motivo num `result` de erro (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS`), mostrado pelo `MSG_SEM_ISOLAMENTO`.
         ...(isolamento ? { sandbox: isolamento } : {}),
         env: {
-          ...ambiente,
-          // O push do agente para o GitHub falha mesmo se a leitura do comando deixar passar (o do Bayeux roda no daemon).
-          ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}),
+          // Sem credencial do GitHub; barreira do push e o `gh` só de leitura do Bayeux (`ambienteDaSessao`).
+          ...ambienteDaSessao(opts, process.env),
           CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE,
           ...(isolamento ? { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' } : {}),
         },

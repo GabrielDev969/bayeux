@@ -1,7 +1,7 @@
 import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -580,6 +580,46 @@ describe('negarEscritaGithub', () => {
   });
 });
 
+/** v0.15: a sessão não lê a credencial do gh do usuário (`~/.config/gh`, Keychain) nem a do gh do daemon. */
+describe('credenciais do gh', () => {
+  const DAEMON = join(tmpdir(), 'bayeux-x', 'gh-daemon');
+  const regras = { comProcesso: false, protegidos: [DAEMON] };
+
+  it('nega ler o hosts.yml, o gh auth token e o Keychain pelo terminal', () => {
+    for (const c of [
+      'cat ~/.config/gh/hosts.yml',
+      'cat $HOME/.config/gh/hosts.yml',
+      'grep oauth ~/.config/gh/hosts.yml',
+      'gh auth token',
+      'gh auth status --show-token',
+      'security find-generic-password -s gh:github.com -w',
+      '/usr/bin/security find-internet-password -s github.com',
+      'ls ~/.config/gh',
+      `cat ${DAEMON}/hosts.yml`,
+      'cat ~/.bayeux/gh-daemon/hosts.yml',
+      'cp ~/.config/gh/hosts.yml /tmp/x',
+    ]) {
+      expect(negarEscritaGithub('Bash', { command: c }, regras), c).not.toBeNull();
+    }
+  });
+
+  it('nega o Read, o Grep e o Glob na pasta do gh do usuário e na do daemon', () => {
+    expect(negarEscritaGithub('Read', { file_path: '~/.config/gh/hosts.yml' }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Read', { file_path: join(homedir(), '.config', 'gh', 'hosts.yml') }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Read', { file_path: join(DAEMON, 'hosts.yml') }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Read', { file_path: join(DAEMON, 'x', '..', 'hosts.yml') }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Grep', { pattern: 'oauth', path: join(homedir(), '.config', 'gh') }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Glob', { pattern: '**/*.yml', path: DAEMON }, regras)).not.toBeNull();
+    expect(negarEscritaGithub('Glob', { pattern: '~/.config/gh/*' }, regras)).not.toBeNull();
+  });
+
+  it('o resto segue livre', () => {
+    expect(negarEscritaGithub('Read', { file_path: '/projeto/src/a.ts' }, regras)).toBeNull();
+    expect(negarEscritaGithub('Bash', { command: 'gh pr view 3' }, regras)).toBeNull();
+    expect(negarEscritaGithub('Bash', { command: 'cat src/config.ts' }, regras)).toBeNull();
+  });
+});
+
 describe('a negação no provedor', () => {
   let pasta: string;
   beforeEach(async () => {
@@ -636,6 +676,41 @@ describe('a negação no provedor', () => {
     const fins = eventos.filter((e): e is Extract<EventoAgente, { tipo: 'ferramenta-fim' }> => e.tipo === 'ferramenta-fim');
     expect(fins).toHaveLength(2);
     for (const f of fins) expect(f).toMatchObject({ erro: true, saida: MSG_GITHUB_NEGADO });
+  });
+
+  const GH = { bin: '/b/bin/gh', configVazia: '/b/gh-vazio', url: 'http://127.0.0.1:1', token: 'tk', configDoDaemon: '/b/gh-daemon' };
+
+  it('Claude Code com gh só de leitura: o gancho nega ler a credencial do daemon e o ambiente não leva o token do usuário', async () => {
+    process.env.GH_TOKEN = 'ghp_do_usuario';
+    try {
+      const p = new ClaudeCodeProvider();
+      const { id } = await p.iniciarSessao(opcoes({ negarGithub: { comProcesso: false }, ghLeitura: GH }));
+      for await (const _ of p.enviar(id, 'oi')) void _;
+      const o = chamadas[0]!;
+      const sinal = new AbortController().signal;
+      const gancho = o.hooks!.PreToolUse![0]!.hooks[0]!;
+      const d = (await gancho({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/b/gh-daemon/hosts.yml' } } as never, undefined, { signal: sinal })) as {
+        hookSpecificOutput?: { permissionDecision?: string };
+      };
+      expect(d.hookSpecificOutput?.permissionDecision).toBe('deny');
+      const r = (await o.canUseTool!('Bash', { command: 'gh auth token' }, { signal: sinal, toolUseID: 't1' } as never)) as PermissionResult;
+      expect(r.behavior).toBe('deny');
+      expect(o.env).not.toHaveProperty('GH_TOKEN');
+      expect(o.env).toMatchObject({ GH_CONFIG_DIR: '/b/gh-vazio', BAYEUX_GH_SESSAO: 'tk', BAYEUX_GH_URL: 'http://127.0.0.1:1' });
+    } finally {
+      delete process.env.GH_TOKEN;
+    }
+  });
+
+  it('FakeProvider: mesmo ambiente e mesma negação da credencial', async () => {
+    const p = new FakeProvider({ inicial: [{ tipo: 'permissao', comando: 'cat /b/gh-daemon/hosts.yml' }], seguinte: [] });
+    const { id } = await p.iniciarSessao(opcoes({ modo: 'auto', negarGithub: { comProcesso: false }, ghLeitura: GH }));
+    const eventos: EventoAgente[] = [];
+    for await (const e of p.enviar(id, 'x')) eventos.push(e);
+    const fins = eventos.filter((e): e is Extract<EventoAgente, { tipo: 'ferramenta-fim' }> => e.tipo === 'ferramenta-fim');
+    expect(fins).toHaveLength(1);
+    expect(fins[0]).toMatchObject({ erro: true });
+    expect(p.ambientesRecebidos.at(-1)).toMatchObject({ GH_CONFIG_DIR: '/b/gh-vazio', BAYEUX_GH_SESSAO: 'tk' });
   });
 });
 
