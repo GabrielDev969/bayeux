@@ -74,6 +74,10 @@ const ACAO = /<acao\s+tipo="([a-z_]+)"\s*>([\s\S]*?)<\/acao>/g;
 const RASCUNHO = /<rascunho>([\s\S]*?)<\/rascunho>/g;
 /** "Sim" digitado e exato: roda sem a classificação por IA (D-027). */
 const SIM_EXATO = new Set(['sim', 'confirmo', 'pode']);
+
+/** A pergunta que o daemon põe no fim da resposta para o cartão; só ela, repetida, mantém o cartão perguntado. */
+const perguntaDoCartao = (tipo: TipoAcaoBay): string =>
+  tipo === 'criar_tarefa' ? 'Posso criar?' : tipo === 'responder_pergunta' ? 'Respondo assim?' : 'Posso seguir?';
 const CONFIRMAR = /<(confirmar|descartar)\s+n="(\d+)"\s*\/?>(?:<\/\1>)?/g;
 const CODIGO = /\bT-\d{3,}\b/g;
 const EM_ANDAMENTO: StatusTarefa[] = ['estudando', 'trabalhando', 'revisando', 'testando'];
@@ -184,6 +188,9 @@ export class BayService {
         ehConfirmacao(corpo.texto) &&
         dentroDoPrazo(ultimaPergunta, new Date(), corpo.porVoz) &&
         !(corpo.porVoz && ehFantasma(corpo.texto));
+      const exato = !corpo.porVoz && SIM_EXATO.has(normalizarFala(corpo.texto));
+      // Custo das classificações, somado ao da conversa.
+      let custoClassificacao = 0;
       const classificacoes = new Map<number, ClassificacaoFrase>();
       const classificar = async (a: AcaoBay): Promise<ClassificacaoFrase> => {
         const ja = classificacoes.get(a.n);
@@ -198,17 +205,17 @@ export class BayService {
           pergunta: ultimaPergunta!.texto,
           cartao: a.titulo,
           frase: corpo.texto,
+          aoGastar: (usd) => (custoClassificacao += usd),
         });
         classificacoes.set(a.n, c);
         return c;
       };
       if (esperando.length === 1 && passaNaTrava) {
         const a = esperando[0]!;
-        const exato = !corpo.porVoz && SIM_EXATO.has(normalizarFala(corpo.texto));
         if (exato || (await classificar(a)) === 'confirma') {
           await this.executarAcao(id, conversa, a, por);
           conversa.mensagens.push({ papel: 'bay', texto: this.depoisDeFazer(a), acoes: [a.n], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
-          this.gravar(this.linha(id), conversa, 0);
+          this.gravar(this.linha(id), conversa, custoClassificacao);
           return this.obter(id);
         }
       }
@@ -255,7 +262,7 @@ export class BayService {
         });
       } catch (erro) {
         conversa.mensagens.push({ papel: 'erro', texto: `Não consegui falar com a IA: ${(erro as Error).message}`, acoes: [], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
-        this.gravar(this.linha(id), conversa, erro instanceof ErroMotor ? erro.custo : 0);
+        this.gravar(this.linha(id), conversa, custoClassificacao + (erro instanceof ErroMotor ? erro.custo : 0));
         return this.obter(id);
       }
       const leitura = r.itens[0]!;
@@ -284,8 +291,8 @@ export class BayService {
         const a = conversa.acoes[n];
         if (!a || !this.confirmavel(a)) continue;
         // A IA sozinha não confirma: vale só para ação da última pergunta, com um "sim" claro do usuário e,
-        // por voz, com a classificação dizendo `confirma`.
-        if (ultimaPergunta?.pergunta.includes(n) && passaNaTrava && (!corpo.porVoz || (await classificar(a)) === 'confirma')) {
+        // fora do "sim" digitado exato, com a classificação dizendo `confirma` (a mesma da trava acima).
+        if (ultimaPergunta?.pergunta.includes(n) && passaNaTrava && (exato || (await classificar(a)) === 'confirma')) {
           await this.executarAcao(id, conversa, a, por);
           daMensagem.push(n);
           extras.push(this.depoisDeFazer(a));
@@ -302,18 +309,23 @@ export class BayService {
       }
       texto = [texto || (novas.length ? 'Preparei.' : '…'), ...extras].join(' ').trim();
       if (novas.length && !terminaPerguntando(texto)) {
-        const so = novas.length === 1 ? novas[0]!.tipo : null;
-        texto = `${texto} ${so === 'criar_tarefa' ? 'Posso criar?' : so === 'responder_pergunta' ? 'Respondo assim?' : 'Posso seguir?'}`;
+        texto = `${texto} ${novas.length === 1 ? perguntaDoCartao(novas[0]!.tipo) : 'Posso seguir?'}`;
       }
 
-      // A pergunta vale para os cartões novos; sem novos, voltar a perguntar mantém os da pergunta anterior.
+      // A pergunta vale para os cartões novos. Sem novos, o cartão da pergunta anterior só continua perguntado
+      // se a resposta voltar a perguntar por ele, com a pergunta dele no fim ("Posso criar?"): uma resposta
+      // sobre outro assunto que termina em "?" ("Quer que eu leia a primeira?") não deixa um "isso" rodá-lo.
+      const fim = normalizarFala(texto);
       const pergunta = novas.length
         ? novas.map((a) => a.n)
         : terminaPerguntando(texto)
-          ? (anterior?.papel === 'bay' ? anterior.pergunta : []).filter((n) => conversa.acoes[n] && this.confirmavel(conversa.acoes[n]!))
+          ? (anterior?.papel === 'bay' ? anterior.pergunta : []).filter((n) => {
+              const a = conversa.acoes[n];
+              return a && this.confirmavel(a) && fim.endsWith(normalizarFala(perguntaDoCartao(a.tipo)));
+            })
           : [];
       conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, campo: null, aviso: null, porVoz: false, em: agora() });
-      this.gravar(this.linha(id), conversa, r.custo);
+      this.gravar(this.linha(id), conversa, r.custo + custoClassificacao);
       return this.obter(id);
     });
   }
@@ -1044,7 +1056,7 @@ Avisos e agentes esperando:
 - Entrega para revisão: aprovar (commit, push e PR) é no app, vendo o diff; ofereça abrir a tarefa (abrir) ou devolver com ajustes (negar com motivo).
 
 Confirmar e descartar:
-- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo.
+- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo. Para voltar a perguntar por um cartão que já está esperando, termine com a pergunta dele: "Posso criar?" (criar_tarefa), "Respondo assim?" (responder_pergunta) ou "Posso seguir?" (as outras); outra pergunta no fim vale como assunto novo, e o cartão fica só no botão.
 - Antes de iniciar ou continuar uma tarefa, diga a estimativa de custo do cartão na pergunta.
 - No histórico, "[ação #N ...: feita/falhou/cancelada]" diz o que aconteceu.
 

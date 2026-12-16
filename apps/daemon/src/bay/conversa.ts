@@ -12,13 +12,19 @@ export function normalizarFala(texto: string): string {
     .trim();
 }
 
-const SIM = /\b(sim|pode|podes|confirma|confirmo|confirmado|cria|crie|manda|mande|isso|beleza|blz|ok|okay|faz|faca|vai|bora|inicia|inicie|comeca|comece|continua|continue|pausa|pause|interrompe|grava|grave|responde|claro|fechado|perfeito|certo|positivo|exato|demorou)\b/;
-const NAO = /\b(nao|espera|espere|calma|perai|pera|cancela|cancele|muda|mude|arruma|arrume|troca|troque|corrige|corrija|ajusta|ajuste|antes|mas|porem|so que|errado|nunca|negativo)\b/;
+const SIM = /\b(sim|pode|podes|confirma|confirmo|confirmado|cria|crie|manda|mande|isso|beleza|blz|ok|okay|faz|faca|vai|bora|inicia|inicie|comeca|comece|continua|continue|pausa|pause|interrompe|grava|grave|responde|criar|importar|enviar|iniciar|comecar|mover|gravar|mandar|confirmar|claro|fechado|perfeito|certo|positivo|exato|demorou)\b/;
+const NAO = /\b(nao|espera|espere|calma|perai|pera|cancela|cancele|muda|mude|arruma|arrume|troca|troque|corrige|corrija|ajusta|ajuste|antes|mas|porem|so que|errado|nunca|negativo|parar|pare|depois|amanha|mais tarde)\b/;
 const MAX_PALAVRAS = 12;
-/** Pergunta nunca é confirmação: "O que é isso?" tem "isso", mas não é um sim (com ou sem "?"). */
-const PERGUNTA = /\b(o que|que|qual|quais|como|por que|porque|pq|quando|onde|quem|quanto|quanta|quantos|quantas|sera)\b/;
-/** "É isso" e "é o quê" no fim soam como pergunta ("e isso", "isso aí é o quê"): o "é" some na normalização. */
-const PERGUNTA_NO_FIM = /(^|\s)e (isso|o que)$/;
+/**
+ * Pergunta nunca é confirmação: "O que é isso?" tem "isso", mas não é um sim (com ou sem "?"). Também
+ * "pode ser isso", "isso aqui", "isso é sério", "isso serve", "vai saber", "isso ou aquilo".
+ */
+const PERGUNTA = /\b(o que|que|qual|quais|como|por que|porque|pq|quando|onde|quem|quanto|quanta|quantos|quantas|sera|serio|seria|serve|ou|isso aqui|vai saber)\b|\bpode ser \S/;
+/**
+ * Frase que começa ou termina em "e"/"é" soa como pergunta ("e isso aí", "isso é", "isso aqui é", "isso aí é o
+ * quê"): o "é" vira "e" na normalização.
+ */
+const PERGUNTA_NAS_PONTAS = /^e\s|(^|\s)e$|(^|\s)e (isso|o que)( ai| aqui)?$/;
 /** "Isso" e "pode" sozinhos são fracos ("isso eu vejo depois", "pode ser amanhã"): só valem em frase curta. */
 const FRACOS = new Set(['isso', 'pode']);
 const MAX_PALAVRAS_FRACO = 3;
@@ -32,7 +38,7 @@ export function ehConfirmacao(texto: string): boolean {
   const t = normalizarFala(texto);
   const palavras = t.split(' ');
   if (!t || palavras.length > MAX_PALAVRAS || texto.includes('?')) return false;
-  if (!SIM.test(t) || NAO.test(t) || PERGUNTA.test(t) || PERGUNTA_NO_FIM.test(t)) return false;
+  if (!SIM.test(t) || NAO.test(t) || PERGUNTA.test(t) || PERGUNTA_NAS_PONTAS.test(t)) return false;
   const fortes = [...t.matchAll(new RegExp(SIM.source, 'g'))].some((m) => !FRACOS.has(m[1]!));
   return fortes || palavras.length <= MAX_PALAVRAS_FRACO;
 }

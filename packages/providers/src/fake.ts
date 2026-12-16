@@ -1034,7 +1034,6 @@ function respostaAoAgente(prompt: string, pedido: string): string | null {
   return pergunta ? acao({ tipo: 'escolha', respostas: { [pergunta]: opcao } }, `"${opcao}"`) : null;
 }
 
-/** Análise da importação (v0.12): `wave-*` → workspace, `graphify` → biblioteca, o resto → workspace. */
 /**
  * Classificação simulada da frase dita depois de uma pergunta do Bay (v0.15): determinística, pela frase
  * entre `<frase>`. Pergunta vem antes de tudo ("o que é isso" nunca confirma).
@@ -1049,6 +1048,7 @@ export function respostaDaConfirmacao(opts: OpcoesResumo): string {
   return 'outro';
 }
 
+/** Análise da importação (v0.12): `wave-*` → workspace, `graphify` → biblioteca, o resto → workspace. */
 export function respostaDaImportacao(opts: OpcoesResumo): string {
   const itens = [...opts.prompt.matchAll(/<item id="([^"]+)" tipo="[^"]+" nome="([^"]*)">/g)].map(([, id, nome]) => {
     const biblioteca = nome === 'graphify';

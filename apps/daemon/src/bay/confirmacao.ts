@@ -1,6 +1,6 @@
 import { ClassificacaoFrase, type MensagemBay } from '@bayeux/core';
 import type { AIProvider, AmbienteConta } from '@bayeux/providers';
-import { conversarComIa } from '../assistente/motor';
+import { conversarComIa, ErroMotor } from '../assistente/motor';
 import type { UsoService } from '../uso/uso.service';
 
 /** Por voz, o "sim" só vale até 60 s depois da pergunta (D-027). Digitado não tem prazo. */
@@ -43,6 +43,8 @@ export async function classificarFrase(p: {
   pergunta: string;
   cartao: string;
   frase: string;
+  /** Recebe o custo da chamada (somado ao da conversa), mesmo quando ela falha. */
+  aoGastar?: (usd: number) => void;
 }): Promise<ClassificacaoFrase> {
   const prompt = [
     `<pergunta>\n${neutralizar(p.pergunta)}\n</pergunta>`,
@@ -63,10 +65,12 @@ export async function classificarFrase(p: {
       ler: async () => [],
       erros: () => null,
     });
+    p.aoGastar?.(r.custo);
     const palavra = r.texto.trim().toLowerCase().replace(/[.!\s]+$/, '');
     const lida = ClassificacaoFrase.safeParse(palavra);
     return lida.success ? lida.data : 'outro';
-  } catch {
+  } catch (erro) {
+    if (erro instanceof ErroMotor && erro.custo) p.aoGastar?.(erro.custo);
     return 'outro';
   }
 }

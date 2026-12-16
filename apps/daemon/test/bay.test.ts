@@ -344,6 +344,41 @@ passos:
       expect(classificacoes(c)).toHaveLength(0);
     });
 
+    it('resposta do Bay sobre outro assunto, terminando em "?", não deixa o cartão perguntado', async () => {
+      const c = await comCartao();
+      // Voltar a perguntar pelo cartão, com a pergunta dele no fim, mantém o cartão perguntado.
+      c.fake.respostaResumo = () => 'A tarefa é a de exportar a lista. Posso criar?';
+      let r = await c.falar('e a tarefa?');
+      expect(r.mensagens.at(-1)!.pergunta).toEqual([0]);
+      // Outro assunto terminando em "?": o cartão sai da pergunta, e nem "isso" falado nem "sim" digitado o rodam.
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'confirma' : 'Temos duas tarefas na fila. Quer que eu leia a primeira?');
+      r = await c.falar('o que tem na fila?');
+      expect(r.mensagens.at(-1)!.pergunta).toEqual([]);
+      r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      r = await c.falar('sim');
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(0);
+    });
+
+    it('digitado e não exato, o <confirmar> da IA também precisa da classificação confirma', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'pergunta' : 'Feito! <confirmar n="0"/>');
+      const r = await c.falar('Isso.');
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(1);
+      expect(r.mensagens.at(-1)!.texto).toMatch(/Ainda não fiz/);
+    });
+
+    it('o custo da classificação entra no custo da conversa', async () => {
+      const c = await comCartao();
+      const antes = (await c.http.get(c.base).set(c.amb.auth).expect(200)).body.custoUsd as number;
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'confirma' : '');
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('feita');
+      expect(r.custoUsd).toBeCloseTo(antes + 0.001, 6);
+    });
+
     it('"sim" digitado e exato roda sem chamar a classificação', async () => {
       const c = await comCartao();
       const antes = c.fake.resumos.length;
