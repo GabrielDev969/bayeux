@@ -46,14 +46,25 @@ import { TarefasService } from '../tarefas/tarefas.service';
 import { diffLinhas } from '@bayeux/library';
 import { ProcessoService } from '../processo/processo.service';
 import { IssuesService } from '../git/issues.service';
+import { ProjetosService } from '../projetos/projetos.service';
+import { WorkspacesService } from '../workspaces/workspaces.service';
 import { BoardService } from '../quadros/board.service';
 import { EnvioService } from '../quadros/envio.service';
 import { IssuesNovasService } from '../quadros/issues-novas.service';
 import { QuadrosService } from '../quadros/quadros.service';
 import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
-import type { ContextoAcao } from './acoes/contexto';
+import type { ContextoAcao, PerguntaDoCartao } from './acoes/contexto';
 import { ehAcaoGithub, ehDadosGithub, executarAcaoGithub, FALTA_LINK_DO_BOARD, perguntaGithub, validarAcaoGithub } from './acoes/github';
+import {
+  campoWorkspace,
+  ehAcaoDemorada,
+  ehAcaoWorkspace,
+  ehDadosWorkspace,
+  executarAcaoWorkspace,
+  perguntaWorkspace,
+  validarAcaoWorkspace,
+} from './acoes/workspace';
 import { RECUSA_SEGREDO, validarAnexo } from './anexo';
 import { errosDaResposta, perguntaPorExtenso, type AvisoBay } from './avisos';
 import { BayContextoService } from './bay-contexto.service';
@@ -138,16 +149,30 @@ export class BayService {
     private readonly issues: IssuesService,
     private readonly board: BoardService,
     private readonly issuesNovas: IssuesNovasService,
+    private readonly workspaces: WorkspacesService,
+    private readonly projetosService: ProjetosService,
   ) {}
 
   /** A pergunta com os números da prévia, do grupo da ação (`null` = o grupo não pergunta com números). */
-  private perguntaComNumeros(a: AcaoBay, porVoz: boolean): { pergunta: string; numero: number } | null {
-    return ehAcaoGithub(a.tipo) ? perguntaGithub(this.contextoAcao(porVoz), a) : null;
+  private perguntaComNumeros(a: AcaoBay, porVoz: boolean): PerguntaDoCartao | null {
+    if (ehAcaoGithub(a.tipo)) return perguntaGithub(this.contextoAcao(porVoz), a);
+    if (ehAcaoWorkspace(a.tipo)) return perguntaWorkspace(this.contextoAcao(porVoz), a);
+    return null;
   }
 
   /** O que as ações de `acoes/` recebem: os services das telas e se o usuário falou por voz. */
   private contextoAcao(porVoz: boolean): ContextoAcao {
-    return { banco: this.banco, issues: this.issues, board: this.board, issuesNovas: this.issuesNovas, quadros: this.quadros, porVoz };
+    return {
+      banco: this.banco,
+      issues: this.issues,
+      board: this.board,
+      issuesNovas: this.issuesNovas,
+      quadros: this.quadros,
+      workspaces: this.workspaces,
+      projetos: this.projetosService,
+      eventos: this.eventos,
+      porVoz,
+    };
   }
 
   private readonly fila = new FilaPorChave();
@@ -358,7 +383,9 @@ export class BayService {
         // Antes de importar ou dispensar, a pergunta diz quantas (a IA não sabe antes da prévia): cada grupo de
         // ações monta a sua pergunta a partir dos dados do cartão.
         const comNumeros = this.perguntaComNumeros(a, porVozDe(conversa));
-        if (comNumeros && !new RegExp(`\\b${comNumeros.numero}\\b`).test([texto, ...extras].join(' '))) extras.push(comNumeros.pergunta);
+        const dito = [texto, ...extras].join(' ');
+        const jaPerguntou = comNumeros && ('numero' in comNumeros ? new RegExp(`\\b${comNumeros.numero}\\b`).test(dito) : dito.includes(comNumeros.contem));
+        if (comNumeros && !jaPerguntou) extras.push(comNumeros.pergunta);
       }
       // A pergunta vale para os cartões novos. Sem novos, só os que a IA volta a perguntar com
       // `<perguntar n="N"/>` (pendentes e confirmáveis); uma resposta sobre outro assunto que termina em "?"
@@ -373,7 +400,12 @@ export class BayService {
       const pergunta = perguntadas.map((a) => a.n);
       // Importar sem board falha só pelo link: o daemon mostra o campo mesmo se a IA não o pediu.
       const semLink = leitura.acoes.some((a) => a.tipo === 'importar_issues' && a.erros.some((e) => e.startsWith(FALTA_LINK_DO_BOARD)));
-      const campo = leitura.campo ?? (semLink ? { tipo: 'link' as const, para: 'importar_issues' as const, rotulo: 'Link do board (GitHub Project)' } : null);
+      // Idem para abrir um projeto numa pasta que não existe: o campo de pasta.
+      const campo =
+        leitura.campo ??
+        (semLink ? { tipo: 'link' as const, para: 'importar_issues' as const, rotulo: 'Link do board (GitHub Project)' } : null) ??
+        leitura.acoes.map(campoWorkspace).find((c) => c !== null) ??
+        null;
       conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, campo, aviso: null, porVoz: false, em: agora() });
       this.gravar(this.linha(id), conversa, r.custo + custoClassificacao);
       return this.obter(id);
@@ -616,6 +648,11 @@ export class BayService {
 
   /** Roda a ação uma vez e guarda o resultado (feita ou falhou) e quem confirmou. */
   private async executarAcao(id: string, conversa: ConversaBay, acao: AcaoBay, por: AcaoBay['confirmadaPor']): Promise<void> {
+    // Ação que clona (demora): o cartão mostra que está rodando; o resultado chega pelo mesmo evento.
+    if (ehAcaoDemorada(acao)) {
+      acao.estado = 'rodando';
+      this.eventos.emitir({ tipo: 'bay.acao', conversaId: id, acao: { ...acao } });
+    }
     try {
       acao.resultado = await this.executar(acao, porVozDe(conversa));
       acao.estado = 'feita';
@@ -694,12 +731,9 @@ export class BayService {
   private async validar(a: AcaoBay, d: DadosAcaoBay, porVoz: boolean): Promise<AcaoBay> {
     if (d.tipo === 'abrir') return this.validarAbrir(a, d);
     if (ehDadosGithub(d)) return validarAcaoGithub(this.contextoAcao(porVoz), a, d);
-    // Ações da v0.15 ainda sem service ligado (Tasks 8–10): falham na validação e nada roda.
-    if (
-      d.tipo === 'criar_workspace' || d.tipo === 'adicionar_repositorio' ||
-      d.tipo === 'abrir_projeto' || d.tipo === 'importar_skills' || d.tipo === 'gerar_instrucoes' ||
-      d.tipo === 'reindexar_grafo' || d.tipo === 'mover_coluna'
-    ) {
+    if (ehDadosWorkspace(d)) return validarAcaoWorkspace(this.contextoAcao(porVoz), a, d);
+    // Ações da v0.15 ainda sem service ligado (Tasks 9–10): falham na validação e nada roda.
+    if (d.tipo === 'importar_skills' || d.tipo === 'gerar_instrucoes' || d.tipo === 'reindexar_grafo' || d.tipo === 'mover_coluna') {
       return { ...a, titulo: ROTULO_ACAO_BAY[d.tipo], erros: ['Ainda não sei fazer isso.'] };
     }
     const projeto = this.banco.select().from(projetos).where(eq(projetos.id, d.projeto)).get();
@@ -914,6 +948,7 @@ export class BayService {
 
   private async executar(acao: AcaoBay, porVoz: boolean): Promise<string> {
     if (ehAcaoGithub(acao.tipo)) return executarAcaoGithub(this.contextoAcao(porVoz), acao);
+    if (ehAcaoWorkspace(acao.tipo)) return executarAcaoWorkspace(this.contextoAcao(porVoz), acao);
     const d = DadosAcaoBay.parse({ ...acao.dados, tipo: acao.tipo });
     const projetoId = acao.projetoId!;
     switch (d.tipo) {
@@ -1145,6 +1180,9 @@ Ações (o "projeto" é o id que aparece em "(projeto: ...)"; a "tarefa" é o c�
 - ligar_board (liga um GitHub Project ao projeto ou workspace, sem configurar; o cartão mostra o Project e as colunas): {"projeto": "...", "link": "link do Project"}. Sem o link, peça com <campo tipo="link" para="ligar_board" rotulo="Link do board"/>. Configurar (papéis das colunas, destinos e campos) é na seção Board: depois de ligar, ofereça abrir "board".
 - importar_issues_novas (as issues novas atribuídas ao usuário no board, as do aviso): {"projeto": "...", "todas": true} ou {"projeto": "...", "itens": [{"repo": "dono/repo", "numero": 12}]}, "quadroId" opcional.
 - dispensar_issues_novas (esconde issues novas; não voltam a aparecer): {"projeto": "...", "itens": [{"repo": "dono/repo", "numero": 12}]}, "quadroId" opcional.
+- criar_workspace (cria o workspace numa pasta nova ou vazia, fora de um repositório git, e clona os repositórios do GitHub um por vez; o cartão mostra a pasta e os repositórios): {"nome": "Painel Wave", "pasta": "caminho absoluto da raiz do workspace", "repositorios": ["https://github.com/dono/repo"]}. Só links https do GitHub; sem links, o workspace nasce vazio. Sem a pasta, peça com <campo tipo="pasta" para="criar_workspace" rotulo="Pasta do workspace"/>; para cada link, peça com <campo tipo="link" para="criar_workspace" rotulo="Link do repositório"/> ou deixe o usuário colar vários na caixa. Um clone que falha não desfaz os outros: o resultado diz qual falhou.
+- adicionar_repositorio (adiciona um repositório a um workspace, clonando o link do GitHub ou usando uma pasta local, que fica onde está): {"projeto": "id do workspace", "link": "https://github.com/dono/repo"} ou {"projeto": "id do workspace", "caminho": "pasta do repositório git"}, "papel" opcional (infra|backend|frontend|outro). Só um dos dois, link ou caminho.
+- abrir_projeto (abre uma pasta como projeto; a pasta de um workspace abre o workspace): {"caminho": "pasta que existe"}; para criar um projeto novo: {"caminho": "pasta onde criar", "criar": {"nome": "nome da pasta nova"}}. Sem a pasta, peça com <campo tipo="pasta" para="abrir_projeto" rotulo="Pasta do projeto"/>. Se já está aberto, nada muda.
 - abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destinos tarefa e enviar_tarefa)", "aba": "pedido|historico (só no destino tarefa, opcional)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "board" abre a seção Board da visão geral do projeto ou workspace (ligar o GitHub Project); "enviar_tarefa" abre a tarefa já com o "Enviar ao GitHub" aberto; "importar_skills" abre a importação de skills e regras; "processo" abre o Processo de entrega da visão geral do projeto ou workspace; "issues_novas" abre as Tarefas, onde fica o aviso das issues novas para o usuário; "tarefa" com "aba" abre direto "Conversar sobre o pedido" (pedido) ou o "Histórico do pedido" (historico). Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
 
 ${GUIA_DO_BAYEUX}${comFormato ? `\n\n${formatoEquipeEAgente()}` : ''}`;

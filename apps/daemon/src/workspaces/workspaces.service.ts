@@ -122,23 +122,25 @@ export class WorkspacesService {
     private readonly github: GithubService,
   ) {}
 
-  /** Cria o workspace na pasta (vazia ou nova) e o abre. */
-  async criar(c: CriarWorkspace): Promise<ProjetoDetalhe> {
-    if (!c.pasta.trim())
+  /**
+   * Confere a pasta de um workspace novo sem gravar nada: recusa tudo o que `criar` recusaria antes de criar a
+   * pasta (o Bay usa no cartão, antes do sim). Devolve o caminho absoluto e se a pasta já existe.
+   */
+  async conferirPastaNova(pasta: string): Promise<{ absoluta: string; existe: boolean }> {
+    if (!pasta.trim())
       throw new BadRequestException({ mensagem: 'Informe a pasta do workspace.' });
-    const absoluta = resolve(c.pasta);
-    // Tudo é conferido antes de criar a pasta: uma raiz recusada não deixa pasta para trás.
+    const absoluta = resolve(pasta);
     let existente = absoluta;
     while (!existsSync(existente) && dirname(existente) !== existente)
       existente = dirname(existente);
     const real = await realpath(existente);
     if (existente !== absoluta && !(await stat(real)).isDirectory())
       throw new BadRequestException({
-        mensagem: `Não dá para criar ${c.pasta}: ${existente} é um arquivo, não uma pasta.`,
+        mensagem: `Não dá para criar ${pasta}: ${existente} é um arquivo, não uma pasta.`,
       });
     if (existente === absoluta) {
       if (!(await stat(real)).isDirectory())
-        throw new BadRequestException({ mensagem: `${c.pasta} não é uma pasta.` });
+        throw new BadRequestException({ mensagem: `${pasta} não é uma pasta.` });
       if (existsSync(join(real, ARQUIVO_WORKSPACE)))
         throw new ConflictException({
           mensagem: 'Esta pasta já é um workspace. Abra-a pela lista de projetos.',
@@ -153,6 +155,13 @@ export class WorkspacesService {
     }
     if (existente === absoluta && this.registrado(real))
       throw new ConflictException({ mensagem: 'Esta pasta já está aberta como projeto.' });
+    return { absoluta, existe: existente === absoluta };
+  }
+
+  /** Cria o workspace na pasta (vazia ou nova) e o abre. */
+  async criar(c: CriarWorkspace): Promise<ProjetoDetalhe> {
+    // Tudo é conferido antes de criar a pasta: uma raiz recusada não deixa pasta para trás.
+    const { absoluta } = await this.conferirPastaNova(c.pasta);
     const criada = await mkdir(absoluta, { recursive: true }).catch(
       (erro: NodeJS.ErrnoException) => {
         throw new BadRequestException({
@@ -218,12 +227,11 @@ export class WorkspacesService {
     return this.detalhe(linha);
   }
 
-  /** Adiciona um repositório git local ao workspace (a pasta fica onde está e não recebe nada). */
-  async adicionarLocal(
-    id: string,
-    caminho: string,
-    repoIdReservado?: string,
-  ): Promise<RepositorioDoWorkspace> {
+  /**
+   * Confere um repositório local para o workspace sem gravar nada (o Bay usa no cartão, antes do sim): a pasta
+   * de um repositório git, fora das pastas do Bayeux, sem conter o workspace e ainda fora dele. Devolve a pasta real.
+   */
+  async conferirLocal(id: string, caminho: string): Promise<string> {
     const ws = this.workspace(id);
     const pasta = await pastaExistente(caminho);
     if ((await raizDoRepositorio(pasta)) !== pasta)
@@ -239,6 +247,19 @@ export class WorkspacesService {
       throw new BadRequestException({
         mensagem: `A pasta ${relativa.split(sep)[0]} do workspace é do Bayeux (tarefas e dados): ela não pode ser um repositório. Mova o repositório para outra pasta.`,
       });
+    if (this.filhos(ws.id).some((f) => f.caminho === pasta))
+      throw new ConflictException({ mensagem: 'Este repositório já está no workspace.' });
+    return pasta;
+  }
+
+  /** Adiciona um repositório git local ao workspace (a pasta fica onde está e não recebe nada). */
+  async adicionarLocal(
+    id: string,
+    caminho: string,
+    repoIdReservado?: string,
+  ): Promise<RepositorioDoWorkspace> {
+    const ws = this.workspace(id);
+    const pasta = await this.conferirLocal(ws.id, caminho);
     return this.emFila(ws.id, async () => {
       const filhos = this.filhos(ws.id);
       if (filhos.some((f) => f.caminho === pasta))

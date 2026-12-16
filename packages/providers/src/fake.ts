@@ -1117,6 +1117,12 @@ export function respostaDoBay(opts: OpcoesResumo): string {
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
   const projetos = [...resumo.matchAll(/^## Projeto (.+) \(projeto: ([0-9a-f-]{36})\)$/gm)].map((m) => ({ nome: m[1]!, id: m[2]!, inicio: m.index }));
   const projeto = projetos.find((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())) ?? projetos[0];
+  // Abrir uma pasta (v0.15): não precisa de projeto aberto; sem a pasta, pede pelo seletor.
+  if (/abr[ea] a pasta/i.test(pedido)) {
+    const pasta = /<anexo tipo="pasta">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1];
+    if (!pasta) return 'Qual pasta?\n\n<campo tipo="pasta" para="abrir_projeto" rotulo="Pasta do projeto"/>';
+    return `Abro essa pasta como projeto.\n\n<acao tipo="abrir_projeto">${JSON.stringify({ caminho: pasta })}</acao>`;
+  }
   if (!projeto) return 'Você ainda não tem projetos abertos no Bayeux.';
   const fim = projetos.find((p) => p.inicio > projeto.inicio)?.inicio ?? resumo.length;
   const trecho = resumo.slice(projeto.inicio, fim);

@@ -3,7 +3,7 @@ import { DadosAcaoBay, type AcaoBay, type QuadroBoard, type TarefaDetalhe } from
 import { SEM_REMOTO_GITHUB } from '../../git/issues.service';
 import { JA_LIGADO } from '../../quadros/board.service';
 import { FORA_DAS_ISSUES_NOVAS } from '../../quadros/issues-novas.service';
-import { buscarProjetoDaAcao, comProjeto, type ContextoAcao } from './contexto';
+import { buscarProjetoDaAcao, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './contexto';
 
 /**
  * Ações de GitHub do Bay (v0.15): importar issues, ligar o board e as issues novas. Validar monta a prévia
@@ -31,7 +31,6 @@ const chave = (i: Item) => `${i.repo.toLowerCase()}#${i.numero}`;
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const numeros = (lista: Item[]) => lista.map((i) => `#${i.numero}`).join(', ');
 const item = (i: Item): Item => ({ repo: i.repo, numero: i.numero });
-const mensagemDe = (erro: unknown): string => (erro as { response?: { mensagem?: string } }).response?.mensagem ?? (erro as Error).message;
 function lotes<T>(lista: T[]): T[][] {
   const r: T[][] = [];
   for (let i = 0; i < lista.length; i += LOTE) r.push(lista.slice(i, i + LOTE));
@@ -47,7 +46,7 @@ const titulos = <T extends Item & { titulo: string }>(lista: T[], extra: (i: T) 
  * Pergunta com os números da prévia ("Importo 7 issues de Ready para o PainelWave?"): o daemon a põe na resposta
  * quando o texto da IA não traz `numero` (ela não sabe quantas são antes da prévia). `null` para os outros tipos.
  */
-export function perguntaGithub(ctx: ContextoAcao, a: AcaoBay): { pergunta: string; numero: number } | null {
+export function perguntaGithub(ctx: ContextoAcao, a: AcaoBay): PerguntaDoCartao | null {
   if (a.erros.length || !a.projetoId) return null;
   const r = DadosAcaoBay.safeParse({ ...a.dados, tipo: a.tipo });
   const nome = buscarProjetoDaAcao(ctx, a.projetoId)?.nome;

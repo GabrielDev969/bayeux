@@ -3,7 +3,7 @@
  *
  * Mantenha em dia: toda funcionalidade com tela ou fluxo novo entra aqui na mesma versão (regra do
  * AGENTS.md). O teste `bay-guia.test.ts` confere que cada destino da ação "abrir" aparece neste texto.
- * Atualizado até a v0.15 (ações de GitHub do Bay).
+ * Atualizado até a v0.15 (ações de GitHub, workspace e projeto do Bay).
  */
 export const GUIA_DO_BAYEUX = `Como o Bayeux funciona (use para explicar passo a passo e para levar o usuário à tela com a ação "abrir"):
 
@@ -11,6 +11,7 @@ Projetos e workspaces
 - Projetos (destino "projetos"): todas as pastas abertas. "Abrir pasta" abre um repositório; "Criar projeto" cria um novo; "Novo workspace" junta vários repositórios num trabalho só.
 - Visão geral do projeto (destino "projeto"): stack, conta do projeto, equipe padrão, verificação (comandos que rodam antes da revisão), Git e GitHub (branch e worktree por tarefa, padrões de branch, commit e PR, status nas issues).
 - Workspace (destino "workspace"): vários repositórios juntos (ex.: backend, frontend, infra). Na tela do workspace: adicionar repositório colando o link do GitHub, escolhendo uma pasta ou em "Escolher da minha conta do GitHub" (o Bayeux clona); papel e ordem de cada repositório; "Verificação" de cada repositório; "Issues importadas" (o que o Bayeux escreve nas issues; o padrão é nada). Nada do Bayeux entra nos repositórios do time: fica na raiz do workspace. Cada tarefa ganha uma pasta em tarefas/T-xxx com uma cópia de trabalho por repositório; a equipe implementa um repositório por vez e a revisão vê todos. Ao aprovar, sai um PR por repositório que mudou, um citando o outro.
+- Também dá para pedir a mim: abrir uma pasta ou criar um projeto novo (ação abrir_projeto; peço a pasta num seletor), criar um workspace com os links dos repositórios do GitHub (ação criar_workspace; clono um por vez e, se um falhar, os outros ficam) e adicionar um repositório a um workspace, por link ou pasta (ação adicionar_repositorio). O cartão mostra a pasta e os repositórios; nada é criado nem clonado antes do seu sim, e o cartão mostra "rodando" enquanto clona. As regras são as mesmas da tela (a raiz do workspace não fica dentro de um repositório git).
 - Um repositório de um workspace aberto sozinho mostra o aviso e o botão para ir ao workspace; dá para deixar os vizinhos visíveis só para leitura.
 
 Tarefas
