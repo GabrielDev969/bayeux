@@ -606,8 +606,18 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     await viva.rodando;
   }
 
-  /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem. */
+  /** Uma sessão nova por tarefa, com o prompt da tarefa como primeira mensagem (409 se o processo ainda não abriu uma conversa). */
   async iniciar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO, contaEscolhida?: string): Promise<SessaoDetalhe> {
+    const vez = await this.iniciarOuEsperar(projetoId, tarefaId, modo, contaEscolhida);
+    if (!vez) {
+      const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+      throw new ConflictException({ mensagem: `${tarefa.codigo} começou pelo processo de entrega; acompanhe os passos na tarefa.` });
+    }
+    return vez;
+  }
+
+  /** Como `iniciar`, mas `null` quando o processo começou sem abrir conversa (passo esperando as ferramentas das provas). */
+  async iniciarOuEsperar(projetoId: string, tarefaId: string, modo: ModoPermissao = MODO_PADRAO, contaEscolhida?: string): Promise<SessaoDetalhe | null> {
     const projeto = buscarProjeto(this.banco, projetoId);
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
     if (this.linhaDaTarefa(projetoId, tarefaId)) {
@@ -628,9 +638,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       // outro, o agente único começa quando o processo chegar no passo `equipe`.
       const comeco = await this.execucao.comecar(projetoId, tarefaId, { equipe: AGENTE_UNICO, modo, ...(contaEscolhida ? { contaId: contaEscolhida } : {}) });
       if (comeco === 'processo') {
-        const vez = this.detalheDaVez(projetoId, tarefaId);
-        if (!vez) throw new ConflictException({ mensagem: `${tarefa.codigo} começou pelo processo de entrega; acompanhe os passos na tarefa.` });
-        return vez;
+        return this.detalheDaVez(projetoId, tarefaId);
       }
       return await this.iniciarAgenteUnico(projeto, tarefa, modo, contaEscolhida);
     } finally {

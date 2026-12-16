@@ -298,6 +298,14 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     this.pularAte(tarefaId, a, -1, primeiro);
     if (!primeiro) return 'equipe';
     if (primeiro.quem === 'equipe') {
+      // Provas do passo (v0.14): sem a ferramenta, a equipe não começa; o andamento traz o aviso e o "Começar assim mesmo".
+      if (primeiro.provas.some((p) => p !== 'nenhuma')) {
+        const faltam = await this.provasSemFerramenta(projetoId, tarefaId, primeiro);
+        if (faltam.length) {
+          await this.esperarFerramentas(projetoId, tarefaId, primeiro, faltam);
+          return 'processo';
+        }
+      }
       this.iniciarPasso(tarefaId, primeiro.id, 'rodando');
       return 'equipe';
     }
@@ -487,8 +495,11 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     if (this.estadoDe(a, passoId).estado !== 'aguardando-usuario' || (passo.quem !== 'agente' && passo.quem !== 'equipe')) {
       throw new ConflictException({ mensagem: 'Este passo não está esperando as ferramentas das provas.' });
     }
-    const pedidas = passo.provas.filter((p) => p !== 'nenhuma').join(', ');
-    this.tarefas.anotarNoHistorico(projetoId, tarefaId, 'usuario', `Passo ${passo.nome} começou sem a ferramenta das provas (${pedidas}), por escolha do usuário.`);
+    // A tarefa da URL é a do projeto da URL (a nota vai para a tarefa, nunca para outro projeto).
+    if (this.projetoDe(tarefaId) !== projetoId) throw new NotFoundException({ mensagem: 'Tarefa não encontrada.' });
+    const faltam = await this.provasSemFerramenta(projetoId, tarefaId, passo).catch(() => [] as ProvaSemFerramenta[]);
+    const sem = faltam.length ? faltam.map((f) => f.falta).join('; ') : passo.provas.filter((p) => p !== 'nenhuma').join(', ');
+    this.tarefas.anotarNoHistorico(projetoId, tarefaId, 'sistema', `Você começou o passo ${passo.nome} sem ${sem}.`);
     const chave = `${tarefaId}:${passoId}`;
     const revisao = this.revisoesRetidas.get(chave);
     this.revisoesRetidas.delete(chave);

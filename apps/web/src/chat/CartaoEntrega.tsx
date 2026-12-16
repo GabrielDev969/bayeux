@@ -2,7 +2,7 @@
 
 import type { DiffArquivo, ImagemProva, Pergunta } from '@bayeux/core';
 import { Check, ChevronDown, ChevronRight, CircleAlert, FileDiff, RefreshCw, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto } from '@/componentes/ui/campo';
@@ -12,7 +12,7 @@ import { podeAprovar } from '@/git/estado';
 import { AoAprovar, AoAprovarWorkspace, useLeituraDaPrevia } from '@/git/PreviaPublicacao';
 import { cn } from '@/lib/utils';
 import type { Responder } from './CartaoPergunta';
-import { textoDaProva } from './provas';
+import { textoDaProva, urlBlobDaProva } from './provas';
 import { Carregando } from '@/componentes/Carregando';
 
 const ROTULO_SITUACAO = { modificado: 'M', novo: 'A', removido: 'D', renomeado: 'R' } as const;
@@ -94,6 +94,13 @@ function Arquivos({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: stri
 
 const ROTULO_FALTANDO = { prints: 'prints (imagens)', video: 'vídeo', 'saida-testes': 'saída de testes' } as const;
 
+/** Vídeo da prova por `blob:` (revogado ao sair da tela). */
+function VideoProva({ prova, rotulo }: { prova: ImagemProva; rotulo: string }) {
+  const url = useMemo(() => urlBlobDaProva(prova.base64, prova.tipo), [prova]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return <video controls src={url} aria-label={rotulo} className="max-h-72 rounded border border-borda" />;
+}
+
 /** Provas da entrega pelo tipo: imagem (`<img>`), vídeo (`<video controls>`; `.gif` como imagem) e saída de testes (`<pre>`). */
 function Provas({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: string }) {
   const { cliente } = useApp();
@@ -121,7 +128,7 @@ function Provas({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: string
               p.tipo === 'texto' ? (
                 <pre className="max-h-72 overflow-auto rounded border border-borda bg-fundo p-2 font-mono text-[11px] whitespace-pre-wrap text-texto">{textoDaProva(img.base64)}</pre>
               ) : p.tipo === 'video' && img.tipo !== 'image/gif' ? (
-                <video controls src={fonte} aria-label={p.legenda || p.arquivo} className="max-h-72 rounded border border-borda" />
+                <VideoProva prova={img} rotulo={p.legenda || p.arquivo} />
               ) : (
                 <a href={fonte} target="_blank" rel="noreferrer" title="Abrir em tamanho real">
                   <img src={fonte} alt={p.legenda || p.arquivo} className="max-h-72 rounded border border-borda object-contain" />

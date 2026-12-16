@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../src/banco/banco';
 import { projetos } from '../src/banco/schema';
-import { validarProvas } from '../src/agentes/entrega';
-import { ferramentasQueFaltam } from '../src/processo/provas';
+import { lerProva, validarProvas } from '../src/agentes/entrega';
+import { cortarUtf8, ferramentasQueFaltam } from '../src/processo/provas';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 
 /** Provas por passo e conferência das ferramentas (v0.14, Task 7). */
@@ -88,7 +88,7 @@ const roteiroDoPasso = (args: Record<string, unknown> = {}): Roteiros => ({
   },
 });
 
-async function montar(provas: string, opcoes: { verificacao?: boolean; mcpVisto?: string } = {}) {
+async function montar(provas: string, opcoes: { verificacao?: boolean; mcpVisto?: string; passo?: 'agente' | 'equipe' } = {}) {
   const fake = new FakeProvider(roteiroDoPasso());
   const amb = await criarAmbiente({ provedor: fake });
   ambientes.push(amb);
@@ -100,9 +100,8 @@ async function montar(provas: string, opcoes: { verificacao?: boolean; mcpVisto?
     `nome: Com provas
 passos:
   - gravar:
-      quem: agente
-      skill: demo
-      provas: [${provas}]
+      quem: ${opcoes.passo ?? 'agente'}
+${opcoes.passo === 'equipe' ? '' : '      skill: demo\n'}      provas: [${provas}]
   - aprovacao:
       quem: usuario
       acao: aprovar-entrega
@@ -138,15 +137,16 @@ const tarefaDe = async (c: Cenario) => TarefaDetalhe.parse((await c.http.get(c.r
 const sessao = async (c: Cenario) => SessaoDetalhe.parse((await c.http.get(`${c.rota}/sessao`).set(c.amb.auth).expect(200)).body);
 const iniciar = async (c: Cenario) => {
   const r = await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({ equipe: 'agente-unico' });
-  // 409: o primeiro passo ficou esperando as ferramentas e ainda não há conversa para devolver.
-  expect([201, 409], JSON.stringify(r.body)).toContain(r.status);
+  expect(r.status, JSON.stringify(r.body)).toBe(201);
+  return r.body as { sessao: unknown };
 };
 const perguntaEntrega = async (c: Cenario): Promise<Pergunta | undefined> => (await sessao(c)).perguntas.find((p) => p.conteudo.tipo === 'entrega' && p.estado === 'pendente');
 
 describe('passo com provas e sem a ferramenta', () => {
   it('não começa, avisa o que instalar, e "forcar" começa assim mesmo', async () => {
     const c = await montar('video');
-    await iniciar(c);
+    // O primeiro passo espera as ferramentas: 201, sem conversa; o aviso está no andamento.
+    expect((await iniciar(c)).sessao).toBeNull();
     const a = await esperar(async () => {
       const x = await andamento(c);
       return x.passos.find((p) => p.id === 'gravar')!.estado === 'aguardando-usuario' && x;
@@ -171,7 +171,7 @@ describe('passo com provas e sem a ferramenta', () => {
     expect(entrega.conteudo).toMatchObject({ tipo: 'entrega', faltando: ['video'] });
     // O histórico da tarefa registra que o usuário começou sem a ferramenta.
     const historico = (await tarefaDe(c)).historico;
-    expect(historico.some((h) => /sem a ferramenta/i.test(h.motivo ?? '') && h.origem === 'usuario')).toBe(true);
+    expect(historico.some((h) => /^Você começou o passo Gravar sem .*(playwright|chrome)/i.test(h.motivo ?? '') && h.origem === 'sistema')).toBe(true);
   });
 
   it('com o MCP de navegador visto no projeto, o passo começa sem aviso', async () => {
@@ -179,6 +179,43 @@ describe('passo com provas e sem a ferramenta', () => {
     await iniciar(c);
     await esperar(() => perguntaEntrega(c));
     expect((await andamento(c)).passos.find((p) => p.id === 'gravar')!.aviso).toBeNull();
+  });
+});
+
+describe('primeiro passo equipe com provas', () => {
+  it('espera as ferramentas antes de a equipe começar e "forcar" a começa', async () => {
+    const c = await montar('video', { passo: 'equipe' });
+    expect((await iniciar(c)).sessao).toBeNull();
+    const a = await esperar(async () => {
+      const x = await andamento(c);
+      return x.passos.find((p) => p.id === 'gravar')!.estado === 'aguardando-usuario' && x;
+    });
+    expect(a.passos.find((p) => p.id === 'gravar')!.aviso).toMatch(/Começar assim mesmo/);
+    expect(c.fake.opcoesRecebidas).toHaveLength(0);
+    await c.http.post(`${c.rota}/processo/passos/gravar/forcar`).set(c.amb.auth).expect(201);
+    await esperar(() => c.fake.opcoesRecebidas.length > 0);
+  });
+
+  it('a nota do forcar só vale na tarefa do projeto da URL', async () => {
+    const c = await montar('video');
+    await iniciar(c);
+    await c.http.post(`/projetos/00000000-0000-4000-8000-000000000000/tarefas/${c.tarefaId}/processo/passos/gravar/forcar`).set(c.amb.auth).expect(404);
+  });
+});
+
+describe('verificacao.md e prova grande', () => {
+  it('cortarUtf8 não parte caractere ao meio', () => {
+    const buf = Buffer.from('aé', 'utf8'); // 61 c3 a9
+    expect(cortarUtf8(buf, 2)).toBe('a');
+    expect(cortarUtf8(buf, 3)).toBe('aé');
+  });
+
+  it('prova acima do limite do tipo é recusada antes de ler', async () => {
+    const amb = await criarAmbiente();
+    ambientes.push(amb);
+    await mkdir(join(amb.dirProjetos, 't', 'provas'), { recursive: true });
+    await writeFile(join(amb.dirProjetos, 't', 'provas', 'g.txt'), Buffer.alloc(1024 * 1024 + 1));
+    await expect(lerProva(amb.dirProjetos, 't', 'g.txt', 'texto')).rejects.toMatchObject({ response: { mensagem: expect.stringMatching(/1 MB/) } });
   });
 });
 

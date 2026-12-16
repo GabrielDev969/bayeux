@@ -1,8 +1,8 @@
 import { PASTA_PROVAS, type EntradaEntrega, type TipoProva } from '@bayeux/core';
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LIMITE_TEXTO_BYTES } from '../agentes/entrega';
-import { gravar, lerTexto } from '../comum/arquivos';
+import { gravar, verificarSemLinks } from '../comum/arquivos';
 
 /** O que a sessão do passo tem à mão para produzir as provas (v0.14, desenho §6). */
 export interface ContextoProvas {
@@ -95,6 +95,35 @@ export function provasPresentes(provas: { tipo: 'imagem' | 'video' | 'texto' }[]
 type ProvaDaEntrega = EntradaEntrega['provas'][number];
 export const ARQUIVO_SAIDA_TESTES = 'saida-testes.txt';
 
+/** Corta em `max` bytes sem partir um caractere UTF-8 ao meio. */
+export function cortarUtf8(buf: Buffer, max: number): string {
+  if (buf.length <= max) return buf.toString('utf8');
+  let fim = max;
+  // Byte de continuação (10xxxxxx) no corte: recua até o começo do caractere e o descarta inteiro.
+  while (fim > 0 && (buf[fim]! & 0xc0) === 0x80) fim--;
+  return buf.subarray(0, fim).toString('utf8');
+}
+
+/** `verificacao.md` sem passar de `LIMITE_TEXTO_BYTES` na memória (confere o arquivo antes e lê só o começo). */
+async function lerRelatorio(raiz: string, caminho: string): Promise<string | null> {
+  try {
+    await verificarSemLinks(raiz, caminho);
+    const destino = join(raiz, caminho);
+    const info = await lstat(destino);
+    if (!info.isFile() || info.size === 0) return null;
+    const arquivo = await open(destino, 'r');
+    try {
+      const buf = Buffer.alloc(Math.min(info.size, LIMITE_TEXTO_BYTES + 4));
+      const { bytesRead } = await arquivo.read(buf, 0, buf.length, 0);
+      return cortarUtf8(buf.subarray(0, bytesRead), LIMITE_TEXTO_BYTES);
+    } finally {
+      await arquivo.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A entrega em relação às provas pedidas (v0.14): a `saida-testes` vem do `verificacao.md`, se o agente não mandou
  * uma, e o que continua sem prova vira `faltando`. Sem provas pedidas, a entrega passa como veio.
@@ -108,9 +137,8 @@ export async function completarProvas(
   const querTestes = pedidas.includes('saida-testes');
   let atuais = provas;
   if (querTestes && !provas.some((p) => p.tipo === 'texto')) {
-    const relatorio = await lerTexto(raiz, `${pastaTarefa}/verificacao.md`).catch(() => null);
-    if (relatorio) {
-      const texto = Buffer.from(relatorio).subarray(0, LIMITE_TEXTO_BYTES).toString('utf8');
+    const texto = await lerRelatorio(raiz, `${pastaTarefa}/verificacao.md`);
+    if (texto) {
       await gravar(raiz, `${pastaTarefa}/${PASTA_PROVAS}/${ARQUIVO_SAIDA_TESTES}`, texto);
       atuais = [...provas, { arquivo: ARQUIVO_SAIDA_TESTES, legenda: 'Saída da verificação do Bayeux', tipo: 'texto' }];
     }

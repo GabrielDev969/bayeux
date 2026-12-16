@@ -196,6 +196,11 @@ export async function validarProvas(raiz: string, pastaTarefa: string, provas: E
 export async function lerProva(raiz: string, pastaTarefa: string, arquivo: string, tipo: TipoDeProva = 'imagem'): Promise<ImagemProva> {
   const regras = REGRAS_DA_PROVA[tipo];
   const caminho = caminhoDaProva(pastaTarefa, arquivo, tipo);
+  await verificarSemLinks(raiz, caminho);
+  // O tamanho é conferido antes de ler: um vídeo grande demais nunca entra na memória.
+  const info = await lstat(join(raiz, caminho)).catch(() => null);
+  if (!info?.isFile()) throw new BadRequestException({ mensagem: `${regras.rotulo} não encontrado: ${caminho}.` });
+  if (info.size > regras.limite) throw new BadRequestException({ mensagem: `${caminho} passa de ${regras.maximo}.` });
   const conteudo = await ler(raiz, caminho);
   if (!conteudo) throw new BadRequestException({ mensagem: `${regras.rotulo} não encontrado: ${caminho}.` });
   if (conteudo.length > regras.limite) throw new BadRequestException({ mensagem: `${caminho} passa de ${regras.maximo}.` });

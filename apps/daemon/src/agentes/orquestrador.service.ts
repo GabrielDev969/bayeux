@@ -154,7 +154,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     const daTarefa = await this.equipes.daTarefa(tarefa, corpo.equipe);
     if (!daTarefa) {
-      const sessao = await this.sessoes.iniciar(projetoId, tarefaId, corpo.modo, corpo.contaId);
+      const sessao = await this.sessoes.iniciarOuEsperar(projetoId, tarefaId, corpo.modo, corpo.contaId);
       return { orquestracao: null, sessao };
     }
     // Tarefa com vários repositórios (v0.12): a escrita roda uma vez por repositório, na ordem da tarefa.
