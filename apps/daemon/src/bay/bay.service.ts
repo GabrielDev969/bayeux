@@ -75,10 +75,11 @@ const RASCUNHO = /<rascunho>([\s\S]*?)<\/rascunho>/g;
 /** "Sim" digitado e exato: roda sem a classificação por IA (D-027). */
 const SIM_EXATO = new Set(['sim', 'confirmo', 'pode']);
 
-/** A pergunta que o daemon põe no fim da resposta para o cartão; só ela, repetida, mantém o cartão perguntado. */
-const perguntaDoCartao = (tipo: TipoAcaoBay): string =>
-  tipo === 'criar_tarefa' ? 'Posso criar?' : tipo === 'responder_pergunta' ? 'Respondo assim?' : 'Posso seguir?';
-const CONFIRMAR = /<(confirmar|descartar)\s+n="(\d+)"\s*\/?>(?:<\/\1>)?/g;
+/** Pergunta que o daemon põe no fim da resposta quando ela não termina perguntando pelo cartão. */
+const perguntaSobre = (acoes: AcaoBay[]): string => (acoes.length === 1 ? `Sigo com "${acoes[0]!.titulo}"?` : 'Posso seguir?');
+/** Recusa do "sim" para um cartão que a última resposta não perguntou. */
+const FORA_DA_PERGUNTA = 'Esse cartão não está mais em pergunta: use o botão Confirmar ou me peça para perguntar de novo.';
+const CONFIRMAR = /<(confirmar|descartar|perguntar)\s+n="(\d+)"\s*\/?>(?:<\/\1>)?/g;
 const CODIGO = /\bT-\d{3,}\b/g;
 const EM_ANDAMENTO: StatusTarefa[] = ['estudando', 'trabalhando', 'revisando', 'testando'];
 const ESTADOS_CONTINUAR = ['aguardando', 'falhou', 'pausada-limite', 'bloqueada', 'fila'];
@@ -95,6 +96,8 @@ interface LeituraBay {
   errosRascunho: string[];
   confirmar: number[];
   descartar: number[];
+  /** Cartões pendentes que a resposta volta a perguntar (`<perguntar n="N"/>`). */
+  perguntar: number[];
 }
 
 /**
@@ -296,6 +299,8 @@ export class BayService {
           await this.executarAcao(id, conversa, a, por);
           daMensagem.push(n);
           extras.push(this.depoisDeFazer(a));
+        } else if (!ultimaPergunta?.pergunta.includes(n)) {
+          extras.push(FORA_DA_PERGUNTA);
         } else {
           extras.push('Ainda não fiz: para eu seguir, responda só "sim" ou use o botão Confirmar.');
         }
@@ -307,23 +312,17 @@ export class BayService {
         const estimativa = a.detalhes.find((d) => d.startsWith('Estimativa:'));
         if ((a.tipo === 'iniciar_tarefa' || a.tipo === 'continuar_equipe') && estimativa && !/US\$/.test(texto)) extras.push(`${estimativa}.${a.aviso ? ` ${a.aviso}` : ''}`);
       }
-      texto = [texto || (novas.length ? 'Preparei.' : '…'), ...extras].join(' ').trim();
-      if (novas.length && !terminaPerguntando(texto)) {
-        texto = `${texto} ${novas.length === 1 ? perguntaDoCartao(novas[0]!.tipo) : 'Posso seguir?'}`;
-      }
-
-      // A pergunta vale para os cartões novos. Sem novos, o cartão da pergunta anterior só continua perguntado
-      // se a resposta voltar a perguntar por ele, com a pergunta dele no fim ("Posso criar?"): uma resposta
-      // sobre outro assunto que termina em "?" ("Quer que eu leia a primeira?") não deixa um "isso" rodá-lo.
-      const fim = normalizarFala(texto);
-      const pergunta = novas.length
-        ? novas.map((a) => a.n)
-        : terminaPerguntando(texto)
-          ? (anterior?.papel === 'bay' ? anterior.pergunta : []).filter((n) => {
-              const a = conversa.acoes[n];
-              return a && this.confirmavel(a) && fim.endsWith(normalizarFala(perguntaDoCartao(a.tipo)));
-            })
-          : [];
+      // A pergunta vale para os cartões novos. Sem novos, só os que a IA volta a perguntar com
+      // `<perguntar n="N"/>` (pendentes e confirmáveis); uma resposta sobre outro assunto que termina em "?"
+      // ("Quer que eu leia a primeira?") não deixa um "isso" rodar o cartão antigo.
+      const reperguntadas = novas.length
+        ? []
+        : [...new Set(leitura.perguntar)].map((n) => conversa.acoes[n]).filter((a): a is AcaoBay => !!a && this.confirmavel(a));
+      const perguntadas = novas.length ? novas : reperguntadas;
+      texto = [texto || (perguntadas.length ? 'Preparei.' : '…'), ...extras].join(' ').trim();
+      // O daemon garante que o texto termina perguntando pelo cartão (é o que o usuário ouve).
+      if (perguntadas.length && !terminaPerguntando(texto)) texto = `${texto} ${perguntaSobre(perguntadas)}`;
+      const pergunta = perguntadas.map((a) => a.n);
       conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, campo: null, aviso: null, porVoz: false, em: agora() });
       this.gravar(this.linha(id), conversa, r.custo + custoClassificacao);
       return this.obter(id);
@@ -468,6 +467,7 @@ export class BayService {
       errosRascunho,
       confirmar: marcas.filter((m) => m[1] === 'confirmar').map((m) => Number(m[2])),
       descartar: marcas.filter((m) => m[1] === 'descartar').map((m) => Number(m[2])),
+      perguntar: marcas.filter((m) => m[1] === 'perguntar').map((m) => Number(m[2])),
     };
   }
 
@@ -1036,7 +1036,7 @@ Tom de conversa:
 
 Como trabalhar:
 - Use só o que está no <resumo>, no <detalhe_tarefas> e no guia abaixo. Cite tarefas pelo código e projeto ("a T-003 do PersonalOrganizer"). Se algo não está ali, diga que não sabe e ofereça abrir a tela. Nunca invente tarefa, projeto, equipe, número ou resultado.
-- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando ("Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
+- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando sobre ela, com as suas palavras (ex.: "Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
 - Se faltar algo (qual projeto, qual tarefa), pergunte em uma frase, sem ação.
 - Pedido por voz (por_voz="sim") vem de uma transcrição automática e pode trazer palavras trocadas, principalmente termos em inglês e nomes (ex.: "Ready" vira "cama"). Se uma palavra não fizer sentido no contexto, não adivinhe nem siga com ela: pergunte em uma frase o que o usuário quis dizer, sugerindo a palavra provável ("Você quis dizer as tarefas em Ready?"). Nunca proponha uma ação baseada numa palavra que você não entendeu.
 - A transcrição erra termos em inglês de um jeito previsível: leia pelo som. Vocabulário comum: ${VOCABULARIO_VOZ}. Exemplos de erros reais: "Readi", "reagir" ou "cama" → Ready; "Doni" ou "Donny" → Done; "em progresso" → In progress; "Puro Recuesti" ou "puro request" → pull request; "ischos" ou "rihos" → issues; "Githab" → GitHub; "neste JS" ou "mês JS" → NestJS; "endipoint" → endpoint; "borde" → board; "espaço" (logo antes do nome de um workspace) → workspace. Nomes de projetos e repositórios vêm do <resumo>: "Painel Wave" ou "Paidal Wave" → PainelWave. Quando o som bate claramente com um termo, use o termo; quando houver dúvida, confirme.
@@ -1052,11 +1052,11 @@ Criar tarefa conversando:
 Avisos e agentes esperando:
 - Mensagens suas com aviso ("o agente da T-003 está esperando você") foram montadas pelo Bayeux; continue a conversa a partir delas.
 - Quando o usuário perguntar o que o agente quer, leia a pergunta pendente do <detalhe_tarefas> com as opções numeradas e pergunte qual ele escolhe.
-- Quando ele escolher ("a primeira", "permite", "diz que é o cupom vencido"), mande <acao tipo="responder_pergunta"> e termine com "Respondo X?".
+- Quando ele escolher ("a primeira", "permite", "diz que é o cupom vencido"), mande <acao tipo="responder_pergunta"> e termine perguntando se responde assim (ex.: "Respondo X?").
 - Entrega para revisão: aprovar (commit, push e PR) é no app, vendo o diff; ofereça abrir a tarefa (abrir) ou devolver com ajustes (negar com motivo).
 
 Confirmar e descartar:
-- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo. Para voltar a perguntar por um cartão que já está esperando, termine com a pergunta dele: "Posso criar?" (criar_tarefa), "Respondo assim?" (responder_pergunta) ou "Posso seguir?" (as outras); outra pergunta no fim vale como assunto novo, e o cartão fica só no botão.
+- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo. Para voltar a perguntar por um cartão que já está esperando, mande <perguntar n="N"/> (só para os de <acoes_pendentes>) e termine com a pergunta sobre ele, com as suas palavras; sem essa marca, o cartão fica só no botão e um "sim" seguinte não vale para ele.
 - Antes de iniciar ou continuar uma tarefa, diga a estimativa de custo do cartão na pergunta.
 - No histórico, "[ação #N ...: feita/falhou/cancelada]" diz o que aconteceu.
 

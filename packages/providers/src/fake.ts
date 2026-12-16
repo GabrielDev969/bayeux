@@ -1157,7 +1157,11 @@ export function respostaDoBay(opts: OpcoesResumo): string {
       return `${proxima ? `Anotado. ${PERGUNTA_FAKE[proxima] ?? `E ${proxima.toLowerCase()}?`}` : 'Ficou assim: um bug com o que acontece e como deveria ficar. Posso criar?'}\n\n${rascunho(mudanca)}`;
     }
   }
-  if (atual && /Falta: nada/.test(atual) && !/cria/i.test(pedido)) return 'Tudo bem. O rascunho continua como estava: posso criar?';
+  if (atual && /Falta: nada/.test(atual) && !/cria/i.test(pedido)) {
+    // Volta a perguntar pelo cartão da tarefa montada (v0.15: com a marca <perguntar>).
+    const cartao = /^- #(\d+) criar_tarefa:/m.exec(opts.prompt)?.[1];
+    return `Tudo bem. O rascunho continua como estava: posso criar?${cartao ? `\n\n<perguntar n="${cartao}"/>` : ''}`;
+  }
   if (/cria/i.test(pedido) && !/ para /i.test(pedido)) {
     return `Bora. Qual o título da tarefa?\n\n${rascunho({ projeto: projeto.id, tipoTarefa: /melhoria/i.test(pedido) ? 'melhoria' : 'bug' })}`;
   }
