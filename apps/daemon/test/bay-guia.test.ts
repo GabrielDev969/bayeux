@@ -65,7 +65,10 @@ describe('guia da v0.14', () => {
       'Conversar sobre o pedido',
       'Histórico do pedido',
       'Só começa com o pedido aceito',
-      'Issues novas para mim',
+      'issues novas para você no',
+      'Ver corpo completo',
+      'posso só negar (com motivo)',
+      'Desligar a trava num passo que publica no GitHub',
       'importar sozinho',
       'enviar_tarefa_github',
     ])
@@ -82,6 +85,7 @@ describe('guia da v0.14', () => {
     expect(ok.success).toBe(true);
     expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'historico' }).success).toBe(true);
     expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'x' }).success).toBe(false);
+    expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'board', projeto: id, aba: 'pedido' }).success).toBe(false);
   });
 });
 

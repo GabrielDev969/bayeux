@@ -227,12 +227,13 @@ export function TelaTarefa({
   projetoId,
   tarefaId,
   enviar = false,
-  abaInicial,
+  abaPedida,
 }: {
   projetoId: string;
   tarefaId: string;
   enviar?: boolean;
-  abaInicial?: 'conversa' | 'historico';
+  /** Objeto novo a cada pedido do Bay: pedir a mesma aba de novo reabre a aba. */
+  abaPedida?: { aba?: 'conversa' | 'historico' };
 }) {
   const { cliente, ouvirEventos, despacharAbas, ir, contas, projetos, sessoes } = useApp();
   const { quadros } = useQuadros(projetoId);
@@ -245,10 +246,10 @@ export function TelaTarefa({
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [aba, setAba] = useState<AbaTarefa>(abaInicial ?? 'prompt');
+  const [aba, setAba] = useState<AbaTarefa>(abaPedida?.aba ?? 'prompt');
   useEffect(() => {
-    if (abaInicial) setAba(abaInicial);
-  }, [abaInicial]);
+    if (abaPedida?.aba) setAba(abaPedida.aba);
+  }, [abaPedida]);
   const { git, repositorios } = useGitDaTarefa(projetoId, tarefaId);
   const prs: AbaDePr[] = git?.pr
     ? [{ repoId: '', numero: git.pr.numero }]

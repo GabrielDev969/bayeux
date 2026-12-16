@@ -242,8 +242,13 @@ export function TelaProcesso({ projetoId, rolar }: { projetoId: string; rolar?: 
   const [ocupado, setOcupado] = useState(false);
   const [proposta, setProposta] = useState<Proposta | null>(null);
   const raiz = useRef<HTMLElement>(null);
+  const jaRolou = useRef(false);
   useEffect(() => {
-    if (rolar && dados) raiz.current?.scrollIntoView?.({ block: 'start' });
+    if (!rolar) jaRolou.current = false;
+    else if (dados && !jaRolou.current) {
+      jaRolou.current = true;
+      raiz.current?.scrollIntoView?.({ block: 'start' });
+    }
   }, [rolar, dados]);
 
   useEffect(() => {

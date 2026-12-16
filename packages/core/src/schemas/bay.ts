@@ -70,12 +70,12 @@ export const DESTINOS_BAY = [
   'configuracoes',
 ] as const;
 export const DestinoBay = z.enum(DESTINOS_BAY);
+export type DestinoBay = z.infer<typeof DestinoBay>;
 
 /** Abas da tela da tarefa que o Bay abre: `pedido` é "Conversar sobre o pedido" (v0.14). */
 export const ABAS_TAREFA_BAY = ['pedido', 'historico'] as const;
 export const AbaTarefaBay = z.enum(ABAS_TAREFA_BAY);
 export type AbaTarefaBay = z.infer<typeof AbaTarefaBay>;
-export type DestinoBay = z.infer<typeof DestinoBay>;
 export const DESTINOS_DE_PROJETO: readonly DestinoBay[] = [
   'projeto',
   'workspace',
@@ -230,13 +230,15 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     colunaId: z.uuid().optional(),
     envio: EnviarAoGithub.optional(),
   }),
-  z.object({
-    tipo: z.literal('abrir'),
-    destino: DestinoBay,
-    projeto: z.uuid().optional(),
-    tarefa: CodigoTarefa.optional(),
-    aba: AbaTarefaBay.optional(),
-  }),
+  z
+    .object({
+      tipo: z.literal('abrir'),
+      destino: DestinoBay,
+      projeto: z.uuid().optional(),
+      tarefa: CodigoTarefa.optional(),
+      aba: AbaTarefaBay.optional(),
+    })
+    .refine((d) => !d.aba || d.destino === 'tarefa', { message: 'A aba só vale no destino "tarefa".', path: ['aba'] }),
   /**
    * Responde a pergunta pendente do agente (a mais recente da tarefa), no formato de `RespostaPergunta`.
    * Por voz não vale "permitir sempre", e a entrega só pode ser devolvida com ajustes (aprovar é no app).

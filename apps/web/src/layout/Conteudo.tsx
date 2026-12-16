@@ -133,7 +133,7 @@ export function Conteudo({
           projetoId={id}
           tarefaId={pagina.tarefaId}
           enviar={pagina.enviar}
-          abaInicial={pagina.aba}
+          abaPedida={pagina}
         />
       );
   }
