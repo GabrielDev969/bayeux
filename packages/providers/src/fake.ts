@@ -1071,7 +1071,7 @@ passos:
       quem: bayeux
       acao: publicar
       rascunho: true
-      coluna: In review
+      colunaAoTerminar: In review
   - revisao:
       quem: agente
       skill: wave-revisao-e-merge

@@ -125,6 +125,10 @@ describe('proposta do processo', () => {
     expect(pedido.sistema).toMatch(/git worktree/);
     expect(pedido.sistema).toMatch(/aprovar-entrega/);
     expect(pedido.sistema).toMatch(/rascunho/);
+    // A coluna de revisão do publicar só entra quando o PR saiu (push que falha não deixa "In review" sem PR).
+    expect(pedido.sistema).toContain('publicar: { quem: bayeux, acao: publicar, rascunho: true, colunaAoTerminar: In review }');
+    expect(r.processo.passos.find((p: { id: string }) => p.id === 'publicar')).toMatchObject({ colunaAoTerminar: 'In review' });
+    expect(r.processo.passos.find((p: { id: string }) => p.id === 'publicar').coluna).toBeUndefined();
 
     // Aplicar é o PUT da Task 3.
     await http.put(`/projetos/${projetoId}/processo`).set(amb.auth).send(r.processo).expect(200);

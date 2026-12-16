@@ -73,7 +73,7 @@ passos:
       quem: bayeux
       acao: publicar
       rascunho: true
-      coluna: In review
+      colunaAoTerminar: In review   # só quando o PR saiu (push que falha não deixa "In review" sem PR)
   - revisao:
       quem: agente
       skill: wave-revisao-e-merge
