@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [0.15.0] — não lançada (aguardando a validação do usuário no app)
+## [0.15.0] — 2026-12-16
 
 Bay que faz tudo: o Bay passa a operar o Bayeux, não só levar à tela. Importar issues, criar um workspace, ligar o board, importar skills, gerar instruções, reindexar o grafo e mover a tarefa de coluna viram ações do Bay, cada uma com o cartão da prévia e só depois do sim, pelo mesmo service que a tela usa. O que não se dita (link, pasta, arquivo) o Bay pede num campo no próprio chat. E o agente ganha um `gh` só de leitura de verdade: a sessão não recebe mais a credencial do `gh` da máquina (D-027).
 

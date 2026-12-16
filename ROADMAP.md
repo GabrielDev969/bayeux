@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.15 — Bay que faz tudo** · status: em andamento (plano aprovado em 2026-12-16)
+**v0.15.1 — Bay na tela** · status: a planejar
 
 ## Regras do roadmap
 
@@ -34,7 +34,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
 | [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
 | [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | concluída |
-| [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | em andamento |
+| [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | concluída |
 | [v0.15.1](#v0151--bay-na-tela) | Bay na tela | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
@@ -1005,7 +1005,7 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 
 **Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela, e o agente ganhar um `gh` só de leitura de verdade.
 
-**Status:** implementada, aguardando a validação do usuário no app (plano aprovado em 2026-12-16; desenho em `docs/superpowers/specs/2026-12-16-bay-que-faz-tudo-design.md`; plano em `docs/superpowers/plans/2026-12-16-v0.15-bay-que-faz-tudo.md`). Pedido do usuário em 2026-12-15, na validação da v0.12. Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam. O item "Bay surgindo na tela" saiu desta versão e virou a [v0.15.1](#v0151--bay-na-tela) (decisão do usuário em 2026-12-16).
+**Status:** concluída em 2026-12-16 e fechada pelo usuário (plano aprovado em 2026-12-16; desenho em `docs/superpowers/specs/2026-12-16-bay-que-faz-tudo-design.md`; plano em `docs/superpowers/plans/2026-12-16-v0.15-bay-que-faz-tudo.md`). Pedido do usuário em 2026-12-15, na validação da v0.12. Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam. O item "Bay surgindo na tela" saiu desta versão e virou a [v0.15.1](#v0151--bay-na-tela) (decisão do usuário em 2026-12-16).
 
 - Ações do Bay, cada uma com cartão de prévia e confirmação: importar issues, criar workspace e clonar, adicionar repositório, importar skills e regras, ligar board, issues novas (importar e dispensar), abrir pasta de projeto, gerar instruções, reindexar o grafo e mover a tarefa de coluna. A última muda a regra "eu não movo cartões".
 - O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
@@ -1037,7 +1037,7 @@ Hoje o Bay conversa, cria, inicia e responde tarefas, grava equipe, agente e pro
 - [x] Palavras estranhas da transcrição
 - [x] Prompt e guia do Bay
 - [x] Ponta a ponta do "Pronto quando" da v0.15 e `CHANGELOG.md`
-- [ ] Verificação do usuário no app e tag `v0.15.0`
+- [x] Verificação do usuário no app e tag `v0.15.0`
 
 ### Fora de escopo
 
@@ -1057,7 +1057,7 @@ Hoje o Bay conversa, cria, inicia e responde tarefas, grava equipe, agente e pro
 - [x] "O que é isso?" por voz não roda; "sim" por voz no prazo roda; termo desconhecido volta como pergunta (integração)
 - [x] Rota `/agente/gh` recusa escrita, aceita leitura e recusa repositório de fora; sessão do agente sem `GH_TOKEN` e com o `gh` do Bayeux no `PATH` (integração)
 - [x] Pelo chat do Bay: importar do board falso pelo campo, criar um workspace e enviar uma tarefa ao GitHub, sem abrir as telas (e2e)
-- [ ] Com o board real do PainelWave, por voz; uma tarefa com a skill `wave-revisao-e-merge` lendo o PR pelo `gh` do Bayeux e um `gh pr comment` recusado (verificação do usuário)
+- [x] Com o board real do PainelWave, por voz; uma tarefa com a skill `wave-revisao-e-merge` lendo o PR pelo `gh` do Bayeux e um `gh pr comment` recusado (verificação do usuário)
 
 ---
 
