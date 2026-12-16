@@ -531,6 +531,44 @@ describe('negarEscritaGithub', () => {
     });
   });
 
+  describe('& depois de redirecionamento e padrões do case (revisão de d699385)', () => {
+    it.each([
+      'echo a>&case x in a) gh pr create;; esac',
+      'echo 1\\>&gh pr create',
+      'x=1>&gh pr create',
+      'echo a>&gh pr create',
+      'echo 2>&gh pr create',
+      'echo <&gh pr create',
+      'x=1 >&gh pr create',
+      'case x in a b) gh pr create;; esac',
+      'case x in a #) gh pr create;; esac',
+      'case x in a#b) echo;; esac',
+      'case x in a\n) gh pr create;; esac',
+      'case x in a | b) echo;; esac',
+      'echo case x in a) gh pr create;; esac',
+      'echo x; echo case x in a) gh pr create;; esac',
+    ])('nega %j', (c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    });
+
+    it.each([
+      'npm test 2>&1',
+      'cmd >&2',
+      'npm test >out 2>&1',
+      'npm test &>log',
+      'npm test 2>&1 | tail -5',
+      'cmd 1>&2 2>/dev/null',
+      'cmd 2>&-',
+      'cmd >& out',
+      'case "$X" in a) echo a;; *) echo b;; esac',
+      'case x in "a b") echo;; esac',
+      "case x in 'a#b') echo;; esac",
+      'case $1 in -h|--help) echo ajuda;; *.ts) echo ts;; esac',
+    ])('continua permitido: %j', (c) => {
+      expect(bash(c)).toBeNull();
+    });
+  });
+
   it('o gh só lê: view, list, status, diff, checks, search e api GET', () => {
     for (const c of ['gh pr view 3', 'gh pr list', 'gh pr diff 3', 'gh pr checks 3', 'gh run list', 'gh search issues foo', 'gh auth status', 'gh api -X GET repos/x/y', "gh api graphql -f query='query{viewer{login}}'"])
       expect(bash(c), c).toBeNull();

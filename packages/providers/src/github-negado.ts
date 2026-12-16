@@ -55,8 +55,8 @@ function ler(
   let palavra = '';
   let tem = false;
   let citada = false;
-  /** A palavra tem uma parte escapada com `\` (`\>` é texto, não redirecionamento). */
-  let escapada = false;
+  /** O último caractere lido foi um `<` ou `>` de verdade (sem aspas, sem `\`, fora de substituição). */
+  let ultimoRedir = false;
   let substituicao = false;
   let internos: string[] = [];
   let literalAte = Infinity;
@@ -81,12 +81,14 @@ function ler(
     palavra = '';
     tem = false;
     citada = false;
-    escapada = false;
     substituicao = false;
     internos = [];
     literalAte = Infinity;
   };
-  /** `case PALAVRA in` fechado: o que vem depois é padrão. */
+  /**
+   * `case PALAVRA in` fechado: o que vem depois é padrão. Só abre com `case` como primeira palavra de um comando (a
+   * primeira do trecho, sem aspas); `echo case x in` não abre.
+   */
   const verificarCase = () => {
     if (aritmetica || atual.length !== 3) return;
     const [a, , c] = atual;
@@ -227,13 +229,17 @@ function ler(
       else if (ch === '\\') k++;
       else if ((ch === '$' && (comando[k + 1] === '(' || comando[k + 1] === '{')) || ch === '`') throw new Error('padrão do case com substituição');
       else if (ch === ')') return k;
-      else if (ch === '\n' || ch === ';' || ch === '&') break;
+      // Espaço ou `#` fora de aspas no padrão nega (`a b)`, `a #)`): a leitura não tenta seguir.
+      else if (/\s/.test(ch) || ch === '#') throw new Error('padrão do case com espaço ou #');
+      else if (ch === ';' || ch === '&') break;
     }
     throw new Error('padrão do case sem )');
   };
   let i = inicio;
   for (; i < comando.length; i++) {
     const c = comando[i]!;
+    const aposRedir = ultimoRedir;
+    ultimoRedir = false;
     // A crase de fora fecha na próxima crase sem barra, entre aspas ou não.
     if (fecho === '`' && c === '`') break;
     if (aspas === "'") {
@@ -316,7 +322,6 @@ function ler(
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
-      escapada = true;
     } else if (c === '$' && comando[i + 1] === '(') {
       i = substituir(i + 2, '$(', ')');
     } else if (c === '`') {
@@ -331,9 +336,15 @@ function ler(
       fecharPalavra();
       const tabs = comando[i + 2] === '-';
       i = abrirHeredoc(i + (tabs ? 3 : 2), tabs);
-    } else if (c === '&' && ((tem && /^[0-9]*[<>]$/.test(palavra) && !citada && !escapada && !substituicao) || (!tem && comando[i + 1] === '>'))) {
-      // `2>&1`, `>&2`, `&>arquivo`: o `&` é parte do redirecionamento. Só depois de um `<`/`>` de verdade (sem aspas nem
-      // `\`): em `echo '>'&gh pr create`, o `&` separa comandos.
+    } else if (c === '&' && aposRedir) {
+      // `2>&1`, `>&2`, `3>&-`: logo depois de um `<`/`>` de verdade, o `&` é sempre parte do redirecionamento (em
+      // `echo '>'&gh pr create` ou `echo \>&gh`, separa comandos). O destino é um número, `-` ou a palavra seguinte;
+      // outra coisa colada (`x=1>&gh pr create`) nega.
+      if (i + 1 < comando.length && !/[0-9\s-]/.test(comando[i + 1]!)) throw new Error('redirecionamento com & para palavra colada');
+      palavra += c;
+      tem = true;
+    } else if (c === '&' && !tem && comando[i + 1] === '>') {
+      // `&>arquivo`.
       palavra += c;
       tem = true;
     } else if (c === '|' && comando[i + 1] === '|') {
@@ -381,6 +392,7 @@ function ler(
     } else {
       palavra += c;
       tem = true;
+      if (c === '<' || c === '>') ultimoRedir = true;
     }
   }
   fecharTrecho();
