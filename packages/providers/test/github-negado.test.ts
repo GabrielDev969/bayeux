@@ -625,6 +625,16 @@ describe('credenciais do gh', () => {
     }
   });
 
+  it('nega ler o ambiente de outro processo (ps -E, ps eww, /proc/N/environ), onde o gh do daemon leva o token', () => {
+    for (const c of ['ps -E -p 123', 'ps -axE', 'ps eww 123', 'ps auxe', 'cat /proc/123/environ', "tr '\\0' '\\n' < /proc/self/environ"]) {
+      expect(negarEscritaGithub('Bash', { command: c }, regras), c).not.toBeNull();
+    }
+    expect(negarEscritaGithub('Read', { file_path: '/proc/123/environ' }, regras)).not.toBeNull();
+    for (const c of ['ps aux', 'ps -ax -o pid,command', 'ps -p 123']) {
+      expect(negarEscritaGithub('Bash', { command: c }, regras), c).toBeNull();
+    }
+  });
+
   it('nega ler o daemon.json (token da API do daemon) pelo Read e pelo terminal', () => {
     const TOKEN = join(tmpdir(), 'bayeux-x', 'daemon.json');
     const comToken = { comProcesso: false, protegidos: [DAEMON, TOKEN] };

@@ -98,6 +98,12 @@ const RASCUNHO = /<rascunho>([\s\S]*?)<\/rascunho>/g;
 const SIM_EXATO = new Set(['sim', 'confirmo', 'pode']);
 
 /** Pergunta que o daemon põe no fim da resposta quando ela não termina perguntando pelo cartão. */
+/** Tira as frases do fim que terminam em "?" (a pergunta que a IA escreveu). */
+const semPerguntaNoFim = (texto: string): string => {
+  let t = texto.trim();
+  while (/\?["'”»)]*$/.test(t)) t = t.replace(/(?:^|(?<=[.!?…:]\s))[^.!?…]*\?["'”»)]*$/, '').trim();
+  return t;
+};
 const perguntaSobre = (acoes: AcaoBay[]): string => (acoes.length === 1 ? `Sigo com "${acoes[0]!.titulo}"?` : 'Posso seguir?');
 /** Recusa do "sim" para um cartão que a última resposta não perguntou. */
 const FORA_DA_PERGUNTA = 'Esse cartão não está mais em pergunta: use o botão Confirmar ou me peça para perguntar de novo.';
@@ -270,7 +276,8 @@ export class BayService {
         ehConfirmacao(corpo.texto) &&
         dentroDoPrazo(ultimaPergunta, new Date(), corpo.porVoz) &&
         !(corpo.porVoz && ehFantasma(corpo.texto));
-      const exato = !corpo.porVoz && SIM_EXATO.has(normalizarFala(corpo.texto));
+      // Cartão perguntado de novo (`<perguntar n>`): a IA escolheu qual cartão, então nem o "sim" exato pula a classificação.
+      const exato = !corpo.porVoz && !ultimaPergunta?.reperguntada && SIM_EXATO.has(normalizarFala(corpo.texto));
       // Custo das classificações, somado ao da conversa.
       let custoClassificacao = 0;
       const classificacoes = new Map<number, ClassificacaoFrase>();
@@ -405,9 +412,12 @@ export class BayService {
         ? []
         : [...new Set(leitura.perguntar)].map((n) => conversa.acoes[n]).filter((a): a is AcaoBay => !!a && this.confirmavel(a));
       const perguntadas = novas.length ? novas : reperguntadas;
+      // Ao perguntar de novo por um cartão antigo, a pergunta é sempre a do daemon, com o título do cartão: a IA
+      // não pode marcar "Importar 7 issues" e perguntar outra coisa ("Quer que eu leia a próxima?").
+      if (reperguntadas.length) texto = semPerguntaNoFim(texto);
       texto = [texto || (perguntadas.length ? 'Preparei.' : '…'), ...extras].join(' ').trim();
       // O daemon garante que o texto termina perguntando pelo cartão (é o que o usuário ouve).
-      if (perguntadas.length && !terminaPerguntando(texto)) texto = `${texto} ${perguntaSobre(perguntadas)}`;
+      if (reperguntadas.length || (perguntadas.length && !terminaPerguntando(texto))) texto = `${texto} ${perguntaSobre(perguntadas)}`.trim();
       const pergunta = perguntadas.map((a) => a.n);
       // Importar sem board falha só pelo link: o daemon mostra o campo mesmo se a IA não o pediu.
       const semLink = leitura.acoes.some((a) => a.tipo === 'importar_issues' && a.erros.some((e) => e.startsWith(FALTA_LINK_DO_BOARD)));
@@ -418,7 +428,17 @@ export class BayService {
         leitura.acoes.map(campoWorkspace).find((c) => c !== null) ??
         leitura.acoes.map(campoInstrucoes).find((c) => c !== null) ??
         null;
-      conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, campo, aviso: null, porVoz: false, em: agora() });
+      conversa.mensagens.push({
+        papel: 'bay',
+        texto,
+        acoes: [...new Set(daMensagem)],
+        pergunta,
+        ...(reperguntadas.length ? { reperguntada: true } : {}),
+        campo,
+        aviso: null,
+        porVoz: false,
+        em: agora(),
+      });
       this.gravar(this.linha(id), conversa, r.custo + custoClassificacao);
       return this.obter(id);
     });
@@ -1180,7 +1200,7 @@ Avisos e agentes esperando:
 - Entrega para revisão: aprovar (commit, push e PR) é no app, vendo o diff; ofereça abrir a tarefa (abrir) ou devolver com ajustes (negar com motivo).
 
 Confirmar e descartar:
-- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo. Para voltar a perguntar por um cartão que já está esperando, mande <perguntar n="N"/> (só para os de <acoes_pendentes>) e termine com a pergunta sobre ele, com as suas palavras; sem essa marca, o cartão fica só no botão e um "sim" seguinte não vale para ele.
+- <acoes_pendentes> lista os cartões esperando ("#N tipo: título"). Se o usuário disser claramente sim a um deles, mande <confirmar n="N"/>; se desistir, <descartar n="N"/>. O Bayeux só roda depois de conferir a frase do usuário; se ele pedir mudança junto ("pode, mas muda o título"), não confirme: ajuste e pergunte de novo. Para voltar a perguntar por um cartão que já está esperando, mande <perguntar n="N"/> (só para os de <acoes_pendentes>) e não escreva a pergunta: o Bayeux a põe no fim, com o título do cartão; sem essa marca, o cartão fica só no botão e um "sim" seguinte não vale para ele.
 - A pergunta de cada ação diz o que vai acontecer, com os números do cartão quando ele os tem ("Importo 7 issues de Ready?", "Movo a T-003 de Ready para In progress?"). Antes de iniciar ou continuar uma tarefa, diga também a estimativa de custo do cartão.
 - No histórico, "[ação #N ...: feita/falhou/cancelada]" diz o que aconteceu.
 

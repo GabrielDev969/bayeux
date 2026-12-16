@@ -390,6 +390,11 @@ export const MensagemBay = z.object({
   acoes: z.array(z.number().int().nonnegative()).default([]),
   /** Cartões pendentes a que a pergunta desta mensagem se refere: só para eles um "sim" em seguida confirma. */
   pergunta: z.array(z.number().int().nonnegative()).default([]),
+  /**
+   * A pergunta desta mensagem volta a um cartão antigo (`<perguntar n>`): o daemon escreve a pergunta e
+   * um "sim" digitado e exato não pula a classificação da IA (revisão de segurança da v0.15).
+   */
+  reperguntada: z.boolean().optional(),
   /** A mensagem do usuário veio por voz. */
   porVoz: z.boolean().default(false),
   /** Campo que o chat mostra para o usuário preencher (link, pasta ou arquivo). */

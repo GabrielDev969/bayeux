@@ -305,7 +305,7 @@ passos:
       expect(r.acoes[0]!.estado).toBe('pendente');
       expect(classificacoes(c)).toHaveLength(1);
       expect(c.fake.resumos.at(-1)!.sistema.startsWith('bayeux:bay')).toBe(true);
-      expect(r.mensagens.at(-1)!).toMatchObject({ papel: 'bay', texto: 'É a tarefa de exportar a lista. Posso criar?', pergunta: [0] });
+      expect(r.mensagens.at(-1)!).toMatchObject({ papel: 'bay', texto: 'É a tarefa de exportar a lista. Sigo com "Criar tarefa em loja"?', pergunta: [0] });
     });
 
     it('a IA marcar <confirmar> por voz também precisa da classificação confirma', async () => {
@@ -348,10 +348,29 @@ passos:
       const c = await comCartao();
       c.fake.respostaResumo = () => 'É a tarefa de exportar a lista em CSV. Crio a tarefa? <perguntar n="0"/>';
       let r = await c.falar('e essa tarefa é o quê?');
-      expect(r.mensagens.at(-1)!).toMatchObject({ texto: 'É a tarefa de exportar a lista em CSV. Crio a tarefa?', pergunta: [0] });
+      expect(r.mensagens.at(-1)!).toMatchObject({
+        texto: 'É a tarefa de exportar a lista em CSV. Sigo com "Criar tarefa em loja"?',
+        pergunta: [0],
+        reperguntada: true,
+      });
       c.fake.respostaResumo = undefined;
       r = await c.falar('sim');
       expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'texto' });
+      // Cartão perguntado de novo: até o "sim" exato passa pela classificação.
+      expect(classificacoes(c)).toHaveLength(1);
+    });
+
+    it('ao perguntar de novo, a pergunta da IA é trocada pela do daemon; o "sim" exato não pula a classificação', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = () => 'Temos duas tarefas na fila. Quer que eu leia a próxima? <perguntar n="0"/>';
+      let r = await c.falar('o que tem na fila?');
+      expect(r.mensagens.at(-1)!.texto).toBe('Temos duas tarefas na fila. Sigo com "Criar tarefa em loja"?');
+      expect(r.mensagens.at(-1)!.texto).not.toMatch(/leia a próxima/);
+      // A classificação vê a pergunta real e o "sim" ambíguo não roda.
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'pergunta' : 'Ainda não fiz.');
+      r = await c.falar('sim');
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(1);
     });
 
     it('com <perguntar> e sem "?" no fim, o daemon põe a pergunta sobre o cartão', async () => {
