@@ -9,6 +9,9 @@ import { IssuesService } from '../git/issues.service';
 import { QuadrosService } from './quadros.service';
 import { SincronizacaoBoardService } from './sincronizacao.service';
 
+/** Quanto tempo a lista lida do GitHub vale antes de uma nova leitura. */
+const VALIDADE_MS = 30_000;
+
 const chave = (repo: string, numero: number): string => `${repo.toLowerCase()}#${numero}`;
 
 /**
@@ -19,6 +22,8 @@ const chave = (repo: string, numero: number): string => `${repo.toLowerCase()}#$
 @Injectable()
 export class IssuesNovasService implements OnModuleInit {
   private readonly logger = new Logger('IssuesNovas');
+  /** Última lista do usuário lida por quadro, com a leitura em andamento (chamadas juntas dividem uma consulta). */
+  private readonly cache = new Map<string, { em: number; lista: IssueNova[] | null; lendo: Promise<IssueNova[] | null> | null }>();
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
@@ -41,7 +46,7 @@ export class IssuesNovasService implements OnModuleInit {
   }
 
   /** Issues abertas do usuário no board que ainda não viraram tarefa (sem olhar o que já foi visto). */
-  private async doUsuario(project: string, projetoId: string): Promise<IssueNova[] | null> {
+  private async lerDoGithub(project: string, projetoId: string): Promise<IssueNova[] | null> {
     const login = this.github.estado().login;
     // Sem login (GitHub não conectado) não há de quem filtrar: nada a fazer, em silêncio.
     if (!login) return null;
@@ -61,6 +66,31 @@ export class IssuesNovasService implements OnModuleInit {
     return lista;
   }
 
+  /** Lista do usuário no board: do cache (30 s) ou do GitHub; `forcar` lê de novo (a volta do polling). */
+  private doUsuario(quadroId: string, project: string, projetoId: string, forcar = false): Promise<IssueNova[] | null> {
+    const c = this.cache.get(quadroId);
+    if (c?.lendo) return c.lendo;
+    if (!forcar && c?.lista && Date.now() - c.em < VALIDADE_MS) return Promise.resolve(c.lista);
+    const lendo = this.lerDoGithub(project, projetoId)
+      .then((lista) => {
+        this.cache.set(quadroId, { em: Date.now(), lista, lendo: null });
+        return lista;
+      })
+      .catch((erro: unknown) => {
+        this.cache.set(quadroId, { em: c?.em ?? 0, lista: c?.lista ?? null, lendo: null });
+        throw erro;
+      });
+    this.cache.set(quadroId, { em: c?.em ?? 0, lista: c?.lista ?? null, lendo });
+    return lendo;
+  }
+
+  private tirarDoCache(quadroId: string, saiu: { repo: string; numero: number }[]): void {
+    const c = this.cache.get(quadroId);
+    if (!c?.lista) return;
+    const fora = new Set(saiu.map((i) => chave(i.repo, i.numero)));
+    c.lista = c.lista.filter((i) => !fora.has(chave(i.repo, i.numero)));
+  }
+
   private estados(quadroId: string): Map<string, 'avisada' | 'dispensada'> {
     return new Map(
       this.banco
@@ -76,7 +106,7 @@ export class IssuesNovasService implements OnModuleInit {
   async verificar(projetoId: string, quadroId: string): Promise<IssueNova[]> {
     const q = this.quadro(projetoId, quadroId);
     if (!q.project) return [];
-    const doUsuario = await this.doUsuario(q.project, projetoId);
+    const doUsuario = await this.doUsuario(q.id, q.project, projetoId, true);
     if (!doUsuario) return [];
     const vistas = this.estados(q.id);
     const novas = doUsuario.filter((i) => !vistas.has(chave(i.repo, i.numero)));
@@ -90,6 +120,7 @@ export class IssuesNovasService implements OnModuleInit {
     if (q.importarNovasSozinho) {
       const { falhas } = await this.importarLista(projetoId, novas);
       sobrou = falhas;
+      this.tirarDoCache(q.id, novas.filter((i) => !falhas.includes(i)));
     }
     if (sobrou.length)
       this.eventos.emitir({ tipo: 'board.issues-novas', projetoId: q.projetoId, quadroId: q.id, issues: sobrou });
@@ -100,13 +131,18 @@ export class IssuesNovasService implements OnModuleInit {
   async listar(projetoId: string, quadroId: string): Promise<IssueNova[]> {
     const q = this.quadro(projetoId, quadroId);
     if (!q.project) return [];
-    const doUsuario = (await this.doUsuario(q.project, projetoId).catch(() => null)) ?? [];
+    const doUsuario = (await this.doUsuario(q.id, q.project, projetoId).catch(() => null)) ?? [];
     const vistas = this.estados(q.id);
-    return doUsuario.filter((i) => vistas.get(chave(i.repo, i.numero)) === 'avisada');
+    // O que virou tarefa por outro caminho desde a leitura também sai.
+    const ligadas = this.issues.ligadas(this.quadros.dono(projetoId));
+    return doUsuario.filter((i) => vistas.get(chave(i.repo, i.numero)) === 'avisada' && !ligadas.has(chave(i.repo, i.numero)));
   }
 
   dispensar(projetoId: string, quadroId: string, repo: string, numero: number): void {
     const q = this.quadro(projetoId, quadroId);
+    if (this.estados(q.id).get(chave(repo, numero)) !== 'avisada')
+      throw new NotFoundException({ mensagem: 'Essa issue nova não está na lista.' });
+    this.tirarDoCache(q.id, [{ repo, numero }]);
     this.banco
       .insert(issuesVistas)
       .values({ quadroId: q.id, repo, numero, estado: 'dispensada' })
@@ -123,6 +159,8 @@ export class IssuesNovasService implements OnModuleInit {
         ? avisadas
         : avisadas.filter((a) => corpo.itens.some((i) => chave(i.repo, i.numero) === chave(a.repo, a.numero)));
     const r = await this.importarLista(projetoId, pedidas, true);
+    const falhou = new Set(r.falhas.map((i) => chave(i.repo, i.numero)));
+    this.tirarDoCache(q.id, pedidas.filter((i) => !falhou.has(chave(i.repo, i.numero))));
     return r.tarefas;
   }
 
