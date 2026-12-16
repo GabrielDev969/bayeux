@@ -255,6 +255,15 @@ export const PropostaProcesso = z.object({
 });
 export type PropostaProcesso = z.infer<typeof PropostaProcesso>;
 
+/** Resposta de `GET/PUT /projetos/:id/processo`: o processo (o do arquivo ou o padrão) com os avisos e os conflitos. */
+export const ProcessoDoProjeto = z.object({
+  processo: Processo,
+  padrao: z.boolean(),
+  avisos: z.array(z.string()),
+  conflitos: z.array(ConflitosDaSkill),
+});
+export type ProcessoDoProjeto = z.infer<typeof ProcessoDoProjeto>;
+
 // ── Andamento por tarefa ─────────────────────────────────────────────────────
 
 export const EstadoPasso = z.enum(['pendente', 'esperando-gatilho', 'rodando', 'aguardando-usuario', 'concluido', 'falhou', 'pulado']);

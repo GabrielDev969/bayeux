@@ -34,6 +34,8 @@ export interface PonteSessoes extends PontePorta {
   abrirEntrega(projetoId: string, tarefaId: string): Promise<void>;
   /** Pergunta `ajuda` do passo `confirmar`, na conversa da vez; a tarefa vai para Aguardando. */
   perguntarConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string, opcoes: string[]): Promise<void>;
+  /** O passo `confirmar` foi concluído pela tela: a pergunta dele (aberta ou expirada) fica respondida com `texto`. */
+  fecharConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string): void;
   /** Devolve a tarefa ao trabalho com os ajustes: pelo `aoPedirAjustes` do orquestrador, ou à conversa do agente único. */
   devolverAjustes(projetoId: string, tarefaId: string, motivo: string): Promise<void>;
   /** Conversa nova do passo `agente` (v0.14), com `mensagem` como a primeira; a vez começa na hora. Devolve o id. */
@@ -504,6 +506,50 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     const revisao = this.revisoesRetidas.get(chave);
     this.revisoesRetidas.delete(chave);
     await this.comecarPasso(tarefaId, passo, revisao, true);
+  }
+
+  private passoDaRota(projetoId: string, tarefaId: string, passoId: string): { a: AndamentoProcesso; passo: PassoProcesso } {
+    const a = this.processo.andamento(tarefaId);
+    const passo = a?.processo.passos.find((p) => p.id === passoId);
+    if (!a || !passo || this.projetoDe(tarefaId) !== projetoId) throw new NotFoundException({ mensagem: 'Passo não encontrado nesta tarefa.' });
+    return { a, passo };
+  }
+
+  /** "Feito" na tela: conclui o passo `confirmar` que espera (vale também depois de reiniciar o app, sem pergunta viva). */
+  async feito(projetoId: string, tarefaId: string, passoId: string): Promise<void> {
+    const { a, passo } = this.passoDaRota(projetoId, tarefaId, passoId);
+    if (passo.quem !== 'usuario' || passo.acao !== 'confirmar' || this.estadoDe(a, passoId).estado !== 'aguardando-usuario') {
+      throw new ConflictException({ mensagem: 'Este passo não está esperando a sua confirmação.' });
+    }
+    this.sessoes.fecharConfirmacao(projetoId, tarefaId, passoId, 'Feito');
+    await this.aoFimDoPasso(tarefaId, passoId, 'concluido');
+  }
+
+  /** "Pular passo": só passos `agente` e `confirmar` que falharam ou esperam o usuário (nunca `aprovar-entrega`). */
+  async pular(projetoId: string, tarefaId: string, passoId: string): Promise<void> {
+    const { a, passo } = this.passoDaRota(projetoId, tarefaId, passoId);
+    const estado = this.estadoDe(a, passoId).estado;
+    const pulavel = passo.quem === 'agente' || (passo.quem === 'usuario' && passo.acao === 'confirmar');
+    if (!pulavel || (estado !== 'falhou' && estado !== 'aguardando-usuario')) {
+      throw new ConflictException({ mensagem: 'Este passo não pode ser pulado agora.' });
+    }
+    if (passo.quem === 'usuario') this.sessoes.fecharConfirmacao(projetoId, tarefaId, passoId, 'Pulado');
+    this.processo.marcar(tarefaId, passoId, { estado: 'pulado', terminadoEm: new Date().toISOString(), aviso: 'Pulado por você.' });
+    this.tarefas.anotarNoHistorico(projetoId, tarefaId, 'sistema', `Você pulou o passo ${passo.nome}.`);
+    await this.seguir(tarefaId, a.processo.passos.indexOf(passo));
+  }
+
+  /** "Continuar": refaz o passo que falhou (o `publicar` pela porta, como o "Tentar de novo" do git). */
+  async continuar(projetoId: string, tarefaId: string, passoId: string): Promise<void> {
+    const { a, passo } = this.passoDaRota(projetoId, tarefaId, passoId);
+    if (this.estadoDe(a, passoId).estado !== 'falhou' || passo.quem === 'usuario') {
+      throw new ConflictException({ mensagem: 'Este passo não falhou: não há o que continuar.' });
+    }
+    if (passo.acao === 'publicar') {
+      await this.tentarDeNovo(this.tarefas.obter(projetoId, tarefaId).tarefa);
+      return;
+    }
+    await this.comecarPasso(tarefaId, passo);
   }
 
   /** Provas que os passos de antes da aprovação pedem (só os que rodaram): a entrega é conferida contra elas. */

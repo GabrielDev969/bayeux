@@ -13,6 +13,7 @@ import { formatarData } from '@/lib/utils';
 import { McpsPadrao } from './McpsPadrao';
 import { GitDoProjeto } from '@/git/GitDoProjeto';
 import { EquipeEVerificacao } from './EquipeEVerificacao';
+import { TelaProcesso } from '@/processo/TelaProcesso';
 import { Carregando } from '@/componentes/Carregando';
 import { SecaoBoard } from '@/quadros/SecaoBoard';
 import { useQuadros } from '@/quadros/useQuadros';
@@ -172,6 +173,8 @@ export function TelaProjeto({ id, secao }: { id: string; secao?: 'board' }) {
       <SecaoBoard projetoId={id} quadros={quadros} rolar={secao === 'board'} />
 
       <EquipeEVerificacao projetoId={id} />
+
+      <TelaProcesso projetoId={id} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-[13px] font-medium text-texto">Stack detectada</h2>

@@ -344,6 +344,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
       temEntregaPendente: (projetoId, tarefaId) => this.temEntregaPendente(projetoId, tarefaId),
       abrirEntrega: (projetoId, tarefaId) => this.abrirEntrega(projetoId, tarefaId),
       perguntarConfirmacao: (projetoId, tarefaId, passo, texto, opcoes) => this.perguntarConfirmacao(projetoId, tarefaId, passo, texto, opcoes),
+      fecharConfirmacao: (projetoId, tarefaId, passo, texto) => this.fecharConfirmacao(projetoId, tarefaId, passo, texto),
       devolverAjustes: (projetoId, tarefaId, motivo) => this.devolverAjustes(projetoId, tarefaId, motivo),
       iniciarPasso: (projetoId, tarefaId, passoId, mensagem) => this.iniciarPasso(projetoId, tarefaId, passoId, mensagem),
       sessaoDoPasso: (tarefaId, passoId) =>
@@ -934,6 +935,17 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
     await this.criarPergunta(linha, randomUUID(), { tipo: 'ajuda', texto, opcoes: opcoes.map((rotulo) => ({ rotulo, descricao: '' })), multipla: false, passo });
+  }
+
+  /** Passo `confirmar` concluído ou pulado pela tela: a pergunta dele não espera mais. */
+  private fecharConfirmacao(projetoId: string, tarefaId: string, passo: string, texto: string): void {
+    const linha = this.linhaDaTarefa(projetoId, tarefaId);
+    if (!linha) return;
+    const abertas = this.banco.select().from(perguntas).where(eq(perguntas.sessaoId, linha.id)).all().map(paraPergunta);
+    for (const p of abertas) {
+      if (p.estado !== 'respondida' && p.conteudo.tipo === 'ajuda' && p.conteudo.passo === passo) this.marcarPergunta(p, 'respondida', { tipo: 'ajuda', texto });
+    }
+    if (!this.vivas.has(linha.id) && this.linha(linha.id).estado === 'aguardando') this.mudarEstado(linha.id, 'ociosa');
   }
 
   /** Diff de um arquivo listado na entrega (só os da lista). */

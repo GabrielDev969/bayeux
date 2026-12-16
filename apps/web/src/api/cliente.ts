@@ -138,6 +138,10 @@ import {
   FiltrosDoBoard,
   type ImportarIssues,
   type SalvarNotificacoes,
+  AndamentoProcesso,
+  ProcessoDoProjeto,
+  PropostaProcesso,
+  type Processo,
 } from '@bayeux/core';
 import { z } from 'zod';
 
@@ -509,6 +513,51 @@ export class ClienteDaemon {
     return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/equipe`, EquipeDoProjeto, {
       padrao,
     });
+  }
+
+  processoDoProjeto(projetoId: string): Promise<ProcessoDoProjeto> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/processo`, ProcessoDoProjeto);
+  }
+
+  gravarProcesso(projetoId: string, processo: Processo): Promise<ProcessoDoProjeto> {
+    return this.req('PUT', `${rotaProjeto(projetoId)}/processo`, ProcessoDoProjeto, processo);
+  }
+
+  desfazerProcesso(projetoId: string): Promise<ProcessoDoProjeto> {
+    return this.req('POST', `${rotaProjeto(projetoId)}/processo/desfazer`, ProcessoDoProjeto);
+  }
+
+  /** O Bay propõe um processo (não grava: aplicar é `gravarProcesso`). */
+  proporProcesso(projetoId: string, pedido?: string): Promise<PropostaProcesso> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/processo/proposta`,
+      PropostaProcesso,
+      pedido ? { pedido } : {},
+    );
+  }
+
+  /** `null` se a tarefa ainda não começou. */
+  andamentoDaTarefa(projetoId: string, tarefaId: string): Promise<AndamentoProcesso | null> {
+    return this.req(
+      'GET',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/processo`,
+      AndamentoProcesso.nullable(),
+    );
+  }
+
+  /** `forcar` ("Começar assim mesmo"), `feito`, `pular` ou `continuar`. */
+  acaoDoPasso(
+    projetoId: string,
+    tarefaId: string,
+    passo: string,
+    acao: 'forcar' | 'feito' | 'pular' | 'continuar',
+  ): Promise<void> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/processo/passos/${encodeURIComponent(passo)}/${acao}`,
+      null,
+    );
   }
 
   validarEquipe(projetoId: string, yaml: string): Promise<ResultadoValidacaoEquipe> {

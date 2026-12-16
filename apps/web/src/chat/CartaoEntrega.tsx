@@ -2,7 +2,7 @@
 
 import type { DiffArquivo, ImagemProva, Pergunta } from '@bayeux/core';
 import { Check, ChevronDown, ChevronRight, CircleAlert, FileDiff, RefreshCw, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto } from '@/componentes/ui/campo';
@@ -94,11 +94,18 @@ function Arquivos({ pergunta, projetoId }: { pergunta: Pergunta; projetoId: stri
 
 const ROTULO_FALTANDO = { prints: 'prints (imagens)', video: 'vídeo', 'saida-testes': 'saída de testes' } as const;
 
-/** Vídeo da prova por `blob:` (revogado ao sair da tela). */
-function VideoProva({ prova, rotulo }: { prova: ImagemProva; rotulo: string }) {
-  const url = useMemo(() => urlBlobDaProva(prova.base64, prova.tipo), [prova]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
-  return <video controls src={url} aria-label={rotulo} className="max-h-72 rounded border border-borda" />;
+/**
+ * Vídeo da prova por `blob:` (revogado ao sair da tela). A URL nasce no efeito e vai para o estado: criada na
+ * renderização e memoizada, o StrictMode (dev) a revogaria no cleanup simulado e o vídeo ficaria sem fonte.
+ */
+export function VideoProva({ prova, rotulo }: { prova: ImagemProva; rotulo: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const nova = urlBlobDaProva(prova.base64, prova.tipo);
+    setUrl(nova);
+    return () => URL.revokeObjectURL(nova);
+  }, [prova]);
+  return <video controls src={url ?? undefined} aria-label={rotulo} className="max-h-72 rounded border border-borda" />;
 }
 
 /** Provas da entrega pelo tipo: imagem (`<img>`), vídeo (`<video controls>`; `.gif` como imagem) e saída de testes (`<pre>`). */

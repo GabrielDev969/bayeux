@@ -67,4 +67,22 @@ export class ProcessoTarefaController {
   async forcar(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('passo') passo: string): Promise<void> {
     await this.execucao.forcar(id, tarefaId, passo);
   }
+
+  @Post('passos/:passo/feito')
+  @ApiOperation({ summary: '"Feito": conclui o passo `confirmar` que espera o usuário' })
+  async feito(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('passo') passo: string): Promise<void> {
+    await this.execucao.feito(id, tarefaId, passo);
+  }
+
+  @Post('passos/:passo/pular')
+  @ApiOperation({ summary: '"Pular passo": passo `agente` ou `confirmar` que falhou ou espera o usuário' })
+  async pular(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('passo') passo: string): Promise<void> {
+    await this.execucao.pular(id, tarefaId, passo);
+  }
+
+  @Post('passos/:passo/continuar')
+  @ApiOperation({ summary: '"Continuar": refaz o passo que falhou' })
+  async continuar(@Param('id') id: string, @Param('tarefaId') tarefaId: string, @Param('passo') passo: string): Promise<void> {
+    await this.execucao.continuar(id, tarefaId, passo);
+  }
 }

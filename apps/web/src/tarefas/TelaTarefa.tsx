@@ -38,6 +38,7 @@ import { AbaPr } from '@/git/AbaPr';
 import { useGitDaTarefa } from '@/git/useGitDaTarefa';
 import { SecaoEquipe } from './SecaoEquipe';
 import { Carregando } from '@/componentes/Carregando';
+import { AndamentoProcesso } from '@/processo/AndamentoProcesso';
 
 const ROTULO_ORIGEM = {
   usuario: 'por você',
@@ -400,6 +401,12 @@ export function TelaTarefa({
           <Aviso>{erro}</Aviso>
         </div>
       )}
+
+      <AndamentoProcesso
+        projetoId={projetoId}
+        tarefaId={tarefaId}
+        aoAbrirPr={() => prs[0] && setAba({ repoId: prs[0].repoId })}
+      />
 
       <div className="flex min-h-0 flex-1">
         {prAberto ? (

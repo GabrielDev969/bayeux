@@ -36,6 +36,7 @@ import { useApp } from '@/estado/AppContexto';
 import { cn } from '@/lib/utils';
 import { EtiquetaStatus } from '@/tarefas/EtiquetaStatus';
 import { CartaoPergunta } from './CartaoPergunta';
+import { erroDeRespostaGithub } from './github';
 import { AtividadeAgente } from './AtividadeAgente';
 import { formatarDuracao } from './duracao';
 import { SeletorModo } from './SeletorModo';
@@ -371,11 +372,19 @@ export function PainelChat({ projetoId, tarefaId }: { projetoId: string; tarefaI
 
   const responder = async (perguntaId: string, r: RespostaPergunta) => {
     if (!cliente) return;
-    await acao(
-      async () =>
-        aplicarDetalhe(await cliente.responderPergunta(projetoId, tarefaId, perguntaId, r)),
-      'Não foi possível responder.',
-    );
+    const tipo = conversa?.detalhe.perguntas.find((x) => x.id === perguntaId)?.conteudo.tipo ?? '';
+    let mudou = false;
+    await acao(async () => {
+      try {
+        aplicarDetalhe(await cliente.responderPergunta(projetoId, tarefaId, perguntaId, r));
+      } catch (e) {
+        // Pergunta da porta do GitHub (409): a entrega mudou ou ela expirou; mostra de novo o que vale agora.
+        const especifico = erroDeRespostaGithub(e, tipo);
+        mudou = !!especifico;
+        throw especifico ?? e;
+      }
+    }, 'Não foi possível responder.');
+    if (mudou) await carregar();
   };
 
   const pausar = () =>
