@@ -306,6 +306,18 @@ describe('processo do PainelWave (passos agente, preparar-git, colunas e gatilho
   });
 });
 
+describe('passo antes do git sempre pergunta', () => {
+  it('a conversa do pegar-issue pede permissão a cada comando mesmo com a tarefa iniciada em modo automático', async () => {
+    const c = await montar({ board: false });
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({ equipe: 'agente-unico', modo: 'auto' }).expect(201);
+    await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(opcoesDoPasso(c, 'pegar-issue').map((o) => o.modo)).toEqual(['perguntar']);
+    expect(sessoesDoPasso(c, 'pegar-issue').map((l) => l.modo)).toEqual(['perguntar']);
+    // Depois do git, no worktree, vale o modo com que a tarefa foi iniciada.
+    expect(opcoesDoPasso(c, 'portoes')[0]!.modo).toBe('auto');
+  });
+});
+
 describe('revisão de fora ou suspeita no PR', () => {
   it('não acorda o passo sozinha: avisa e só começa com o "Mandar para o agente" confirmado', async () => {
     const c = await montar({ board: false });

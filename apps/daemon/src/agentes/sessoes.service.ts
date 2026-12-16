@@ -535,11 +535,15 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const contaId = this.contas.resolver(inicio.contaId, tarefa.contaId, projeto.contaId ?? null);
     const rota = rotear(tarefa.complexidade, tarefa);
     const fixos: Fixos = { modelo: agente.modelo ?? rota.modelo, esforco: agente.esforco ?? rota.esforco };
-    const preparo = this.execucao.antesDoGit(tarefaId, passoId) ? { raiz: projeto.caminho, raizes: {}, avisos: [] as string[] } : await this.git.preparar(tarefa);
+    const antesDoGit = this.execucao.antesDoGit(tarefaId, passoId);
+    const preparo = antesDoGit ? { raiz: projeto.caminho, raizes: {}, avisos: [] as string[] } : await this.git.preparar(tarefa);
+    // Antes do git o agente está na pasta do projeto (não num worktree) e tem o terminal: cada comando pede permissão,
+    // qualquer que seja o modo com que a tarefa foi iniciada.
+    const modo: ModoPermissao = antesDoGit ? 'perguntar' : inicio.modo;
     const id = randomUUID();
     const rodada = this.execucao.rodadaDoPasso(tarefaId, passoId);
     const linhaPrevia = { id, etapa: null, agente: agente.id, passo: passoId } as LinhaSessao;
-    const opts = await this.opcoes(id, preparo.raiz, tarefa, [], inicio.modo, contaId, fixos, {}, linhaPrevia);
+    const opts = await this.opcoes(id, preparo.raiz, tarefa, [], modo, contaId, fixos, {}, linhaPrevia);
     const externa = await this.provedor.iniciarSessao(opts).catch((erro: unknown) => {
       this.paraCwd.delete(id);
       throw erro;
@@ -554,7 +558,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
         provedor: this.provedor.id,
         sessaoExterna: externa.id,
         estado: 'ociosa',
-        modo: inicio.modo,
+        modo,
         contaId,
         modelo: fixos.modelo,
         esforco: fixos.esforco,
@@ -962,6 +966,10 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
     if (linha.modo === modo) return this.detalhe(linha);
+    // Passo de antes do git (v0.14): roda na pasta do projeto com o terminal, então cada comando pergunta.
+    if (linha.passo && modo !== 'perguntar' && this.execucao.antesDoGit(linha.tarefaId, linha.passo, false)) {
+      throw new ConflictException({ mensagem: 'Este passo roda na pasta do projeto, antes do git da tarefa: cada comando pede permissão.' });
+    }
     if (this.registradas.has(linha.sessaoExterna)) {
       await this.provedor.mudarModo(linha.sessaoExterna, modo).catch((erro: unknown) => {
         throw new ConflictException({ mensagem: (erro as Error).message });
@@ -1469,7 +1477,8 @@ ${r.resumo}
       // Entregáveis e memória ficam na pasta da tarefa (raiz do workspace); o diff da entrega, no worktree.
       ferramentas: definirFerramentas(this.contexto(sessaoId, doWorkspace ? projeto.caminho : raiz, tarefa, raiz)),
       regrasPermissao: [...regras],
-      modo,
+      // Passo de antes do git (v0.14), também ao retomar ou depois de trocar o modo: sempre pergunta.
+      modo: (equipe as { semprePerguntar?: boolean } | null)?.semprePerguntar ? 'perguntar' : modo,
     };
   }
 
@@ -1477,7 +1486,7 @@ ${r.resumo}
    * Prompt e ferramentas da conversa de um passo `agente` (v0.14). Na pasta do projeto (antes do `preparar-git`), só as
    * ferramentas de leitura do agente; no worktree, as de escrita. As do Bayeux ficam sempre.
    */
-  private async configDoPasso(passoId: string, agenteId: string | null, tarefa: Tarefa, vista: Tarefa, raiz: string): Promise<{ promptSistema: string; ferramentasPermitidas?: string[]; maxTurnos?: number; mcps?: string[] }> {
+  private async configDoPasso(passoId: string, agenteId: string | null, tarefa: Tarefa, vista: Tarefa, raiz: string): Promise<{ promptSistema: string; ferramentasPermitidas?: string[]; maxTurnos?: number; mcps?: string[]; semprePerguntar?: boolean }> {
     const passo = this.execucao.passoDaTarefa(tarefa.id, passoId);
     if (!passo) throw new NotFoundException({ mensagem: `O passo "${passoId}" não existe no processo desta tarefa.` });
     const projeto = buscarProjeto(this.banco, tarefa.projetoId);
@@ -1493,6 +1502,7 @@ ${r.resumo}
         : undefined;
     const prompt = promptDoPasso(vista, passo, naPasta ? null : this.git.doPrompt(tarefa), this.git.padroes(tarefa.projetoId), this.quadros.nomesDasColunas(tarefa.projetoId, tarefa.id));
     return {
+      semprePerguntar: naPasta,
       promptSistema: agente?.instrucoes ? `${prompt}\n\n## Instruções do agente\n${agente.instrucoes}\n` : prompt,
       ...(permitidas ? { ferramentasPermitidas: permitidas } : {}),
     };
