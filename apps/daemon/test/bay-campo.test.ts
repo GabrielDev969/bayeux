@@ -47,10 +47,27 @@ describe('pareceSegredo', () => {
     'https://hooks.slack.com/services/T000/B000/XXXX',
     'https://discord.com/api/webhooks/1/abc',
     'https://discordapp.com/api/webhooks/1/abc',
+    'https://x.com/cb?client_secret=x',
+    'https://x.com/a?api-key=x',
+    'https://x.com/a?apikey=x',
+    'https://x.com/a?auth=x',
+    'https://x.com/a?oauth=x',
+    'https://x.com/a?pwd=x',
+    'https://x.com/a?b=1&credential=x',
+    'https://s3.amazonaws.com/b/o?X-Amz-Credential=abc',
   ])('"%s" parece segredo', (t) => {
     expect(pareceSegredo(t)).toBe(true);
   });
-  it.each(['https://github.com/orgs/org/projects/12/views/3', '/Users/x/projetos/app', '/Users/x/task-list/arquivo.md', 'https://github.com/o/r/issues?q=is%3Aopen'])('"%s" não parece segredo', (t) => {
+  it.each([
+    'https://github.com/orgs/org/projects/12/views/3',
+    '/Users/x/projetos/app',
+    '/Users/x/task-list/arquivo.md',
+    'https://github.com/o/r/issues?q=is%3Aopen',
+    'https://github.com/o/r?tab=readme-ov-file',
+    'https://github.com/o/r/commits?author=fulano',
+    'https://x.com/busca?q=senha&page=2',
+    'https://x.com/a#authentication',
+  ])('"%s" não parece segredo', (t) => {
     expect(pareceSegredo(t)).toBe(false);
   });
 });

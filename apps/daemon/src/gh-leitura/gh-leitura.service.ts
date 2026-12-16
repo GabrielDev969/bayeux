@@ -110,7 +110,7 @@ export class GhLeituraService implements OnModuleInit {
 
   /** Opções `ghLeitura` da sessão com o token dela. */
   paraSessao(token: string): NonNullable<OpcoesSessao['ghLeitura']> {
-    return { bin: this.bin, configVazia: this.configVazia, url: this.url(), token, configDoDaemon: this.configDoDaemon };
+    return { bin: this.bin, configVazia: this.configVazia, url: this.url(), token, configDoDaemon: this.configDoDaemon, tokenDoDaemon: join(this.opcoes.dirBase, 'daemon.json') };
   }
 
   async rodar(sessao: SessaoGh, argv: string[], cwd: string): Promise<RespostaGhAgente> {

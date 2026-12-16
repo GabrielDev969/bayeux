@@ -18,7 +18,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (original) => ({
   },
 }));
 
-const { ClaudeCodeProvider, FakeProvider, MSG_GITHUB_NEGADO, negarEscritaGithub, barreiraDoPush } = await import('../src/index.js');
+const { ClaudeCodeProvider, FakeProvider, MSG_GITHUB_NEGADO, MSG_CREDENCIAL_NEGADA, negarEscritaGithub, regrasDaSessao, barreiraDoPush } = await import('../src/index.js');
 type OpcoesSessao = import('../src/index.js').OpcoesSessao;
 type EventoAgente = import('../src/index.js').EventoAgente;
 
@@ -611,6 +611,38 @@ describe('credenciais do gh', () => {
     expect(negarEscritaGithub('Grep', { pattern: 'oauth', path: join(homedir(), '.config', 'gh') }, regras)).not.toBeNull();
     expect(negarEscritaGithub('Glob', { pattern: '**/*.yml', path: DAEMON }, regras)).not.toBeNull();
     expect(negarEscritaGithub('Glob', { pattern: '~/.config/gh/*' }, regras)).not.toBeNull();
+  });
+
+  it('nega o git credential helper direto (git-credential-osxkeychain get) e o git credential', () => {
+    for (const c of [
+      'git-credential-osxkeychain get',
+      'printf "protocol=https\\nhost=github.com\\n" | git-credential-osxkeychain get',
+      '/usr/local/bin/git-credential-manager get',
+      'git credential fill',
+      'git credential-osxkeychain get',
+    ]) {
+      expect(negarEscritaGithub('Bash', { command: c }, regras), c).not.toBeNull();
+    }
+  });
+
+  it('nega ler o daemon.json (token da API do daemon) pelo Read e pelo terminal', () => {
+    const TOKEN = join(tmpdir(), 'bayeux-x', 'daemon.json');
+    const comToken = { comProcesso: false, protegidos: [DAEMON, TOKEN] };
+    expect(negarEscritaGithub('Read', { file_path: TOKEN }, comToken)).toBe(MSG_CREDENCIAL_NEGADA);
+    expect(negarEscritaGithub('Read', { file_path: '~/.bayeux/daemon.json' }, comToken)).toBe(MSG_CREDENCIAL_NEGADA);
+    expect(negarEscritaGithub('Grep', { pattern: 'token', path: TOKEN }, comToken)).toBe(MSG_CREDENCIAL_NEGADA);
+    for (const c of ['cat ~/.bayeux/daemon.json', `cat ${TOKEN}`, 'jq -r .token "$BAYEUX_HOME/daemon.json"', 'cp ~/.bayeux/DAEMON.JSON /tmp/x']) {
+      expect(negarEscritaGithub('Bash', { command: c }, comToken), c).toBe(MSG_CREDENCIAL_NEGADA);
+    }
+  });
+
+  it('regrasDaSessao protege a pasta do gh do daemon e o daemon.json vindos do ghLeitura', () => {
+    expect(regrasDaSessao({ negarGithub: { comProcesso: true }, ghLeitura: { configDoDaemon: '/b/gh-daemon', tokenDoDaemon: '/b/daemon.json' } })).toEqual({
+      comProcesso: true,
+      protegidos: ['/b/gh-daemon', '/b/daemon.json'],
+    });
+    expect(regrasDaSessao({ negarGithub: { comProcesso: false } })).toEqual({ comProcesso: false });
+    expect(regrasDaSessao({ ghLeitura: { tokenDoDaemon: '/b/daemon.json' } })).toBeUndefined();
   });
 
   it('o resto segue livre', () => {

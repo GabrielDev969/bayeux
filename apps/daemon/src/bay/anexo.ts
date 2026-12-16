@@ -21,8 +21,10 @@ const SEGREDOS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY/i,
   // usuário:senha@ numa URL.
   /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]*@/i,
-  // Token, chave, senha ou assinatura na query ou no fragmento.
-  /[?&#](?:[a-z_-]*token|api_?key|key|secret|password|passwd|sig|signature|x-amz-signature|x-amz-credential)=/i,
+  // Token, chave, senha, autenticação ou assinatura na query ou no fragmento: o nome do parâmetro termina num desses
+  // (`access_token`, `client_secret`, `api-key`, `oauth`), mas `author=` ou `tab=` passam.
+  /[?&#][a-z_-]*(?:token|api[_-]?key|key|secret|password|passwd|pwd|auth|sig|signature|credential)=/i,
+  /[?&#](?:x-amz-signature|x-amz-credential)=/i,
   // Webhooks com o segredo no caminho.
   /hooks\.slack\.com\/services\//i,
   /discord(?:app)?\.com\/api\/webhooks\//i,

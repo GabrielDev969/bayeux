@@ -27,10 +27,11 @@ export interface OpcoesSessao {
    * `gh` só de leitura (v0.15): a sessão não recebe credencial do GitHub. O `gh` do PATH dela é o script do Bayeux
    * (`bin`), que repassa o `argv` ao daemon (`url` + `/agente/gh`, com o `token` desta sessão); o daemon só roda o que
    * é leitura, com a conexão do Bayeux. `configVazia` é o `GH_CONFIG_DIR` da sessão (sem `hosts.yml`) e
-   * `configDoDaemon` o do gh do daemon, que o agente nunca lê. O provedor lê este objeto a cada vez: o daemon troca o
+   * `configDoDaemon` o do gh do daemon, que o agente nunca lê, como o `tokenDoDaemon` (o `daemon.json`, com o token da
+   * API do daemon). O provedor lê este objeto a cada vez: o daemon troca o
    * `token` nele no começo de cada vez (o token só vale durante a vez).
    */
-  ghLeitura?: { bin: string; configVazia: string; url: string; token: string; configDoDaemon?: string };
+  ghLeitura?: { bin: string; configVazia: string; url: string; token: string; configDoDaemon?: string; tokenDoDaemon?: string };
   /** Pasta dos entregáveis da tarefa, relativa ao `cwd`. */
   pastaTarefa: string;
   /** Instruções acrescentadas ao prompt de sistema do provedor. */

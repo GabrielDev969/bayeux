@@ -19,7 +19,7 @@ export const MSG_CREDENCIAL_NEGADA =
 /** Regras da negação: `comProcesso` (v0.14) e as pastas com credencial que o agente nunca lê (v0.15). */
 export interface RegrasGithub {
   comProcesso: boolean;
-  /** Pastas protegidas além das do gh do usuário (a do gh do daemon). */
+  /** Pastas e arquivos protegidos além das do gh do usuário (a pasta do gh do daemon e o `daemon.json`). */
   protegidos?: string[];
 }
 
@@ -746,6 +746,8 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
     }
     // Keychain do macOS (`security find-generic-password -s gh:github.com -w`): a credencial do gh do usuário.
     if (prog === 'security') return true;
+    // Ajudantes de credencial do git (`git-credential-osxkeychain get`): devolvem o token guardado do GitHub.
+    if (prog.startsWith('git-credential-')) return true;
     if (prog === 'git') return gitNegado(resto, { ...ctx, viaXargs, troca });
     if (prog === 'gh') return ghNegado(resto, { ...ctx, viaXargs, troca });
     return false;
@@ -787,8 +789,11 @@ function ehConta(interno: string): boolean {
   return false;
 }
 
-/** Texto que cita a pasta do gh do usuário, o `hosts.yml` dela ou a pasta do gh do daemon. */
-const CITA_CREDENCIAL = /\.config[\\/]+gh(?![A-Za-z0-9_.-])|\bgh[\\/]+hosts\.ya?ml|gh-daemon/i;
+/**
+ * Texto que cita a pasta do gh do usuário, o `hosts.yml` dela, a pasta do gh do daemon ou o `daemon.json` (o token da
+ * API do daemon: com ele o agente chamaria qualquer rota, como enviar ao GitHub ou responder a trava).
+ */
+const CITA_CREDENCIAL = /\.config[\\/]+gh(?![A-Za-z0-9_.-])|\bgh[\\/]+hosts\.ya?ml|gh-daemon|daemon\.json/i;
 
 /** Pastas com a credencial do gh: a do usuário (Linux, macOS, Windows, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`) e as da sessão. */
 function pastasProtegidas(protegidos: string[] | undefined): string[] {
@@ -867,11 +872,14 @@ export function ganchoGithub(opts: RegrasGithub | undefined) {
   };
 }
 
-/** Regras da negação de uma sessão: as de `negarGithub` mais a pasta do gh do daemon (`ghLeitura`). */
-export function regrasDaSessao(opts: { negarGithub?: { comProcesso: boolean }; ghLeitura?: { configDoDaemon?: string } }): RegrasGithub | undefined {
+/** Regras da negação de uma sessão: as de `negarGithub` mais a pasta do gh do daemon e o token do daemon (`ghLeitura`). */
+export function regrasDaSessao(opts: {
+  negarGithub?: { comProcesso: boolean };
+  ghLeitura?: { configDoDaemon?: string; tokenDoDaemon?: string };
+}): RegrasGithub | undefined {
   if (!opts.negarGithub) return undefined;
-  const daemon = opts.ghLeitura?.configDoDaemon;
-  return { ...opts.negarGithub, ...(daemon ? { protegidos: [daemon] } : {}) };
+  const protegidos = [opts.ghLeitura?.configDoDaemon, opts.ghLeitura?.tokenDoDaemon].filter((p): p is string => !!p);
+  return { ...opts.negarGithub, ...(protegidos.length ? { protegidos } : {}) };
 }
 
 /** Endereços do GitHub que o push do agente nunca alcança (mais o site do GitHub simulado, nos testes). */

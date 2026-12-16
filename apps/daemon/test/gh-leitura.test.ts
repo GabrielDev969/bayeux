@@ -1,5 +1,5 @@
 import { RespostaGhAgente, TarefaDetalhe } from '@bayeux/core';
-import { FakeProvider, MSG_GH_SO_LEITURA, type OpcoesSessao, type PassoRoteiro } from '@bayeux/providers';
+import { FakeProvider, MSG_CREDENCIAL_NEGADA, MSG_GH_SO_LEITURA, negarEscritaGithub, regrasDaSessao, type OpcoesSessao, type PassoRoteiro } from '@bayeux/providers';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { lstat, mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -127,6 +127,17 @@ describe('gh só de leitura pelo daemon', () => {
     // Não é repositório git para o gh: GIT_DIR inexistente dentro dela e o teto do git na pasta do daemon.
     expect(dirname(visto.GIT_DIR!)).toBe(visto.GH_CONFIG_DIR);
     expect(visto.GIT_CEILING_DIRECTORIES).toBe(c.gh.configDoDaemon);
+  });
+
+  it('a sessão protege o daemon.json (token da API do daemon): o agente não o lê pelo Read nem pelo terminal', async () => {
+    const c = await montar();
+    const arquivo = join(c.amb.dirBase, 'daemon.json');
+    expect(c.gh.tokenDoDaemon).toBe(arquivo);
+    const regras = regrasDaSessao(c.opts)!;
+    expect(regras.protegidos).toEqual([c.gh.configDoDaemon, arquivo]);
+    expect(negarEscritaGithub('Read', { file_path: arquivo }, regras)).toBe(MSG_CREDENCIAL_NEGADA);
+    expect(negarEscritaGithub('Bash', { command: `cat ${arquivo}` }, regras)).toBe(MSG_CREDENCIAL_NEGADA);
+    expect(negarEscritaGithub('Bash', { command: 'cat ~/.bayeux/daemon.json' }, regras)).toBe(MSG_CREDENCIAL_NEGADA);
   });
 
   it('cada chamada tem a sua pasta, apagada também quando o gh falha; um config.yml plantado na pasta do daemon não entra', async () => {
