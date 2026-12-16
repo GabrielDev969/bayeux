@@ -57,6 +57,11 @@ describe('ferramentas MCP do Bayeux', () => {
     expect((await executarFerramenta(f, { coluna: '' })).erro).toBe(true);
   });
 
+  it('atualizar_campos_issue escreve no GitHub: é negada no modo plano (alteraProjeto)', () => {
+    const f = achar({ ...contexto(), atualizarCamposIssue: vi.fn(async () => 'ok') }, 'atualizar_campos_issue');
+    expect(f.alteraProjeto).toBe(true);
+  });
+
   it('atualizar_status aceita só os status do agente', async () => {
     const ctx = contexto();
     const f = achar(ctx, 'atualizar_status');

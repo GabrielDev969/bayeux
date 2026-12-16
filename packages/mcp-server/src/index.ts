@@ -247,7 +247,8 @@ export function definirFerramentas(ctx: ContextoFerramentas & Partial<ContextoCa
       ? [
           {
             nome: 'atualizar_campos_issue',
-            alteraProjeto: false,
+            // Escreve no GitHub (responsável, labels, campos do board): negada no modo plano.
+            alteraProjeto: true,
             descricao:
               'Muda campos da tarefa e da issue no board (início, entrega, prioridade, tamanho, pontos, labels, responsável). ' +
               'Use no lugar de `gh issue edit` ou `gh project item-edit`, que são negados. Campos que o passo do processo ' +

@@ -53,7 +53,8 @@ export class PortaGithubService implements OnModuleInit {
 
   onModuleInit(): void {
     // O status na issue (comentário ou label `bayeux:*`) vindo da orquestração ou do agente passa pela porta.
-    this.issues.definirPorta((tarefaId, acao, alvo, previa, fazer, campos) => this.escreverNaVez(tarefaId, acao, alvo, previa, fazer, campos));
+    // É o caminho da v0.13: no processo padrão e sem processo, segue direto (`legado`).
+    this.issues.definirPorta((tarefaId, acao, alvo, previa, fazer, campos) => this.escreverNaVez(tarefaId, acao, alvo, previa, fazer, campos, { legado: true }));
   }
 
   definirPonte(p: PontePorta): void {
@@ -143,8 +144,10 @@ export class PortaGithubService implements OnModuleInit {
 
   /**
    * Comentário ou campos da issue. Segue direto com a trava desligada (registrando na conversa) ou, para campos,
-   * quando todos estão em `passo.campos`; senão cria a pergunta `github` e só chama `fazer` com o sim. Processo
-   * padrão e tarefa sem processo seguem direto, como na v0.13.
+   * quando todos estão em `passo.campos`; senão cria a pergunta `github` e só chama `fazer` com o sim. Só as
+   * escritas que já existiam na v0.13 (`legado`: comentário/label do status e `mover_coluna`) seguem direto no
+   * processo padrão e sem processo; as novas (`atualizar_campos_issue`) passam pela trava em todo processo — o
+   * padrão tem a trava ligada e não declara campos, e a tarefa de antes da v0.14 vale como o padrão.
    */
   async escrever(
     tarefa: Tarefa,
@@ -154,13 +157,14 @@ export class PortaGithubService implements OnModuleInit {
     previa: string,
     fazer: () => Promise<void>,
     campos: string[] = [],
+    opcoes: { legado?: boolean } = {},
   ): Promise<'feito' | 'pergunta' | 'sem-conversa'> {
     const a = this.processo.andamento(tarefa.id);
-    if (!a || a.padrao) {
+    if (opcoes.legado && (!a || a.padrao)) {
       await fazer();
       return 'feito';
     }
-    const trava = passo ? travaDoPasso(a.processo, passo) : a.processo.trava;
+    const trava = !a ? true : passo ? travaDoPasso(a.processo, passo) : a.processo.trava;
     const descricao = acao === 'comentario' ? `Comentário em ${alvo}` : `Campos de ${alvo}`;
     if (!trava) {
       await fazer();
@@ -181,11 +185,19 @@ export class PortaGithubService implements OnModuleInit {
   }
 
   /** Como `escrever`, com o passo da vez da tarefa (ou nenhum: vale a trava do processo). */
-  async escreverNaVez(tarefaId: string, acao: AcaoEscrita, alvo: string, previa: string, fazer: () => Promise<void>, campos: string[] = []) {
+  async escreverNaVez(
+    tarefaId: string,
+    acao: AcaoEscrita,
+    alvo: string,
+    previa: string,
+    fazer: () => Promise<void>,
+    campos: string[] = [],
+    opcoes: { legado?: boolean } = {},
+  ) {
     const tarefa = this.tarefaDe(tarefaId);
     const a = this.processo.andamento(tarefaId);
     const passo = a?.passoAtual ? (a.processo.passos.find((p) => p.id === a.passoAtual) ?? null) : null;
-    return this.escrever(tarefa, passo, acao, alvo, previa, fazer, campos);
+    return this.escrever(tarefa, passo, acao, alvo, previa, fazer, campos, opcoes);
   }
 
   /**
@@ -200,7 +212,7 @@ export class PortaGithubService implements OnModuleInit {
       await fazer();
       return 'feito' as const;
     }
-    return this.escrever(this.tarefaDe(tarefaId), passo, 'campos', alvo, `vai mover para a coluna ${coluna}`, fazer, ['coluna']);
+    return this.escrever(this.tarefaDe(tarefaId), passo, 'campos', alvo, `vai mover para a coluna ${coluna}`, fazer, ['coluna'], { legado: true });
   }
 
   /** Há uma escrita esperando a resposta desta pergunta `github`? */

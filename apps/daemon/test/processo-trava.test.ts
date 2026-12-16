@@ -318,6 +318,45 @@ describe('atualizar_campos_issue', () => {
     t = await tarefa(c);
     expect(t.campos.prioridade).toBe('P1');
   });
+
+  it('processo padrão (trava ligada, sem campos): vira a pergunta github e nada chega ao GitHub antes do sim', async () => {
+    const c = await montar(
+      roteiro([
+        { tipo: 'bayeux', nome: 'atualizar_campos_issue', args: { campos: { pontos: 3, responsavel: 'gabriel' } } },
+        { tipo: 'texto', texto: 'Campos pedidos.' },
+      ]),
+      { daIssue: true },
+    );
+    github.pedidos = [];
+    await iniciar(c);
+    const pergunta = await esperar(() => perguntaPendente(c, 'github'));
+    expect(pergunta.conteudo).toMatchObject({ tipo: 'github', acao: 'campos', alvo: `${REPO}#7` });
+    expect(pergunta.conteudo.tipo === 'github' && pergunta.conteudo.previa).toMatch(/pontos.*responsavel/);
+    const [pedido] = c.fake.resultados.filter((r) => r.nome === 'atualizar_campos_issue');
+    expect(pedido!.texto).toMatch(/aprovação do usuário/);
+    expect((await tarefa(c)).campos.pontos).toBeNull();
+    expect(github.pedidos.filter((p) => p.includes('/assignees'))).toEqual([]);
+    expect(github.issues[0]!.responsaveis ?? []).toEqual([]);
+    await aprovar(c, pergunta);
+    expect((await tarefa(c)).campos.pontos).toBe(3);
+    expect(github.issues[0]!.responsaveis).toEqual(['gabriel']);
+  });
+
+  it('modo plano: a ferramenta é negada e nada muda', async () => {
+    const c = await montar(
+      roteiro([
+        { tipo: 'bayeux', nome: 'atualizar_campos_issue', args: { campos: { pontos: 3 } } },
+        { tipo: 'texto', texto: 'Plano pronto.' },
+      ]),
+    );
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({ equipe: 'agente-unico', modo: 'plano' }).expect(201);
+    await esperar(async () => JSON.stringify((await sessao(c)).mensagens).includes('Plano pronto.'));
+    const s = await sessao(c);
+    expect(JSON.stringify(s.mensagens)).toContain('negada no modo plano');
+    expect(s.perguntas.filter((p) => p.conteudo.tipo === 'github')).toEqual([]);
+    expect(c.fake.resultados.filter((r) => r.nome === 'atualizar_campos_issue')).toEqual([]);
+    expect((await tarefa(c)).campos.pontos).toBeNull();
+  });
 });
 
 describe('revisão da v0.14: assinatura do conteúdo, prévia e fila do commit', () => {
