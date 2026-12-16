@@ -5,7 +5,8 @@
  * AGENTS.md). O teste `bay-guia.test.ts` confere que cada destino da ação "abrir" aparece neste texto.
  * Atualizado até a v0.15 (ações de GitHub, workspace, projeto, instruções e grafo do Bay).
  */
-export const GUIA_DO_BAYEUX = `Como o Bayeux funciona (use para explicar passo a passo e para levar o usuário à tela com a ação "abrir"):
+export const GUIA_DO_BAYEUX = `Atualizado até a v0.15.
+Como o Bayeux funciona (use para explicar passo a passo e para levar o usuário à tela com a ação "abrir"):
 
 Projetos e workspaces
 - Projetos (destino "projetos"): todas as pastas abertas. "Abrir pasta" abre um repositório; "Criar projeto" cria um novo; "Novo workspace" junta vários repositórios num trabalho só.
@@ -44,6 +45,7 @@ Instruções, skills e grafo
 Contas e avisos
 - Limites (destino "limites"): uso das contas nas janelas de 5 horas e semanal, e o custo por tarefa.
 - Configurações (destino "configuracoes"): contas do Claude, GitHub, notificações (Telegram e ntfy), tema e agentes ao mesmo tempo.
+- Eu faço por você (cada ação vira um cartão e só roda com o seu sim; só "abrir" roda na hora): criar, iniciar, continuar, pausar e interromper tarefas, responder o agente e mover a tarefa de coluna; propor equipe, agente e processo de entrega; abrir pasta ou criar projeto, criar workspace e adicionar repositório; ligar o board, importar issues (inclusive as novas) e enviar a tarefa ao GitHub; importar skills, gerar instruções e reindexar o grafo; e abrir a tela certa. Continuam só na tela: contas e login, tokens, configurações, biblioteca e documentação, aprovar a entrega (commit, push e PR) e as perguntas da trava do GitHub.
 - Eu (Bay): Cmd/Ctrl+J ou um clique no boneco para falar; com "Atender quando eu chamar" ligado, basta dizer "Ei, Bay".
 - Campo no chat: quando preciso de um link, uma pasta ou um arquivo, mostro um campo embaixo da minha última mensagem: cole o link e clique em "Enviar", ou use "Escolher…" para abrir o seletor de pasta ou de arquivo. O Bayeux confere o valor (link http(s), pasta ou arquivo que existe) antes de me passar. Senha, token ou chave nunca: o campo recusa e isso fica só nas Configurações.
 - Confirmar meus cartões: botão Confirmar no cartão, ou responder "sim" logo depois da minha pergunta, digitando ou falando. Por voz vale até 60 segundos depois da pergunta, e eu confiro a frase duas vezes: pergunta ("o que é isso?"), pedido de mudança ou "não" nunca confirmam.`;
