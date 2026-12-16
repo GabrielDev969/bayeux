@@ -8,7 +8,7 @@ import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { PAGINAS_DE_PROJETO } from '@/estado/navegacao';
-import { CampoBay, campoDaMensagem } from './CampoBay';
+import { CampoBay, campoDaMensagem, textoDaBolha } from './CampoBay';
 import { paginaDoDestino } from './destinos';
 import { cn } from '@/lib/utils';
 import { falaLigada, falar, ligarFala, ouvirNivelDaFala, pararDeFalar, usarVozDoBay } from './fala';
@@ -212,7 +212,7 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
           c = await cliente.novaConversaBay();
           localStorage.setItem(CHAVE_CONVERSA, c.id);
         }
-        setConversa({ ...c, mensagens: [...c.mensagens, { papel: 'usuario', texto: msg, acoes: [], pergunta: [], porVoz, campo: null, aviso: null, em: new Date().toISOString() }] });
+        setConversa({ ...c, mensagens: [...c.mensagens, { papel: 'usuario', texto: msg, acoes: [], pergunta: [], porVoz, campo: null, aviso: null, ...(anexo ? { anexo } : {}), em: new Date().toISOString() }] });
         const r = await cliente.falarComBay(c.id, msg, porVoz, anexo);
         setConversa(r);
         const ultima = r.mensagens.at(-1);
@@ -461,7 +461,7 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
                 <p className="whitespace-pre-wrap">
                   {m.porVoz && <Mic size={12} strokeWidth={1.5} className="mr-1 inline align-[-1px]" aria-label="Por voz" />}
                   {m.aviso && <Bell size={12} strokeWidth={1.5} className="mr-1 inline align-[-1px] text-primaria" aria-label="Aviso" />}
-                  {m.texto}
+                  {m.anexo ? <span className="break-all font-mono text-[12px]">{textoDaBolha(m)}</span> : m.texto}
                 </p>
                 {m.aviso?.projetoId && m.aviso.tarefaId && (
                   <Botao

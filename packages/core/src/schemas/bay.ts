@@ -393,6 +393,8 @@ export const MensagemBay = z.object({
   porVoz: z.boolean().default(false),
   /** Campo que o chat mostra para o usuário preencher (link, pasta ou arquivo). */
   campo: CampoBay.nullable().default(null),
+  /** Mensagem do usuário: o que ele preencheu no campo, já conferido pelo daemon (v0.15). */
+  anexo: AnexoBay.optional(),
   /** Aviso que o próprio Bay deu (agente terminou, esperando você, falha, PR), montado pelo daemon. */
   aviso: z
     .object({

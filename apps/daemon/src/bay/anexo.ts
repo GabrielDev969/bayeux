@@ -7,14 +7,25 @@ import { isAbsolute, join, resolve } from 'node:path';
 export const RECUSA_SEGREDO = 'Isso parece uma chave ou senha: chaves só nas Configurações.';
 
 const SEGREDOS = [
-  /(?<![A-Za-z0-9])gh[pous]_[A-Za-z0-9]/,
+  /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]/,
   /github_pat_/i,
   /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]/,
-  /(?<![A-Za-z0-9])xox[abp]-/,
-  /-----BEGIN [A-Z ]*PRIVATE KEY/,
+  /(?<![A-Za-z0-9])(?:xox[a-z]|xapp)-/,
+  /AKIA[0-9A-Z]{16}/,
+  /\beyJ[\w-]+\.[\w-]+\./,
+  /\bbearer\s/i,
+  /glpat-/,
+  /npm_[A-Za-z0-9]{20,}/,
+  /[sr]k_(?:live|test)_/,
+  /AIza[0-9A-Za-z_-]{20,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY/i,
   // usuário:senha@ numa URL.
   /[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]*@/i,
-  /[?&]token=|access_token=/i,
+  // Token, chave, senha ou assinatura na query ou no fragmento.
+  /[?&#](?:[a-z_-]*token|api_?key|key|secret|password|passwd|sig|signature|x-amz-signature|x-amz-credential)=/i,
+  // Webhooks com o segredo no caminho.
+  /hooks\.slack\.com\/services\//i,
+  /discord(?:app)?\.com\/api\/webhooks\//i,
 ];
 
 /** O texto parece uma chave, um token ou uma senha (falha fechada: na dúvida, recusa). */
@@ -41,7 +52,10 @@ export async function validarAnexo(a: AnexoBay): Promise<{ ok: true; valor: stri
       return { ok: false, motivo: 'Isso não é um link: cole o endereço inteiro, começando com https://.' };
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, motivo: 'O link precisa começar com https:// ou http://.' };
-    return { ok: true, valor };
+    // `new URL` aceita "https:user:senha@host" (sem //, com uma barra ou com \\): usuário ou senha no link é segredo.
+    if (url.username || url.password) return { ok: false, motivo: RECUSA_SEGREDO };
+    if (pareceSegredo(url.href)) return { ok: false, motivo: RECUSA_SEGREDO };
+    return { ok: true, valor: url.href };
   }
 
   const expandido = valor === '~' ? homedir() : valor.startsWith('~/') ? join(homedir(), valor.slice(2)) : valor;

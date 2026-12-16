@@ -2,7 +2,7 @@ import type { CampoBay as DadosCampo, ConversaBay, MensagemBay } from '@bayeux/c
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { PonteBayeux } from '@/api/ponte';
-import { CampoBay, campoDaMensagem, enviarCampo } from '@/bay/CampoBay';
+import { CampoBay, campoDaMensagem, enviarCampo, textoDaBolha } from '@/bay/CampoBay';
 
 const campo = (tipo: DadosCampo['tipo']): DadosCampo => ({ tipo, para: 'importar_issues', rotulo: 'Link do board' });
 const ponte = (pasta: string | null = '/Users/x/app', arquivo: string | null = '/Users/x/notas.md') =>
@@ -55,6 +55,10 @@ describe('CampoBay: tela', () => {
     const html = renderToStaticMarkup(<CampoBay campo={campo('pasta')} enviar={async () => true} desabilitado={false} ponte={ponte()} />);
     expect(html).toContain('Escolher…');
     expect(html).not.toContain('<input');
+    // O botão é descrito pelo rótulo do campo.
+    const id = /<span id="([^"]+)"[^>]*>Link do board<\/span>/.exec(html)?.[1];
+    expect(id).toBeTruthy();
+    expect(html).toContain(`aria-describedby="${id}"`);
   });
 
   it('pasta fora do Electron (sem a ponte): caixa de texto', () => {
@@ -86,5 +90,18 @@ describe('CampoBay: só na última mensagem do Bay, e some depois de enviado', (
     const c = conversa([msg('bay', campo('link')), msg('usuario', null)]);
     expect(campoDaMensagem(c, 0)).toBeNull();
     expect(campoDaMensagem(c, 1)).toBeNull();
+  });
+
+  it('depois de um valor recusado, o erro traz o campo de volta', () => {
+    const c = conversa([msg('bay', campo('pasta')), msg('usuario', null), msg('erro', campo('pasta'))]);
+    expect(campoDaMensagem(c, 2)).toEqual(campo('pasta'));
+    expect(campoDaMensagem(c, 0)).toBeNull();
+  });
+});
+
+describe('bolha do usuário', () => {
+  it('mostra o valor enviado pelo campo no lugar do texto fixo', () => {
+    expect(textoDaBolha({ texto: '(link colado)', anexo: { tipo: 'link', valor: 'https://github.com/o/r' } })).toBe('https://github.com/o/r');
+    expect(textoDaBolha({ texto: 'oi' })).toBe('oi');
   });
 });

@@ -176,9 +176,20 @@ export class BayService {
       // Anexo do campo (link, pasta ou arquivo): com cara de segredo, nada é gravado nem vai à IA.
       const anexo = corpo.anexo ? await validarAnexo(corpo.anexo) : null;
       if (anexo && !anexo.ok && anexo.motivo === RECUSA_SEGREDO) throw new BadRequestException({ mensagem: RECUSA_SEGREDO });
-      conversa.mensagens.push({ papel: 'usuario', texto: corpo.texto, acoes: [], pergunta: [], campo: null, aviso: null, porVoz: corpo.porVoz, em: agora() });
+      conversa.mensagens.push({
+        papel: 'usuario',
+        texto: corpo.texto,
+        acoes: [],
+        pergunta: [],
+        campo: null,
+        aviso: null,
+        porVoz: corpo.porVoz,
+        ...(anexo?.ok ? { anexo: { tipo: corpo.anexo!.tipo, valor: anexo.valor } } : {}),
+        em: agora(),
+      });
       if (anexo && !anexo.ok) {
-        conversa.mensagens.push({ papel: 'erro', texto: anexo.motivo, acoes: [], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
+        // O campo continua: o erro leva o mesmo campo da pergunta, para o usuário corrigir.
+        conversa.mensagens.push({ papel: 'erro', texto: anexo.motivo, acoes: [], pergunta: [], campo: anterior?.campo ?? null, aviso: null, porVoz: false, em: agora() });
         this.gravar(linha, conversa, 0);
         return this.obter(id);
       }
@@ -241,7 +252,7 @@ export class BayService {
       const historico = conversa.mensagens
         .slice(-HISTORICO - 1, -1)
         .filter((m) => m.papel !== 'erro')
-        .map((m) => `<${m.papel}>\n${m.texto}${this.notasDasAcoes(conversa, m)}\n</${m.papel}>`)
+        .map((m) => `<${m.papel}>\n${m.texto}${m.anexo ? `\n<anexo tipo="${m.anexo.tipo}">\n${m.anexo.valor}\n</anexo>` : ''}${this.notasDasAcoes(conversa, m)}\n</${m.papel}>`)
         .join('\n');
       const pendentes = conversa.acoes.filter((a) => this.confirmavel(a)).map((a) => `- #${a.n} ${a.tipo}: ${a.titulo}`);
       const codigos = [...`${corpo.texto}\n${anterior?.texto ?? ''}`.matchAll(CODIGO)].map((m) => m[0]);
@@ -477,8 +488,10 @@ export class BayService {
     if (rascunho) errosRascunho.push(...(await this.completarRascunho(rascunho)));
     const marcas = [...texto.matchAll(CONFIRMAR)];
     let campo: CampoBay | null = null;
-    for (const m of texto.matchAll(CAMPO)) {
-      const atributos = Object.fromEntries([...m[1]!.matchAll(/([a-z]+)="([^"]*)"/g)].map((a) => [a[1], a[2]]));
+    // A marca vale só fora dos blocos de ação e de rascunho (um JSON com "<campo" dentro não vira campo).
+    for (const m of texto.replace(ACAO, '').replace(RASCUNHO, '').matchAll(CAMPO)) {
+      const atributos: Record<string, string> = Object.fromEntries([...m[1]!.matchAll(/([a-z]+)="([^"]*)"/g)].map((a) => [a[1]!, a[2]!]));
+      if (atributos.rotulo) atributos.rotulo = atributos.rotulo.slice(0, 80);
       const c = CampoBay.safeParse(atributos);
       if (c.success) campo = c.data;
     }

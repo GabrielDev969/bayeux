@@ -1,6 +1,6 @@
 'use client';
 
-import type { AnexoBay, CampoBay as DadosCampo, ConversaBay } from '@bayeux/core';
+import type { AnexoBay, CampoBay as DadosCampo, ConversaBay, MensagemBay } from '@bayeux/core';
 import { FileText, Folder, Send } from 'lucide-react';
 import { useId, useState } from 'react';
 import { obterPonte, type PonteBayeux } from '@/api/ponte';
@@ -15,10 +15,18 @@ const TEXTO_DO_CAMPO: Record<DadosCampo['tipo'], string> = {
 
 type Enviar = (texto: string, anexo: AnexoBay) => Promise<boolean>;
 
-/** O campo aparece só na última mensagem da conversa, se ela é do Bay: depois de enviado, some. */
+/**
+ * O campo aparece só na última mensagem da conversa, se ela é do Bay (ou o erro de um valor recusado, que
+ * traz o mesmo campo para corrigir): depois de enviado, some.
+ */
 export function campoDaMensagem(conversa: Pick<ConversaBay, 'mensagens'>, i: number): DadosCampo | null {
   const m = conversa.mensagens[i];
-  return m && i === conversa.mensagens.length - 1 && m.papel === 'bay' ? m.campo : null;
+  return m && i === conversa.mensagens.length - 1 && m.papel !== 'usuario' ? m.campo : null;
+}
+
+/** Texto da bolha: o link, a pasta ou o arquivo enviado pelo campo, no lugar de "(link colado)". */
+export function textoDaBolha(m: Pick<MensagemBay, 'texto' | 'anexo'>): string {
+  return m.anexo?.valor ?? m.texto;
 }
 
 /** Seletor nativo do app para o tipo, se houver (pasta e arquivo no Electron). */
@@ -56,6 +64,7 @@ export function CampoBay({
   const [valor, setValor] = useState('');
   const [enviado, setEnviado] = useState(false);
   const id = useId();
+  const idRotulo = useId();
   if (enviado) return null;
   const escolher = seletor(campo.tipo, ponte);
 
@@ -68,8 +77,17 @@ export function CampoBay({
     const Icone = campo.tipo === 'pasta' ? Folder : FileText;
     return (
       <div className="flex flex-col gap-1 self-stretch">
-        <span className="text-[12px] text-texto-2">{campo.rotulo}</span>
-        <Botao tamanho="pequeno" variante="secundaria" className="self-start" disabled={desabilitado} onClick={() => void mandar(null)}>
+        <span id={idRotulo} className="text-[12px] text-texto-2">
+          {campo.rotulo}
+        </span>
+        <Botao
+          tamanho="pequeno"
+          variante="secundaria"
+          className="self-start"
+          aria-describedby={idRotulo}
+          disabled={desabilitado}
+          onClick={() => void mandar(null)}
+        >
           <Icone size={14} strokeWidth={1.5} /> Escolher…
         </Botao>
       </div>
