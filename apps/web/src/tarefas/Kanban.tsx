@@ -25,10 +25,8 @@ import {
   type Tarefa,
 } from '@bayeux/core';
 import {
-  ArrowUp,
   CalendarDays,
   Download,
-  FolderGit2,
   GripVertical,
   ListTodo,
   MessageSquare,
@@ -38,12 +36,11 @@ import {
   Send,
   Settings2,
   TriangleAlert,
-  Undo2,
-  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
+import { AvisoIssuesNovas } from '@/quadros/AvisoIssuesNovas';
 import { ROTULO_STATUS } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
@@ -92,7 +89,53 @@ function Selo({
   );
 }
 
-function Cartao({
+/**
+ * Altura fixa do cartão: título (2 linhas), metadados e campos+labels. O app não tem opção de densidade; quando tiver,
+ * esta constante vira um mapa por densidade.
+ */
+export const ALTURA_CARTAO = 'h-24';
+
+/** Todos os detalhes do cartão, para o `title` (o que não cabe nas três linhas). */
+export function detalhesDoCartao(
+  tarefa: Tarefa,
+  quadro: Pick<QuadroBoard, 'id' | 'colunas'>,
+  equipe?: ResumoOrquestracao,
+): string {
+  const { campos } = tarefa;
+  const subissues = tarefaDeAcompanhamento(tarefa)
+    ? linhaDasFilhas(tarefa.filhas)
+    : linhaDaRaiz(tarefa.raiz);
+  return [
+    `${tarefa.codigo} ${tarefa.titulo}`,
+    [
+      ROTULO_TIPO_TAREFA[tarefa.tipo],
+      tarefaDeAcompanhamento(tarefa) ? null : ROTULO_COMPLEXIDADE[tarefa.complexidade],
+      subissues,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    tarefa.repositorios.length > 0 ? `Repositórios: ${tarefa.repositorios.join(' · ')}` : null,
+    colunasDiferentes(linhaNoQuadro(tarefa, quadro.id), quadro),
+    [
+      campos.prioridade ? `Prioridade: ${campos.prioridade}` : null,
+      campos.tamanho ? `Tamanho: ${campos.tamanho}` : null,
+      campos.pontos !== null ? `${campos.pontos} pts` : null,
+      campos.entrega ? `Entrega: ${diaMes(campos.entrega)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    campos.labels.length > 0 ? `Labels: ${campos.labels.join(', ')}` : null,
+    tarefa.urgente ? 'Urgente' : null,
+    equipe ? `Equipe: ${linhaDaEquipe(equipe)}` : null,
+    equipe && equipe.retornos > 0 ? `${equipe.retornos} retorno(s) para a execução` : null,
+    equipe && equipe.degrau > 0 ? `Escalada: ${equipe.degrau} degrau(s) acima do agente` : null,
+    tarefa.avisoBoard ? `Aviso do board: ${tarefa.avisoBoard}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function Cartao({
   tarefa,
   quadro,
   coluna,
@@ -122,10 +165,10 @@ function Cartao({
   const labels = labelsDoCartao(campos.labels);
   const diverge = coluna ? estadoDiverge(tarefa, coluna) : false;
   const etapa = !diverge && PAPEL_DO_STATUS[tarefa.status] === 'trabalhando';
-  const porRepo = colunasDiferentes(linhaNoQuadro(tarefa, quadro.id), quadro);
   const subissues = tarefaDeAcompanhamento(tarefa)
     ? linhaDasFilhas(tarefa.filhas)
     : linhaDaRaiz(tarefa.raiz);
+  // A raiz não roda agente: troca a complexidade pelas sub-issues.
   const linhaTipo = [
     ROTULO_TIPO_TAREFA[tarefa.tipo],
     tarefaDeAcompanhamento(tarefa) ? null : ROTULO_COMPLEXIDADE[tarefa.complexidade],
@@ -133,19 +176,15 @@ function Cartao({
   ]
     .filter(Boolean)
     .join(' · ');
-  const temCampos = !!(
-    campos.prioridade ||
-    campos.tamanho ||
-    campos.pontos !== null ||
-    campos.entrega
-  );
   return (
     <article
       ref={fantasma ? undefined : setNodeRef}
       style={fantasma ? undefined : { transform: CSS.Translate.toString(transform) }}
       aria-label={`${tarefa.codigo} ${tarefa.titulo}`}
+      title={detalhesDoCartao(tarefa, quadro, equipe)}
       className={cn(
-        'group flex items-start gap-1 rounded-lg border border-borda bg-superficie p-2 text-[13px] text-texto',
+        'group flex items-start gap-1 overflow-hidden rounded-lg border border-borda bg-superficie p-2 text-[13px] text-texto',
+        ALTURA_CARTAO,
         isDragging && 'opacity-40',
         fantasma && 'shadow-lg',
       )}
@@ -161,109 +200,78 @@ function Cartao({
           <GripVertical size={14} strokeWidth={1.5} />
         </button>
       )}
-      <button type="button" onClick={aoAbrir} className="min-w-0 flex-1 text-left">
-        <span className="flex items-center gap-1 font-mono text-[11px] text-texto-2">
-          {tarefa.codigo}
+      <button
+        type="button"
+        onClick={aoAbrir}
+        aria-label={`${tarefa.codigo} ${tarefa.titulo}`}
+        className="flex h-full min-w-0 flex-1 flex-col gap-1 text-left"
+      >
+        <span
+          data-testid="cartao-titulo"
+          className="line-clamp-2 min-h-9 shrink-0 font-medium leading-[18px]"
+        >
+          {tarefa.titulo}
+        </span>
+        <span
+          data-testid="cartao-meta"
+          className="flex h-4 shrink-0 items-center gap-1 overflow-hidden text-[11px] text-texto-2"
+        >
+          <span className="shrink-0 font-mono">{tarefa.codigo}</span>
           {tarefa.avisoBoard && (
             <span
               role="img"
               aria-label={`Aviso do board: ${tarefa.avisoBoard}`}
-              title={tarefa.avisoBoard}
-              className="text-texto"
+              className="shrink-0 text-texto"
             >
               <TriangleAlert size={12} strokeWidth={1.5} aria-hidden />
             </span>
           )}
+          <span className="min-w-0 truncate">
+            {[linhaTipo, tarefa.repositorios.join(' · ')].filter(Boolean).join(' · ')}
+          </span>
+          {(diverge || etapa) && (
+            <span className="ml-auto shrink-0 text-[10px]" data-testid="selo-estado">
+              <Selo status={tarefa.status}>
+                {diverge ? `Agente: ${ROTULO_STATUS[tarefa.status]}` : ROTULO_STATUS[tarefa.status]}
+              </Selo>
+            </span>
+          )}
         </span>
-        <span className="line-clamp-2 font-medium">{tarefa.titulo}</span>
-        {/* Na mesma linha do tipo, para o cartão não crescer: a raiz não roda agente, então troca a complexidade pelas sub-issues. */}
-        <span className="mt-1 block truncate text-[11px] text-texto-2" title={linhaTipo}>
-          {linhaTipo}
+        {/* Sempre presente, mesmo vazia: o cartão não colapsa. */}
+        <span
+          data-testid="cartao-campos"
+          className="flex h-4 shrink-0 items-center gap-x-2 overflow-hidden text-[11px] text-texto-2"
+        >
+          {campos.prioridade && <span title="Prioridade">{campos.prioridade}</span>}
+          {campos.tamanho && <span title="Tamanho">{campos.tamanho}</span>}
+          {campos.pontos !== null && <span title="Pontos">{campos.pontos} pts</span>}
+          {campos.entrega && (
+            <span
+              className="flex items-center gap-0.5"
+              title={`Entrega: ${diaMes(campos.entrega)}`}
+            >
+              <CalendarDays size={11} strokeWidth={1.5} aria-hidden />
+              {diaMes(campos.entrega)}
+            </span>
+          )}
+          {tarefa.urgente && (
+            <span className="rounded border border-borda px-1 text-[10px] leading-none text-texto">urgente</span>
+          )}
+          {labels.visiveis.map((l) => (
+            <span
+              key={l}
+              data-testid="cartao-label"
+              className="max-w-16 truncate rounded border border-borda px-1 text-[10px] leading-none text-texto"
+            >
+              {l}
+            </span>
+          ))}
+          {labels.mais > 0 && (
+            <span className="text-[10px] text-texto-2" title={campos.labels.slice(2).join(', ')}>
+              +{labels.mais}
+            </span>
+          )}
         </span>
-        {tarefa.repositorios.length > 0 && (
-          <span
-            className="mt-1 flex items-center gap-1 text-[11px] text-texto-2"
-            data-testid="linha-repositorios"
-          >
-            <FolderGit2 size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
-            <span className="truncate">{tarefa.repositorios.join(' · ')}</span>
-          </span>
-        )}
-        {temCampos && (
-          <span
-            className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-texto-2"
-            data-testid="campos-do-cartao"
-          >
-            {campos.prioridade && <span title="Prioridade">{campos.prioridade}</span>}
-            {campos.tamanho && <span title="Tamanho">{campos.tamanho}</span>}
-            {campos.pontos !== null && <span title="Pontos">{campos.pontos} pts</span>}
-            {campos.entrega && (
-              <span
-                className="flex items-center gap-0.5"
-                title={`Entrega: ${diaMes(campos.entrega)}`}
-              >
-                <CalendarDays size={11} strokeWidth={1.5} aria-hidden />
-                {diaMes(campos.entrega)}
-              </span>
-            )}
-          </span>
-        )}
-        {labels.visiveis.length > 0 && (
-          <span className="mt-1 flex flex-wrap gap-1 text-[10px]">
-            {labels.visiveis.map((l) => (
-              <span key={l} className="rounded border border-borda px-1 text-texto">
-                {l}
-              </span>
-            ))}
-            {labels.mais > 0 && (
-              <span className="px-0.5 text-texto-2" title={campos.labels.slice(3).join(', ')}>
-                +{labels.mais}
-              </span>
-            )}
-          </span>
-        )}
-        {(diverge || etapa) && (
-          <span className="mt-1 flex text-[10px]" data-testid="selo-estado">
-            <Selo status={tarefa.status}>
-              {diverge ? `Agente: ${ROTULO_STATUS[tarefa.status]}` : ROTULO_STATUS[tarefa.status]}
-            </Selo>
-          </span>
-        )}
-        {porRepo && <span className="mt-1 block text-[11px] text-texto-2">{porRepo}</span>}
-        {equipe && (
-          <span
-            className="mt-1 flex items-center gap-1 text-[11px] text-texto-2"
-            data-testid="linha-equipe"
-          >
-            <Users size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
-            <span className="truncate">{linhaDaEquipe(equipe)}</span>
-          </span>
-        )}
-        {(tarefa.urgente || (equipe && (equipe.retornos > 0 || equipe.degrau > 0))) && (
-          <span className="mt-1 flex flex-wrap gap-1 text-[10px]">
-            {tarefa.urgente && (
-              <span className="rounded border border-borda px-1 text-texto">urgente</span>
-            )}
-            {equipe && equipe.retornos > 0 && (
-              <span
-                className="flex items-center gap-0.5 rounded border border-borda px-1 text-texto-2"
-                title={`${equipe.retornos} retorno(s) para a execução`}
-              >
-                <Undo2 size={10} strokeWidth={1.5} aria-hidden />
-                {equipe.retornos}
-              </span>
-            )}
-            {equipe && equipe.degrau > 0 && (
-              <span
-                className="flex items-center gap-0.5 rounded border border-borda px-1 text-texto-2"
-                title={`Escalada: ${equipe.degrau} degrau(s) acima do agente`}
-              >
-                <ArrowUp size={10} strokeWidth={1.5} aria-hidden />
-                {equipe.degrau}
-              </span>
-            )}
-          </span>
-        )}
       </button>
       {aoMover && (
         <MenuColuna quadro={quadro} atual={coluna?.id ?? null} aoEscolher={aoMover} acoes={acoes}>
@@ -548,6 +556,12 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
       {leitura && leitura !== 'sem-configurar' && (
         <div className="px-4 pt-3">
           <Aviso>{leitura}</Aviso>
+        </div>
+      )}
+
+      {quadro?.tipo === 'github' && (
+        <div className="px-4 pt-3 empty:hidden">
+          <AvisoIssuesNovas projetoId={projetoId} quadro={quadro} aoImportar={() => void carregar()} />
         </div>
       )}
 

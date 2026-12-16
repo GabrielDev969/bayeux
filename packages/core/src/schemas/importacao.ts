@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AchadoInjecao } from './docs.js';
 import { RelatorioGeracao } from './instrucoes.js';
+import { TrechoConflito } from './processo.js';
 
 /**
  * Importar skills, agentes e regras de uma pasta (v0.12): o daemon lê a origem (só texto), a IA sugere o
@@ -37,6 +38,8 @@ export const ItemImportacao = z.object({
   motivo: z.string(),
   caminhosFixos: z.array(z.object({ arquivo: z.string(), linha: z.number(), trecho: z.string(), sugestao: z.string().optional() })),
   criaBranchOuWorktree: z.array(z.object({ arquivo: z.string(), linha: z.number(), trecho: z.string() })),
+  /** Trechos que o Bayeux faz no processo de entrega (worktree, branch, push, PR, mutação no GitHub); a análise sempre preenche. */
+  conflitos: z.array(TrechoConflito.extend({ arquivo: z.string() })).optional(),
   achadosInjecao: z.array(AchadoInjecao),
   jaExiste: z.boolean(),
   /** Arquivos da origem que não entram (binários, grandes demais, ocultos ou ilegíveis). */

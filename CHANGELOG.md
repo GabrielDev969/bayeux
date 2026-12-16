@@ -2,6 +2,53 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.14.0] — 2026-12-16
+
+Processo de entrega por projeto: o time (no PainelWave, o POP do Devlytics) passa a ser um arquivo em passos que o Bayeux segue do começo ao PR, mudando a coluna do board a cada passo. O Bay monta o processo a partir das skills do usuário, o usuário aprova, e nada vai para o GitHub antes da aprovação da entrega. Projeto sem `processo.yaml` se comporta exatamente como na v0.13.
+
+### Adicionado
+
+- **Processo de entrega** (D-026): `.bayeux/processo.yaml` com os passos, cada um feito pelo Bayeux (`preparar-git`, `publicar`, `tirar-rascunho`), por um agente com uma skill, pela equipe (o orquestrador da v0.10, sem mudança por dentro) ou pelo usuário (`aprovar-entrega`, `confirmar`). Cada passo pode declarar a coluna ao começar e ao terminar, as provas, os campos que pode escrever e um gatilho (`revisao-no-pr`). A tarefa congela uma cópia do processo ao começar e mostra o andamento (passos, estado, rodadas, avisos) numa faixa, com Continuar, Pular e Feito. O processo padrão é o fluxo da v0.13.
+- **Skill nativa e aviso do Bayeux**: o passo de agente usa a skill como ela é (`.claude/skills`, `~/.claude/skills` ou da sessão); o prompt manda usá-la e acrescenta o aviso: o worktree e a branch já existem, nada de commit, push, PR ou escrita no GitHub por `gh`, a entrega vai por `entregar_para_revisao` (título, corpo e evidência do PR no formato da skill), a coluna por `mover_coluna` e os campos por `atualizar_campos_issue`. A skill nunca é reescrita (D-023): o Bayeux só marca os trechos que conflitam (criar worktree ou branch, push, PR, escrita no GitHub).
+- **Trava de aprovação e porta única**: toda escrita visível ao time vinda da orquestração ou do agente (push, PR, tirar de rascunho, comentário, campo) passa por uma porta, que com a trava ligada (padrão, desligável por projeto e por passo) só publica depois do `aprovar-entrega` da mesma rodada. Coluna declarada no passo e campo em `campos` passam sem pergunta; comentário e campo não declarado viram uma pergunta com prévia ("vai comentar na issue #123: …"); com a trava desligada o histórico registra cada escrita. Commit, push e PR são sempre do Bayeux, e o PR sai em rascunho.
+- **Agente sem push**: as permissões negam `git push`, `gh pr …`, `gh api` com método de escrita ou `mutation` e, em tarefa com processo, `git commit`, `git worktree add`, `git checkout -b` e `git switch -c`; a negação é dura, sem pergunta. O passo antes do git (`pegar-issue`) roda na pasta do projeto com leitura, terminal e Skill, e sempre pede permissão por comando.
+- **Revisão no PR**: o passo com `gatilho: revisao-no-pr` espera; revisão de outra pessoa o acorda, com o texto citado como dado, e a correção volta por aprovação ao mesmo PR. Revisão de gente de fora do repositório ou com trechos suspeitos de instrução fica retida, com "Ver no PR" e "Mandar para o agente" depois de você confirmar. O merge do PR conclui o passo.
+- **Provas por passo**: `prints`, `video`, `saida-testes` ou `nenhuma`, com conferência das ferramentas antes de começar (MCP de navegador, gravação, verificação confirmada); se faltar, o passo espera com o aviso do que instalar e o botão "Começar assim mesmo". A entrega aceita vídeo e saída de testes, e o cartão mostra cada prova pelo tipo.
+- **Montar com o Bay**: o Bay lê as skills, as regras e as colunas do board e propõe o `processo.yaml` (validado, com uma correção automática), com o diff, os avisos e os trechos das skills que conflitam; só grava com "Aplicar", e "Desfazer" volta ao anterior. Também pela conversa com o Bay ("monta o processo de entrega"), com cartão de confirmação.
+- **Telas**: **Visão geral → Processo de entrega** (lista de passos, editor, validação ao vivo, aviso de trava desligada, "Personalizar" a partir do padrão) e a faixa do andamento na tarefa. O painel do agente acompanha a conversa do passo da vez, inclusive a da aprovação.
+- **Telas do React Router 7 + Vite no grafo**: rotas JSX, objetos de rota e o modo framework (`app/routes.ts`) viram nós `tela` com o caminho completo e a aresta para o componente; stack reconhecida pelo detector.
+- **Conversa sobre o pedido**: aba "Conversar sobre o pedido" na tarefa; a IA aponta o que está ambíguo, pergunta uma coisa por vez e propõe um pedido novo com diff; "Aceitar" grava versão e "Desfazer" volta. Aba "Histórico" com as versões e o diff. `pedidoAceito` no processo segura o "Iniciar" até aceitar.
+- **Issues novas para mim**: o Bayeux acha no board as issues abertas atribuídas a você que ainda não são tarefas, avisa uma vez por issue ("Ver e importar", "Importar todas") e, se ligar a opção do quadro, importa sozinho (nunca inicia agente).
+- **Cartões do Kanban com altura padrão**: título em duas linhas, uma linha de metadados e uma de campos, com "+N" no que não couber.
+- **Bay envia a tarefa ao GitHub**: ação `enviar_tarefa_github` com o cartão da prévia (repositórios, board, coluna, campos) e o envio só com o sim; o guia do Bay cobre o processo, a conversa do pedido, as issues novas e o envio, e a ação `abrir` ganha os destinos `processo` e `issues_novas`.
+- **API e banco**: rotas `GET`/`PUT /projetos/:id/processo`, `POST …/processo/proposta` e `…/processo/desfazer`, `GET /projetos/:id/tarefas/:tarefaId/processo` e `POST …/processo/passos/:passo/(forcar|feito|pular|continuar)`; eventos `tarefa.processo` e `processo.revisao-retida`. Migrações `0023_tarefas_issues_pai` a `0027_issues_novas_sozinho`.
+- **Testes**: core (schema e YAML do processo, trechos que conflitam), indexador (React Router 7), daemon `processo*.test.ts`, `pedido.test.ts`, `board-issues-novas.test.ts` e `bay-enviar-github.test.ts`, web (cartão, processo, andamento) e e2e `processo.spec.ts` com o "Pronto quando": o Bay monta o processo com as skills `wave-*`, a issue Ready do board falso vai de In progress a In review, e o falso não recebe PR, comentário nem campo além da coluna declarada antes do "Aprovar".
+
+### Corrigido
+
+- O painel do agente ficava na conversa do primeiro passo de agente e não mostrava a entrega para aprovar; agora acompanha a conversa nova da tarefa.
+
+### Observações
+
+- O filtro de comandos do agente para escrita no GitHub é defesa em profundidade, não a barreira: as barreiras reais são o pedido de permissão, o ambiente que bloqueia o push e a porta única com a trava. Um script que o agente rode ainda pode tentar `gh` com escrita; isso cai no pedido de permissão.
+- Mudança vinda do board continua só movendo coluna e campos: nunca inicia, conclui nem pula passo (D-024).
+- O merge continua sendo do time, no GitHub. O Bay executando todas as ações do app fica para a v0.15; ligações entre repositórios no grafo, Jenkins e Projects da organização, para a v0.16.
+
+### Como testar no app
+
+Com o board real do PainelWave (use um projeto de teste ou uma issue sua que possa ser mexida):
+
+1. Garanta as skills `wave-pegar-issue`, `wave-entregar`, `wave-revisao-e-merge` em `~/.claude/skills` e o token do GitHub conectado em **Configurações**.
+2. Abra o repositório (ou o workspace) do PainelWave, vá em **Visão geral → Board**, cole o link do Project e configure. Confira as colunas (Ready, In progress, In review...).
+3. Em **Processo de entrega**, clique em **Montar com o Bay**, peça "pegar a issue, codar, testar e abrir o PR em rascunho" e **Propor processo**. Confira o diff, os avisos e os **trechos das skills que conflitam** (as skills não são alteradas). **Aplicar**; o `.bayeux/processo.yaml` aparece na pasta. **Desfazer** volta ao anterior.
+4. **Tarefas → Importar do GitHub**: Status Ready e você como responsável; importe uma issue. Inicie com agente.
+5. Acompanhe a faixa **Processo**: `pegar-issue` roda só com leitura e pede permissão por comando; `preparar-git` cria a branch e o worktree e o cartão vai para **In progress** no board real; o código roda com a equipe; `portoes` usa a `wave-entregar` (se faltar ferramenta para as provas, aparece o aviso e **Começar assim mesmo**).
+6. Antes de aprovar, confira no GitHub: nenhum PR, comentário ou push novo (só a coluna mudou). No painel do agente aparece a **Entrega para revisão** com as provas e o texto do PR no formato da skill.
+7. **Aprovar**: o PR abre **em rascunho** e a issue vai para **In review**. Em outro usuário, comente uma revisão no PR (ou use o polling ao focar o app): o passo `revisao` acorda com a revisão citada como dado e a correção vai para o mesmo PR depois de nova aprovação.
+8. Teste a trava: peça ao agente para comentar na issue; deve virar uma pergunta com prévia, sem escrever antes do sim.
+9. **Grafo** do `wave-frontend-next`: reindexe e procure as telas do React Router 7 (nós `tela` com o caminho completo, ligados ao componente).
+10. Pelo Bay: "monta o processo de entrega do painel" e "envia a T-00X ao GitHub" mostram o cartão de confirmação e só agem com o sim.
+
 ## [0.13.0] — 2026-12-15
 
 Tarefas e board: a tarefa do Bayeux e a issue do board passam a ser a mesma coisa em dois lugares. Cada projeto tem as suas colunas (com board, as do GitHub Project), a tarefa ganha os campos do board, importar e enviar usam o mesmo mapeamento e as mudanças vão e voltam nos dois sentidos, sem que uma mudança vinda do board inicie agente, aprove entrega ou faça push.

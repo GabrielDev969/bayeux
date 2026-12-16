@@ -99,6 +99,12 @@ describe('Bay: responder a pergunta do agente', () => {
     expect(errosDaResposta(entrega, { tipo: 'permissao', decisao: 'negar', motivo: '' })).toHaveLength(1);
     expect(errosDaResposta(entrega, { tipo: 'permissao', decisao: 'negar', motivo: 'Use a frase completa.' })).toEqual([]);
   });
+  it('a pergunta github só se aprova no app; pelo Bay só dá para negar', () => {
+    const github: ConteudoPergunta = { tipo: 'github', acao: 'comentario', alvo: '#12', previa: 'vai comentar na issue #12' };
+    expect(errosDaResposta(github, { tipo: 'permissao', decisao: 'permitir', motivo: '' })[0]).toMatch(/no app/);
+    expect(errosDaResposta(github, { tipo: 'permissao', decisao: 'negar', motivo: '' })).toEqual([]);
+    expect(errosDaResposta(github, { tipo: 'ajuda', texto: 'sim' })).toHaveLength(1);
+  });
   it('lê a pergunta com as opções numeradas', () => {
     expect(perguntaPorExtenso(ajuda)).toBe('pergunta: Qual mensagem devo mostrar?\n  1. Cupom vencido — Curta.\n  2. Este cupom venceu (responde-se com texto: o rótulo da opção ou a resposta livre)');
     expect(perguntaPorExtenso(escolha)).toBe('escolha: "Qual banco?"\n  1. SQLite\n  2. Postgres');

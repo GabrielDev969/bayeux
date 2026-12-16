@@ -14,6 +14,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
+import { negarEscritaGithub } from './github-negado.js';
 import { somarUso, zerado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import {
   ErroProvedor,
@@ -67,6 +68,18 @@ export interface Roteiros {
    * primeiro, a 2ª o segundo...; depois do último, repete o último). Sessões sem etapa usam `inicial`.
    */
   porEtapa?: Partial<Record<string, PassoRoteiro[][]>>;
+  /**
+   * Processo de entrega (v0.14): o roteiro de cada passo `agente`, um por rodada (como `porEtapa`). Passo sem roteiro
+   * conclui com o entregável `passo-<id>.md` (`roteiroDoPasso`).
+   */
+  porPasso?: Partial<Record<string, PassoRoteiro[][]>>;
+}
+
+/** Roteiro de um passo `agente` sem roteiro próprio: conclui o passo com o entregável `passo-<id>.md`. */
+export function roteiroDoPasso(passo: string): PassoRoteiro[] {
+  return [
+    { tipo: 'bayeux', nome: 'concluir_etapa', args: { arquivo: `passo-${passo}.md`, conteudo: `# Passo ${passo}\n\nFeito pelo agente simulado do Bayeux.\n` } },
+  ];
 }
 
 /**
@@ -203,6 +216,38 @@ export const ROTEIRO_PADRAO: Roteiros = {
     },
   ],
   seguinte: [{ tipo: 'texto', texto: 'Recebi: {mensagem}' }],
+};
+
+/**
+ * Processo de entrega (v0.14, `BAYEUX_FAKE_ROTEIRO=processo`): o passo `equipe` (agente único) muda o código e entrega;
+ * cada passo `agente` conclui com `passo-<id>.md`, e o `portoes` (a skill de entrega) entrega para revisão com o texto do
+ * PR. Roda o processo do PainelWave do começo ao PR em rascunho.
+ */
+export const ROTEIRO_PROCESSO: Roteiros = {
+  inicial: [
+    { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+    { tipo: 'escrever', naRaiz: true, arquivo: 'src/bayeux-teste.txt', texto: 'Escrito pelo agente simulado do Bayeux.\n' },
+    { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'Mudança feita pelo agente simulado do Bayeux.' } },
+    { tipo: 'texto', texto: 'Código pronto; o processo segue para os portões.' },
+  ],
+  seguinte: ROTEIRO_PADRAO.seguinte,
+  porPasso: {
+    portoes: [
+      [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'testando' } },
+        {
+          tipo: 'bayeux',
+          nome: 'entregar_para_revisao',
+          args: {
+            resumo: 'Portões conferidos: testes passaram e a evidência está no corpo do PR.',
+            comandos: [{ comando: 'pnpm test', ok: true, resultado: 'Testes passaram.' }],
+            git: { tituloPr: 'Mudança feita pelo agente simulado', descricaoPr: '## O que mudou\n\nMudança feita pelo agente simulado do Bayeux.' },
+          },
+        },
+        { tipo: 'texto', texto: 'Entreguei com o texto do PR no formato da skill.' },
+      ],
+    ],
+  },
 };
 
 /**
@@ -494,6 +539,8 @@ export class FakeProvider implements AIProvider {
     const pesquisa = respostaDoPesquisador(opts);
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
+    if (opts.sistema.startsWith('bayeux:processo')) return Promise.resolve({ texto: respostaDoProcesso(opts), usd: 0.004 });
+    if (opts.sistema.startsWith('bayeux:pedido')) return Promise.resolve({ texto: respostaDoPedido(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
@@ -524,8 +571,8 @@ export class FakeProvider implements AIProvider {
     this.opcoesRecebidas.push(opts);
     const id = randomUUID();
     const registro = this.novoRegistro(opts, 0);
-    if (opts.etapa) {
-      const chave = `${opts.pastaTarefa}#${opts.etapa}`;
+    if (opts.etapa || opts.passo) {
+      const chave = `${opts.pastaTarefa}#${opts.etapa ?? `passo:${opts.passo}`}`;
       registro.rodada = this.rodadas.get(chave) ?? 0;
       this.rodadas.set(chave, registro.rodada + 1);
     }
@@ -558,8 +605,15 @@ export class FakeProvider implements AIProvider {
     // Retorno numa conversa retomada (a execução continua com o contexto): é a próxima rodada da etapa.
     const retorno = r.vezes > 0 && !!r.opts.etapa && /<retorno>/.test(mensagem);
     if (retorno) r.rodada += 1;
-    const roteiro =
-      retorno
+    // Passo do processo de entrega (v0.14): o roteiro do passo na rodada (cada rodada é uma sessão nova).
+    const doPasso = r.opts.passo && r.vezes === 0 ? this.roteiros.porPasso?.[r.opts.passo] : undefined;
+    const roteiro = r.opts.passo
+      ? r.vezes > 0
+        ? this.roteiros.seguinte
+        : doPasso?.length
+          ? doPasso[Math.min(r.rodada, doPasso.length - 1)]!
+          : roteiroDoPasso(r.opts.passo)
+      : retorno
         ? daEtapa?.length
           ? daEtapa[Math.min(r.rodada, daEtapa.length - 1)]!
           : roteiroDaEtapa(this.roteiros.inicial, r.opts.etapa!, false)
@@ -802,6 +856,14 @@ export class FakeProvider implements AIProvider {
         }
         case 'permissao': {
           const entrada = { command: passo.comando };
+          // Push, PR e escrita no GitHub são do Bayeux: negados sem pergunta, em todo modo (como no Claude Code).
+          const doBayeux = r.opts.negarGithub ? negarEscritaGithub('Bash', entrada, r.opts.negarGithub) : null;
+          if (doBayeux) {
+            const id = randomUUID();
+            canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });
+            canal.enviar({ tipo: 'ferramenta-fim', id, erro: true, saida: doBayeux });
+            break;
+          }
           // "Auto": o classificador aprova sem perguntar (no simulado, sempre).
           if (
             r.opts.modo === 'auto' ||
@@ -974,6 +1036,61 @@ export function respostaDaImportacao(opts: OpcoesResumo): string {
   return JSON.stringify({ itens });
 }
 
+/**
+ * Proposta de processo simulada (v0.14): o POP do Devlytics do PainelWave. "fake-invalida" no pedido faz a
+ * 1ª resposta publicar sem aprovação (o daemon pede a correção com `<erros>`).
+ */
+export function respostaDoProcesso(opts: OpcoesResumo): string {
+  const pedido = /<pedido>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
+  const invalida = /fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt);
+  return `Montei o processo do time a partir das skills wave-*.
+
+<processo>
+nome: POP do Devlytics
+trava: true
+pedidoAceito: false
+passos:
+  - pegar-issue:
+      quem: agente
+      skill: wave-pegar-issue
+      campos: [responsavel, inicio, pontos]
+  - preparar-git:
+      quem: bayeux
+      acao: preparar-git
+      coluna: In progress
+  - codigo:
+      quem: equipe
+  - portoes:
+      quem: agente
+      skill: wave-entregar
+      provas: [saida-testes, prints]${invalida ? '' : `
+  - aprovacao:
+      quem: usuario
+      acao: aprovar-entrega`}
+  - publicar:
+      quem: bayeux
+      acao: publicar
+      rascunho: true
+      colunaAoTerminar: In review
+  - revisao:
+      quem: agente
+      skill: wave-revisao-e-merge
+      gatilho: revisao-no-pr
+</processo>`;
+}
+
+/**
+ * Conversa sobre o pedido (v0.14): uma pergunta e a proposta de um pedido novo, que é o atual com o que o
+ * usuário acabou de dizer em "Acordado na conversa". `<pedido_atual>` e `<ultima_mensagem>` vêm do daemon.
+ */
+export function respostaDoPedido(opts: OpcoesResumo): string {
+  const atual = /<pedido_atual>\n([\s\S]*?)\n<\/pedido_atual>/.exec(opts.prompt)?.[1] ?? '';
+  const mensagem = /<ultima_mensagem>\n([\s\S]*?)\n<\/ultima_mensagem>/.exec(opts.prompt)?.[1]?.trim() ?? '';
+  const base = atual.replace(/\n+$/, '');
+  const novo = `${base}\n\n## Acordado na conversa\n- ${mensagem}\n`;
+  return `Entendi. Uma pergunta: isso vale também para os outros fluxos?\n\n<pedido resumo="Acrescenta ao pedido: ${mensagem.slice(0, 80).replace(/"/g, "'")}">\n${novo}</pedido>`;
+}
+
 export function respostaDoBay(opts: OpcoesResumo): string {
   const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
@@ -990,6 +1107,15 @@ export function respostaDoBay(opts: OpcoesResumo): string {
   // Agente esperando (v0.11): ler a pergunta pendente do <detalhe_tarefas> e responder pela escolha do usuário.
   const espera = respostaAoAgente(opts.prompt, pedido);
   if (espera) return espera;
+  if (/envia.+github/i.test(pedido) && /T-\d{3,}/.test(pedido)) {
+    const alvos = [...resumo.matchAll(/^## (?:Projeto|Workspace) (.+?) \(projeto: ([0-9a-f-]{36})\)/gm)].map((m) => ({ nome: m[1]!, id: m[2]! }));
+    const alvo = alvos.filter((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())).sort((a, b) => b.nome.length - a.nome.length)[0] ?? projeto;
+    const codigo = /T-\d{3,}/.exec(pedido)![0];
+    return `Preparei o envio da ${codigo} ao GitHub, é só confirmar.\n\n<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: alvo.id, tarefa: codigo })}</acao>`;
+  }
+  if (/processo de entrega/i.test(pedido)) {
+    return `Preparei o processo de entrega do ${projeto.nome}, é só confirmar.\n\n${acao('propor_processo', {})}`;
+  }
   if (/fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt)) return `Preparei, é só confirmar.\n\n${acao('iniciar_tarefa', { tarefa: 'T-999' })}`;
   if (/come[çc]a|inicia/i.test(pedido)) {
     const codigo = /T-\d{3,}/.exec(pedido)?.[0] ?? /^(T-\d{3,})/.exec(grupo('A fazer')[0] ?? '')?.[1];

@@ -515,7 +515,7 @@ export class ClienteGithub {
 
   async criarPr(
     repo: string,
-    dados: { titulo: string; corpo: string; head: string; base: string },
+    dados: { titulo: string; corpo: string; head: string; base: string; rascunho?: boolean },
   ): Promise<PrGithub> {
     const [dono, nome] = separarRepo(repo);
     const p = await this.req<Parameters<ClienteGithub['paraPr']>[0]>(
@@ -526,9 +526,27 @@ export class ClienteGithub {
         body: dados.corpo,
         head: dados.head,
         base: dados.base,
+        ...(dados.rascunho ? { draft: true } : {}),
       },
     );
     return this.paraPr(p);
+  }
+
+  /** Tira o PR de rascunho ("Ready for review"): só pelo GraphQL (`markPullRequestReadyForReview`). */
+  async marcarPronto(repo: string, numero: number): Promise<void> {
+    const [dono, nome] = separarRepo(repo);
+    const p = await this.req<{ node_id: string; draft?: boolean }>('GET', `/repos/${dono}/${nome}/pulls/${numero}`);
+    if (p.draft === false) return;
+    await this.graphql(
+      'mutation MarcarPronto($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }',
+      { id: p.node_id },
+    );
+  }
+
+  /** Acrescenta responsáveis à issue (os que já estão ficam). */
+  async atribuir(repo: string, numero: number, logins: string[]): Promise<void> {
+    const [dono, nome] = separarRepo(repo);
+    await this.req('POST', `/repos/${dono}/${nome}/issues/${numero}/assignees`, { assignees: logins });
   }
 
   /** Troca a descrição do PR (v0.12: a seção "Parte de:" com os PRs dos outros repositórios). */

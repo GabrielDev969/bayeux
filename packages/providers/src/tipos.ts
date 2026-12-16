@@ -18,6 +18,11 @@ export interface OpcoesSessao {
    * são diretórios de trabalho; o agente os lê por regras `Read` e nunca escreve nem roda comando neles.
    */
   vizinhosSomenteLeitura?: string[];
+  /**
+   * Negação dura do que é do Bayeux (v0.14, D-026): `git push`, `gh` que escreve no GitHub e, com `comProcesso`,
+   * `git commit`, `git worktree add` e branch nova. Vale antes de qualquer pergunta, em todo modo.
+   */
+  negarGithub?: { comProcesso: boolean };
   /** Pasta dos entregáveis da tarefa, relativa ao `cwd`. */
   pastaTarefa: string;
   /** Instruções acrescentadas ao prompt de sistema do provedor. */
@@ -57,6 +62,8 @@ export interface OpcoesSessao {
   /** Etapa e agente da equipe (v0.10); só metadados (o agente simulado escolhe o roteiro por eles). */
   etapa?: string;
   agente?: string;
+  /** Passo `agente` do processo de entrega (v0.14); só metadado (o agente simulado escolhe o roteiro por ele). */
+  passo?: string;
 }
 
 export interface Custo {

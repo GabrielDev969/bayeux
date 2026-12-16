@@ -39,6 +39,8 @@ type CampoDaTarefa = CampoTarefaBoard;
 
 /** Esperas entre as novas tentativas de escrever no board, em unidades de `BAYEUX_BOARD_ESPERA_MS` (1 s). */
 const ESPERAS = [1, 5, 30];
+/** A cada quantas voltas do polling se procuram issues novas para o usuário. */
+const VOLTAS_PARA_NOVAS = 5;
 /** Chave em `valores` com os labels da issue vistos por último (labels são da issue, não do Project). */
 const CHAVE_LABELS = '__labels';
 /**
@@ -98,6 +100,8 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   private temporizador: NodeJS.Timeout | null = null;
   private rodando: Promise<number> | null = null;
   private parado = false;
+  private voltas = 0;
+  private issuesNovas: ((projetoId: string, quadroId: string) => Promise<void>) | null = null;
   /** Cancela as esperas entre tentativas ao fechar o app. */
   private readonly fechando = new AbortController();
   private pararDeOuvir: (() => void) | null = null;
@@ -166,8 +170,36 @@ export class SincronizacaoBoardService implements OnModuleInit, OnApplicationShu
   /** Uma volta do polling (a tela chama ao focar a janela); voltas não se sobrepõem. Devolve as tarefas mudadas. */
   verificar(projetoId?: string): Promise<number> {
     if (this.rodando) return this.rodando;
-    this.rodando = this.volta(projetoId).finally(() => (this.rodando = null));
+    // Issues novas para o usuário: a cada 5 voltas do polling e sempre no foco da janela (que passa o projeto).
+    const procurarNovas = projetoId !== undefined || ++this.voltas % VOLTAS_PARA_NOVAS === 0;
+    this.rodando = this.volta(projetoId)
+      .then(async (mudadas) => {
+        if (procurarNovas) await this.procurarIssuesNovas(projetoId);
+        return mudadas;
+      })
+      .finally(() => (this.rodando = null));
     return this.rodando;
+  }
+
+  /** Quem procura as issues novas (`IssuesNovasService`, que mora no módulo do Git por depender do `IssuesService`). */
+  definirIssuesNovas(f: (projetoId: string, quadroId: string) => Promise<void>): void {
+    this.issuesNovas = f;
+  }
+
+  private async procurarIssuesNovas(projetoId?: string): Promise<void> {
+    if (!this.issuesNovas || this.parado || !(await this.github.token())) return;
+    const dono = projetoId ? this.quadros.dono(projetoId) : null;
+    const doGithub = this.banco
+      .select({ id: quadros.id, projetoId: quadros.projetoId, project: quadros.project })
+      .from(quadros)
+      .where(dono ? and(eq(quadros.tipo, 'github'), eq(quadros.projetoId, dono)) : eq(quadros.tipo, 'github'))
+      .all();
+    for (const q of doGithub) {
+      if (this.parado || !q.project) continue;
+      await this.issuesNovas(q.projetoId, q.id).catch((erro: unknown) =>
+        this.logger.warn(`Issues novas do board ${q.project}: ${(erro as Error).message}`),
+      );
+    }
   }
 
   private async volta(projetoId?: string): Promise<number> {

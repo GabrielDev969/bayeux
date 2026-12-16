@@ -61,6 +61,7 @@ import { arquivosAlterados, diffDaTarefa, LIMITE_DIFF_REVISOR } from './entrega'
 import { EconomiaService } from '../uso/economia.service';
 import { EquipesService } from './equipes.service';
 import { QuadrosService } from '../quadros/quadros.service';
+import { ExecucaoService } from '../processo/execucao.service';
 import { mensagemDaEtapa, mensagemDeRetorno, promptDaEtapa } from './fluxo';
 import { PROVEDOR } from './provedor';
 import type { AIProvider } from '@bayeux/providers';
@@ -108,13 +109,22 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     private readonly eventos: EventosService,
     private readonly economia: EconomiaService,
     private readonly quadros: QuadrosService,
+    private readonly execucao: ExecucaoService,
   ) {}
 
   onModuleInit(): void {
     this.sessoes.definirGanchos(this);
+    // Processo de entrega (v0.14): o passo `equipe` depois de outro passo começa a equipe (ou o agente único) daqui.
+    this.execucao.definirIniciarEquipe((projetoId, tarefaId, inicio) => this.iniciarNoProcesso(projetoId, tarefaId, inicio));
     // Depois de reiniciar, nada está rodando: quem rodava espera o usuário (como as sessões); as pausas voltam a contar.
     const agora = new Date().toISOString();
     for (const o of this.banco.select().from(orquestracoes).where(eq(orquestracoes.estado, 'rodando')).all()) {
+      // Processo de entrega (v0.14): a equipe já tinha entregado (gravada, sem pergunta) quando o app fechou:
+      // a orquestração terminou, e o processo segue ao iniciar (`ExecucaoService.onApplicationBootstrap`).
+      if (this.execucao.temEntregaGravada(o.tarefaId)) {
+        this.banco.update(orquestracoes).set({ estado: 'concluida', aviso: null, atualizadaEm: agora }).where(eq(orquestracoes.tarefaId, o.tarefaId)).run();
+        continue;
+      }
       this.banco
         .update(orquestracoes)
         .set({ estado: 'aguardando', aviso: 'O app foi fechado com a equipe trabalhando. Envie uma mensagem ao agente ou use "Continuar".', atualizadaEm: agora })
@@ -144,7 +154,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     const daTarefa = await this.equipes.daTarefa(tarefa, corpo.equipe);
     if (!daTarefa) {
-      const sessao = await this.sessoes.iniciar(projetoId, tarefaId, corpo.modo, corpo.contaId);
+      const sessao = await this.sessoes.iniciarOuEsperar(projetoId, tarefaId, corpo.modo, corpo.contaId);
       return { orquestracao: null, sessao };
     }
     // Tarefa com vários repositórios (v0.12): a escrita roda uma vez por repositório, na ordem da tarefa.
@@ -163,6 +173,32 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
     if (corpo.contaId && !this.contas.existe(corpo.contaId)) throw new NotFoundException({ mensagem: 'Conta não encontrada.' });
     const contaId = this.contas.resolver(corpo.contaId, tarefa.contaId, projeto.contaId ?? null);
+    // Processo de entrega (v0.14): congela o processo na tarefa e começa o primeiro passo. Sendo a equipe, é esta
+    // orquestração; sendo outro, a equipe começa quando o processo chegar nela, como foi iniciada aqui.
+    const comeco = await this.execucao.comecar(projetoId, tarefaId, {
+      ...(corpo.equipe ? { equipe: corpo.equipe } : {}),
+      modo: corpo.modo,
+      ...(corpo.contaId ? { contaId: corpo.contaId } : {}),
+    });
+    if (comeco === 'processo') return { orquestracao: null, sessao: this.sessoes.detalheDaVez(projetoId, tarefaId) };
+    return this.criarOrquestracao(projetoId, tarefaId, equipe, corpo.modo, contaId);
+  }
+
+  /** O passo `equipe` do processo, depois de outro passo: a equipe (ou o agente único) começa como o usuário iniciou. */
+  private async iniciarNoProcesso(projetoId: string, tarefaId: string, inicio: { equipe?: string; modo: IniciarTarefa['modo']; contaId?: string }): Promise<void> {
+    const projeto = buscarProjeto(this.banco, projetoId);
+    const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
+    const daTarefa = await this.equipes.daTarefa(tarefa, inicio.equipe);
+    if (!daTarefa) {
+      await this.sessoes.iniciarEquipeUnica(projetoId, tarefaId, inicio.modo, inicio.contaId);
+      return;
+    }
+    const contaId = this.contas.resolver(inicio.contaId, tarefa.contaId, projeto.contaId ?? null);
+    await this.criarOrquestracao(projetoId, tarefaId, expandirPorRepositorio(daTarefa, tarefa.repositorios), inicio.modo, contaId);
+  }
+
+  /** Grava a orquestração na fila do orquestrador, com as etapas da equipe na tarefa, e admite. */
+  private async criarOrquestracao(projetoId: string, tarefaId: string, equipe: Equipe, modo: IniciarTarefa['modo'], contaId: string): Promise<IniciarResposta> {
     const agora = new Date().toISOString();
     const valores = {
       projetoId,
@@ -179,7 +215,7 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       filaDesde: agora,
       retomarEm: null,
       aviso: null,
-      modo: corpo.modo,
+      modo,
       contaId,
       criadaEm: agora,
       atualizadaEm: agora,
@@ -552,7 +588,9 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
     }
 
     const detalhe = this.tarefas.obter(s.projetoId, s.tarefaId);
-    if (detalhe.tarefa.status === 'para-revisar') {
+    // Entregou: para a revisão do usuário (como sempre) ou, no processo de entrega (v0.14), gravada para o próximo passo.
+    const gravada = this.execucao.consumirEntregaGravada(s.tarefaId);
+    if (detalhe.tarefa.status === 'para-revisar' || gravada) {
       const testeFinal = this.testeFinal(equipe);
       if (orq.testesVerificados && testeFinal && detalhe.etapas.some((e) => e.etapa === testeFinal.etapa && e.status === 'pendente')) {
         await this.concluirTestesPelaVerificacao(detalhe.tarefa, testeFinal).catch(() => undefined);
@@ -560,6 +598,8 @@ export class OrquestradorService implements OnModuleInit, BeforeApplicationShutd
       await this.marcarPuladas(equipe, detalhe.tarefa, etapa, null);
       this.atualizar(s.tarefaId, { estado: 'concluida', aviso: null });
       this.emitir(s.tarefaId);
+      // Fim do passo `equipe`: o processo segue para o próximo passo.
+      await this.execucao.aoFimDaEquipe(s.tarefaId);
       return;
     }
     const linhaEtapa = detalhe.etapas.find((e) => e.etapa === etapa);

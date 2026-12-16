@@ -8,6 +8,7 @@ import { aplicarJobs } from './heuristicas/jobs.js';
 import { aplicarModulosDePasta } from './heuristicas/modulos.js';
 import { aplicarNest } from './heuristicas/nest.js';
 import { aplicarNext, type RotaApi } from './heuristicas/next.js';
+import { aplicarReactRouter } from './heuristicas/react-router.js';
 import { Resolver } from './resolver.js';
 import type { ArquivoVarrido, EntradaCache, PacoteFato, TsconfigFato } from './tipos.js';
 
@@ -74,6 +75,7 @@ export function montarGrafo(arquivos: readonly ArquivoVarrido[], cache: Readonly
   const c = new Construtor(arquivos, cache, new Resolver(codigo, tsconfigs, pacotes));
 
   const rotas = aplicarNext(c);
+  aplicarReactRouter(c);
   const entidades = aplicarEntidades(c);
   const nest = aplicarNest(c);
   rotas.push(...nest.rotas);

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MODOS_PERMISSAO } from './agente.js';
 import { CategoriaAvisoBay } from './configuracoes.js';
+import { EnviarAoGithub } from './quadros.js';
 import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
 
 /**
@@ -23,6 +24,8 @@ export const TIPOS_ACAO_BAY = [
   'interromper',
   'propor_equipe',
   'propor_agente',
+  'propor_processo',
+  'enviar_tarefa_github',
   'abrir',
   'responder_pergunta',
 ] as const;
@@ -38,6 +41,8 @@ export const ROTULO_ACAO_BAY: Record<TipoAcaoBay, string> = {
   interromper: 'Interromper o agente',
   propor_equipe: 'Gravar equipe',
   propor_agente: 'Gravar agente',
+  propor_processo: 'Gravar processo de entrega',
+  enviar_tarefa_github: 'Enviar a tarefa ao GitHub',
   abrir: 'Abrir',
   responder_pergunta: 'Responder a pergunta do agente',
 };
@@ -54,7 +59,9 @@ export const DESTINOS_BAY = [
   'tarefa',
   'enviar_tarefa',
   'importar_issues',
+  'issues_novas',
   'board',
+  'processo',
   'grafo',
   'instrucoes',
   'importar_skills',
@@ -64,6 +71,11 @@ export const DESTINOS_BAY = [
 ] as const;
 export const DestinoBay = z.enum(DESTINOS_BAY);
 export type DestinoBay = z.infer<typeof DestinoBay>;
+
+/** Abas da tela da tarefa que o Bay abre: `pedido` é "Conversar sobre o pedido" (v0.14). */
+export const ABAS_TAREFA_BAY = ['pedido', 'historico'] as const;
+export const AbaTarefaBay = z.enum(ABAS_TAREFA_BAY);
+export type AbaTarefaBay = z.infer<typeof AbaTarefaBay>;
 export const DESTINOS_DE_PROJETO: readonly DestinoBay[] = [
   'projeto',
   'workspace',
@@ -71,7 +83,9 @@ export const DESTINOS_DE_PROJETO: readonly DestinoBay[] = [
   'tarefa',
   'enviar_tarefa',
   'importar_issues',
+  'issues_novas',
   'board',
+  'processo',
   'grafo',
   'instrucoes',
   'importar_skills',
@@ -197,12 +211,34 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     id: IdItem,
     conteudo: z.string().min(1).max(50_000),
   }),
+  /** O daemon monta a proposta (`conteudo`, o `processo.yaml`) ao validar; confirmar só grava. */
   z.object({
-    tipo: z.literal('abrir'),
-    destino: DestinoBay,
-    projeto: z.uuid().optional(),
-    tarefa: CodigoTarefa.optional(),
+    tipo: z.literal('propor_processo'),
+    projeto: z.uuid(),
+    pedido: z.string().trim().min(1).max(2000).optional(),
+    conteudo: z.string().min(1).max(50_000).optional(),
   }),
+  /**
+   * Envia a tarefa ao board (v0.14, §11). `envio` é a prévia que o cartão mostrou, preenchida ao validar;
+   * confirmar envia exatamente ela (se a tarefa mudou, recusa e pede um cartão novo).
+   */
+  z.object({
+    tipo: z.literal('enviar_tarefa_github'),
+    projeto: z.uuid(),
+    tarefa: CodigoTarefa,
+    quadroId: z.uuid().optional(),
+    colunaId: z.uuid().optional(),
+    envio: EnviarAoGithub.optional(),
+  }),
+  z
+    .object({
+      tipo: z.literal('abrir'),
+      destino: DestinoBay,
+      projeto: z.uuid().optional(),
+      tarefa: CodigoTarefa.optional(),
+      aba: AbaTarefaBay.optional(),
+    })
+    .refine((d) => !d.aba || d.destino === 'tarefa', { message: 'A aba só vale no destino "tarefa".', path: ['aba'] }),
   /**
    * Responde a pergunta pendente do agente (a mais recente da tarefa), no formato de `RespostaPergunta`.
    * Por voz não vale "permitir sempre", e a entrega só pode ser devolvida com ajustes (aprovar é no app).

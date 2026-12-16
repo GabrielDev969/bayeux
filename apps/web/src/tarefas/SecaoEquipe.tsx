@@ -122,20 +122,7 @@ export function SecaoEquipe({
         <span className="text-[11px] text-texto-2">(segue perto do limite da conta)</span>
       </label>
 
-      {orq && (
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
-          <dt className="text-texto-2">Estado</dt>
-          <dd className="text-texto">{ROTULO_ESTADO_EQUIPE[orq.estado]}</dd>
-          <dt className="text-texto-2">Agora</dt>
-          <dd className="text-texto">{linhaDaEquipe(resumoDe(orq))}</dd>
-          <dt className="text-texto-2">Retornos</dt>
-          <dd className="text-texto">
-            {orq.retornos} de {orq.equipe.maxRetornos}
-          </dd>
-          <dt className="text-texto-2">Gasto</dt>
-          <dd className="text-texto">{custoDaEquipe(orq)}</dd>
-        </dl>
-      )}
+      {orq && <ResumoDaEquipe orq={orq} />}
 
       {mensagens.length > 0 && (
         <>
@@ -156,5 +143,30 @@ export function SecaoEquipe({
         </>
       )}
     </>
+  );
+}
+
+/** Estado, etapa de agora, retornos, escalada e gasto: o que o cartão do Kanban deixou só no `title`. */
+export function ResumoDaEquipe({ orq }: { orq: Orquestracao }) {
+  const { degrau } = resumoDe(orq);
+  return (
+    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
+      <dt className="text-texto-2">Estado</dt>
+      <dd className="text-texto">{ROTULO_ESTADO_EQUIPE[orq.estado]}</dd>
+      <dt className="text-texto-2">Agora</dt>
+      <dd className="text-texto">{linhaDaEquipe(resumoDe(orq))}</dd>
+      <dt className="text-texto-2">Retornos</dt>
+      <dd className="text-texto">
+        {orq.retornos} de {orq.equipe.maxRetornos}
+      </dd>
+      {degrau > 0 && (
+        <>
+          <dt className="text-texto-2">Escalada</dt>
+          <dd className="text-texto">{degrau} degrau(s) acima do agente</dd>
+        </>
+      )}
+      <dt className="text-texto-2">Gasto</dt>
+      <dd className="text-texto">{custoDaEquipe(orq)}</dd>
+    </dl>
   );
 }

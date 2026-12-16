@@ -1,7 +1,7 @@
 import type { Linhas } from '@bayeux/core';
 
 /** Muda quando o formato de `FatosArquivo` muda: invalida o cache de análise. */
-export const VERSAO_ANALISE = 2;
+export const VERSAO_ANALISE = 3;
 
 export type TipoArquivo = 'codigo' | 'prisma' | 'config' | 'pacote';
 
@@ -66,6 +66,18 @@ export interface ReferenciaFato {
   ate?: number;
 }
 
+/** Rota do React Router lida estaticamente (modo framework, roteador de dados ou `<Route>`). */
+export interface RotaFato {
+  /** Segmento declarado (`produtos`, `:id`, `/x`); `null` em layouts, índices e grupos sem caminho. */
+  caminho: string | null;
+  indice: boolean;
+  /** Nome do componente em `element={<X/>}`/`Component: X`. */
+  componente: string | null;
+  /** Módulo da rota: `route('p', 'routes/x.tsx')` (já como `./routes/x.tsx`) ou `lazy: () => import('x')`. */
+  arquivo: string | null;
+  filhos: RotaFato[];
+}
+
 /** O que a análise estática extrai de um arquivo de código. Serializável (vai para o cache). */
 export interface FatosArquivo {
   versao: number;
@@ -86,6 +98,8 @@ export interface FatosArquivo {
   workers: ReferenciaFato[];
   /** `app.setGlobalPrefix('api')`. */
   prefixoGlobal?: string;
+  /** Rotas do React Router declaradas no arquivo. */
+  rotas?: RotaFato[];
 }
 
 export interface ModeloPrisma {

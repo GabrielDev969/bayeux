@@ -19,6 +19,7 @@ import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conve
 import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
+import { barreiraDoPush, ganchoGithub, negarEscritaGithub } from './github-negado.js';
 import {
   comandosForaDoIsolamento,
   configuracoesComVizinhos,
@@ -352,6 +353,15 @@ export class ClaudeCodeProvider implements AIProvider {
         }
       : undefined;
     const ganchoVizinhos = ganchoDosVizinhos(vizinhos);
+    const ganchoNegacao = ganchoGithub(opts.negarGithub);
+    // Um gancho só: a negação do GitHub primeiro (vale em todo modo), depois a dos vizinhos.
+    const gancho =
+      ganchoNegacao && ganchoVizinhos
+        ? async (entrada: Parameters<typeof ganchoNegacao>[0]) => {
+            const r = await ganchoNegacao(entrada);
+            return 'hookSpecificOutput' in r ? r : ganchoVizinhos(entrada);
+          }
+        : (ganchoNegacao ?? ganchoVizinhos);
     const isolamento = isolamentoDosVizinhos(vizinhos?.pastas);
     const canUseTool: CanUseTool = async (ferramenta, input, { signal, decisionReason, blockedPath, mcpServer }): Promise<PermissionResult> => {
       // As ferramentas do Bayeux (servidor em processo, `source: 'sdk'`) não pedem permissão; no modo plano,
@@ -362,6 +372,9 @@ export class ClaudeCodeProvider implements AIProvider {
         if (opts.modo === 'plano' && f.alteraProjeto) return { behavior: 'deny', message: MSG_PLANO };
         return { behavior: 'allow' };
       }
+      // Push, PR e escrita no GitHub são do Bayeux: negados sem perguntar, antes de qualquer regra (v0.14, D-026).
+      const doBayeux = opts.negarGithub ? negarEscritaGithub(ferramenta, input, opts.negarGithub) : null;
+      if (doBayeux) return { behavior: 'deny', message: doBayeux };
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
       // Vizinho só para leitura: escrever ou rodar comando nele é negado sem perguntar.
       const noVizinho = negarNoVizinho(ferramenta, input, vizinhos, blockedPath);
@@ -440,12 +453,15 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
         // O `canUseTool` só é chamado quando o Claude Code pergunta: o gancho nega o vizinho e faz perguntar os comandos
         // com alcance indireto em todo modo (inclusive os que o "aceitar edições" ou o "auto" liberariam sozinhos).
-        ...(ganchoVizinhos ? { hooks: { PreToolUse: [{ hooks: [ganchoVizinhos] }] } } : {}),
+        // Com `negarGithub`, o gancho também nega push e `gh` que escreve (as regras "permitir" das configurações não valem).
+        ...(gancho ? { hooks: { PreToolUse: [{ hooks: [gancho] }] } } : {}),
         // Com vizinhos, a fronteira é o isolamento do sistema; sem ele disponível, o Claude Code recusa começar e
         // escreve o motivo num `result` de erro (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS`), mostrado pelo `MSG_SEM_ISOLAMENTO`.
         ...(isolamento ? { sandbox: isolamento } : {}),
         env: {
           ...ambiente,
+          // O push do agente para o GitHub falha mesmo se a leitura do comando deixar passar (o do Bayeux roda no daemon).
+          ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}),
           CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE,
           ...(isolamento ? { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' } : {}),
         },

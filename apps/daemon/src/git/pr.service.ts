@@ -223,6 +223,8 @@ export class PrService {
       if (!conteudo.success || conteudo.data.tipo !== 'entrega') continue;
       const provas: ProvaPr[] = [];
       for (const prova of conteudo.data.provas) {
+        // Só imagens para arrastar ao PR (vídeo e saída de testes aparecem no cartão da entrega).
+        if (prova.tipo !== 'imagem') continue;
         try {
           const caminho = join(raiz, caminhoDaProva(tarefa.pasta, prova.arquivo));
           if (existsSync(caminho))
@@ -436,6 +438,16 @@ export class PrService {
         titulo: `${tarefa.codigo} · ${novidades.length === 1 ? 'Comentário' : `${novidades.length} comentários`} no PR`,
         corpo: `@${n.autor} no #${l.prNumero} ${tarefa.titulo}`,
       });
+    }
+    // Processo de entrega (v0.14): o passo com o gatilho `revisao-no-pr` acorda com o texto inteiro (dado de terceiros).
+    if (novidades.length) {
+      const itens = novidades.map((n) => {
+        const origem = n.tipo === 'revisao' ? revisoes.find((r) => r.id === n.id) : comentarios.find((c) => c.tipo === n.tipo && c.id === n.id);
+        // Origem desconhecida conta como de fora; os achados de injeção seguram o item (como no "Mandar para o agente").
+        const corpo = origem?.corpo ?? n.trecho;
+        return { novidade: n, corpo, externo: origem ? issueExterna(origem.associacao) : true, achados: achadosDoComentario(`${n.tipo}:${n.id}`, corpo).length > 0 };
+      });
+      this.eventos.emitir({ tipo: 'pr.revisao-nova', projetoId: l.projetoId, tarefaId: l.tarefaId, numero: l.prNumero, repo: l.repo, itens });
     }
   }
 

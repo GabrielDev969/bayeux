@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net';
 import type { CampoBoard, VisaoBoard } from '@bayeux/core';
 
 /**
- * GitHub simulado para os testes da v0.9: login pelo navegador (device flow), usuário, PRs, checks,
+ * GitHub simulado para os testes da v0.9: login pelo navegador (device flow), usuário, PRs (em rascunho e
+ * "ready for review", v0.14), checks,
  * logs, issues, labels, comentários e GraphQL de Projects. Também recebe o Telegram (`/bot<token>/...`)
  * e o ntfy (`/ntfy`). Tudo em memória, em 127.0.0.1.
  */
@@ -19,6 +20,8 @@ export interface PrFalso {
   state: 'open' | 'closed';
   merged: boolean;
   sha: string;
+  /** PR em rascunho (v0.14); sem o campo, não é. */
+  draft?: boolean;
 }
 
 export interface IssueFalsa {
@@ -114,6 +117,7 @@ const OPERACOES = new Set([
   'AtualizarCampo',
   'LimparCampo',
   'AdicionarSubIssue',
+  'MarcarPronto',
 ]);
 
 function idDaIssue(repo: string, numero: number): string {
@@ -191,6 +195,8 @@ export class GithubFalso {
   erroDeOrganizacao: { type: string; message: string } | null = null;
   /** Mutações GraphQL recebidas, com as variáveis. */
   mutacoes: { nome: string; variaveis: Record<string, unknown> }[] = [];
+  /** Buscas feitas nos itens de um Project (a variável `q`), na ordem. */
+  consultas: string[] = [];
   /** Cabeçalho `X-OAuth-Scopes` de `GET /user`; `null` = não manda (token fine-grained ou de App). */
   escopos: string | null = null;
   milestones: { repo: string; numero: number; titulo: string }[] = [];
@@ -241,7 +247,8 @@ export class GithubFalso {
       merged_at: p.merged ? '2026-12-13T00:00:00Z' : null,
       head: { ref: p.head, sha: p.sha },
       base: { ref: p.base },
-      draft: false,
+      draft: p.draft ?? false,
+      node_id: `PR_${repo}#${p.number}`,
       user: { login: this.login },
     };
   }
@@ -479,6 +486,13 @@ export class GithubFalso {
         }
         return { data: { [nome === 'LimparCampo' ? 'clearProjectV2ItemFieldValue' : 'updateProjectV2ItemFieldValue']: { projectV2Item: { id: it.itemId } } } };
       }
+      case 'MarcarPronto': {
+        this.mutacoes.push({ nome, variaveis: v });
+        const pr = this.prs.find((x) => `PR_${x.repo ?? ''}#${x.number}` === v.id || (!x.repo && String(v.id).endsWith(`#${x.number}`)));
+        if (!pr) return erro('Could not resolve to a node with the global id');
+        pr.draft = false;
+        return { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } };
+      }
       case 'AdicionarSubIssue': {
         this.mutacoes.push({ nome, variaveis: v });
         const pai = this.issues.find((x) => idDaIssue(x.repo, x.number) === v.issueId);
@@ -569,6 +583,7 @@ export class GithubFalso {
         this.mutacoes.push({ nome: operacao, variaveis: (c.variables ?? {}) as Record<string, unknown> });
         return this.json(res, 502, { message: 'Bad Gateway' });
       }
+      if (operacao === 'ItensDoProject') this.consultas.push(String((c.variables as { q?: string })?.q ?? ''));
       if (operacao && OPERACOES.has(operacao) && !(operacao === 'ItensDoProject' && !this.projects.length))
         return this.json(res, 200, this.operacao(operacao, String(c.query), (c.variables ?? {}) as Record<string, unknown>));
       // A busca do board: `is:issue is:open assignee:x label:y status:z` (valores com aspas se tiverem espaço).
@@ -630,6 +645,7 @@ export class GithubFalso {
         state: 'open',
         merged: false,
         sha: this.shaDaBranch(head, repo),
+        draft: c.draft === true,
       };
       this.prs.push(pr);
       return this.json(res, 201, this.paraPr(repo, pr));
@@ -841,6 +857,14 @@ export class GithubFalso {
           i.labels.map((name) => ({ name })),
         );
       }
+    }
+    const responsaveis = /^\/issues\/(\d+)\/assignees$/.exec(resto);
+    if (responsaveis && metodo === 'POST') {
+      const i = this.issues.find((x) => x.repo === repo && x.number === Number(responsaveis[1]));
+      if (!i) return this.json(res, 404, { message: 'Not Found' });
+      const c = await this.corpo(req);
+      i.responsaveis = [...new Set([...(i.responsaveis ?? []), ...((c.assignees as string[] | undefined) ?? [])])];
+      return this.json(res, 201, this.paraIssue(i));
     }
     const comentario = /^\/issues\/(\d+)\/comments$/.exec(resto);
     if (comentario && metodo === 'POST') {

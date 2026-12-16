@@ -169,6 +169,34 @@
       "when": 1797365218762,
       "tag": "0023_tarefas_issues_pai",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797370301386,
+      "tag": "0024_processo",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1797371393407,
+      "tag": "0025_processo_entrega",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1797377799897,
+      "tag": "0026_passos_agente",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1797386306310,
+      "tag": "0027_issues_novas_sozinho",
+      "breakpoints": true
     }
   ]
 }

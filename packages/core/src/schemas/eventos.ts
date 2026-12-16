@@ -10,6 +10,7 @@ import { OrigemColuna, OrigemStatus, StatusTarefa, Tarefa } from './tarefas.js';
 import { LimitesConta } from './uso.js';
 import { MensagemQuadro, Orquestracao } from './equipes.js';
 import { EventoClone } from './workspace.js';
+import { AndamentoProcesso } from './processo.js';
 import { AcaoBay, EstadoFala, EstadoVoz, MensagemBay } from './bay.js';
 
 export const StatusDaemon = z.enum(['iniciando', 'pronto', 'erro']);
@@ -56,6 +57,30 @@ export const Evento = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('tarefa.git'), projetoId: z.uuid(), tarefaId: z.uuid(), git: GitTarefa }),
   /** Revisões e comentários novos no PR, de outras pessoas (o app recarrega a aba do PR). */
   z.object({ tipo: z.literal('tarefa.pr'), projetoId: z.uuid(), tarefaId: z.uuid(), numero: z.number().int(), novidades: z.array(NovidadePr) }),
+  /**
+   * Revisão ou comentário novo no PR de outra pessoa (v0.14): acorda o passo do processo com o gatilho `revisao-no-pr`.
+   * O texto é de terceiros: vai ao agente citado, como dado.
+   */
+  z.object({
+    tipo: z.literal('pr.revisao-nova'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    numero: z.number().int(),
+    repo: z.string(),
+    itens: z.array(z.object({ novidade: NovidadePr, corpo: z.string(), externo: z.boolean(), achados: z.boolean() })),
+  }),
+  /**
+   * Revisão no PR que não acordou o passo do processo (v0.14): de pessoa de fora ou com trechos suspeitos de instrução.
+   * O usuário lê na aba do PR e, se quiser, manda ao agente ("Mandar para o agente").
+   */
+  z.object({
+    tipo: z.literal('processo.revisao-retida'),
+    projetoId: z.uuid(),
+    tarefaId: z.uuid(),
+    passo: z.string(),
+    numero: z.number().int(),
+    itens: z.array(z.object({ tipo: z.enum(['revisao', 'conversa', 'linha']), id: z.number().int(), autor: z.string(), motivo: z.string() })),
+  }),
   /** Notificação enviada aos canais (Telegram, ntfy); o desktop mostra as de PR e CI (v0.9). */
   z.object({ tipo: z.literal('notificacao'), notificacao: Notificacao }),
   /** Progresso de um pacote sendo criado a partir de link ou PDF. */
@@ -90,6 +115,15 @@ export const Evento = z.discriminatedUnion('tipo', [
     campos: z.array(z.string()),
     por: z.string().nullable(),
     conflito: z.string().nullable(),
+  }),
+  /** Andamento do processo de entrega da tarefa mudou (v0.14). */
+  z.object({ tipo: z.literal('tarefa.processo'), projetoId: z.uuid(), tarefaId: z.uuid(), andamento: AndamentoProcesso }),
+  /** Issues novas atribuídas ao usuário nos quadros ligados (v0.14). */
+  z.object({
+    tipo: z.literal('board.issues-novas'),
+    projetoId: z.uuid(),
+    quadroId: z.uuid(),
+    issues: z.array(z.object({ repo: z.string(), numero: z.number().int(), titulo: z.string(), url: z.string() })),
   }),
   z.object({ tipo: z.literal('tarefa.criada'), projetoId: z.uuid(), tarefa: Tarefa }),
   /** Qualquer mudança na tarefa (prompt, status...). Traz a tarefa inteira. */

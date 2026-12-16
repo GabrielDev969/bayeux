@@ -677,3 +677,35 @@ A tarefa do Bayeux e a issue do board precisam ser a mesma coisa nos dois lugare
 - A mudança aparece no outro lado em até um minuto, ou ao focar o app; não é instantânea.
 - Importar e enviar são o mesmo mapeamento em sentidos opostos: o que sai volta igual e importar de novo não duplica.
 - O limite de requisições do GitHub passa a pesar com vários boards; o polling lê só o que mudou.
+
+## D-026 — Processo de entrega em passos, trava e porta única
+
+- **Data:** 2026-12-15
+- **Versão:** v0.14
+- **Status:** aceita
+
+**Contexto**
+
+No PainelWave a entrega segue o POP do Devlytics, escrito em três skills do usuário. O Bayeux tem um fluxo fixo (equipe, aprovar, commit, push e PR) e, fora dele, as skills criam worktrees soltos e fazem push por conta própria. O usuário quer que o Bayeux siga o processo do time com a aprovação dele antes de qualquer coisa visível ao time.
+
+**Decisão** (escolhas do usuário, 2026-12-15)
+
+1. **Escopo inteiro na v0.14:** processo em passos, trava, provas, Bay que propõe, conversa sobre o pedido, issues novas, cartões, envio pelo Bay e telas do React Router 7 no indexador.
+2. **Passo "agente com skill" usa a skill nativa** (`.claude/skills` do worktree ou plugin da sessão); o prompt manda usá-la e traz o aviso do Bayeux (worktree e branch já existem, nada de commit, push ou PR, entrega por `entregar_para_revisao`). A skill não é reescrita (D-023).
+3. **Aprovar o processo autoriza as colunas que cada passo declara** (e os campos listados em `campos`). A trava por tarefa vale para push, PR, tirar de rascunho, comentário e campo não declarado.
+4. **Commit, push e PR são sempre do Bayeux.** A skill prepara título, corpo e evidência.
+
+Mecanismo:
+
+- **Processo em arquivo:** `processo.yaml` nas fontes do projeto ou do workspace, com passos `bayeux`, `agente`, `equipe` e `usuario`. Sem arquivo vale o processo padrão, igual ao fluxo atual (`codigo` pela equipe, `aprovacao`, `publicar`): projeto sem processo não muda nada e os testes das versões anteriores passam sem alteração.
+- **Cópia congelada:** o processo é copiado para a tarefa quando ela começa (como a equipe); editar o arquivo vale para as próximas.
+- **Porta única:** `PortaGithubService` recebe toda escrita visível ao time que vem da orquestração ou do agente (push, PR, tirar de rascunho, comentário, campos da issue). Com a trava ligada, `publicar` e `tirar-rascunho` só rodam depois de um `aprovar-entrega` aprovado na mesma rodada, e comentário ou campo não declarado viram uma pergunta `github` com prévia. O que o usuário faz na tela não passa pela porta. Com a trava desligada (por projeto ou por passo), o passo roda direto, a tela avisa e o histórico registra cada escrita.
+- **Negação dura no agente:** as permissões negam `git push`, `git commit`, `git worktree add`, `git checkout -b` e `git switch -c` em tarefa com processo, `gh pr *` e `gh api` que muta. O que o agente precisa vai por ferramentas do Bayeux (`entregar_para_revisao`, `mover_coluna`, `atualizar_campos_issue`), que passam pela porta.
+- **PR em rascunho:** `criarPr` com `draft` e `tirar-rascunho` pela mutação `markPullRequestReadyForReview`.
+
+**Consequência**
+
+- As colunas declaradas nos passos ficam autorizadas ao aprovar o processo; mover coluna por passo não pergunta de novo.
+- Merge continua sendo do time, no GitHub; uma mudança vinda do board continua sem iniciar passo, aprovar nem publicar (D-024).
+- O Bay propõe o processo (revisão e desfazer pelo usuário) e marca os trechos das skills que conflitam com o Bayeux, sem reescrevê-las.
+- Passos `agente` antes de `preparar-git` rodam na pasta do projeto só com leitura e as ferramentas do Bayeux.

@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import {
   EXTENSOES_PROVA,
+  EXTENSOES_TEXTO_PROVA,
+  EXTENSOES_VIDEO_PROVA,
   PASTA_PROVAS,
   type ArquivoAlterado,
   type DiffArquivo,
@@ -17,14 +19,28 @@ import { git } from '../comum/git';
 const LIMITE_DIFF = 200_000;
 /** Print maior que isto é recusado na entrega. */
 export const LIMITE_PROVA_BYTES = 5 * 1024 * 1024;
+/** Vídeo (`.mp4`, `.webm`, `.gif`) e saída de testes (`.txt`): limites próprios (v0.14). */
+export const LIMITE_VIDEO_BYTES = 50 * 1024 * 1024;
+export const LIMITE_TEXTO_BYTES = 1024 * 1024;
+
+type TipoDeProva = EntradaEntrega['provas'][number]['tipo'];
+
+const REGRAS_DA_PROVA: Record<TipoDeProva, { extensoes: readonly string[]; limite: number; rotulo: string; maximo: string }> = {
+  imagem: { extensoes: EXTENSOES_PROVA, limite: LIMITE_PROVA_BYTES, rotulo: 'Print', maximo: '5 MB' },
+  video: { extensoes: EXTENSOES_VIDEO_PROVA, limite: LIMITE_VIDEO_BYTES, rotulo: 'Vídeo', maximo: '50 MB' },
+  texto: { extensoes: EXTENSOES_TEXTO_PROVA, limite: LIMITE_TEXTO_BYTES, rotulo: 'Saída de testes', maximo: '1 MB' },
+};
 const MAX_ARQUIVOS = 200;
 
-const TIPO_DA_EXTENSAO: Record<(typeof EXTENSOES_PROVA)[number], string> = {
+const TIPO_DA_EXTENSAO: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   gif: 'image/gif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  txt: 'text/plain',
 };
 
 function situacao(xy: string): SituacaoArquivo {
@@ -145,43 +161,50 @@ export async function diffDaTarefa(raiz: string, pastaDados: string, base?: stri
   return partes.join('\n');
 }
 
-function extensao(nome: string): (typeof EXTENSOES_PROVA)[number] | null {
+function extensao(nome: string, tipo: TipoDeProva): string | null {
   const ext = nome.split('.').at(-1)?.toLowerCase() ?? '';
-  return (EXTENSOES_PROVA as readonly string[]).includes(ext) ? (ext as (typeof EXTENSOES_PROVA)[number]) : null;
+  return REGRAS_DA_PROVA[tipo].extensoes.includes(ext) ? ext : null;
 }
 
-/** Caminho do print, relativo à raiz: só o nome do arquivo, dentro de `<pasta da tarefa>/provas/`. */
-export function caminhoDaProva(pastaTarefa: string, arquivo: string): string {
-  if (!/^[\w.\- ]+$/.test(arquivo) || arquivo.startsWith('.') || !extensao(arquivo)) {
+/** Caminho da prova, relativo à raiz: só o nome do arquivo, dentro de `<pasta da tarefa>/provas/`. */
+export function caminhoDaProva(pastaTarefa: string, arquivo: string, tipo: TipoDeProva = 'imagem'): string {
+  if (!/^[\w.\- ]+$/.test(arquivo) || arquivo.startsWith('.') || !extensao(arquivo, tipo)) {
     throw new BadRequestException({
-      mensagem: `Print inválido: ${arquivo}. Use só o nome de um arquivo ${EXTENSOES_PROVA.join(', ')} salvo em ${pastaTarefa}/${PASTA_PROVAS}/.`,
+      mensagem: `${REGRAS_DA_PROVA[tipo].rotulo} inválido: ${arquivo}. Use só o nome de um arquivo ${REGRAS_DA_PROVA[tipo].extensoes.join(', ')} salvo em ${pastaTarefa}/${PASTA_PROVAS}/.`,
     });
   }
   return `${pastaTarefa}/${PASTA_PROVAS}/${arquivo}`;
 }
 
-/** Confere que cada print existe, é um arquivo comum de imagem e não passa do limite. */
+/** Confere que cada prova existe, é um arquivo comum do tipo declarado e não passa do limite do tipo. */
 export async function validarProvas(raiz: string, pastaTarefa: string, provas: EntradaEntrega['provas']): Promise<void> {
   for (const p of provas) {
-    const caminho = caminhoDaProva(pastaTarefa, p.arquivo);
+    const regras = REGRAS_DA_PROVA[p.tipo];
+    const caminho = caminhoDaProva(pastaTarefa, p.arquivo, p.tipo);
     await verificarSemLinks(raiz, caminho);
     let info;
     try {
       info = await lstat(join(raiz, caminho));
     } catch {
-      throw new BadRequestException({ mensagem: `Print não encontrado: ${caminho}. Salve a imagem lá antes de entregar.` });
+      throw new BadRequestException({ mensagem: `${regras.rotulo} não encontrado: ${caminho}. Salve o arquivo lá antes de entregar.` });
     }
     if (!info.isFile()) throw new BadRequestException({ mensagem: `${caminho} não é um arquivo.` });
-    if (info.size > LIMITE_PROVA_BYTES) throw new BadRequestException({ mensagem: `${caminho} passa de 5 MB.` });
+    if (info.size > regras.limite) throw new BadRequestException({ mensagem: `${caminho} passa de ${regras.maximo}.` });
   }
 }
 
-export async function lerProva(raiz: string, pastaTarefa: string, arquivo: string): Promise<ImagemProva> {
-  const caminho = caminhoDaProva(pastaTarefa, arquivo);
+export async function lerProva(raiz: string, pastaTarefa: string, arquivo: string, tipo: TipoDeProva = 'imagem'): Promise<ImagemProva> {
+  const regras = REGRAS_DA_PROVA[tipo];
+  const caminho = caminhoDaProva(pastaTarefa, arquivo, tipo);
+  await verificarSemLinks(raiz, caminho);
+  // O tamanho é conferido antes de ler: um vídeo grande demais nunca entra na memória.
+  const info = await lstat(join(raiz, caminho)).catch(() => null);
+  if (!info?.isFile()) throw new BadRequestException({ mensagem: `${regras.rotulo} não encontrado: ${caminho}.` });
+  if (info.size > regras.limite) throw new BadRequestException({ mensagem: `${caminho} passa de ${regras.maximo}.` });
   const conteudo = await ler(raiz, caminho);
-  if (!conteudo) throw new BadRequestException({ mensagem: `Print não encontrado: ${caminho}.` });
-  if (conteudo.length > LIMITE_PROVA_BYTES) throw new BadRequestException({ mensagem: `${caminho} passa de 5 MB.` });
-  return { arquivo, tipo: TIPO_DA_EXTENSAO[extensao(arquivo)!], base64: conteudo.toString('base64') };
+  if (!conteudo) throw new BadRequestException({ mensagem: `${regras.rotulo} não encontrado: ${caminho}.` });
+  if (conteudo.length > regras.limite) throw new BadRequestException({ mensagem: `${caminho} passa de ${regras.maximo}.` });
+  return { arquivo, tipo: TIPO_DA_EXTENSAO[extensao(arquivo, tipo)!]!, base64: conteudo.toString('base64') };
 }
 
 /** `entrega.md` na pasta da tarefa: o registro legível da entrega, que fica no projeto. */
@@ -191,6 +214,7 @@ export function textoDaEntrega(
   alterados: { arquivos: ArquivoAlterado[]; semGit: boolean },
   data: string,
   pastaDados = '.bayeux',
+  faltando: string[] = [],
 ): string {
   const linhas = [`# Entrega ${codigo} — ${data}`, '', entrega.resumo, ''];
   if (entrega.criterios.length) {
@@ -208,11 +232,15 @@ export function textoDaEntrega(
   else if (alterados.arquivos.length === 0) linhas.push(`Nenhum arquivo alterado fora de \`${pastaDados}/\`.`);
   else for (const a of alterados.arquivos) linhas.push(`- ${a.caminho} (${a.situacao})`);
   linhas.push('');
-  if (entrega.provas.length) {
-    linhas.push('## Prints', '');
-    for (const p of entrega.provas) linhas.push(`- ${PASTA_PROVAS}/${p.arquivo}${p.legenda ? ` — ${p.legenda}` : ''}`);
+  const secoes: [TipoDeProva, string][] = [['imagem', 'Prints'], ['video', 'Vídeos'], ['texto', 'Saída de testes']];
+  for (const [tipo, titulo] of secoes) {
+    const doTipo = entrega.provas.filter((p) => p.tipo === tipo);
+    if (!doTipo.length) continue;
+    linhas.push(`## ${titulo}`, '');
+    for (const p of doTipo) linhas.push(`- ${PASTA_PROVAS}/${p.arquivo}${p.legenda ? ` — ${p.legenda}` : ''}`);
     linhas.push('');
   }
+  if (faltando.length) linhas.push('## Provas pedidas que faltam', '', ...faltando.map((f) => `- ${f}`), '');
   linhas.push('_Revise no Bayeux: aprovar põe a tarefa em Pronto; pedir ajustes devolve ao agente._', '');
   return linhas.join('\n');
 }

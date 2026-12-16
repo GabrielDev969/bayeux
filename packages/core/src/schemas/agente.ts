@@ -115,6 +115,10 @@ export function descreverRegra(regra: RegraPermissao): string {
 
 /** Extensões aceitas como print na entrega. */
 export const EXTENSOES_PROVA = ['png', 'jpg', 'jpeg', 'webp', 'gif'] as const;
+/** Extensões aceitas como vídeo (v0.14); o `.gif` também vale como imagem. */
+export const EXTENSOES_VIDEO_PROVA = ['mp4', 'webm', 'gif'] as const;
+/** Saída de testes guardada como texto (v0.14). */
+export const EXTENSOES_TEXTO_PROVA = ['txt'] as const;
 export const PASTA_PROVAS = 'provas';
 
 /** O que o agente manda ao terminar (ferramenta `entregar_para_revisao`). */
@@ -129,7 +133,17 @@ export const EntradaEntrega = z.object({
     .max(20)
     .default([]),
   /** Prints em `<pasta da tarefa>/provas/`, pelo nome do arquivo. */
-  provas: z.array(z.object({ arquivo: z.string().trim().min(1).max(200), legenda: z.string().max(300).default('') })).max(10).default([]),
+  provas: z
+    .array(
+      z.object({
+        arquivo: z.string().trim().min(1).max(200),
+        legenda: z.string().max(300).default(''),
+        /** `texto`: saída de testes guardada como `.txt` (v0.14). */
+        tipo: z.enum(['imagem', 'video', 'texto']).default('imagem'),
+      }),
+    )
+    .max(10)
+    .default([]),
   /** Textos de git no padrão do projeto (ajuste da v0.9): usados no commit e no PR ao aprovar. */
   git: z
     .object({
@@ -199,6 +213,8 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     texto: z.string(),
     opcoes: z.array(OpcaoEscolha).default([]),
     multipla: z.boolean().default(false),
+    /** Passo `usuario: confirmar` do processo de entrega (v0.14) que fez a pergunta: a resposta vai ao processo, não ao agente. */
+    passo: z.string().optional(),
   }),
   /**
    * Entrega para revisão: a tarefa fica em "Para revisar". Responde-se como `permissao`: permitir aprova
@@ -208,8 +224,17 @@ export const ConteudoPergunta = z.discriminatedUnion('tipo', [
     tipo: z.literal('entrega'),
     /** Arquivos alterados no projeto (git), fora de `.bayeux/`. */
     arquivos: z.array(ArquivoAlterado),
+    /** Provas que o passo pediu e a entrega não trouxe (v0.14): `prints`, `video` ou `saida-testes`. */
+    faltando: z.array(z.enum(['prints', 'video', 'saida-testes'])).default([]),
     /** O projeto não é um repositório git: sem lista de arquivos nem diff. */
     semGit: z.boolean(),
+  }),
+  /** Pergunta da porta única (v0.14): o Bayeux só escreve no GitHub depois do sim. `previa` diz o que vai acontecer. */
+  z.object({
+    tipo: z.literal('github'),
+    acao: z.enum(['comentario', 'campos', 'publicar', 'tirar-rascunho']),
+    alvo: z.string(),
+    previa: z.string(),
   }),
   /** Fim do modo plano: aprovar (resposta `permissao` com `permitir`) passa para "aceitar edições"; negar continua planejando. */
   z.object({ tipo: z.literal('plano'), plano: z.string() }),

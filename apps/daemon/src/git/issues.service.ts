@@ -25,6 +25,7 @@ import {
   type QuadroBoard,
   type TarefaDetalhe,
   type TipoTarefa,
+  type OrigemStatus,
 } from '@bayeux/core';
 import { verificarTexto } from '@bayeux/docs';
 import { eq, and } from 'drizzle-orm';
@@ -45,12 +46,22 @@ import { WorkspacesService } from '../workspaces/workspaces.service';
 import { GitService } from './git.service';
 import { GithubService } from './github.service';
 import { ErroGithub, MAX_ITENS_PROJECT, type ItemProject } from './github/cliente';
-import type { IssueRemota } from './provedores';
+import { labelDoStatus, textoDoStatus, type IssueRemota } from './provedores';
 
 export { issueExterna } from './externa';
 import { issueExterna } from './externa';
 import { textosPorPapel, type PapelSecao } from './secoes-issue';
 const LIMITE_CORPO = 8000;
+
+/** Escrita no GitHub pela porta única do processo de entrega (v0.14). */
+export type PortaDoStatus = (
+  tarefaId: string,
+  acao: 'comentario' | 'campos',
+  alvo: string,
+  previa: string,
+  fazer: () => Promise<void>,
+  campos?: string[],
+) => Promise<unknown>;
 
 /** Repositório de um workspace com o `dono/nome` do GitHub dele (`null` sem remoto do GitHub). */
 interface RepoComGithub {
@@ -311,11 +322,21 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     private readonly quadros: QuadrosService,
   ) {}
 
+  /**
+   * Porta única do processo de entrega (v0.14, registrada pelo `PortaGithubService`): o comentário de status que vem
+   * da orquestração ou do agente passa por ela. Sem porta registrada, comenta direto.
+   */
+  private porta: PortaDoStatus | null = null;
+
+  definirPorta(p: PortaDoStatus): void {
+    this.porta = p;
+  }
+
   onModuleInit(): void {
     this.parar = this.eventos.ouvir((e) => {
       if (e.tipo !== 'tarefa.status') return;
       const envio = this.fila
-        .rodar(e.tarefaId, () => this.mostrarStatus(e.projetoId, e.tarefaId))
+        .rodar(e.tarefaId, () => this.mostrarStatus(e.projetoId, e.tarefaId, e.origem ?? 'sistema'))
         .catch((erro: unknown) => this.logger.warn(`Status na issue: ${(erro as Error).message}`));
       this.pendentes.push(envio);
     });
@@ -330,7 +351,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     while (this.pendentes.length) await Promise.allSettled(this.pendentes.splice(0));
   }
 
-  private async mostrarStatus(projetoId: string, tarefaId: string): Promise<void> {
+  private async mostrarStatus(projetoId: string, tarefaId: string, origem: OrigemStatus): Promise<void> {
     const linha = this.banco
       .select({ origem: tarefas.origem, status: tarefas.status, numero: tarefas.numero })
       .from(tarefas)
@@ -339,13 +360,21 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     if (!linha?.origem) return;
     // Com board ligado, a coluna é o status na issue (v0.13): nada de label bayeux:*.
     if (temBoardGithub(this.banco, projetoId)) return;
-    const origem = OrigemTarefa.parse(JSON.parse(linha.origem));
+    const daIssue = OrigemTarefa.parse(JSON.parse(linha.origem));
     if (!(await this.github.token())) return;
     const modo = (await this.gitService.doProjeto(projetoId)).statusNaIssue;
     const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
-    await (
-      await this.github.provedor()
-    ).marcarStatus(origem.repo, origem.numero, tarefa.status, modo, tarefa.codigo);
+    const marcar = async () =>
+      (await this.github.provedor()).marcarStatus(daIssue.repo, daIssue.numero, tarefa.status, modo, tarefa.codigo);
+    // O que o usuário faz na tela não passa pela porta; o automático (orquestração, agente) passa: o comentário, e a
+    // label `bayeux:<status>` como o campo `labels`.
+    const alvo = `${daIssue.repo}#${daIssue.numero}`;
+    if (modo !== 'nenhum' && origem !== 'usuario' && this.porta) {
+      if (modo === 'comentario') await this.porta(tarefaId, 'comentario', alvo, textoDoStatus(tarefa.codigo, tarefa.status), marcar);
+      else await this.porta(tarefaId, 'campos', alvo, `vai pôr a label ${labelDoStatus(tarefa.status)}`, marcar, ['labels']);
+      return;
+    }
+    await marcar();
   }
 
   /**
@@ -546,7 +575,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Tarefa que já tem cada issue: pelas ligações com o board e, nas importadas antes do board, pela `origem`. */
-  private ligadas(dono: string): Map<string, { tarefaId: string; codigo: string }> {
+  ligadas(dono: string): Map<string, { tarefaId: string; codigo: string }> {
     const codigos = new Map<string, string>();
     const mapa = new Map<string, { tarefaId: string; codigo: string }>();
     const linhas = this.banco.select({ id: tarefas.id, numero: tarefas.numero, origem: tarefas.origem }).from(tarefas).where(eq(tarefas.projetoId, dono)).all();
@@ -836,7 +865,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     for (const id of novas) {
       // Label `bayeux:na-fila` (ou comentário) na issue.
       this.pendentes.push(
-        this.fila.rodar(id, () => this.mostrarStatus(projetoId, id)).catch((erro: unknown) => this.logger.warn(`Status na issue: ${(erro as Error).message}`)),
+        this.fila.rodar(id, () => this.mostrarStatus(projetoId, id, 'usuario')).catch((erro: unknown) => this.logger.warn(`Status na issue: ${(erro as Error).message}`)),
       );
     }
     return resultado.map((id) => this.tarefas.obter(projetoId, id));

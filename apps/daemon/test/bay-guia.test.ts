@@ -1,4 +1,4 @@
-import { ConversaBay, DESTINOS_BAY } from '@bayeux/core';
+import { ConversaBay, DadosAcaoBay, DESTINOS_BAY, DESTINOS_DE_PROJETO } from '@bayeux/core';
 import { FakeProvider, ROTEIRO_EQUIPE } from '@bayeux/providers';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,6 +47,45 @@ describe('guia do Bay', () => {
     expect(GUIA_DO_BAYEUX).toContain('seja você ou o agente');
     expect(GUIA_DO_BAYEUX).not.toContain('eu ou o agente');
     expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
+  });
+});
+
+describe('guia da v0.14', () => {
+  it('explica o processo de entrega, o pedido e as issues novas, e lista as ações novas', () => {
+    expect(DESTINOS_BAY).toEqual(expect.arrayContaining(['processo', 'issues_novas']));
+    expect(DESTINOS_DE_PROJETO).toEqual(expect.arrayContaining(['processo', 'issues_novas']));
+    for (const trecho of [
+      'Montar com o Bay',
+      'Trava de aprovação',
+      'porta única',
+      'Começar assim mesmo',
+      'Continuar, Pular ou Feito',
+      'Revisão retida',
+      'Mandar para o agente',
+      'Conversar sobre o pedido',
+      'Histórico do pedido',
+      'Só começa com o pedido aceito',
+      'issues novas para você no',
+      'Ver corpo completo',
+      'posso só negar (com motivo)',
+      'Desligar a trava num passo que publica no GitHub',
+      'importar sozinho',
+      'enviar_tarefa_github',
+    ])
+      expect(GUIA_DO_BAYEUX, trecho).toContain(trecho);
+    const sistema = sistemaDoBay(false);
+    expect(sistema).toContain('propor_processo');
+    expect(sistema).toContain('enviar_tarefa_github');
+    expect(sistema).toContain('"aba"');
+  });
+
+  it('"abrir" aceita a aba da tarefa e recusa uma aba que não existe', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const ok = DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'pedido' });
+    expect(ok.success).toBe(true);
+    expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'historico' }).success).toBe(true);
+    expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'x' }).success).toBe(false);
+    expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'board', projeto: id, aba: 'pedido' }).success).toBe(false);
   });
 });
 

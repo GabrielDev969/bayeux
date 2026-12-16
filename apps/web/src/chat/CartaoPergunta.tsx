@@ -1,13 +1,14 @@
 'use client';
 
 import { descreverRegra, type ItemEscolha, type Pergunta, type RespostaPergunta } from '@bayeux/core';
-import { Check, CircleHelp, ListChecks, PackageCheck, ShieldQuestion, X } from 'lucide-react';
+import { Check, CircleHelp, GitBranch, ListChecks, PackageCheck, ShieldQuestion, X } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import { Botao } from '@/componentes/ui/botao';
 import { AreaTexto, Entrada } from '@/componentes/ui/campo';
 import { cn } from '@/lib/utils';
 import { Entrega } from './CartaoEntrega';
+import { CartaoGithub } from './CartaoGithub';
 
 export type Responder = (resposta: RespostaPergunta) => Promise<void>;
 
@@ -17,6 +18,8 @@ function Resumo({ pergunta }: { pergunta: Pergunta }) {
   let texto: string;
   if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'entrega') {
     texto = r.decisao === 'negar' ? `Ajustes pedidos${r.motivo ? `: ${r.motivo}` : ''}` : 'Entrega aprovada';
+  } else if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'github') {
+    texto = r.decisao === 'negar' ? 'Negado: nada foi enviado ao GitHub' : 'Permitido: enviado ao GitHub';
   } else if (r.tipo === 'permissao' && pergunta.conteudo.tipo === 'plano') {
     texto = r.decisao === 'negar' ? `Continuar planejando${r.motivo ? `: ${r.motivo}` : ''}` : 'Plano aprovado';
   } else if (r.tipo === 'permissao') {
@@ -339,9 +342,9 @@ export function CartaoPergunta({ pergunta, projetoId, responder }: { pergunta: P
     }
   };
   const tipo = pergunta.conteudo.tipo;
-  const Icone = tipo === 'permissao' ? ShieldQuestion : tipo === 'plano' ? ListChecks : tipo === 'entrega' ? PackageCheck : CircleHelp;
+  const Icone = tipo === 'permissao' ? ShieldQuestion : tipo === 'plano' ? ListChecks : tipo === 'entrega' ? PackageCheck : tipo === 'github' ? GitBranch : CircleHelp;
   const titulo =
-    tipo === 'permissao' ? 'Pedido de permissão' : tipo === 'plano' ? 'Plano do agente' : tipo === 'entrega' ? 'Entrega para revisão' : 'Pergunta do agente';
+    tipo === 'permissao' ? 'Pedido de permissão' : tipo === 'plano' ? 'Plano do agente' : tipo === 'entrega' ? 'Entrega para revisão' : tipo === 'github' ? 'Escrita no GitHub' : 'Pergunta do agente';
   const cor = tipo === 'entrega' ? 'border-status-para-revisar bg-status-para-revisar/10' : 'border-status-aguardando bg-status-aguardando/10';
   return (
     <section
@@ -357,10 +360,11 @@ export function CartaoPergunta({ pergunta, projetoId, responder }: { pergunta: P
       {pergunta.conteudo.tipo === 'escolha' && <Escolha pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'ajuda' && <Ajuda pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'plano' && <Plano pergunta={pergunta} aberta={aberta} responder={enviar} />}
+      {pergunta.conteudo.tipo === 'github' && <CartaoGithub pergunta={pergunta} aberta={aberta} responder={enviar} />}
       {pergunta.conteudo.tipo === 'entrega' && (
         <Entrega pergunta={pergunta} projetoId={projetoId} aberta={pendente && !enviando} responder={enviar} />
       )}
-      {pergunta.estado === 'expirada' && pergunta.conteudo.tipo !== 'entrega' && (
+      {pergunta.estado === 'expirada' && pergunta.conteudo.tipo !== 'entrega' && pergunta.conteudo.tipo !== 'github' && (
         <p className="text-[12px] text-texto-2">O agente parou antes da resposta. Responder agora retoma a conversa com ela.</p>
       )}
       <Resumo pergunta={pergunta} />

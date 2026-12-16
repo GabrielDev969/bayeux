@@ -258,12 +258,12 @@ describe('campos da tarefa', () => {
     expect(o.labels).toEqual(['bug', 'ui']);
   });
 
-  it('entrega em dd/mm e até 3 labels no cartão', () => {
+  it('entrega em dd/mm e até 2 labels no cartão', () => {
     expect(diaMes('2026-12-05')).toBe('05/12');
     expect(labelsDoCartao(['a', 'b'])).toEqual({ visiveis: ['a', 'b'], mais: 0 });
     expect(labelsDoCartao(['a', 'b', 'c', 'd', 'e'])).toEqual({
-      visiveis: ['a', 'b', 'c'],
-      mais: 2,
+      visiveis: ['a', 'b'],
+      mais: 3,
     });
   });
 

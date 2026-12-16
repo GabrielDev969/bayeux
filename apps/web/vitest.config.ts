@@ -3,5 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  test: { include: ['test/**/*.test.ts'] },
+  // O tsconfig do Next usa `jsx: preserve`; os testes de tela compilam o JSX sozinhos.
+  oxc: { jsx: { runtime: 'automatic' } },
+  test: { include: ['test/**/*.test.{ts,tsx}'] },
 });

@@ -35,6 +35,9 @@ import {
   type AplicarImportacao,
   type MudarProjeto,
   ListaTarefas,
+  ConversaPedido,
+  DiffPedido,
+  VersaoPedido,
   PromptGerado,
   TarefaDetalhe,
   ListaSessoes,
@@ -124,6 +127,7 @@ import {
   PreviaEnvio,
   ResultadoEnvio,
   ResultadoSincronizacaoBoard,
+  IssueNova,
   type PreviaPublicacao,
   PrDetalhe,
   type ResponderComentarioPr,
@@ -138,6 +142,10 @@ import {
   FiltrosDoBoard,
   type ImportarIssues,
   type SalvarNotificacoes,
+  AndamentoProcesso,
+  ProcessoDoProjeto,
+  PropostaProcesso,
+  type Processo,
 } from '@bayeux/core';
 import { z } from 'zod';
 
@@ -384,6 +392,56 @@ export class ClienteDaemon {
     );
   }
 
+  private rotaPedido(projetoId: string, tarefaId: string, resto = ''): string {
+    return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/pedido${resto}`);
+  }
+
+  conversaDoPedido(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req('GET', this.rotaPedido(projetoId, tarefaId, '/conversa'), ConversaPedido);
+  }
+
+  conversarSobreOPedido(
+    projetoId: string,
+    tarefaId: string,
+    texto: string,
+  ): Promise<ConversaPedido> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/conversa'), ConversaPedido, {
+      texto,
+    });
+  }
+
+  aceitarPropostaDoPedido(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req(
+      'POST',
+      this.rotaPedido(projetoId, tarefaId, '/conversa/aceitar'),
+      ConversaPedido,
+    );
+  }
+
+  pedidoEstaBom(projetoId: string, tarefaId: string): Promise<ConversaPedido> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/conversa/bom'), ConversaPedido);
+  }
+
+  desfazerPedido(projetoId: string, tarefaId: string): Promise<TarefaDetalhe> {
+    return this.req('POST', this.rotaPedido(projetoId, tarefaId, '/desfazer'), TarefaDetalhe);
+  }
+
+  versoesDoPedido(projetoId: string, tarefaId: string): Promise<VersaoPedido[]> {
+    return this.req('GET', this.rotaPedido(projetoId, tarefaId, '/versoes'), z.array(VersaoPedido));
+  }
+
+  diffDoPedido(projetoId: string, tarefaId: string, de: string, para: string): Promise<DiffPedido> {
+    return this.req(
+      'GET',
+      this.rotaPedido(
+        projetoId,
+        tarefaId,
+        `/versoes/diff?de=${encodeURIComponent(de)}&para=${encodeURIComponent(para)}`,
+      ),
+      DiffPedido,
+    );
+  }
+
   private rotaSessao(projetoId: string, tarefaId: string, resto = ''): string {
     return this.rotaTarefas(projetoId, `/${encodeURIComponent(tarefaId)}/sessao${resto}`);
   }
@@ -509,6 +567,51 @@ export class ClienteDaemon {
     return this.req('PUT', `/projetos/${encodeURIComponent(projetoId)}/equipe`, EquipeDoProjeto, {
       padrao,
     });
+  }
+
+  processoDoProjeto(projetoId: string): Promise<ProcessoDoProjeto> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/processo`, ProcessoDoProjeto);
+  }
+
+  gravarProcesso(projetoId: string, processo: Processo): Promise<ProcessoDoProjeto> {
+    return this.req('PUT', `${rotaProjeto(projetoId)}/processo`, ProcessoDoProjeto, processo);
+  }
+
+  desfazerProcesso(projetoId: string): Promise<ProcessoDoProjeto> {
+    return this.req('POST', `${rotaProjeto(projetoId)}/processo/desfazer`, ProcessoDoProjeto);
+  }
+
+  /** O Bay propõe um processo (não grava: aplicar é `gravarProcesso`). */
+  proporProcesso(projetoId: string, pedido?: string): Promise<PropostaProcesso> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/processo/proposta`,
+      PropostaProcesso,
+      pedido ? { pedido } : {},
+    );
+  }
+
+  /** `null` se a tarefa ainda não começou. */
+  andamentoDaTarefa(projetoId: string, tarefaId: string): Promise<AndamentoProcesso | null> {
+    return this.req(
+      'GET',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/processo`,
+      AndamentoProcesso.nullable(),
+    );
+  }
+
+  /** `forcar` ("Começar assim mesmo"), `feito`, `pular` ou `continuar`. */
+  acaoDoPasso(
+    projetoId: string,
+    tarefaId: string,
+    passo: string,
+    acao: 'forcar' | 'feito' | 'pular' | 'continuar',
+  ): Promise<void> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/tarefas/${encodeURIComponent(tarefaId)}/processo/passos/${encodeURIComponent(passo)}/${acao}`,
+      null,
+    );
   }
 
   validarEquipe(projetoId: string, yaml: string): Promise<ResultadoValidacaoEquipe> {
@@ -1353,6 +1456,28 @@ export class ClienteDaemon {
       ResultadoEnvio,
       envio,
     );
+  }
+
+  /** Issues do usuário avisadas no board e ainda não importadas (v0.14). */
+  issuesNovas(projetoId: string, quadroId: string): Promise<IssueNova[]> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas`, IssueNova.array());
+  }
+
+  async dispensarIssueNova(projetoId: string, quadroId: string, issue: { repo: string; numero: number }): Promise<void> {
+    await this.req('POST', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/dispensar`, null, issue);
+  }
+
+  importarIssuesNovas(projetoId: string, quadroId: string): Promise<TarefaDetalhe[]> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/importar`,
+      TarefaDetalhe.array(),
+      { todas: true },
+    );
+  }
+
+  async configurarIssuesNovas(projetoId: string, quadroId: string, importarNovasSozinho: boolean): Promise<void> {
+    await this.req('PUT', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/configuracao`, null, { importarNovasSozinho });
   }
 
   /** Traz agora o que mudou no board (a tela chama ao focar a janela). */

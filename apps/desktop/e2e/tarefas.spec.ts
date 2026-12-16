@@ -70,10 +70,10 @@ test.describe('v0.4 — gerador de prompt e tarefas', () => {
     await expect(editor).toContainText('Complexidade: média');
     await janela.getByRole('button', { name: 'Criar tarefa' }).click();
 
-    // A página da tarefa abre no centro, com o status (as abas ficam para os agentes).
+    // A página da tarefa abre no centro, com o status (a barra de abas dos agentes só aparece com agentes; a da tarefa tem nome próprio).
     await expect(janela.getByRole('heading', { name: 'Total do carrinho errado com cupom' })).toBeVisible();
     await expect(janela.getByRole('button', { name: 'Status: Na fila. Mudar status' })).toBeVisible();
-    await expect(janela.getByRole('tablist')).toHaveCount(0);
+    await expect(janela.getByRole('tablist', { name: 'Agentes' })).toHaveCount(0);
 
     // Pasta e prompt no disco, citando arquivos que existem.
     const tarefas = await readdir(join(pasta, '.bayeux', 'tarefas'));

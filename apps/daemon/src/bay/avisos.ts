@@ -85,6 +85,10 @@ export function errosDaResposta(c: ConteudoPergunta, r: RespostaPeloBay): string
     if (r.decisao === 'permitir') return ['Aprovar a entrega é no app, depois de ver o diff: ofereça abrir a tarefa.'];
     return r.motivo ? [] : ['Para devolver a entrega, diga o que ajustar ("motivo").'];
   }
+  if (c.tipo === 'github') {
+    if (r.tipo !== 'permissao') return ['Esta pergunta (github) só se recusa pelo Bay: {"tipo": "permissao", "decisao": "negar"}.'];
+    return r.decisao === 'negar' ? [] : ['Aprovar uma escrita no GitHub é no app, depois de ver a prévia: ofereça abrir a tarefa.'];
+  }
   if (c.tipo === 'permissao' || c.tipo === 'plano') {
     return r.tipo === 'permissao' ? [] : [`Esta pergunta (${c.tipo}) se responde com {"tipo": "permissao", "decisao": "permitir" | "negar"}.`];
   }
@@ -112,6 +116,8 @@ export function perguntaPorExtenso(c: ConteudoPergunta): string {
       return `plano para aprovar (permitir aprova, negar continua planejando):\n${curto(c.plano, 800)}`;
     case 'entrega':
       return `entrega para revisão: ${curto(c.resumo, 400)}. Aprovar é no app; pelo Bay só dá para devolver com ajustes (negar com motivo).`;
+    case 'github':
+      return `escrita no GitHub para aprovar (${c.acao} em ${c.alvo}): ${curto(c.previa, 400)}. Aprovar é no app; pelo Bay só dá para negar.`;
     case 'ajuda':
       return `pergunta: ${curto(c.texto, 400)}${c.opcoes.length ? `\n${opcoes(c.opcoes)}` : ''} (responde-se com texto: o rótulo da opção ou a resposta livre)`;
     case 'escolha':

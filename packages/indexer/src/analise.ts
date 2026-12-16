@@ -1,5 +1,6 @@
 import type { Linhas } from '@bayeux/core';
 import type { Node } from 'web-tree-sitter';
+import { lerRotas } from './rotas.js';
 import { linguagemDe, obterParsers } from './parser.js';
 import {
   VERSAO_ANALISE,
@@ -362,6 +363,8 @@ export async function analisar(caminho: string, conteudo: string): Promise<Fatos
     for (const d of fatos.declaracoes) if (!d.exportada && fatos.exportados.includes(d.nome)) d.exportada = true;
     for (const c of fatos.classes) if (!c.exportada && fatos.exportados.includes(c.nome)) c.exportada = true;
     lerChamadas(raiz, fatos);
+    const rotas = lerRotas(raiz, caminho);
+    if (rotas.length > 0) fatos.rotas = rotas;
   } finally {
     arvore.delete();
   }
