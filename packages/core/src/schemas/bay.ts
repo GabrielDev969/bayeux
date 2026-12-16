@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { MODOS_PERMISSAO } from './agente.js';
 import { CategoriaAvisoBay } from './configuracoes.js';
-import { FiltroIssuesCampos } from './git.js';
+import { FiltroIssues } from './git.js';
 import { EnviarAoGithub } from './quadros.js';
 import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
 import { PapelRepositorio } from './workspace.js';
@@ -278,7 +278,8 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
   z.object({
     tipo: z.literal('importar_issues'),
     projeto: z.uuid(),
-    filtro: FiltroIssuesCampos,
+    /** O link do Project colado vira `dono/número` (como na tela de importar). */
+    filtro: FiltroIssues,
     issues: z.array(ItemIssue).max(200).optional(),
   }),
   z.object({ tipo: z.literal('ligar_board'), projeto: z.uuid(), link: z.string().trim().min(1).max(2000) }),

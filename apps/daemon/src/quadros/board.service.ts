@@ -148,6 +148,29 @@ export class BoardService {
     return { quadro: this.quadro(dono, quadroId), avisos };
   }
 
+  /**
+   * Lê o Project do link sem ligar nada (a prévia do Bay antes do "Ligar"): título, endereço, as colunas
+   * do Status e se o board já está ligado ao projeto. Mesmas regras de link do `ligar`.
+   */
+  async lerParaLigar(
+    projetoId: string,
+    link: string,
+  ): Promise<{ project: string; titulo: string; url: string; colunas: string[]; jaLigado: boolean }> {
+    const dono = this.quadros.dono(projetoId);
+    const project = projectDoLink(link);
+    if (!/^[^/\s]+\/\d+$/.test(project))
+      throw new BadRequestException({ mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.' });
+    const jaLigado = this.banco
+      .select({ project: quadros.project })
+      .from(quadros)
+      .where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github')))
+      .all()
+      .some((q) => q.project?.toLowerCase() === project.toLowerCase());
+    const cliente = await this.github.cliente();
+    const lido = await this.chamar(() => cliente.lerProject(project));
+    return { project, titulo: lido.titulo, url: lido.url, colunas: (lido.campoStatus?.opcoes ?? []).map((o) => o.nome), jaLigado };
+  }
+
   async proposta(projetoId: string, quadroId: string): Promise<PropostaBoard> {
     const q = this.quadro(this.quadros.dono(projetoId), quadroId);
     const local = (await this.quadros.quadros(projetoId)).find((x) => x.tipo === 'local');

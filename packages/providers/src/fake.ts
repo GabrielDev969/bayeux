@@ -1134,6 +1134,15 @@ export function respostaDoBay(opts: OpcoesResumo): string {
     const codigo = /T-\d{3,}/.exec(pedido)![0];
     return `Preparei o envio da ${codigo} ao GitHub, é só confirmar.\n\n<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: alvo.id, tarefa: codigo })}</acao>`;
   }
+  // Ações de GitHub (v0.15): o número de issues vem da prévia do daemon, não daqui.
+  if (/importa.+ready/i.test(pedido)) {
+    return `Vou buscar as suas issues de Ready no ${projeto.nome}.\n\n${acao('importar_issues', { filtro: { status: 'Ready', responsavel: '@me' } })}`;
+  }
+  if (/liga.+board/i.test(pedido)) {
+    const link = /<anexo tipo="link">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1] ?? /https?:\/\/\S+/.exec(pedido)?.[0];
+    if (!link) return 'Me passa o link do board no GitHub?\n\n<campo tipo="link" para="ligar_board" rotulo="Link do board"/>';
+    return `Li o board, é só confirmar.\n\n${acao('ligar_board', { link })}`;
+  }
   if (/processo de entrega/i.test(pedido)) {
     return `Preparei o processo de entrega do ${projeto.nome}, é só confirmar.\n\n${acao('propor_processo', {})}`;
   }
