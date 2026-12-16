@@ -22,8 +22,9 @@ import {
   type ResumoConversaBay,
   type StatusTarefa,
   type TipoAcaoBay,
+  type ClassificacaoFrase,
 } from '@bayeux/core';
-import type { AIProvider } from '@bayeux/providers';
+import type { AIProvider, AmbienteConta } from '@bayeux/providers';
 import { and, desc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -49,7 +50,8 @@ import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
 import { errosDaResposta, perguntaPorExtenso, type AvisoBay } from './avisos';
 import { BayContextoService } from './bay-contexto.service';
-import { ehConfirmacao, mesclarRascunho, MudancaRascunho, rascunhoEmTexto, terminaPerguntando } from './conversa';
+import { classificarFrase, dentroDoPrazo } from './confirmacao';
+import { ehConfirmacao, ehFantasma, mesclarRascunho, MudancaRascunho, normalizarFala, rascunhoEmTexto, terminaPerguntando } from './conversa';
 import { GUIA_DO_BAYEUX } from './guia';
 
 /** Termos que a transcrição de voz costuma trocar (o Bay lê pelo som). */
@@ -70,8 +72,8 @@ const corpoResumido = (corpo: string): string => {
 const HISTORICO = 12;
 const ACAO = /<acao\s+tipo="([a-z_]+)"\s*>([\s\S]*?)<\/acao>/g;
 const RASCUNHO = /<rascunho>([\s\S]*?)<\/rascunho>/g;
-/** Resposta quando o "sim" vem por voz (confirmação falada desligada até a escuta nova). */
-const SO_PELO_BOTAO = 'Por segurança, por voz eu ainda não confirmo. Confirma no botão do cartão ou digitando "sim"?';
+/** "Sim" digitado e exato: roda sem a classificação por IA (D-027). */
+const SIM_EXATO = new Set(['sim', 'confirmo', 'pode']);
 const CONFIRMAR = /<(confirmar|descartar)\s+n="(\d+)"\s*\/?>(?:<\/\1>)?/g;
 const CODIGO = /\bT-\d{3,}\b/g;
 const EM_ANDAMENTO: StatusTarefa[] = ['estudando', 'trabalhando', 'revisando', 'testando'];
@@ -162,26 +164,56 @@ export class BayService {
       this.gravar(linha, conversa, 0);
       const por = corpo.porVoz ? 'voz' : 'texto';
 
-      // "Sim" logo depois da pergunta, com uma única ação esperando: roda sem chamar a IA (D-019).
+      // Conta e ambiente só quando alguma chamada à IA vai mesmo acontecer.
+      let conta: { contaId: string; ambiente: AmbienteConta } | undefined;
+      const daConta = async () => {
+        if (!conta) {
+          const contaId = this.contas.resolver(linha.contaId, null, null);
+          conta = { contaId, ambiente: await this.contas.ambiente(contaId) };
+        }
+        return conta;
+      };
+
+      // Confirmação certeira (D-019, D-027): só para os cartões da última resposta, que terminou perguntando;
+      // a trava do daemon (frase curta e afirmativa, sem cara de pergunta; por voz, até 60 s e sem fantasma)
+      // e a classificação da IA no contexto precisam concordar. "Sim" digitado e exato pula a IA.
       const ultimaPergunta = anterior?.papel === 'bay' && terminaPerguntando(anterior.texto) ? anterior : null;
       const esperando = (ultimaPergunta?.pergunta ?? []).map((n) => conversa.acoes[n]!).filter((a) => a && this.confirmavel(a));
-      // Confirmação falada desligada até a escuta nova (revisão de 2026-12-14): o Whisper inventa "Isso.",
-      // "Pode." a partir de ruído. Por voz, nada roda; o usuário confirma no botão ou digitando.
-      if (esperando.length === 1 && corpo.porVoz && ehConfirmacao(corpo.texto)) {
-        conversa.mensagens.push({ papel: 'bay', texto: SO_PELO_BOTAO, acoes: [], pergunta: [esperando[0]!.n], campo: null, aviso: null, porVoz: false, em: agora() });
-        this.gravar(this.linha(id), conversa, 0);
-        return this.obter(id);
-      }
-      if (esperando.length === 1 && !corpo.porVoz && ehConfirmacao(corpo.texto)) {
+      const passaNaTrava =
+        !!ultimaPergunta &&
+        ehConfirmacao(corpo.texto) &&
+        dentroDoPrazo(ultimaPergunta, new Date(), corpo.porVoz) &&
+        !(corpo.porVoz && ehFantasma(corpo.texto));
+      const classificacoes = new Map<number, ClassificacaoFrase>();
+      const classificar = async (a: AcaoBay): Promise<ClassificacaoFrase> => {
+        const ja = classificacoes.get(a.n);
+        if (ja) return ja;
+        const { contaId, ambiente } = await daConta();
+        const c = await classificarFrase({
+          provedor: this.provedor,
+          uso: this.uso,
+          contaId,
+          ambiente,
+          cwd: this.opcoes.dirBase,
+          pergunta: ultimaPergunta!.texto,
+          cartao: a.titulo,
+          frase: corpo.texto,
+        });
+        classificacoes.set(a.n, c);
+        return c;
+      };
+      if (esperando.length === 1 && passaNaTrava) {
         const a = esperando[0]!;
-        await this.executarAcao(id, conversa, a, por);
-        conversa.mensagens.push({ papel: 'bay', texto: this.depoisDeFazer(a), acoes: [a.n], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
-        this.gravar(this.linha(id), conversa, 0);
-        return this.obter(id);
+        const exato = !corpo.porVoz && SIM_EXATO.has(normalizarFala(corpo.texto));
+        if (exato || (await classificar(a)) === 'confirma') {
+          await this.executarAcao(id, conversa, a, por);
+          conversa.mensagens.push({ papel: 'bay', texto: this.depoisDeFazer(a), acoes: [a.n], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
+          this.gravar(this.linha(id), conversa, 0);
+          return this.obter(id);
+        }
       }
 
-      const contaId = this.contas.resolver(linha.contaId, null, null);
-      const ambiente = await this.contas.ambiente(contaId);
+      const { contaId, ambiente } = await daConta();
       const historico = conversa.mensagens
         .slice(-HISTORICO - 1, -1)
         .filter((m) => m.papel !== 'erro')
@@ -251,13 +283,14 @@ export class BayService {
       for (const n of leitura.confirmar) {
         const a = conversa.acoes[n];
         if (!a || !this.confirmavel(a)) continue;
-        // A IA sozinha não confirma: vale só para ação da última pergunta e com um "sim" claro do usuário.
-        if (ultimaPergunta?.pergunta.includes(n) && !corpo.porVoz && ehConfirmacao(corpo.texto)) {
+        // A IA sozinha não confirma: vale só para ação da última pergunta, com um "sim" claro do usuário e,
+        // por voz, com a classificação dizendo `confirma`.
+        if (ultimaPergunta?.pergunta.includes(n) && passaNaTrava && (!corpo.porVoz || (await classificar(a)) === 'confirma')) {
           await this.executarAcao(id, conversa, a, por);
           daMensagem.push(n);
           extras.push(this.depoisDeFazer(a));
         } else {
-          extras.push(corpo.porVoz ? SO_PELO_BOTAO : 'Ainda não fiz: para eu seguir, responda só "sim" ou use o botão Confirmar.');
+          extras.push('Ainda não fiz: para eu seguir, responda só "sim" ou use o botão Confirmar.');
         }
       }
 

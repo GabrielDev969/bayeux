@@ -544,6 +544,7 @@ export class FakeProvider implements AIProvider {
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:processo')) return Promise.resolve({ texto: respostaDoProcesso(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:pedido')) return Promise.resolve({ texto: respostaDoPedido(opts), usd: 0.003 });
+    if (opts.sistema.startsWith('bayeux:confirmacao')) return Promise.resolve({ texto: respostaDaConfirmacao(opts), usd: 0.0005 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
@@ -1034,6 +1035,20 @@ function respostaAoAgente(prompt: string, pedido: string): string | null {
 }
 
 /** Análise da importação (v0.12): `wave-*` → workspace, `graphify` → biblioteca, o resto → workspace. */
+/**
+ * Classificação simulada da frase dita depois de uma pergunta do Bay (v0.15): determinística, pela frase
+ * entre `<frase>`. Pergunta vem antes de tudo ("o que é isso" nunca confirma).
+ */
+export function respostaDaConfirmacao(opts: OpcoesResumo): string {
+  const original = /<frase>\n([\s\S]*?)\n<\/frase>/.exec(opts.prompt)?.[1] ?? '';
+  const t = original.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (original.includes('?') || /\b(o que|que|qual|como|quando|onde|quem|quanto)\b/.test(t)) return 'pergunta';
+  if (/\b(muda|mude|troca|troque|mas|arruma|ajusta)\b/.test(t)) return 'muda';
+  if (/\b(nao|cancela|espera|calma|negativo)\b/.test(t)) return 'nega';
+  if (/\b(sim|isso|pode|confirmo|confirma|ok|claro|beleza|bora|manda|cria|importa|faz)\b/.test(t)) return 'confirma';
+  return 'outro';
+}
+
 export function respostaDaImportacao(opts: OpcoesResumo): string {
   const itens = [...opts.prompt.matchAll(/<item id="([^"]+)" tipo="[^"]+" nome="([^"]*)">/g)].map(([, id, nome]) => {
     const biblioteca = nome === 'graphify';

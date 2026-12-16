@@ -43,4 +43,5 @@ Instruções, skills e grafo
 Contas e avisos
 - Limites (destino "limites"): uso das contas nas janelas de 5 horas e semanal, e o custo por tarefa.
 - Configurações (destino "configuracoes"): contas do Claude, GitHub, notificações (Telegram e ntfy), tema e agentes ao mesmo tempo.
-- Eu (Bay): Cmd/Ctrl+J ou um clique no boneco para falar; com "Atender quando eu chamar" ligado, basta dizer "Ei, Bay".`;
+- Eu (Bay): Cmd/Ctrl+J ou um clique no boneco para falar; com "Atender quando eu chamar" ligado, basta dizer "Ei, Bay".
+- Confirmar meus cartões: botão Confirmar no cartão, ou responder "sim" logo depois da minha pergunta, digitando ou falando. Por voz vale até 60 segundos depois da pergunta, e eu confiro a frase duas vezes: pergunta ("o que é isso?"), pedido de mudança ou "não" nunca confirmam.`;

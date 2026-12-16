@@ -331,6 +331,22 @@ describe('limites e contexto', () => {
   });
 });
 
+describe('FakeProvider: classificação da confirmação do Bay (v0.15)', () => {
+  const classificar = async (frase: string) =>
+    (await new FakeProvider().resumir({ sistema: 'bayeux:confirmacao\nClassifique.', prompt: `<pergunta>\nPosso criar?\n</pergunta>\n\n<frase>\n${frase}\n</frase>`, modelo: 'haiku', cwd: '/tmp' })).texto;
+  it.each([
+    ['isso', 'confirma'],
+    ['Pode criar.', 'confirma'],
+    ['o que é isso', 'pergunta'],
+    ['isso mesmo?', 'pergunta'],
+    ['não, cancela', 'nega'],
+    ['pode, mas muda o título', 'muda'],
+    ['amanhã', 'outro'],
+  ])('"%s" → %s', async (frase, esperada) => {
+    expect(await classificar(frase)).toBe(esperada);
+  });
+});
+
 describe('FakeProvider', () => {
   let pasta: string;
   const chamadas: string[] = [];
