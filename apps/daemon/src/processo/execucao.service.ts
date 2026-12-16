@@ -246,6 +246,12 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     let a = this.processo.andamento(tarefaId);
     if (!a) return { vaiAoUsuario: true, texto: '' };
     this.processo.gravarEntrega(tarefaId, entrega);
+    // O passo com gatilho espera a revisão no PR e a correção chegou por outra conversa (ex.: a da vez, do `portoes`):
+    // como o fim de uma rodada com entrega, ela vai à aprovação (e o `publicar` seguinte a manda ao mesmo PR).
+    const gatilho = a.passoAtual ? this.passoDe(a, a.passoAtual) : null;
+    if (gatilho?.gatilho && this.estadoDe(a, gatilho.id).estado === 'esperando-gatilho' && this.levarEntregaDoGatilhoAAprovacao(tarefaId, a, gatilho)) {
+      return { vaiAoUsuario: true, texto: '' };
+    }
     const equipe = this.passoEquipe(a);
     if (!a.passoAtual && equipe) {
       this.reabrirDesde(tarefaId, a, a.processo.passos.indexOf(equipe));
@@ -256,6 +262,23 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     if (equipe && a.passoAtual === equipe.id) this.processo.marcarEntregaGravada(tarefaId, true);
     const prox = this.proximoQueRoda(tarefaId);
     return { vaiAoUsuario: false, texto: prox ? `Entrega gravada; o processo segue para o passo ${prox.nome}.` : 'Entrega gravada; o processo termina aqui.' };
+  }
+
+  /**
+   * Como `fimDaRodadaDoGatilho('entregue')`, sem esperar: o passo com gatilho conclui e o `aprovar-entrega` seguinte
+   * (ou, sem um, o último antes dele, com os passos dali em diante de volta a pendente) espera o usuário. Quem chamou
+   * abre a pergunta da entrega. `false` se não há aprovação para onde levar a entrega.
+   */
+  private levarEntregaDoGatilhoAAprovacao(tarefaId: string, a: AndamentoProcesso, gatilho: PassoProcesso): boolean {
+    const i = a.processo.passos.indexOf(gatilho);
+    const seguinte = this.proximoDepois(tarefaId, a, i);
+    const j = seguinte?.acao === 'aprovar-entrega' ? a.processo.passos.indexOf(seguinte) : a.processo.passos.slice(0, i).map((p) => p.acao).lastIndexOf('aprovar-entrega');
+    if (j < 0) return false;
+    this.processo.marcar(tarefaId, gatilho.id, { estado: 'concluido', terminadoEm: new Date().toISOString(), retida: undefined });
+    if (j < i) this.reabrirDesde(tarefaId, this.processo.andamento(tarefaId)!, j);
+    else this.pularAte(tarefaId, this.processo.andamento(tarefaId)!, i, a.processo.passos[j]!);
+    this.iniciarPasso(tarefaId, a.processo.passos[j]!.id, 'aguardando-usuario');
+    return true;
   }
 
   /** A última entrega guardada no banco (nunca a da pasta da tarefa). */

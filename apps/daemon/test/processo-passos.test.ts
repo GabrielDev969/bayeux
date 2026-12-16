@@ -308,6 +308,31 @@ describe('processo do PainelWave (passos agente, preparar-git, colunas e gatilho
   });
 });
 
+describe('entrega enquanto o gatilho espera a revisão', () => {
+  it('a correção pedida na conversa da vez vai à aprovação e ao mesmo PR (não fica só gravada)', async () => {
+    const corrigir: PassoRoteiro[] = [
+      { tipo: 'escrever', naRaiz: true, arquivo: 'src/bayeux-teste.txt', texto: 'Corrigido pela conversa.\n' },
+      { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'Corrigi o que você pediu na conversa.' } },
+    ];
+    const c = await montar({ roteiros: { ...ROTEIRO_PROCESSO, seguinte: corrigir }, board: false });
+    await iniciar(c);
+    await responder(c, (await esperar(() => perguntaPendente(c, 'entrega'))).id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    expect(github.prs).toHaveLength(1);
+    expect(await estadoDe(c, 'revisao')).toBe('esperando-gatilho');
+    // A conversa da vez é a do `portoes`: o usuário pede a correção ali, sem "Mandar para o agente".
+    await c.http.post(`${c.rota}/sessao/mensagens`).set(c.amb.auth).send({ texto: 'Mude o texto do arquivo.' }).expect(200);
+    const outra = await esperar(async () => {
+      const p = await perguntaPendente(c, 'entrega');
+      return p?.conteudo.tipo === 'entrega' && p.conteudo.resumo === 'Corrigi o que você pediu na conversa.' ? p : undefined;
+    });
+    expect(estados(await andamento(c)).slice(-4)).toEqual(['portoes:concluido', 'aprovacao:aguardando-usuario', 'publicar:pendente', 'revisao:pendente']);
+    await responder(c, outra.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    expect(github.prs).toHaveLength(1);
+    expect(execFileSync('git', ['log', '--format=%s', `refs/heads/fix/1-cupom-vencido-sem-mensagem`], { cwd: c.remoto, encoding: 'utf8' }).trim().split('\n')).toHaveLength(3);
+    await esperar(async () => (await estadoDe(c, 'revisao')) === 'esperando-gatilho');
+  });
+});
+
 describe('passo antes do git sempre pergunta', () => {
   it('a conversa do pegar-issue pede permissão a cada comando mesmo com a tarefa iniciada em modo automático', async () => {
     const c = await montar({ board: false });
