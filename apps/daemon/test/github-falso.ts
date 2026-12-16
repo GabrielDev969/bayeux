@@ -195,6 +195,8 @@ export class GithubFalso {
   erroDeOrganizacao: { type: string; message: string } | null = null;
   /** Mutações GraphQL recebidas, com as variáveis. */
   mutacoes: { nome: string; variaveis: Record<string, unknown> }[] = [];
+  /** Buscas feitas nos itens de um Project (a variável `q`), na ordem. */
+  consultas: string[] = [];
   /** Cabeçalho `X-OAuth-Scopes` de `GET /user`; `null` = não manda (token fine-grained ou de App). */
   escopos: string | null = null;
   milestones: { repo: string; numero: number; titulo: string }[] = [];
@@ -581,6 +583,7 @@ export class GithubFalso {
         this.mutacoes.push({ nome: operacao, variaveis: (c.variables ?? {}) as Record<string, unknown> });
         return this.json(res, 502, { message: 'Bad Gateway' });
       }
+      if (operacao === 'ItensDoProject') this.consultas.push(String((c.variables as { q?: string })?.q ?? ''));
       if (operacao && OPERACOES.has(operacao) && !(operacao === 'ItensDoProject' && !this.projects.length))
         return this.json(res, 200, this.operacao(operacao, String(c.query), (c.variables ?? {}) as Record<string, unknown>));
       // A busca do board: `is:issue is:open assignee:x label:y status:z` (valores com aspas se tiverem espaço).

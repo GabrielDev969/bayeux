@@ -1,0 +1,1 @@
+ALTER TABLE `quadros` ADD `importar_novas_sozinho` integer DEFAULT false NOT NULL;

@@ -223,6 +223,16 @@ function CartaoBoard({
   const [acao, setAcao] = useState<'configurar' | 'ler' | 'tirar' | null>(null);
   const ocupado = acao !== null;
 
+  async function importarSozinho(ligado: boolean) {
+    if (!cliente || ocupado) return;
+    try {
+      await cliente.configurarIssuesNovas(projetoId, quadro.id, ligado);
+      avisarQuadros();
+    } catch (e) {
+      setErro(e instanceof ErroDaemon ? e.message : 'Não foi possível mudar a opção.');
+    }
+  }
+
   async function configurarAgora() {
     if (ocupado) return;
     if (cliente && !quadro.configurado && !propostaInicial) {
@@ -384,6 +394,21 @@ function CartaoBoard({
           )}
         </div>
       )}
+      <label className="flex items-start gap-2 text-[13px] text-texto-2">
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-primaria"
+          checked={quadro.importarNovasSozinho}
+          disabled={ocupado}
+          onChange={(e) => void importarSozinho(e.target.checked)}
+        />
+        <span>
+          Importar sozinho as issues novas para mim
+          <span className="block text-[12px]">
+            Elas viram tarefas na fila; o agente só começa quando você mandar (e issue de fora ainda pede aprovação).
+          </span>
+        </span>
+      </label>
       {avisos.map((a) => (
         <Aviso key={a}>{a}</Aviso>
       ))}

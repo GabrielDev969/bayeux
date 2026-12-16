@@ -533,6 +533,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
           : PermissoesBoard.nullable().catch(null).parse(JSON.parse(l.permissoes)),
       colunas: cols,
       lidoEm: l.lidoEm ?? null,
+      importarNovasSozinho: l.importarNovasSozinho,
     };
   }
 

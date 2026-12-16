@@ -127,6 +127,7 @@ import {
   PreviaEnvio,
   ResultadoEnvio,
   ResultadoSincronizacaoBoard,
+  IssueNova,
   type PreviaPublicacao,
   PrDetalhe,
   type ResponderComentarioPr,
@@ -1455,6 +1456,28 @@ export class ClienteDaemon {
       ResultadoEnvio,
       envio,
     );
+  }
+
+  /** Issues do usuário avisadas no board e ainda não importadas (v0.14). */
+  issuesNovas(projetoId: string, quadroId: string): Promise<IssueNova[]> {
+    return this.req('GET', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas`, IssueNova.array());
+  }
+
+  async dispensarIssueNova(projetoId: string, quadroId: string, issue: { repo: string; numero: number }): Promise<void> {
+    await this.req('POST', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/dispensar`, null, issue);
+  }
+
+  importarIssuesNovas(projetoId: string, quadroId: string): Promise<TarefaDetalhe[]> {
+    return this.req(
+      'POST',
+      `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/importar`,
+      TarefaDetalhe.array(),
+      { todas: true },
+    );
+  }
+
+  async configurarIssuesNovas(projetoId: string, quadroId: string, importarNovasSozinho: boolean): Promise<void> {
+    await this.req('PUT', `${rotaProjeto(projetoId)}/board/${encodeURIComponent(quadroId)}/issues-novas/configuracao`, null, { importarNovasSozinho });
   }
 
   /** Traz agora o que mudou no board (a tela chama ao focar a janela). */

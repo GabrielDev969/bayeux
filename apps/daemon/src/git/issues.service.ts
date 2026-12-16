@@ -575,7 +575,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Tarefa que já tem cada issue: pelas ligações com o board e, nas importadas antes do board, pela `origem`. */
-  private ligadas(dono: string): Map<string, { tarefaId: string; codigo: string }> {
+  ligadas(dono: string): Map<string, { tarefaId: string; codigo: string }> {
     const codigos = new Map<string, string>();
     const mapa = new Map<string, { tarefaId: string; codigo: string }>();
     const linhas = this.banco.select({ id: tarefas.id, numero: tarefas.numero, origem: tarefas.origem }).from(tarefas).where(eq(tarefas.projetoId, dono)).all();

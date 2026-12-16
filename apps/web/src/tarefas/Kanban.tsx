@@ -44,6 +44,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
+import { AvisoIssuesNovas } from '@/quadros/AvisoIssuesNovas';
 import { ROTULO_STATUS } from '@/componentes/PontoStatus';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
@@ -548,6 +549,12 @@ export function Kanban({ projetoId, importar = false }: { projetoId: string; imp
       {leitura && leitura !== 'sem-configurar' && (
         <div className="px-4 pt-3">
           <Aviso>{leitura}</Aviso>
+        </div>
+      )}
+
+      {quadro?.tipo === 'github' && (
+        <div className="px-4 pt-3 empty:hidden">
+          <AvisoIssuesNovas projetoId={projetoId} quadro={quadro} aoImportar={() => void carregar()} />
         </div>
       )}
 

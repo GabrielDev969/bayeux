@@ -181,6 +181,8 @@ export const QuadroBoard = z.object({
   permissoes: PermissoesBoard.nullable(),
   colunas: z.array(Coluna),
   lidoEm: z.iso.datetime().nullable(),
+  /** Importa sozinho as issues novas do usuário no board (nunca inicia agente). */
+  importarNovasSozinho: z.boolean().default(false),
 });
 export type QuadroBoard = z.infer<typeof QuadroBoard>;
 
@@ -288,3 +290,30 @@ export type ResultadoEnvio = z.infer<typeof ResultadoEnvio>;
 /** `POST /projetos/:id/board/sincronizar`: quantas tarefas mudaram pelo que veio do board. */
 export const ResultadoSincronizacaoBoard = z.object({ mudadas: z.number().int().nonnegative() });
 export type ResultadoSincronizacaoBoard = z.infer<typeof ResultadoSincronizacaoBoard>;
+
+/** Issue nova do usuário no board, ainda não importada (v0.14). */
+export const IssueNova = z.object({
+  repo: z.string(),
+  numero: z.number().int().positive(),
+  titulo: z.string(),
+  url: z.string(),
+});
+export type IssueNova = z.infer<typeof IssueNova>;
+
+export const ListaIssuesNovas = z.object({ issues: z.array(IssueNova) });
+export type ListaIssuesNovas = z.infer<typeof ListaIssuesNovas>;
+
+export const DispensarIssueNova = z.object({
+  repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/),
+  numero: z.number().int().positive(),
+});
+export type DispensarIssueNova = z.infer<typeof DispensarIssueNova>;
+
+export const ImportarIssuesNovas = z.union([
+  z.object({ todas: z.literal(true) }),
+  z.object({ itens: z.array(DispensarIssueNova).min(1).max(50) }),
+]);
+export type ImportarIssuesNovas = z.infer<typeof ImportarIssuesNovas>;
+
+export const ConfigurarIssuesNovas = z.object({ importarNovasSozinho: z.boolean() });
+export type ConfigurarIssuesNovas = z.infer<typeof ConfigurarIssuesNovas>;

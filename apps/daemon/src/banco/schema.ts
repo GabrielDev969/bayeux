@@ -670,6 +670,8 @@ export const quadros = sqliteTable('quadros', {
   /** JSON: `PermissoesBoard`; `null` no quadro local. */
   permissoes: text('permissoes'),
   lidoEm: text('lido_em'),
+  /** Importa sozinho as issues novas do usuário no board (v0.14); nunca inicia agente. */
+  importarNovasSozinho: integer('importar_novas_sozinho', { mode: 'boolean' }).notNull().default(false),
 });
 
 export const colunas = sqliteTable('colunas', {
