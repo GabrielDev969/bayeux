@@ -47,6 +47,16 @@ const RECENTES = 30;
 const PREFIXO_TITULO = /^\s*\[[^\]]+\]/;
 
 /** Ligar, configurar e ler de novo os boards do GitHub Projects (v0.13). */
+export const JA_LIGADO = 'Este board já está ligado.';
+
+/** `dono/número` do link colado (ou já nesse formato); 400 quando não é um Project. */
+function projectValido(link: string): string {
+  const project = projectDoLink(link);
+  if (!/^[^/\s]+\/\d+$/.test(project))
+    throw new BadRequestException({ mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.' });
+  return project;
+}
+
 @Injectable()
 export class BoardService {
   private readonly filaLigar = new FilaPorChave();
@@ -70,19 +80,9 @@ export class BoardService {
   }
 
   private async ligarAgora(dono: string, corpo: { link: string }): Promise<ResultadoLeituraBoard> {
-    const project = projectDoLink(corpo.link);
-    if (!/^[^/\s]+\/\d+$/.test(project))
-      throw new BadRequestException({
-        mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.',
-      });
+    const project = projectValido(corpo.link);
     await this.quadros.quadros(dono);
-    const existentes = this.banco
-      .select()
-      .from(quadros)
-      .where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github')))
-      .all();
-    if (existentes.some((q) => q.project?.toLowerCase() === project.toLowerCase()))
-      throw new ConflictException({ mensagem: 'Este board já está ligado.' });
+    if (this.jaLigado(dono, project)) throw new ConflictException({ mensagem: JA_LIGADO });
     const cliente = await this.github.cliente();
     const lido = await this.chamar(() => cliente.lerProject(project));
     const nomes = lido.campoStatus?.opcoes ?? [];
@@ -157,18 +157,21 @@ export class BoardService {
     link: string,
   ): Promise<{ project: string; titulo: string; url: string; colunas: string[]; jaLigado: boolean }> {
     const dono = this.quadros.dono(projetoId);
-    const project = projectDoLink(link);
-    if (!/^[^/\s]+\/\d+$/.test(project))
-      throw new BadRequestException({ mensagem: 'Link de Project inválido. Cole o endereço do board no GitHub.' });
-    const jaLigado = this.banco
+    const project = projectValido(link);
+    const jaLigado = this.jaLigado(dono, project);
+    const cliente = await this.github.cliente();
+    const lido = await this.chamar(() => cliente.lerProject(project));
+    return { project, titulo: lido.titulo, url: lido.url, colunas: (lido.campoStatus?.opcoes ?? []).map((o) => o.nome), jaLigado };
+  }
+
+  /** O Project já está ligado a um quadro do projeto dono. */
+  private jaLigado(dono: string, project: string): boolean {
+    return this.banco
       .select({ project: quadros.project })
       .from(quadros)
       .where(and(eq(quadros.projetoId, dono), eq(quadros.tipo, 'github')))
       .all()
       .some((q) => q.project?.toLowerCase() === project.toLowerCase());
-    const cliente = await this.github.cliente();
-    const lido = await this.chamar(() => cliente.lerProject(project));
-    return { project, titulo: lido.titulo, url: lido.url, colunas: (lido.campoStatus?.opcoes ?? []).map((o) => o.nome), jaLigado };
   }
 
   async proposta(projetoId: string, quadroId: string): Promise<PropostaBoard> {

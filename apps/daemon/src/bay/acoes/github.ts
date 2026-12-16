@@ -1,8 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
 import { DadosAcaoBay, type AcaoBay, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
-import { eq } from 'drizzle-orm';
-import { projetos } from '../../banco/schema';
-import type { ContextoAcao } from './contexto';
+import { SEM_REMOTO_GITHUB } from '../../git/issues.service';
+import { JA_LIGADO } from '../../quadros/board.service';
+import { FORA_DAS_ISSUES_NOVAS } from '../../quadros/issues-novas.service';
+import { buscarProjetoDaAcao, comProjeto, type ContextoAcao } from './contexto';
 
 /**
  * Ações de GitHub do Bay (v0.15): importar issues, ligar o board e as issues novas. Validar monta a prévia
@@ -30,6 +31,7 @@ const chave = (i: Item) => `${i.repo.toLowerCase()}#${i.numero}`;
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const numeros = (lista: Item[]) => lista.map((i) => `#${i.numero}`).join(', ');
 const item = (i: Item): Item => ({ repo: i.repo, numero: i.numero });
+const mensagemDe = (erro: unknown): string => (erro as { response?: { mensagem?: string } }).response?.mensagem ?? (erro as Error).message;
 function lotes<T>(lista: T[]): T[][] {
   const r: T[][] = [];
   for (let i = 0; i < lista.length; i += LOTE) r.push(lista.slice(i, i + LOTE));
@@ -42,35 +44,44 @@ const titulos = <T extends Item & { titulo: string }>(lista: T[], extra: (i: T) 
 ];
 
 /**
- * Pergunta com os números da prévia ("Importo 7 issues de Ready para o PainelWave?"), para o daemon pôr na
- * resposta quando o texto da IA não traz o número (ela não sabe quantas são antes da prévia); `null` sem número.
+ * Pergunta com os números da prévia ("Importo 7 issues de Ready para o PainelWave?"): o daemon a põe na resposta
+ * quando o texto da IA não traz `numero` (ela não sabe quantas são antes da prévia). `null` para os outros tipos.
  */
-export function perguntaComNumeros(a: AcaoBay, texto: string): string | null {
-  const numero = /\d+/.exec(a.titulo)?.[0];
-  if (!numero || a.erros.length || new RegExp(`\\b${numero}\\b`).test(texto)) return null;
-  const verbo = a.tipo === 'importar_issues' || a.tipo === 'importar_issues_novas' ? 'Importo' : a.tipo === 'dispensar_issues_novas' ? 'Dispenso' : null;
-  return verbo ? `${verbo} ${a.titulo.replace(/^\S+\s/, '')}?` : null;
+export function perguntaGithub(ctx: ContextoAcao, a: AcaoBay): { pergunta: string; numero: number } | null {
+  if (a.erros.length || !a.projetoId) return null;
+  const r = DadosAcaoBay.safeParse({ ...a.dados, tipo: a.tipo });
+  const nome = buscarProjetoDaAcao(ctx, a.projetoId)?.nome;
+  if (!r.success || !nome) return null;
+  const d = r.data;
+  if (d.tipo === 'importar_issues') {
+    const n = d.issues?.length ?? 0;
+    return { numero: n, pergunta: `Importo ${plural(n, 'issue', 'issues')}${d.filtro.status ? ` de ${d.filtro.status}` : ''} para o ${nome}?` };
+  }
+  if (d.tipo === 'importar_issues_novas' || d.tipo === 'dispensar_issues_novas') {
+    const n = d.itens?.length ?? 0;
+    return { numero: n, pergunta: `${d.tipo === 'importar_issues_novas' ? 'Importo' : 'Dispenso'} ${plural(n, 'issue nova', 'issues novas')} do ${nome}?` };
+  }
+  return null;
 }
 
 export async function validarAcaoGithub(ctx: ContextoAcao, a: AcaoBay, d: DadosAcaoBay): Promise<AcaoBay> {
   if (!ehDadosGithub(d)) throw new Error(`Ação fora do grupo GitHub: ${d.tipo}`);
-  const projeto = ctx.banco.select().from(projetos).where(eq(projetos.id, d.projeto)).get();
-  if (!projeto) return { ...a, erros: [`Projeto não encontrado: ${d.projeto}. Use o id que está no resumo.`] };
-  a.projetoId = projeto.id;
-  switch (d.tipo) {
-    case 'importar_issues':
-      return validarImportar(ctx, a, d, projeto);
-    case 'ligar_board':
-      return validarLigar(ctx, a, d, projeto);
-    case 'importar_issues_novas':
-    case 'dispensar_issues_novas':
-      return validarNovas(ctx, a, d, projeto);
-  }
-  return a;
+  return comProjeto(ctx, a, d.projeto, (projeto) => {
+    switch (d.tipo) {
+      case 'importar_issues':
+        return validarImportar(ctx, a, d, projeto);
+      case 'ligar_board':
+        return validarLigar(ctx, a, d, projeto);
+      case 'importar_issues_novas':
+      case 'dispensar_issues_novas':
+        return validarNovas(ctx, a, d, projeto);
+    }
+  });
 }
 
 export async function executarAcaoGithub(ctx: ContextoAcao, a: AcaoBay): Promise<string> {
   const d = DadosAcaoBay.parse({ ...a.dados, tipo: a.tipo });
+  if (!ehDadosGithub(d)) throw new Error(`Ação fora do grupo GitHub: ${d.tipo}`);
   const projetoId = a.projetoId!;
   switch (d.tipo) {
     case 'importar_issues':
@@ -91,7 +102,9 @@ export async function executarAcaoGithub(ctx: ContextoAcao, a: AcaoBay): Promise
       for (const i of d.itens) {
         try {
           ctx.issuesNovas.dispensar(projetoId, quadroId, i.repo, i.numero);
-        } catch {
+        } catch (erro) {
+          // Só a issue que saiu da lista (importada ou dispensada por outro caminho) é pulada; o resto falha.
+          if (mensagemDe(erro) !== FORA_DAS_ISSUES_NOVAS) throw erro;
           falhas.push(i);
         }
       }
@@ -102,8 +115,6 @@ export async function executarAcaoGithub(ctx: ContextoAcao, a: AcaoBay): Promise
         ...(falhas.length ? [`${numeros(falhas)} já não estavam na lista.`] : []),
       ].join(' ');
     }
-    default:
-      throw new BadRequestException({ mensagem: 'Ainda não sei fazer isso.' });
   }
 }
 
@@ -118,15 +129,19 @@ async function validarImportar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'importar
   try {
     previa = await ctx.issues.previa(projeto.id, d.filtro);
   } catch (erro) {
-    // Sem board, um repositório sem remoto do GitHub também pede o link do board.
-    if (!semBoard) throw erro;
-    const r = (erro as { response?: { mensagem?: string } }).response;
-    return { ...a, erros: [`${FALTA_LINK_DO_BOARD} (${r?.mensagem ?? (erro as Error).message})`] };
+    const msg = mensagemDe(erro);
+    // Sem board, só o repositório sem remoto do GitHub pede o link do board; o resto (GitHub desconectado,
+    // limite, falha do GitHub) é o erro dele, com a tela que resolve.
+    if (semBoard && msg === SEM_REMOTO_GITHUB) return { ...a, erros: [`${FALTA_LINK_DO_BOARD} (${msg})`] };
+    if (msg.startsWith('Conecte o GitHub')) return { ...a, erros: [`${msg} Posso abrir as Configurações para você conectar.`] };
+    return { ...a, erros: [msg] };
   }
   // Trecho suspeito de prompt injection: fica fora do cartão; só a tela de importar confirma (D-019).
   const suspeitas = previa.issues.filter((i) => i.achados.length);
   const entram = previa.issues.filter((i) => !i.achados.length);
   const ja = entram.filter((i) => i.jaImportada);
+  // Raízes da prévia: a importação traz as sub-issues abertas delas, cada uma numa tarefa.
+  const raizes = entram.filter((r) => previa.issues.some((f) => f.pai && chave(f.pai) === chave(r)));
   const status = d.filtro.status;
   const filtros = [
     d.filtro.responsavel && `responsável ${d.filtro.responsavel}`,
@@ -141,10 +156,11 @@ async function validarImportar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'importar
   ].filter(Boolean);
   a.titulo = `Importar ${plural(entram.length, 'issue', 'issues')}${status ? ` de ${status}` : ''} para o ${projeto.nome}`;
   a.detalhes = [
-    `${plural(previa.issues.length, 'issue', 'issues')}${status ? ` em ${status}` : ''}`,
+    `${plural(entram.length, 'issue', 'issues')}${status ? ` em ${status}` : ''}${suspeitas.length ? `, ${suspeitas.length} fora por texto suspeito` : ''}`,
     ...(filtros.length ? [`Filtros: ${filtros.join(' · ')}`] : []),
     ...titulos(entram, (i) => (i.tarefaLigada ? ` (já no Bayeux: ${i.tarefaLigada.codigo})` : '')),
     ...(ja.length ? [`${ja.length} já no Bayeux (${quadro ? 'atualiza' : 'fica como está'})`] : []),
+    ...(raizes.length ? [`Inclui sub-issues: ${numeros(raizes)} ${raizes.length === 1 ? 'traz' : 'trazem'} as sub-issues abertas, cada uma numa tarefa.`] : []),
   ];
   const externas = entram.filter((i) => i.externa);
   const avisos = [
@@ -169,17 +185,30 @@ async function executarImportar(ctx: ContextoAcao, projetoId: string, d: Dados<'
   if (!d.issues?.length) throw new BadRequestException({ mensagem: 'O cartão não tem a prévia das issues: peça um novo cartão.' });
   const antes = new Set([...ctx.issues.ligadas(ctx.quadros.dono(projetoId)).values()].map((l) => l.tarefaId));
   const feitas = new Map<string, TarefaDetalhe>();
-  for (const lote of lotes(d.issues)) {
-    const r = await ctx.issues.importar(projetoId, { issues: lote, confirmarAchados: false, juntar: [], comFilhas: true });
-    for (const t of r) feitas.set(t.tarefa.id, t);
+  const pedidas = new Set(d.issues.map(chave));
+  let faltaram: { issues: number; motivo: string } | null = null;
+  const lista = lotes(d.issues);
+  for (const [k, lote] of lista.entries()) {
+    try {
+      const r = await ctx.issues.importar(projetoId, { issues: lote, confirmarAchados: false, juntar: [], comFilhas: true });
+      for (const t of r) feitas.set(t.tarefa.id, t);
+    } catch (erro) {
+      // Um lote que falha para a importação, mas o que já entrou aparece no resultado.
+      faltaram = { issues: lista.slice(k).flat().length, motivo: mensagemDe(erro) };
+      break;
+    }
   }
+  if (faltaram && !feitas.size) throw new BadRequestException({ mensagem: faltaram.motivo });
   const todas = [...feitas.values()];
   const novas = todas.filter((t) => !antes.has(t.tarefa.id));
   const atualizadas = todas.filter((t) => antes.has(t.tarefa.id));
+  const filhas = novas.filter((t) => t.tarefa.issues.length && t.tarefa.issues.every((i) => i.papel === 'filha' && !pedidas.has(chave(i))));
   const codigos = (l: TarefaDetalhe[]) => l.map((t) => t.tarefa.codigo).join(', ');
   return [
     novas.length ? `Criei ${plural(novas.length, 'tarefa nova', 'tarefas novas')} na fila: ${codigos(novas)}.` : 'Nenhuma tarefa nova.',
+    ...(filhas.length ? [`Inclui ${plural(filhas.length, 'sub-issue', 'sub-issues')} das raízes: ${codigos(filhas)}.`] : []),
     ...(atualizadas.length ? [`Atualizei ${atualizadas.length} já no Bayeux: ${codigos(atualizadas)}.`] : []),
+    ...(faltaram ? [`O resto falhou (${plural(faltaram.issues, 'issue', 'issues')} não ${faltaram.issues === 1 ? 'entrou' : 'entraram'}): ${faltaram.motivo}`] : []),
     ...(deFora.length
       ? [`Ficaram de fora ${numeros(deFora)}, com trechos que parecem instrução escondida. Quer que eu abra a importação para você ler e confirmar?`]
       : []),
@@ -197,7 +226,7 @@ async function validarLigar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'ligar_board
     l.colunas.length ? `Colunas: ${l.colunas.join(', ')}` : 'O board não tem o campo Status: as tarefas ficam sem coluna do board.',
     'Liga sem configurar: nada é escrito no GitHub até você configurar.',
   ];
-  return { ...a, erros: l.jaLigado ? ['Este board já está ligado.'] : [] };
+  return { ...a, erros: l.jaLigado ? [JA_LIGADO] : [] };
 }
 
 // ── issues novas ─────────────────────────────────────────────────────────────
@@ -240,11 +269,20 @@ async function executarImportarNovas(ctx: ContextoAcao, projetoId: string, d: Da
   const itens = d.itens ?? [];
   if (!d.quadroId || !itens.length) throw new BadRequestException({ mensagem: 'O cartão não tem a lista das issues novas: peça um novo cartão.' });
   const tarefas: TarefaDetalhe[] = [];
-  for (const lote of lotes(itens)) tarefas.push(...(await ctx.issuesNovas.importar(projetoId, d.quadroId, { itens: lote })));
+  let falhou: string | null = null;
+  for (const lote of lotes(itens)) {
+    try {
+      tarefas.push(...(await ctx.issuesNovas.importar(projetoId, d.quadroId, { itens: lote })));
+    } catch (erro) {
+      falhou = mensagemDe(erro);
+      break;
+    }
+  }
+  if (falhou && !tarefas.length) throw new BadRequestException({ mensagem: falhou });
   const sobraram = new Set((await ctx.issuesNovas.listar(projetoId, d.quadroId)).map(chave));
   const ficaram = itens.filter((i) => sobraram.has(chave(i)));
   return [
     tarefas.length ? `Importei: ${tarefas.map((t) => t.tarefa.codigo).join(', ')} na fila.` : 'Nenhuma tarefa nova.',
-    ...(ficaram.length ? [`Ficaram de fora ${numeros(ficaram)}: abra as issues novas para ver o motivo.`] : []),
+    ...(ficaram.length ? [`Ficaram de fora ${numeros(ficaram)}${falhou ? `; o resto falhou: ${falhou}` : ': abra as issues novas para ver o motivo.'}`] : []),
   ].join(' ');
 }

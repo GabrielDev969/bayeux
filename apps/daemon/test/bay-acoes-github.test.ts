@@ -3,8 +3,11 @@ import { FakeProvider } from '@bayeux/providers';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BadRequestException } from '@nestjs/common';
+import { IssuesService } from '../src/git/issues.service';
 import { IssuesNovasService } from '../src/quadros/issues-novas.service';
+import { git } from './workspace-ajudantes';
 import { QuadrosService } from '../src/quadros/quadros.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { boardDoPainel, GithubFalso, type ProjectFalso } from './github-falso';
@@ -51,8 +54,8 @@ afterEach(async () => {
 
 const campo = (nome: string) => board.campos.find((c) => c.nome === nome)!;
 
-function issueNoBoard(numero: number, status: string, responsaveis: string[] = ['gabriel'], corpo = 'corpo') {
-  github.issues.push({ repo: REPO, number: numero, title: `Issue ${numero}`, body: corpo, autor: 'ana', associacao: 'MEMBER', labels: [], responsaveis });
+function issueNoBoard(numero: number, status: string, responsaveis: string[] = ['gabriel'], corpo = 'corpo', extra: { pai?: { repo: string; numero: number }; labels?: string[] } = {}) {
+  github.issues.push({ repo: REPO, number: numero, title: `Issue ${numero}`, body: corpo, autor: 'ana', associacao: 'MEMBER', labels: extra.labels ?? [], responsaveis, ...(extra.pai ? { pai: extra.pai } : {}) });
   board.itens.push({ itemId: `it-${numero}`, repo: REPO, numero, valores: { [campo('Status').id]: { valor: status, atualizadoEm: agora } }, atualizadoPor: null });
 }
 
@@ -172,11 +175,80 @@ describe('Bay importa issues', () => {
     expect(acao.erros).toEqual([]);
     expect((acao.dados['issues'] as { numero: number }[]).map((i) => i.numero)).toEqual([1]);
     expect(acao.aviso).toMatch(/#2/);
+    // O título e a linha da contagem contam o mesmo: as que entram, e as de fora à parte.
+    expect(acao.titulo).toContain('Importar 1 issue de Ready');
+    expect(acao.detalhes[0]).toBe('1 issue em Ready, 1 fora por texto suspeito');
     const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
     expect(c.acoes[0]!.estado).toBe('feita');
     expect(c.acoes[0]!.resultado).toMatch(/#2/);
     expect(c.acoes[0]!.resultado).toMatch(/importa[çc][ãa]o/i);
     expect(await tarefas()).toHaveLength(1);
+  });
+});
+
+describe('Bay importa issues: falhas e casos de borda', () => {
+  it('um lote que falha não esconde o que já entrou', async () => {
+    for (let n = 1; n <= 55; n++) issueNoBoard(n, 'Ready');
+    await ligar();
+    const servico = amb.app.get(IssuesService);
+    const original = servico.importar.bind(servico);
+    let chamadas = 0;
+    vi.spyOn(servico, 'importar').mockImplementation(async (id, corpo) => {
+      if (++chamadas === 2) throw new BadRequestException({ mensagem: 'O GitHub não respondeu.' });
+      return original(id, corpo);
+    });
+    responder('importar_issues', { filtro: { status: 'Ready' } });
+    const { falar, confirmar } = await conversar();
+    const r = await falar('importa as issues em Ready');
+    expect((r.acoes[0]!.dados['issues'] as unknown[]).length).toBe(55);
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]!.estado).toBe('feita');
+    expect(c.acoes[0]!.resultado).toMatch(/Criei 50 tarefas novas/);
+    expect(c.acoes[0]!.resultado).toMatch(/resto falhou \(5 issues não entraram\): O GitHub não respondeu\./);
+    expect(await tarefas()).toHaveLength(50);
+  });
+
+  it('GitHub desconectado: o erro manda conectar, sem o campo do link', async () => {
+    await http.delete('/github').set(amb.auth).expect(200);
+    responder('importar_issues', { filtro: { responsavel: '@me' } });
+    const { falar } = await conversar();
+    const r = await falar('importa as minhas issues');
+    const erros = r.acoes[0]!.erros.join(' ');
+    expect(erros).toMatch(/Conecte o GitHub nas Configurações\..*Configurações/);
+    expect(erros).not.toMatch(/falta o link do board/i);
+    expect(r.mensagens.at(-1)!.campo).toBeNull();
+  });
+
+  it('sem board, só label: issues do repositório, e as já importadas ficam como estão', async () => {
+    git(join(amb.dirProjetos, 'painel'), 'init', '-q', '-b', 'main');
+    git(join(amb.dirProjetos, 'painel'), 'config', 'bayeux.github', REPO);
+    issueNoBoard(1, 'Ready', ['gabriel'], 'corpo', { labels: ['bug'] });
+    issueNoBoard(2, 'Ready', ['gabriel'], 'corpo', { labels: ['bug'] });
+    issueNoBoard(3, 'Ready', ['gabriel'], 'corpo');
+    await importarPelaTela([1]);
+    responder('importar_issues', { filtro: { label: 'bug' } });
+    const { falar, confirmar } = await conversar();
+    const r = await falar('importa as issues de bug');
+    const acao = r.acoes[0]!;
+    expect(acao.erros).toEqual([]);
+    expect(acao.detalhes).toContain('1 já no Bayeux (fica como está)');
+    expect((acao.dados['issues'] as { numero: number }[]).map((i) => i.numero).sort()).toEqual([1, 2]);
+    await confirmar(0).expect(200);
+    expect(await tarefas()).toHaveLength(2);
+  });
+
+  it('raiz com sub-issues: o cartão avisa e o resultado diz quais sub-issues entraram', async () => {
+    issueNoBoard(10, 'Ready');
+    issueNoBoard(11, 'Ready', ['gabriel'], 'corpo', { pai: { repo: REPO, numero: 10 } });
+    issueNoBoard(12, 'Backlog', ['gabriel'], 'corpo', { pai: { repo: REPO, numero: 10 } });
+    await ligar();
+    responder('importar_issues', { filtro: { status: 'Ready' } });
+    const { falar, confirmar } = await conversar();
+    const r = await falar('importa as issues em Ready');
+    expect(r.acoes[0]!.detalhes.join('\n')).toMatch(/Inclui sub-issues: #10/);
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]!.resultado).toMatch(/Inclui 1 sub-issue das raízes/);
+    expect(await tarefas()).toHaveLength(3);
   });
 });
 
@@ -269,6 +341,17 @@ describe('Bay e as issues novas', () => {
     await amb.app.get(IssuesNovasService).verificar(projetoId, q.id);
     expect(await novas(q)).toEqual([1, 3]);
     expect(await tarefas()).toHaveLength(0);
+  });
+
+  it('dispensar com o board tirado depois do cartão: falha com o erro do board, não "fora da lista"', async () => {
+    const q = await cenarioNovas();
+    responder('dispensar_issues_novas', { itens: [{ repo: REPO, numero: 2 }] });
+    const { falar, confirmar } = await conversar();
+    await falar('dispensa a issue 2');
+    await http.delete(`/projetos/${projetoId}/board/${q.id}`).set(amb.auth).expect(200);
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]!.estado).toBe('falhou');
+    expect(c.acoes[0]!.resultado).toMatch(/Board não encontrado/);
   });
 
   it('dispensar uma issue que não está na lista: erro no cartão', async () => {

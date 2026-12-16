@@ -53,7 +53,7 @@ import { QuadrosService } from '../quadros/quadros.service';
 import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
 import type { ContextoAcao } from './acoes/contexto';
-import { ehAcaoGithub, ehDadosGithub, executarAcaoGithub, FALTA_LINK_DO_BOARD, perguntaComNumeros, validarAcaoGithub } from './acoes/github';
+import { ehAcaoGithub, ehDadosGithub, executarAcaoGithub, FALTA_LINK_DO_BOARD, perguntaGithub, validarAcaoGithub } from './acoes/github';
 import { RECUSA_SEGREDO, validarAnexo } from './anexo';
 import { errosDaResposta, perguntaPorExtenso, type AvisoBay } from './avisos';
 import { BayContextoService } from './bay-contexto.service';
@@ -139,6 +139,11 @@ export class BayService {
     private readonly board: BoardService,
     private readonly issuesNovas: IssuesNovasService,
   ) {}
+
+  /** A pergunta com os números da prévia, do grupo da ação (`null` = o grupo não pergunta com números). */
+  private perguntaComNumeros(a: AcaoBay, porVoz: boolean): { pergunta: string; numero: number } | null {
+    return ehAcaoGithub(a.tipo) ? perguntaGithub(this.contextoAcao(porVoz), a) : null;
+  }
 
   /** O que as ações de `acoes/` recebem: os services das telas e se o usuário falou por voz. */
   private contextoAcao(porVoz: boolean): ContextoAcao {
@@ -350,9 +355,10 @@ export class BayService {
         // Antes de gastar, a estimativa vai na pergunta (é o que o usuário ouve).
         const estimativa = a.detalhes.find((d) => d.startsWith('Estimativa:'));
         if ((a.tipo === 'iniciar_tarefa' || a.tipo === 'continuar_equipe') && estimativa && !/US\$/.test(texto)) extras.push(`${estimativa}.${a.aviso ? ` ${a.aviso}` : ''}`);
-        // Antes de importar ou dispensar, a pergunta diz quantas (a IA não sabe antes da prévia).
-        const comNumeros = perguntaComNumeros(a, [texto, ...extras].join(' '));
-        if (comNumeros) extras.push(comNumeros);
+        // Antes de importar ou dispensar, a pergunta diz quantas (a IA não sabe antes da prévia): cada grupo de
+        // ações monta a sua pergunta a partir dos dados do cartão.
+        const comNumeros = this.perguntaComNumeros(a, porVozDe(conversa));
+        if (comNumeros && !new RegExp(`\\b${comNumeros.numero}\\b`).test([texto, ...extras].join(' '))) extras.push(comNumeros.pergunta);
       }
       // A pergunta vale para os cartões novos. Sem novos, só os que a IA volta a perguntar com
       // `<perguntar n="N"/>` (pendentes e confirmáveis); uma resposta sobre outro assunto que termina em "?"

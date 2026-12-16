@@ -12,6 +12,9 @@ import { SincronizacaoBoardService } from './sincronizacao.service';
 /** Quanto tempo a lista lida do GitHub vale antes de uma nova leitura. */
 const VALIDADE_MS = 30_000;
 
+/** `dispensar` de uma issue que não está (mais) avisada. */
+export const FORA_DAS_ISSUES_NOVAS = 'Essa issue nova não está na lista.';
+
 const chave = (repo: string, numero: number): string => `${repo.toLowerCase()}#${numero}`;
 
 /**
@@ -141,7 +144,7 @@ export class IssuesNovasService implements OnModuleInit {
   dispensar(projetoId: string, quadroId: string, repo: string, numero: number): void {
     const q = this.quadro(projetoId, quadroId);
     if (this.estados(q.id).get(chave(repo, numero)) !== 'avisada')
-      throw new NotFoundException({ mensagem: 'Essa issue nova não está na lista.' });
+      throw new NotFoundException({ mensagem: FORA_DAS_ISSUES_NOVAS });
     this.tirarDoCache(q.id, [{ repo, numero }]);
     this.banco
       .insert(issuesVistas)
