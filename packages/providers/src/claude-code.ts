@@ -20,7 +20,7 @@ import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
 import { ganchoGithub, negarEscritaGithub, regrasDaSessao } from './github-negado.js';
-import { ambienteDaSessao } from './ambiente.js';
+import { ambienteDaSessao, ambienteSemGithub } from './ambiente.js';
 import {
   comandosForaDoIsolamento,
   configuracoesComVizinhos,
@@ -199,7 +199,7 @@ export class ClaudeCodeProvider implements AIProvider {
           settingSources: [],
           persistSession: false,
           systemPrompt: opts.sistema,
-          env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+          env: { ...ambienteSemGithub(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
         },
       });
       for await (const m of consulta) {
@@ -229,7 +229,7 @@ export class ClaudeCodeProvider implements AIProvider {
         tools: [],
         settingSources: [],
         persistSession: false,
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+        env: { ...ambienteSemGithub(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });
     let janelas: VerificacaoLimites['janelas'] = [];
@@ -247,6 +247,7 @@ export class ClaudeCodeProvider implements AIProvider {
     if (registro.execucao) throw new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.');
     if (!registro.iniciada) throw new ErroProvedor('A conversa ainda não começou: não há o que compactar.');
     const { opts } = registro;
+    const ganchoCompactar = ganchoGithub(regrasDaSessao(opts));
     let resumo = '';
     const consulta = query({
       prompt: '/compact',
@@ -259,6 +260,8 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.ferramentasPermitidas ? { tools: opts.ferramentasPermitidas } : {}),
         ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
         hooks: {
+          // A negação do GitHub e da credencial vale também na compactação.
+          ...(ganchoCompactar ? { PreToolUse: [{ hooks: [ganchoCompactar] }] } : {}),
           PostCompact: [
             {
               hooks: [
@@ -270,7 +273,8 @@ export class ClaudeCodeProvider implements AIProvider {
             },
           ],
         },
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+        // A mesma sessão do agente: o mesmo ambiente (sem credencial do GitHub, com o gh do Bayeux).
+        env: { ...ambienteDaSessao(opts, process.env), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });
     for await (const m of consulta) {

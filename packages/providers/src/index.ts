@@ -2,7 +2,7 @@ export * from './tipos.js';
 export * from './permissoes.js';
 export * from './vizinhos.js';
 export { MSG_CREDENCIAL_NEGADA, MSG_GITHUB_NEGADO, negarEscritaGithub, ganchoGithub, barreiraDoPush, regrasDaSessao, type RegrasGithub } from './github-negado.js';
-export { ambienteDaSessao } from './ambiente.js';
+export { ambienteDaSessao, ambienteSemGithub, GH_HOST_SEM_CREDENCIAL } from './ambiente.js';
 export { MSG_GH_SO_LEITURA, classificarGh, type ResultadoGh } from './gh-leitura.js';
 export { descreverRegra } from '@bayeux/core';
 export { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';

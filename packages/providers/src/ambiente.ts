@@ -9,13 +9,25 @@ const DO_GITHUB = /^(GH_.*|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN)$/i;
 /**
  * Ambiente do processo do agente: o do daemon com as variáveis da conta, sem nenhuma credencial do GitHub (v0.15:
  * `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` e todo `GH_*`), com a barreira do push (`negarGithub`) e, com
- * `ghLeitura`, o `gh` do Bayeux na frente do PATH, um `GH_CONFIG_DIR` vazio e o endereço e o token da sessão no daemon.
+ * `GH_HOST` inválido e, com `ghLeitura`, o `gh` do Bayeux na frente do PATH, um `GH_CONFIG_DIR` vazio e o endereço e o token da sessão no daemon.
  */
-export function ambienteDaSessao(opts: Pick<OpcoesSessao, 'ambiente' | 'negarGithub' | 'ghLeitura'>, env: NodeJS.ProcessEnv): Record<string, string> {
-  const ambiente = aplicarAmbiente(env, opts.ambiente);
+/**
+ * Host inválido para o `gh` (v0.15): um gh de verdade que o agente alcance (PATH reordenado pelo shell do usuário) não
+ * usa a credencial do github.com do Keychain. O `gh` do Bayeux não repassa o ambiente, então não é afetado.
+ */
+export const GH_HOST_SEM_CREDENCIAL = 'bayeux-sem-credencial.invalid';
+
+/** O ambiente do daemon com a conta, sem nenhuma variável com credencial do GitHub (chamadas avulsas do Claude Code). */
+export function ambienteSemGithub(env: NodeJS.ProcessEnv, conta: OpcoesSessao['ambiente']): Record<string, string> {
+  const ambiente = aplicarAmbiente(env, conta);
   for (const nome of Object.keys(ambiente)) if (DO_GITHUB.test(nome)) delete ambiente[nome];
+  return ambiente;
+}
+
+export function ambienteDaSessao(opts: Pick<OpcoesSessao, 'ambiente' | 'negarGithub' | 'ghLeitura'>, env: NodeJS.ProcessEnv): Record<string, string> {
+  const ambiente = ambienteSemGithub(env, opts.ambiente);
   // O push do agente para o GitHub falha mesmo se a leitura do comando deixar passar (o do Bayeux roda no daemon).
-  const resultado: Record<string, string> = { ...ambiente, ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}) };
+  const resultado: Record<string, string> = { ...ambiente, ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}), GH_HOST: GH_HOST_SEM_CREDENCIAL };
   const gh = opts.ghLeitura;
   if (gh) {
     // No Windows a variável chama `Path`: mantém o nome que já existe.

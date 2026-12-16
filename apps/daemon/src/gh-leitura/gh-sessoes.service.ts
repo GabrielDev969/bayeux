@@ -31,25 +31,35 @@ export function caminhoReal(p: string): string {
 
 /**
  * Tokens do `gh` só de leitura, um por sessão do agente (v0.15). Valem só na rota `POST /agente/gh` (o `TokenGuard`
- * não os aceita em outra rota) e só enquanto a sessão não é interrompida nem encerrada.
+ * não os aceita em outra rota) e só durante uma vez do agente: o fim da vez, a interrupção e o encerramento revogam, e a
+ * vez seguinte `renova` (token novo, mesmas permissões).
  */
 @Injectable()
 export class GhSessoesService {
   private readonly porToken = new Map<string, SessaoGh>();
   private readonly porSessao = new Map<string, string>();
+  /** Permissões de cada sessão registrada, guardadas depois da revogação para a `renovar`. */
+  private readonly permissoes = new Map<string, Omit<SessaoGh, 'sessaoId'>>();
 
   /** Registra (ou renova) a sessão e devolve o token novo; o anterior deixa de valer. */
   registrar(sessaoId: string, permitidos: PermitidosGh): string {
-    this.revogar(sessaoId);
-    const token = randomBytes(32).toString('base64url');
     const repoPorPasta: Record<string, string> = {};
     for (const [pasta, repo] of Object.entries(permitidos.repoPorPasta ?? {})) repoPorPasta[caminhoReal(pasta)] = repo;
-    this.porToken.set(token, {
-      sessaoId,
+    this.permissoes.set(sessaoId, {
       repos: [...new Set(permitidos.repos)],
       pastas: [...new Set(permitidos.pastas.map(caminhoReal))],
       repoPorPasta,
     });
+    return this.renovar(sessaoId)!;
+  }
+
+  /** Token novo para uma sessão já registrada (o anterior deixa de valer); `null` se ela nunca foi registrada. */
+  renovar(sessaoId: string): string | null {
+    const permissoes = this.permissoes.get(sessaoId);
+    if (!permissoes) return null;
+    this.revogar(sessaoId);
+    const token = randomBytes(32).toString('base64url');
+    this.porToken.set(token, { sessaoId, ...permissoes });
     this.porSessao.set(sessaoId, token);
     return token;
   }

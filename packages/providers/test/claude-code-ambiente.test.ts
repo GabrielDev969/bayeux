@@ -1,6 +1,6 @@
 import { delimiter, dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ambienteDaSessao, type OpcoesSessao } from '../src/index.js';
+import { ambienteDaSessao, GH_HOST_SEM_CREDENCIAL, type OpcoesSessao } from '../src/index.js';
 
 /** `gh` só de leitura (v0.15): a sessão do agente não recebe credencial do GitHub e o `gh` do PATH é o do Bayeux. */
 
@@ -38,7 +38,7 @@ const ENV = {
 describe('ambienteDaSessao', () => {
   it('remove GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN e todo GH_* herdado', () => {
     const env = ambienteDaSessao(opcoes({ negarGithub: { comProcesso: false }, ghLeitura: GH }), ENV);
-    for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_REPO', 'GH_HOST']) expect(env, k).not.toHaveProperty(k);
+    for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_REPO']) expect(env, k).not.toHaveProperty(k);
     expect(env.OUTRA).toBe('fica');
     expect(env.HOME).toBe('/home/u');
   });
@@ -68,6 +68,13 @@ describe('ambienteDaSessao', () => {
     const env = ambienteDaSessao(opcoes({ ghLeitura: GH, ambiente: { GH_TOKEN: 'x', GITHUB_TOKEN: 'y' } }), ENV);
     expect(env).not.toHaveProperty('GH_TOKEN');
     expect(env).not.toHaveProperty('GITHUB_TOKEN');
+  });
+
+  it('GH_HOST inválido: um gh de verdade alcançado pelo PATH não usa a credencial do github.com do Keychain', () => {
+    expect(GH_HOST_SEM_CREDENCIAL).toBe('bayeux-sem-credencial.invalid');
+    expect(ambienteDaSessao(opcoes({ ghLeitura: GH }), ENV).GH_HOST).toBe(GH_HOST_SEM_CREDENCIAL);
+    // Mesmo sem o gh só de leitura, e mesmo com GH_HOST herdado ou vindo da conta.
+    expect(ambienteDaSessao(opcoes({ ambiente: { GH_HOST: 'github.com' } }), ENV).GH_HOST).toBe(GH_HOST_SEM_CREDENCIAL);
   });
 
   it('PATH do Windows (Path) também começa pelo gh do Bayeux', () => {

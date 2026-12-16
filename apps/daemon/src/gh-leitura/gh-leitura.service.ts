@@ -3,11 +3,10 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { RespostaGhAgente } from '@bayeux/core';
 import { classificarGh, MSG_GH_SO_LEITURA, type OpcoesSessao } from '@bayeux/providers';
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { GithubService } from '../git/github.service';
 import { caminhoReal, type SessaoGh } from './gh-sessoes.service';
@@ -15,8 +14,6 @@ import { instalarScriptGh } from './script';
 
 const TEMPO_MS = 60_000;
 const MAX_SAIDA = 5 * 1024 * 1024;
-/** Token e login que podem ir para o `hosts.yml` sem quebrar o YAML. */
-const SEGURO_NO_YAML = /^[A-Za-z0-9_.-]+$/;
 /** Grupos em que o daemon acrescenta `-R <repo>` quando o comando não cita repositório. */
 const COM_REPO = new Set(['pr', 'issue', 'run']);
 
@@ -27,9 +24,10 @@ const dentro = (alvo: string, pasta: string) => alvo === pasta || alvo.startsWit
 
 /**
  * Intermediário do `gh` do agente (v0.15). Instala o script `gh` do Bayeux e roda o gh de verdade (`BAYEUX_GH_REAL`
- * nos testes) só para leitura (`classificarGh`), num repositório explícito da sessão, com a credencial num
- * `GH_CONFIG_DIR` privado do daemon (nunca no ambiente: o jq do gh lê o ambiente), um ambiente mínimo e uma pasta
- * neutra como `cwd`. Falha fechada: o que não dá para conferir é recusado.
+ * nos testes) só para leitura (`classificarGh`), num repositório explícito da sessão, com a conexão do Bayeux em
+ * `GH_TOKEN` só no ambiente do processo filho (nunca num `hosts.yml`: o gh 2.40+ migraria o token para o Keychain do
+ * usuário; o jq com `env` já é recusado), um ambiente mínimo e uma pasta neutra, que não é repositório git, como `cwd`.
+ * Falha fechada: o que não dá para conferir é recusado.
  */
 @Injectable()
 export class GhLeituraService implements OnModuleInit {
@@ -37,10 +35,7 @@ export class GhLeituraService implements OnModuleInit {
   readonly bin: string;
   /** `GH_CONFIG_DIR` da sessão do agente: vazio, sem credencial. */
   readonly configVazia: string;
-  /**
-   * Pasta privada (0700) do gh do daemon: cada chamada ganha nela um `GH_CONFIG_DIR` próprio, com o `hosts.yml` (0600)
-   * da conexão do Bayeux, apagado quando o gh termina. Também é o `cwd` neutro do gh.
-   */
+  /** `GH_CONFIG_DIR` do gh do daemon: pasta privada (0700) e vazia, só para o estado do gh. Também é o `cwd` neutro. */
   readonly configDoDaemon: string;
 
   constructor(
@@ -59,8 +54,6 @@ export class GhLeituraService implements OnModuleInit {
       await mkdir(pasta, { recursive: true, mode: 0o700 });
       await chmod(pasta, 0o700);
     }
-    // Credencial que sobrou de uma execução interrompida (o daemon caiu no meio de uma chamada).
-    for (const nome of await readdir(this.configDoDaemon)) if (nome.startsWith('chamada-')) await rm(join(this.configDoDaemon, nome), { recursive: true, force: true });
   }
 
   /** Endereço do daemon (127.0.0.1 e a porta em que escuta); sem escutar ainda, um que não responde. */
@@ -101,16 +94,15 @@ export class GhLeituraService implements OnModuleInit {
     const conferido = classificarGh(final);
     if (!conferido.leitura || !conferido.repo || !mesmo(conferido.repo, repo)) return recusa('O comando não passou na conferência final.');
 
-    const config = await this.gravarCredencial();
-    if (!config) return recusa('Conecte o GitHub nas Configurações do Bayeux.');
-    try {
-      return await this.executar(final, config);
-    } finally {
-      await rm(config, { recursive: true, force: true });
-    }
+    const token = await this.github.token();
+    if (!token) return recusa('Conecte o GitHub nas Configurações do Bayeux.');
+    return this.executar(final, token);
   }
 
-  /** O argv com o repositório explícito: `-R` (pr, issue, run), o posicional (`repo view`) ou o caminho do `api`. */
+  /**
+   * O argv com o repositório explícito: `-R` (pr, issue, run) ou o posicional (`repo view`) logo depois do subcomando
+   * (no fim, seria engolido como valor de uma flag: `pr view -q -R x`), ou o caminho do `api`.
+   */
   private comRepo(argv: string[], repo: string): string[] | null {
     const [grupo] = argv;
     if (grupo === 'api') {
@@ -121,36 +113,26 @@ export class GhLeituraService implements OnModuleInit {
       if (novo.some((a) => /\{(owner|repo|branch)\}/.test(a))) return null;
       return novo;
     }
-    if (grupo === 'repo') return [...argv, repo];
-    if (grupo && COM_REPO.has(grupo)) return [...argv, '-R', repo];
+    // Sem repositório no comando, o classificador só aceita o subcomando logo depois do grupo.
+    const [, sub, ...resto] = argv;
+    if (sub === undefined || sub.startsWith('-')) return null;
+    if (grupo === 'repo') return [grupo, sub, repo, ...resto];
+    if (grupo && COM_REPO.has(grupo)) return [grupo, sub, '-R', repo, ...resto];
     return null;
   }
 
   /**
-   * `GH_CONFIG_DIR` (0700) desta chamada, com o `hosts.yml` (0600) da conexão do Bayeux de agora (ela pode mudar entre
-   * chamadas); `null` sem conexão. Quem chama apaga a pasta quando o gh termina.
+   * Roda o gh sem shell, com ambiente mínimo (nenhum `GH_*` herdado; o token do Bayeux em `GH_TOKEN`), na pasta neutra
+   * (com `GIT_DIR` inexistente e o teto do git nela: o gh nunca acha um repositório), com tempo e saída limitados.
    */
-  private async gravarCredencial(): Promise<string | null> {
-    const token = await this.github.token();
-    const login = this.github.estado().login;
-    if (!token || !login || !SEGURO_NO_YAML.test(token) || !SEGURO_NO_YAML.test(login)) return null;
-    await mkdir(this.configDoDaemon, { recursive: true, mode: 0o700 });
-    await chmod(this.configDoDaemon, 0o700);
-    const pasta = join(this.configDoDaemon, `chamada-${randomBytes(8).toString('hex')}`);
-    await mkdir(pasta, { mode: 0o700 });
-    await chmod(pasta, 0o700);
-    const arquivo = join(pasta, 'hosts.yml');
-    await writeFile(arquivo, `github.com:\n    oauth_token: ${token}\n    user: ${login}\n    git_protocol: https\n`, { mode: 0o600, flag: 'wx' });
-    await chmod(arquivo, 0o600);
-    return pasta;
-  }
-
-  /** Roda o gh sem shell, com ambiente mínimo (nenhum `GH_*` herdado), na pasta neutra, com tempo e saída limitados. */
-  private executar(argv: string[], config: string): Promise<RespostaGhAgente> {
+  private executar(argv: string[], token: string): Promise<RespostaGhAgente> {
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? process.env.Path ?? '',
       HOME: process.env.HOME ?? homedir(),
-      GH_CONFIG_DIR: config,
+      GH_TOKEN: token,
+      GH_CONFIG_DIR: this.configDoDaemon,
+      GIT_DIR: join(this.configDoDaemon, 'sem-repositorio'),
+      GIT_CEILING_DIRECTORIES: dirname(this.configDoDaemon),
       GH_PROMPT_DISABLED: '1',
       NO_COLOR: '1',
       GH_NO_UPDATE_NOTIFIER: '1',

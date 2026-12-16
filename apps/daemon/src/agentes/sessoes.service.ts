@@ -230,6 +230,8 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   private readonly vivas = new Map<string, Viva>();
   /** Sessões que o provedor conhece neste processo (as outras precisam de `retomarSessao`). */
   private readonly registradas = new Set<string>();
+  /** `ghLeitura` das opções que o provedor guarda, por sessão (v0.15): o token é trocado nele a cada vez. */
+  private readonly ghOpcoes = new Map<string, NonNullable<OpcoesSessao['ghLeitura']>>();
   /** Conversas sendo compactadas ("Pausar"): não aceitam mensagem até terminar. */
   private readonly compactando = new Set<string>();
   private encerrando = false;
@@ -1038,7 +1040,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
   async interromper(projetoId: string, tarefaId: string): Promise<SessaoDetalhe> {
     const linha = this.linhaDaTarefa(projetoId, tarefaId);
     if (!linha) throw new NotFoundException({ mensagem: 'A tarefa ainda não tem conversa com o agente.' });
-    // O gh só de leitura da sessão deixa de valer; a próxima mensagem registra a sessão de novo, com um token novo.
+    // O gh só de leitura da sessão deixa de valer; a próxima vez renova o token.
     this.ghSessoes.revogar(linha.id);
     const viva = this.vivas.get(linha.id);
     if (viva) {
@@ -1062,6 +1064,7 @@ export class SessoesService implements OnModuleInit, BeforeApplicationShutdown {
     try {
       await this.interromper(projetoId, tarefaId);
       await this.registrar(this.linha(linha.id));
+      this.renovarGh(linha.id);
       const { tarefa } = this.tarefas.obter(projetoId, tarefaId);
       const r = await this.provedor.compactar(linha.sessaoExterna).catch((erro: unknown) => {
         throw new ConflictException({ mensagem: (erro as Error).message });
@@ -1109,6 +1112,8 @@ ${r.resumo}
       return this.detalhe(this.linha(linha.id));
     } finally {
       this.compactando.delete(linha.id);
+      // A compactação é como uma vez: o gh só de leitura deixa de valer quando ela termina.
+      this.ghSessoes.revogar(linha.id);
     }
   }
 
@@ -1120,8 +1125,7 @@ ${r.resumo}
     if (!this.contas.existe(linha.contaId)) {
       throw new ConflictException({ mensagem: 'A conta desta conversa foi removida: a conversa fica só para leitura.' });
     }
-    // Sem o token do gh (sessão interrompida), as opções são montadas de novo: o token novo vai no ambiente.
-    if (!this.registradas.has(linha.sessaoExterna) || !this.ghSessoes.ativo(linha.id)) {
+    if (!this.registradas.has(linha.sessaoExterna)) {
       const projeto = buscarProjeto(this.banco, linha.projetoId);
       const { tarefa } = this.tarefas.obter(linha.projetoId, linha.tarefaId);
       // Conversa de tarefa com branch: retoma no worktree (recriado se foi removido depois do merge).
@@ -1156,6 +1160,7 @@ ${r.resumo}
 
   /** Roda uma vez do agente em segundo plano; ao terminar, envia as mensagens que chegaram no meio. */
   private comecarVez(sessaoId: string, texto: string): void {
+    this.renovarGh(sessaoId);
     const viva: Viva = {
       fila: [],
       ajudas: new Map(),
@@ -1181,6 +1186,9 @@ ${r.resumo}
       .finally(() => {
         if (this.vivas.get(sessaoId) === viva) {
           this.vivas.delete(sessaoId);
+          // O gh só de leitura vale só durante a vez (sucesso, erro ou interrupção): um processo que o agente deixou
+          // rodando perde o acesso. A próxima vez renova o token (`renovarGh`).
+          this.ghSessoes.revogar(sessaoId);
           this.emitirAtividade(sessaoId, atividadeParada(sessaoId));
         }
         // Equipes: com a vez encerrada, o orquestrador passa o bastão (ou devolve a tarefa).
@@ -1514,7 +1522,7 @@ ${r.resumo}
       // Push e `gh` que escreve são sempre do Bayeux; com processo próprio, também commit, worktree e branch (v0.14).
       negarGithub: { comProcesso: this.execucao.comProcesso(tarefa.id) },
       // `gh` só de leitura (v0.15): sem credencial na sessão; o gh do PATH repassa ao daemon, com o token desta sessão.
-      ghLeitura: this.ghLeitura.paraSessao(this.ghSessoes.registrar(sessaoId, await this.permitidosGh(tarefa, projeto, raiz, worktrees, pastaDaTarefa))),
+      ghLeitura: this.ghDaSessao(sessaoId, this.ghSessoes.registrar(sessaoId, await this.permitidosGh(tarefa, projeto, raiz, worktrees, pastaDaTarefa))),
       cwd: raiz,
       ...(adicionais.length ? { diretoriosAdicionais: adicionais } : {}),
       pastaTarefa,
@@ -1525,6 +1533,24 @@ ${r.resumo}
       // Passo de antes do git (v0.14), também ao retomar ou depois de trocar o modo: sempre pergunta.
       modo: (equipe as { semprePerguntar?: boolean } | null)?.semprePerguntar ? 'perguntar' : modo,
     };
+  }
+
+  /**
+   * `ghLeitura` das opções da sessão. O provedor guarda as opções e lê o `ghLeitura` a cada vez (o ambiente do
+   * processo do agente é montado no `enviar`): a renovação troca o token neste mesmo objeto, sem retomar a sessão.
+   */
+  private ghDaSessao(sessaoId: string, token: string): NonNullable<OpcoesSessao['ghLeitura']> {
+    const gh = this.ghLeitura.paraSessao(token);
+    this.ghOpcoes.set(sessaoId, gh);
+    return gh;
+  }
+
+  /** Começo de uma vez: sem token valendo (a vez anterior terminou), a sessão ganha um token novo. */
+  private renovarGh(sessaoId: string): void {
+    if (this.ghSessoes.ativo(sessaoId)) return;
+    const gh = this.ghOpcoes.get(sessaoId);
+    const token = this.ghSessoes.renovar(sessaoId);
+    if (gh && token) gh.token = token;
   }
 
   /**

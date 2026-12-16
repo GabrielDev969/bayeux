@@ -2,7 +2,7 @@ import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // O `query` do Agent SDK é trocado por um falso: nenhum Claude Code roda e nenhum token é gasto.
@@ -699,6 +699,34 @@ describe('a negação no provedor', () => {
       expect(o.env).toMatchObject({ GH_CONFIG_DIR: '/b/gh-vazio', BAYEUX_GH_SESSAO: 'tk', BAYEUX_GH_URL: 'http://127.0.0.1:1' });
     } finally {
       delete process.env.GH_TOKEN;
+    }
+  });
+
+  it('Claude Code: a compactação retoma a sessão com o mesmo ambiente e a mesma negação; as chamadas avulsas, sem credencial', async () => {
+    process.env.GH_TOKEN = 'ghp_do_usuario';
+    process.env.GITHUB_TOKEN = 'ghp_do_usuario_2';
+    try {
+      const p = new ClaudeCodeProvider();
+      await p.retomarSessao('s-1', opcoes({ negarGithub: { comProcesso: false }, ghLeitura: GH }));
+      await p.compactar('s-1').catch(() => undefined);
+      const o = chamadas.at(-1)!;
+      expect(o.env).not.toHaveProperty('GH_TOKEN');
+      expect(o.env).not.toHaveProperty('GITHUB_TOKEN');
+      expect(o.env!.PATH!.split(delimiter)[0]).toBe('/b/bin');
+      expect(o.env).toMatchObject({ GH_CONFIG_DIR: '/b/gh-vazio', BAYEUX_GH_SESSAO: 'tk', GH_HOST: 'bayeux-sem-credencial.invalid' });
+      const gancho = o.hooks!.PreToolUse![0]!.hooks[0]!;
+      const d = (await gancho({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'cat ~/.config/gh/hosts.yml' } } as never, undefined, { signal: new AbortController().signal })) as {
+        hookSpecificOutput?: { permissionDecision?: string };
+      };
+      expect(d.hookSpecificOutput?.permissionDecision).toBe('deny');
+      await p.resumir({ sistema: '', prompt: 'x', modelo: 'haiku', cwd: pasta }).catch(() => undefined);
+      expect(chamadas.at(-1)!.env).not.toHaveProperty('GH_TOKEN');
+      expect(chamadas.at(-1)!.env).not.toHaveProperty('GITHUB_TOKEN');
+      await p.verificarLimites({ cwd: pasta }).catch(() => undefined);
+      expect(chamadas.at(-1)!.env).not.toHaveProperty('GH_TOKEN');
+    } finally {
+      delete process.env.GH_TOKEN;
+      delete process.env.GITHUB_TOKEN;
     }
   });
 

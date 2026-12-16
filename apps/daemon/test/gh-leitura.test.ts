@@ -1,9 +1,9 @@
 import { RespostaGhAgente, TarefaDetalhe } from '@bayeux/core';
-import { FakeProvider, MSG_GH_SO_LEITURA, type OpcoesSessao } from '@bayeux/providers';
+import { FakeProvider, MSG_GH_SO_LEITURA, type OpcoesSessao, type PassoRoteiro } from '@bayeux/providers';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { criarAmbiente, type Ambiente } from './ajudantes';
@@ -51,16 +51,16 @@ interface Registro {
   argv: string[];
   cwd: string;
   GH_CONFIG_DIR: string | null;
-  GH_TOKEN: 'definido' | 'vazio';
+  arquivosNoConfig: string[] | null;
+  GH_TOKEN: string | null;
   variaveis: string[];
-  tokenNoHosts: boolean;
-  modoHosts: string | null;
-  modoPasta: string | null;
+  GIT_DIR: string | null;
+  GIT_CEILING_DIRECTORIES: string | null;
 }
 
 /** Projeto git ligado a `org/app`, GitHub (falso) conectado e o agente parado no meio da vez (sessão viva). */
-async function montar(opcoes: { conectar?: boolean } = {}) {
-  const fake = new FakeProvider({ inicial: [{ tipo: 'travar' }], seguinte: [{ tipo: 'travar' }] });
+async function montar(opcoes: { conectar?: boolean; inicial?: PassoRoteiro[] } = {}) {
+  const fake = new FakeProvider({ inicial: opcoes.inicial ?? [{ tipo: 'travar' }], seguinte: [{ tipo: 'travar' }] });
   const amb = await criarAmbiente({ provedor: fake, escutar: true });
   ambientes.push(amb);
   const http = request(amb.app.getHttpServer());
@@ -88,7 +88,7 @@ async function montar(opcoes: { conectar?: boolean } = {}) {
   await http.post(`${rota}/iniciar`).set(amb.auth).send({ equipe: 'agente-unico' }).expect(201);
   const opts = await esperar(() => fake.opcoesRecebidas.at(-1));
   const gh = opts.ghLeitura!;
-  const registro = join(gh.configDoDaemon!, 'gh-falso.jsonl');
+  const registro = join(amb.dirBase, 'gh-falso.jsonl');
   const chamar = (argv: string[], cwd = opts.cwd, token = gh.token) =>
     http.post('/agente/gh').set({ Authorization: `Bearer ${token}` }).send({ argv, cwd });
   const resposta = async (argv: string[], cwd?: string) => RespostaGhAgente.parse((await chamar(argv, cwd).expect(200)).body);
@@ -96,25 +96,30 @@ async function montar(opcoes: { conectar?: boolean } = {}) {
 }
 
 describe('gh só de leitura pelo daemon', () => {
-  it('leitura roda com a conexão do Bayeux, sem GH_TOKEN no ambiente, com -R explícito e numa pasta neutra', async () => {
+  it('leitura roda com a conexão do Bayeux só em GH_TOKEN do processo filho, com -R explícito e numa pasta neutra', async () => {
     const c = await montar();
     const r = await c.resposta(['pr', 'view', '3']);
     expect(r.codigo).toBe(0);
     const visto = JSON.parse(r.saida) as Registro;
-    expect(visto.argv).toEqual(['pr', 'view', '3', '-R', REPO]);
-    // O token vai num hosts.yml privado do daemon, nunca no ambiente (o jq do gh lê o ambiente).
-    expect(visto.GH_TOKEN).toBe('vazio');
-    expect(visto.tokenNoHosts).toBe(true);
-    expect(visto.variaveis).toEqual(['GH_CONFIG_DIR', 'GH_NO_UPDATE_NOTIFIER', 'GH_PROMPT_DISABLED']);
-    // Um GH_CONFIG_DIR privado por chamada (0700, hosts.yml 0600), dentro da pasta do gh do daemon, apagado no fim.
-    expect(visto.GH_CONFIG_DIR!.startsWith(c.gh.configDoDaemon! + sep)).toBe(true);
-    expect(visto.modoHosts).toBe('600');
-    expect(visto.modoPasta).toBe('700');
-    expect(existsSync(visto.GH_CONFIG_DIR!)).toBe(false);
+    expect(visto.argv).toEqual(['pr', 'view', '-R', REPO, '3']);
+    // O token do Bayeux vai só no ambiente do gh (nunca num hosts.yml, que o gh migraria para o Keychain do usuário).
+    expect(visto.GH_TOKEN).toBe(github.token);
+    expect(visto.variaveis).toEqual(['GH_CONFIG_DIR', 'GH_NO_UPDATE_NOTIFIER', 'GH_PROMPT_DISABLED', 'GH_TOKEN']);
+    expect(visto.GH_CONFIG_DIR).toBe(c.gh.configDoDaemon);
+    expect(visto.arquivosNoConfig).toEqual([]);
     expect((await stat(c.gh.configDoDaemon!)).mode & 0o777).toBe(0o700);
-    expect(await readdir(c.gh.configDoDaemon!)).toEqual(['gh-falso.jsonl']);
-    // O gh nunca deduz o repositório do cwd do agente.
+    // A pasta neutra não é repositório git para o gh: GIT_DIR inexistente e o teto do git nela.
     expect(visto.cwd).not.toContain(c.opts.cwd);
+    expect(existsSync(visto.GIT_DIR!)).toBe(false);
+    expect(visto.GIT_CEILING_DIRECTORIES).toBe(c.amb.dirBase);
+  });
+
+  it('o -R entra logo depois do subcomando: uma flag sem valor no fim não o engole', async () => {
+    const c = await montar();
+    const q = JSON.parse((await c.resposta(['pr', 'view', '-q'])).saida) as Registro;
+    expect(q.argv).toEqual(['pr', 'view', '-R', REPO, '-q']);
+    const jq = JSON.parse((await c.resposta(['pr', 'checks', '--jq'])).saida) as Registro;
+    expect(jq.argv).toEqual(['pr', 'checks', '-R', REPO, '--jq']);
   });
 
   it('api com {owner}/{repo} vira o repositório da sessão; repositório explícito da lista passa', async () => {
@@ -124,7 +129,7 @@ describe('gh só de leitura pelo daemon', () => {
     const explicito = JSON.parse((await c.resposta(['issue', 'view', '7', '-R', REPO])).saida) as Registro;
     expect(explicito.argv).toEqual(['issue', 'view', '7', '-R', REPO]);
     const repoView = JSON.parse((await c.resposta(['repo', 'view', '--json', 'name'])).saida) as Registro;
-    expect(repoView.argv).toEqual(['repo', 'view', '--json', 'name', REPO]);
+    expect(repoView.argv).toEqual(['repo', 'view', REPO, '--json', 'name']);
   });
 
   it('escrita é recusada sem rodar o gh', async () => {
@@ -177,19 +182,37 @@ describe('gh só de leitura pelo daemon', () => {
 
   it('sessão interrompida revoga o token; a mensagem seguinte ganha um token novo', async () => {
     const c = await montar();
+    const antigo = c.gh.token;
     await c.http.post(`${c.rota}/sessao/interromper`).set(c.amb.auth).expect(200);
-    await c.chamar(['pr', 'view', '3']).expect(401);
-    const antes = c.fake.opcoesRecebidas.length;
+    await c.chamar(['pr', 'view', '3'], c.opts.cwd, antigo).expect(401);
     await c.http.post(`${c.rota}/sessao/mensagens`).set(c.amb.auth).send({ texto: 'continue' }).expect(200);
-    const novo = await esperar(() => c.fake.opcoesRecebidas.length > antes && c.fake.opcoesRecebidas.at(-1)!.ghLeitura);
-    expect(novo.token).not.toBe(c.gh.token);
-    await c.chamar(['pr', 'view', '3'], c.opts.cwd, novo.token).expect(200);
+    // O token novo vai no mesmo `ghLeitura` que o provedor guarda (ele monta o ambiente a cada vez).
+    const novo = await esperar(() => c.gh.token !== antigo && c.gh.token);
+    await c.chamar(['pr', 'view', '3'], c.opts.cwd, novo).expect(200);
+    await c.chamar(['pr', 'view', '3'], c.opts.cwd, antigo).expect(401);
+  });
+
+  it('o token vale só durante a vez: com a vez terminada, 401; a vez seguinte ganha um token novo', async () => {
+    const c = await montar({ inicial: [{ tipo: 'texto', texto: 'pronto' }] });
+    const sessao = async () => (await c.http.get(`${c.rota}/sessao`).set(c.amb.auth).expect(200)).body as { sessao: { estado: string } };
+    for (let i = 0; i < 500 && (await sessao()).sessao.estado !== 'ociosa'; i++) await new Promise((ok) => setTimeout(ok, 20));
+    expect((await sessao()).sessao.estado).toBe('ociosa');
+    const antigo = c.gh.token;
+    await c.chamar(['pr', 'view', '3'], c.opts.cwd, antigo).expect(401);
+    const opcoesAntes = c.fake.opcoesRecebidas.length;
+    await c.http.post(`${c.rota}/sessao/mensagens`).set(c.amb.auth).send({ texto: 'mais' }).expect(200);
+    const novo = await esperar(() => c.gh.token !== antigo && c.gh.token);
+    await c.chamar(['pr', 'view', '3'], c.opts.cwd, novo).expect(200);
+    // Sem retomar a sessão no provedor (as opções são as mesmas).
+    expect(c.fake.opcoesRecebidas.length).toBe(opcoesAntes);
   });
 
   it('a sessão do agente não recebe credencial e o gh do PATH dela é o script do Bayeux, que fala com o daemon', async () => {
     const c = await montar();
     const env = c.fake.ambientesRecebidos.at(-1)!;
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_REPO']) expect(env, k).not.toHaveProperty(k);
+    // O GH_HOST inválido da sessão não atrapalha o gh do Bayeux (ele não repassa o ambiente).
+    expect(env.GH_HOST).toBe('bayeux-sem-credencial.invalid');
     expect(env.GH_CONFIG_DIR).toBe(c.gh.configVazia);
     expect(c.gh.bin).toBe(join(c.amb.dirBase, 'bin', 'gh'));
     expect((await stat(c.gh.bin)).mode & 0o111).not.toBe(0);
@@ -200,7 +223,7 @@ describe('gh só de leitura pelo daemon', () => {
       );
     });
     expect(saida.codigo, saida.erro).toBe(0);
-    expect((JSON.parse(saida.saida) as Registro).argv).toEqual(['pr', 'view', '3', '-R', REPO]);
+    expect((JSON.parse(saida.saida) as Registro).argv).toEqual(['pr', 'view', '-R', REPO, '3']);
     const recusa = await new Promise<{ codigo: number; erro: string }>((ok) => {
       execFile('gh', ['pr', 'merge', '3'], { cwd: c.opts.cwd, env }, (erro, _s, stderr) => ok({ codigo: erro ? Number((erro as { code?: number }).code ?? 1) : 0, erro: stderr }));
     });
