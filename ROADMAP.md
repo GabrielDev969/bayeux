@@ -1010,6 +1010,7 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 - O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
 - Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
 - O Bay surge por cima de qualquer app: chamado fora do Bayeux, ele "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto dele aparece para ouvir e responder; com o mouse em cima, um X vermelho fecha (ideia "Bay surgindo na tela", decisão do usuário em 2026-12-15).
+- `gh` só de leitura para o agente: hoje o filtro de comandos (`packages/providers/src/github-negado.ts`) barra só comandos que começam com `git` ou `gh`, e um script ou `node -e` que chame o `gh` cai apenas no pedido de permissão. O agente passa a usar um `gh` que lê PRs e issues mas não escreve (credencial própria de leitura ou um intermediário que recusa escrita), para a trava não depender do parser. A skill `wave-revisao-e-merge` continua lendo o PR (achado da revisão de segurança depois do push da v0.14; decisão do usuário em 2026-12-16).
 
 ---
 
