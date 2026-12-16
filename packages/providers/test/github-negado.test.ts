@@ -479,8 +479,53 @@ describe('negarEscritaGithub', () => {
       'case "$X" in\n  a) echo a ;;\n  *) echo b ;;\nesac',
       'case $1 in -h|--help) echo ajuda;; *.ts) echo ts;; esac',
       'case x in (a) echo a;; esac',
-      'echo $(case x in x) echo oi;; esac)',
       "cat <<EOF\nE\\\nOF\ngit status",
+    ])('continua permitido: %j', (c) => {
+      expect(bash(c)).toBeNull();
+    });
+  });
+
+  describe('falha fechada na releitura, case em substituição e & citado (revisão de segurança)', () => {
+    it.each([
+      // 1. a releitura de cautela que não consegue seguir nega
+      "echo '$(cat <<EOF'",
+      "echo '`cat <<EOF'",
+      "echo 'a' \"$(echo)\" '$(cat <<-X'",
+      // 2. `case` dentro de uma substituição, em qualquer posição
+      'echo $(case x in x) echo oi;; esac)',
+      'echo `case x in x) echo oi;; esac`',
+      'echo "$(case x in x) echo oi;; esac)"',
+      'cat <(case x in x) echo oi;; esac)',
+      'tee >(case x in x) cat;; esac)',
+      'echo $(echo a; case x in x) gh pr create;; esac)',
+      'echo $(true && case $X in *) :;; esac)',
+      // 3. `&` depois de `<`/`>` citado ou escapado separa comandos
+      'echo \\>&gh pr create',
+      "echo '>'&git push",
+      'echo ">"&gh pr create',
+      'echo 2\\>&gh pr create',
+      "echo \"2>\"&git push",
+      // 4. padrão do case com substituição, citada ou não
+      'case x in "$(gh pr create)") echo;; esac',
+      "case x in '$(x)') echo;; esac",
+      'case x in "`gh pr create`") echo;; esac',
+      'case x in <(x)) echo;; esac',
+      'case x in ">(x)") echo;; esac',
+      'case x in a|"$(x)") echo;; esac',
+    ])('nega %j', (c) => {
+      expect(bash(c)).toBe(MSG_GITHUB_NEGADO);
+    });
+
+    it.each([
+      'case "$X" in a) echo a;; *) echo b;; esac',
+      'npm test 2>&1',
+      'npm test >out 2>&1',
+      'npm test &>log',
+      'npm test >&2',
+      'git status 2>&1 | head',
+      "echo '$(nada)'",
+      'git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)"',
+      'case x in "a b") echo;; esac',
     ])('continua permitido: %j', (c) => {
       expect(bash(c)).toBeNull();
     });

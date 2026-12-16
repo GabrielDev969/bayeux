@@ -55,6 +55,8 @@ function ler(
   let palavra = '';
   let tem = false;
   let citada = false;
+  /** A palavra tem uma parte escapada com `\` (`\>` é texto, não redirecionamento). */
+  let escapada = false;
   let substituicao = false;
   let internos: string[] = [];
   let literalAte = Infinity;
@@ -79,6 +81,7 @@ function ler(
     palavra = '';
     tem = false;
     citada = false;
+    escapada = false;
     substituicao = false;
     internos = [];
     literalAte = Infinity;
@@ -112,12 +115,17 @@ function ler(
     if (literalAte === Infinity) literalAte = palavra.length;
     tem = true;
   };
+  /** `case` dentro de uma substituição (em qualquer posição) nega: os padrões e `;;` ali dentro não valem a leitura. */
+  const semCase = (bruto: string) => {
+    if (/\bcase\b/.test(bruto)) throw new Error('case dentro de substituição');
+  };
   const textoInterno = (bruto: string, fechoSub: ')' | '`') => (fechoSub === '`' ? bruto.replace(/\\([$`\\])/g, '$1') : bruto);
   /** Lê a substituição que começa em `de` (depois do `$(`, `<(` ou crase) e devolve onde ela fecha. */
   const substituir = (de: number, abre: string, fechoSub: ')' | '`') => {
     // `$((...))`: conta (não abre heredoc nem comentário).
     const { trechos: lidos, fim } = ler(comando, de, fechoSub, nivel + 1, abre === '$(' && comando[de] === '(');
     const bruto = comando.slice(de, fim);
+    semCase(bruto);
     marcar();
     palavra += abre + bruto + fechoSub;
     substituicao = true;
@@ -138,6 +146,7 @@ function ler(
         const fechoSub = ch === '$' ? ')' : '`';
         const { trechos: lidos, fim } = ler(comando, de2, fechoSub, nivel + 1, ch === '$' && comando[de2] === '(');
         const bruto = comando.slice(de2, fim);
+        semCase(bruto);
         if (ch === '$' && ehConta(bruto)) destino.push(...lidos.flat().flatMap((p) => p.internos ?? []));
         else destino.push(textoInterno(bruto, fechoSub));
         k = fim;
@@ -209,6 +218,8 @@ function ler(
     let q: string | null = null;
     for (; k < comando.length; k++) {
       const ch = comando[k]!;
+      // Substituição no padrão, entre aspas ou não, nega.
+      if (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && comando[k + 1] === '(')) throw new Error('padrão do case com substituição');
       if (q) {
         if (ch === q) q = null;
         else if (ch === '\\' && q === '"') k++;
@@ -305,6 +316,7 @@ function ler(
     } else if (c === '\\' && i + 1 < comando.length) {
       palavra += comando[++i];
       tem = true;
+      escapada = true;
     } else if (c === '$' && comando[i + 1] === '(') {
       i = substituir(i + 2, '$(', ')');
     } else if (c === '`') {
@@ -319,8 +331,9 @@ function ler(
       fecharPalavra();
       const tabs = comando[i + 2] === '-';
       i = abrirHeredoc(i + (tabs ? 3 : 2), tabs);
-    } else if (c === '&' && ((tem && /[<>]$/.test(palavra)) || (!tem && comando[i + 1] === '>'))) {
-      // `2>&1`, `>&2`, `&>arquivo`: o `&` é parte do redirecionamento.
+    } else if (c === '&' && ((tem && /^[0-9]*[<>]$/.test(palavra) && !citada && !escapada && !substituicao) || (!tem && comando[i + 1] === '>'))) {
+      // `2>&1`, `>&2`, `&>arquivo`: o `&` é parte do redirecionamento. Só depois de um `<`/`>` de verdade (sem aspas nem
+      // `\`): em `echo '>'&gh pr create`, o `&` separa comandos.
       palavra += c;
       tem = true;
     } else if (c === '|' && comando[i + 1] === '|') {
@@ -375,8 +388,8 @@ function ler(
   return { trechos: todos, fim: i };
 }
 
-function trechos(comando: string): Palavra[][] {
-  return ler(comando, 0, null).trechos;
+function trechos(comando: string, aritmetica = false): Palavra[][] {
+  return ler(comando, 0, null, 0, aritmetica).trechos;
 }
 
 /**
@@ -709,8 +722,8 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
   return false;
 }
 
-function comandoNegado(comando: string, ctx: Contexto): boolean {
-  const lista = trechos(comando);
+function comandoNegado(comando: string, ctx: Contexto, aritmetica = false): boolean {
+  const lista = trechos(comando, aritmetica);
   if (lista.some((t) => trechoNegado(t, ctx))) return true;
   // O comando de dentro de cada substituição é conferido como uma lista de comandos própria.
   const dentro = { ...ctx, viaXargs: false, troca: undefined, relaxado: false, profundidade: ctx.profundidade + 1 };
@@ -719,15 +732,12 @@ function comandoNegado(comando: string, ctx: Contexto): boolean {
     if (comandoNegado(interno, dentro)) return true;
   }
   if (ctx.relaxado || ctx.profundidade > 3) return false;
-  // Cautela: o texto depois de cada `$(` ou crase também é lido como comando (só soma negações; um corte que a
-  // leitura não consegue seguir não nega, porque a leitura de verdade já passou).
+  // Cautela: o texto depois de cada `$(` ou crase também é lido como comando (só soma negações). Um corte que a
+  // leitura não consegue seguir lança, e quem chama nega: falha fechada.
   const releitura = { ...ctx, viaXargs: false, troca: undefined, relaxado: true, profundidade: ctx.profundidade + 1 };
-  for (const m of comando.matchAll(/\$\(|`/g)) {
-    try {
-      if (comandoNegado(comando.slice(m.index + m[0].length), releitura)) return true;
-    } catch {
-      // segue: a leitura de verdade já passou
-    }
+  // Depois de `$((`, a releitura começa como conta (`1<<2` não abre heredoc).
+  for (const m of comando.matchAll(/\$\(\(?|`/g)) {
+    if (comandoNegado(comando.slice(m.index + m[0].length), releitura, m[0] === '$((')) return true;
   }
   return false;
 }
