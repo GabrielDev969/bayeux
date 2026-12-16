@@ -777,6 +777,24 @@ export class BayService {
     return { ...a, erros };
   }
 
+  /** O que o "Iniciar" sem orquestração fez de verdade: o agente começou, ou o processo está em outro passo (ou esperando). */
+  private comoComecou(tarefaId: string, codigo: string): string {
+    const a = this.processo.andamento(tarefaId);
+    const atual = a?.passoAtual ? a.processo.passos.find((p) => p.id === a.passoAtual) : undefined;
+    const estado = atual && a!.passos.find((p) => p.id === atual.id);
+    if (!a || !atual || !estado) {
+      const parou = a?.passos.find((p) => p.estado === 'falhou');
+      if (!a || !parou) return `O agente começou ${codigo}.`;
+      return `O processo de ${codigo} parou no passo ${a.processo.passos.find((p) => p.id === parou.id)?.nome ?? parou.id}: ${parou.aviso ?? 'falhou.'}`;
+    }
+    if (estado.estado === 'aguardando-usuario') {
+      if (atual.quem === 'agente' || atual.quem === 'equipe') return `O processo de ${codigo} está no passo ${atual.nome}, esperando as ferramentas das provas: ${estado.aviso ?? ''}`.trim();
+      return `O processo de ${codigo} começou no passo ${atual.nome}, que espera você${atual.acao === 'confirmar' ? ' ("Feito" no andamento)' : ''}.`;
+    }
+    if (atual.quem === 'equipe' && estado.estado === 'rodando') return `O agente começou ${codigo}.`;
+    return `O processo de ${codigo} começou no passo ${atual.nome}.`;
+  }
+
   private async executar(acao: AcaoBay): Promise<string> {
     const d = DadosAcaoBay.parse({ ...acao.dados, tipo: acao.tipo });
     const projetoId = acao.projetoId!;
@@ -796,7 +814,7 @@ export class BayService {
           modo: d.modo ?? 'aceitar-edicoes',
           ...(d.equipe ? { equipe: d.equipe } : {}),
         });
-        return r.orquestracao ? `${d.tarefa} entrou na fila da equipe ${r.orquestracao.equipe.nome}.` : `O agente começou ${d.tarefa}.`;
+        return r.orquestracao ? `${d.tarefa} entrou na fila da equipe ${r.orquestracao.equipe.nome}.` : this.comoComecou(acao.tarefaId!, d.tarefa);
       }
       case 'continuar_equipe':
         await this.orquestrador.continuar(projetoId, acao.tarefaId!);

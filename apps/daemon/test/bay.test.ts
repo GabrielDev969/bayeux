@@ -1,6 +1,6 @@
 import { ConversaBay, Orquestracao, TarefaDetalhe, type Evento } from '@bayeux/core';
 import { FakeProvider, ROTEIRO_EQUIPE, ROTEIRO_PADRAO, type Roteiros } from '@bayeux/providers';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -104,6 +104,48 @@ describe('Bay, o assistente geral (FakeProvider)', () => {
     // A próxima vez o Bay sabe o que aconteceu com a ação.
     await c.falar('o que temos para hoje?');
     expect(c.fake.resumos.at(-1)!.prompt).toMatch(/\[ação #0 iniciar_tarefa \(Iniciar T-001 em loja\): feita por clique/);
+  });
+
+  describe('iniciar_tarefa diz o que aconteceu de verdade', () => {
+    const iniciarPeloBay = async (processo: string | null, equipe = 'agente-unico') => {
+      const c = await cenario('Loja', ROTEIRO_PADRAO);
+      if (processo) {
+        await mkdir(join(c.amb.dirProjetos, 'loja', '.bayeux'), { recursive: true });
+        await writeFile(join(c.amb.dirProjetos, 'loja', '.bayeux', 'processo.yaml'), processo);
+      }
+      await c.criarTarefa('Cupom vencido sem mensagem');
+      c.fake.respostaResumo = () => `<acao tipo="iniciar_tarefa">${JSON.stringify({ projeto: c.projetoId, tarefa: 'T-001', equipe })}</acao>`;
+      const r = await c.falar('Começa a T-001');
+      expect(r.acoes[0]!.erros).toEqual([]);
+      const feita = ConversaBay.parse((await c.http.post(`${c.base}/acoes/0/confirmar`).set(c.amb.auth).expect(200)).body);
+      return feita.acoes[0]!.resultado;
+    };
+
+    it('agente único sem processo: o agente começou', async () => {
+      expect(await iniciarPeloBay(null)).toBe('O agente começou T-001.');
+    });
+
+    it('processo que começa por outro passo: diz em que passo começou e que espera você', async () => {
+      const r = await iniciarPeloBay(`nome: Confere antes
+passos:
+  - conferir: { quem: usuario, acao: confirmar, texto: "A issue segue o modelo?" }
+  - codigo: { quem: equipe }
+  - aprovacao: { quem: usuario, acao: aprovar-entrega }
+  - publicar: { quem: bayeux, acao: publicar }
+`);
+      expect(r).toBe('O processo de T-001 começou no passo conferir, que espera você ("Feito" no andamento).');
+    });
+
+    it('passo que espera as ferramentas das provas: diz que espera, e por quê', async () => {
+      const r = await iniciarPeloBay(`nome: Com prints
+passos:
+  - codigo: { quem: equipe, provas: [prints] }
+  - aprovacao: { quem: usuario, acao: aprovar-entrega }
+  - publicar: { quem: bayeux, acao: publicar }
+`);
+      expect(r).toMatch(/^O processo de T-001 está no passo codigo, esperando as ferramentas das provas: Este passo pede provas/);
+      expect(r).not.toMatch(/O agente começou/);
+    });
   });
 
   it('cancelar não roda nada; ação com tarefa inexistente é corrigida pela IA uma vez', async () => {
