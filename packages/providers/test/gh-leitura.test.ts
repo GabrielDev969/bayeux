@@ -18,7 +18,9 @@ describe('classificarGh', () => {
     ['run list', ['run', 'list']],
     ['run list por workflow (-w é --workflow)', ['run', 'list', '-w', 'ci.yml']],
     ['repo view', ['repo', 'view', 'org/app']],
-    ['search prs', ['search', 'prs', 'is:open']],
+    ['search prs com -R', ['search', 'prs', 'is:open', '-R', 'org/app']],
+    ['pr list com busca sem qualificador de repo', ['pr', 'list', '--search', 'is:draft label:bug']],
+    ['jq sem ambiente', ['pr', 'view', '3', '--json', 'title', '--jq', '.title']],
     ['api de comentários da PR', ['api', 'repos/org/app/pulls/3/comments']],
     ['api com barra inicial', ['api', '/repos/org/app/pulls']],
     ['api com -X GET, paginação e jq', ['api', '-X', 'GET', 'repos/org/app/issues', '--paginate', '--jq', '.[].title']],
@@ -30,8 +32,6 @@ describe('classificarGh', () => {
     ['api com flags de leitura', ['api', 'repos/org/app/pulls', '-i', '--silent', '--cache', '1h', '-q', '.[0]', '-t', '{{.}}']],
     ['api com placeholders', ['api', 'repos/{owner}/{repo}/pulls']],
     ['api com query string', ['api', 'repos/org/app/issues?state=all&per_page=5']],
-    ['api graphql de consulta', ['api', 'graphql', '-f', 'query=query { viewer { login } }']],
-    ['api graphql com variável', ['api', 'graphql', '-F', 'n=3', '-f', 'query=query($n: Int!) { viewer { repositories(first: $n) { totalCount } } }']],
     ['-R antes do subcomando', ['pr', '-R', 'org/app', 'view', '3']],
     ['--repo= colado', ['pr', 'view', '3', '--repo=org/app']],
     ['-R colado', ['pr', 'view', '3', '-Rorg/app']],
@@ -84,6 +84,29 @@ describe('classificarGh', () => {
     ['api graphql query de arquivo', ['api', 'graphql', '-F', 'query=@arq.graphql']],
     ['api graphql sem query', ['api', 'graphql', '-F', 'n=1']],
     ['api graphql --input', ['api', 'graphql', '--input', 'q.json']],
+    ['api graphql de consulta', ['api', 'graphql', '-f', 'query=query { viewer { login } }']],
+    ['api graphql com variável', ['api', 'graphql', '-F', 'n=3', '-f', 'query=query($n: Int!) { viewer { repositories(first: $n) { totalCount } } }']],
+    ['api /graphql', ['api', '/graphql', '-f', 'query=query { viewer { login } }']],
+    ['jq env no api', ['api', 'repos/org/app', '--jq', 'env.GH_TOKEN']],
+    ['jq $ENV no api', ['api', 'repos/org/app', '-q', '$ENV.GH_TOKEN']],
+    ['jq --jq=env', ['api', 'repos/org/app', '--jq=env']],
+    ['jq -q colado', ['api', 'repos/org/app', '-q$ENV']],
+    ['jq env no pr view', ['pr', 'view', '3', '--json', 'title', '--jq', 'env']],
+    ['jq $ENV no pr list', ['pr', 'list', '--json', 'number', '-q', '$ENV']],
+    ['jq env no run view', ['run', 'view', '9', '--json', 'jobs', '-q', '[env][0]']],
+    ['-q em curtos combinados', ['pr', 'view', '3', '--json', 'title', '-cq', 'env']],
+    ['search sem -R', ['search', 'prs', 'is:open']],
+    ['search com repo:', ['search', 'prs', 'is:open repo:outra/coisa', '-R', 'org/app']],
+    ['search com org:', ['search', 'issues', 'ORG:outra', '-R', 'org/app']],
+    ['search com user:', ['search', 'code', 'x', 'user:alguem', '-R', 'org/app']],
+    ['search com owner:', ['search', 'repos', 'owner:alguem', '-R', 'org/app']],
+    ['search com --owner', ['search', 'repos', 'x', '--owner', 'alguem', '-R', 'org/app']],
+    ['search com --owner=', ['search', 'repos', 'x', '--owner=alguem', '-R', 'org/app']],
+    ['search com dois repos', ['search', 'prs', 'x', '-R', 'org/app', '--repo', 'outra/coisa']],
+    ['pr list --search com repo:', ['pr', 'list', '--search', 'repo:outra/coisa is:open']],
+    ['issue list -S com org:', ['issue', 'list', '-S', 'org:outra']],
+    ['issue list --search= com user:', ['issue', 'list', '--search=user:alguem']],
+    ['pr list -S colado com owner:', ['pr', 'list', '-Sowner:alguem']],
     ['alias set', ['alias', 'set', 'x', 'pr merge']],
     ['auth token', ['auth', 'token']],
     ['auth login', ['auth', 'login']],
@@ -125,14 +148,31 @@ describe('classificarGh', () => {
     [['api', 'repos/org/app/pulls'], 'org/app'],
     [['api', '/repos/org/app'], 'org/app'],
     [['api', 'repos/{owner}/{repo}/pulls'], null],
-    [['api', 'graphql', '-f', 'query=query { viewer { login } }'], null],
     [['repo', 'view', 'org/app'], 'org/app'],
     [['repo', 'view', 'https://github.com/org/app'], 'org/app'],
     [['repo', 'view'], null],
     [['issue', 'view', 'https://github.com/org/app/issues/5'], 'org/app'],
     [['search', 'prs', 'is:open', '--repo', 'org/app'], 'org/app'],
+    [['search', 'issues', 'bug', '-R', 'org/app'], 'org/app'],
   ])('repositório de %j é %s', (argv, repo) => {
     expect(classificarGh(argv)).toEqual({ leitura: true, repo });
+  });
+
+  it.each<[string[], string]>([
+    [['api', '-X', 'POST', 'repos/org/app/issues'], 'só faz GET'],
+    [['api', 'repos/org/app/issues', '-f', 'title=x'], 'viram POST'],
+    [['api', '-X', 'GET', 'repos/org/app/issues', '-F', 'q=@/etc/passwd'], 'não lê arquivos'],
+    [['api', 'repos/org/app', '--jq', 'env.GH_TOKEN'], 'não lê o ambiente'],
+    [['pr', 'list', '--json', 'number', '-q', '$ENV'], 'não lê o ambiente'],
+    [['api', 'graphql', '-f', 'query=query { viewer { login } }'], 'gh api repos/{dono}/{repo}/... para ler'],
+    [['search', 'prs', 'is:open'], 'exatamente um -R'],
+    [['search', 'prs', 'repo:outra/coisa', '-R', 'org/app'], 'use -R dono/repo'],
+    [['pr', 'view', '3', '-cR', 'outra/coisa'], 'combinadas com -R'],
+    [['pr', 'create'], 'não é de leitura'],
+  ])('recusa %j pelo motivo certo', (argv, trecho) => {
+    const resultado = classificarGh(argv);
+    expect(resultado.leitura).toBe(false);
+    if (!resultado.leitura) expect(resultado.motivo).toContain(trecho);
   });
 
   it('a mensagem aponta as ferramentas do Bayeux', () => {

@@ -57,12 +57,37 @@ const nomeValido = (n: string): boolean => NOME.test(n) && n !== '.' && n !== '.
 
 const recusa = (motivo: string): ResultadoGh => ({ leitura: false, motivo });
 
+const MSG_QUALIFICADOR = 'Os qualificadores repo:, org:, user: e owner: e a flag --owner não são aceitos: use -R dono/repo.';
+const temQualificador = (valor: string): boolean => /\b(?:repo|org|user|owner):/i.test(valor);
+
+/**
+ * Valores de uma flag com valor em todas as formas (`-q x`, `--jq x`, `--jq=x`, `-qx`, `-q=x`). Pega a mais
+ * (um valor que só parece a flag também conta), nunca a menos. `null` se a letra vier em flags curtas combinadas
+ * (`-cq`), que não dá para separar sem saber quais são booleanas.
+ */
+function valoresDaFlag(args: string[], letra: string, longa: string): string[] | null {
+  const curta = `-${letra}`;
+  const valores: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === curta || a === longa) valores.push(args[i + 1] ?? '');
+    else if (a.startsWith(`${longa}=`)) valores.push(a.slice(longa.length + 1));
+    else if (a.startsWith(curta)) valores.push(a.slice(2).replace(/^=/, ''));
+    else if (/^-[^-]/.test(a) && a.includes(letra)) return null;
+  }
+  return valores;
+}
+
 export function classificarGh(argv: string[]): ResultadoGh {
   const [grupo, ...resto] = argv;
   if (grupo === undefined) return recusa('Comando vazio.');
   if (argv.some((a) => a === '--hostname' || a.startsWith('--hostname='))) {
     return recusa('O gh do agente só fala com o github.com.');
   }
+  // O jq do gh (gojq) lê o ambiente do processo por `env` e `$ENV`: vale para todo comando com -q/--jq.
+  const jq = valoresDaFlag(resto, 'q', '--jq');
+  if (jq === null) return recusa('Flags curtas combinadas com -q não são aceitas.');
+  if (jq.some((e) => /\benv\b|\$ENV/.test(e))) return recusa('O jq do agente não lê o ambiente (env, $ENV).');
   if (grupo === 'api') return classificarApi(resto);
   const subcomandos = LEITURAS[grupo];
   if (!subcomandos) return recusa(`"gh ${grupo}" não é de leitura.`);
@@ -137,6 +162,18 @@ function classificarComando(grupo: string, subcomandos: ReadonlySet<string>, res
   }
 
   if (sub === undefined) return recusa(`"gh ${grupo}" sem subcomando.`);
+
+  // A busca não fica no repositório da tarefa sozinha: exige um -R e recusa qualificadores que apontem outro.
+  if (grupo === 'search') {
+    if (posicionais.some((a) => a === '--owner' || a.startsWith('--owner='))) return recusa(MSG_QUALIFICADOR);
+    if (posicionais.some(temQualificador)) return recusa(MSG_QUALIFICADOR);
+    if (repos.size !== 1) return recusa('"gh search" precisa de exatamente um -R dono/repo.');
+  }
+  if ((grupo === 'pr' || grupo === 'issue') && sub === 'list') {
+    const busca = valoresDaFlag(resto, 'S', '--search');
+    if (busca === null) return recusa('Flags curtas combinadas com -S não são aceitas.');
+    if (busca.some(temQualificador)) return recusa(MSG_QUALIFICADOR);
+  }
 
   if (grupo === 'repo') {
     const r = repoDoRepoView(posicionais);
@@ -213,6 +250,10 @@ function classificarApi(resto: string[]): ResultadoGh {
   }
 
   if (posicionais.length !== 1) return recusa('"gh api" precisa de um caminho só.');
+  // O GraphQL alcança qualquer repositório numa query só: não dá para limitar ao da tarefa.
+  if (posicionais[0] === 'graphql') {
+    return recusa('"gh api graphql" não é aceito: não dá para limitar a um repositório. Use gh api repos/{dono}/{repo}/... para ler.');
+  }
   for (const c of campos) {
     const eq = c.valor.indexOf('=');
     if (eq <= 0) return recusa(`Campo inválido: ${c.valor}.`);
@@ -220,18 +261,9 @@ function classificarApi(resto: string[]): ResultadoGh {
   }
 
   const endpoint = posicionais[0] as string;
-  if (endpoint === 'graphql') return classificarGraphql(metodos, campos.map((c) => c.valor));
-
   if (metodos.some((m) => m.toUpperCase() !== 'GET')) return recusa('O gh do agente só faz GET.');
   if (metodos.length === 0 && campos.length > 0) return recusa('Campos sem -X GET viram POST. Use -X GET para ler.');
   return repoDoCaminho(endpoint);
-}
-
-function classificarGraphql(metodos: string[], campos: string[]): ResultadoGh {
-  if (metodos.length > 0) return recusa('"gh api graphql" não aceita -X.');
-  if (!campos.some((c) => c.startsWith('query='))) return recusa('"gh api graphql" precisa de query= literal.');
-  if (campos.some((c) => /\bmutation\b/i.test(c))) return recusa('Mutation no GraphQL muda o GitHub.');
-  return { leitura: true, repo: null };
 }
 
 /** Só `repos/{dono}/{repo}/...` (com ou sem barra inicial); `{owner}/{repo}` literais = o repositório do cwd. */
@@ -242,7 +274,7 @@ function repoDoCaminho(endpoint: string): ResultadoGh {
   if (segmentos.some((s) => s === '' || s === '.' || s === '..')) return recusa(`Caminho não aceito no "gh api": ${endpoint}.`);
   const [raiz, dono, nome, ...depois] = segmentos;
   if (raiz !== 'repos' || dono === undefined || nome === undefined) {
-    return recusa('O "gh api" do agente só lê caminhos repos/{dono}/{repo}/... e graphql.');
+    return recusa('O "gh api" do agente só lê caminhos repos/{dono}/{repo}/....');
   }
   if (depois.some((s) => /[{}]/.test(s))) return recusa(`Caminho não aceito no "gh api": ${endpoint}.`);
   if (dono === '{owner}' && nome === '{repo}') return { leitura: true, repo: null };
