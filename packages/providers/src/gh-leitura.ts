@@ -18,7 +18,6 @@ const LEITURAS: Readonly<Record<string, ReadonlySet<string>>> = {
   issue: new Set(['view', 'list', 'status']),
   run: new Set(['view', 'list']),
   repo: new Set(['view']),
-  search: new Set(['prs', 'issues', 'repos', 'code', 'commits']),
 };
 
 /** Flags do `gh repo view` que levam valor: o posicional dele é o repositório e precisa ser achado sem ambiguidade. */
@@ -57,8 +56,8 @@ const nomeValido = (n: string): boolean => NOME.test(n) && n !== '.' && n !== '.
 
 const recusa = (motivo: string): ResultadoGh => ({ leitura: false, motivo });
 
-const MSG_QUALIFICADOR = 'Os qualificadores repo:, org:, user: e owner: e a flag --owner não são aceitos: use -R dono/repo.';
-const temQualificador = (valor: string): boolean => /\b(?:repo|org|user|owner):/i.test(valor);
+const MSG_SEM_BUSCA =
+  'Busca em texto livre não é aceita: ela sai do repositório da tarefa. Use gh pr list ou gh issue list com --state, --label, --author e -R dono/repo.';
 
 /**
  * Valores de uma flag com valor em todas as formas (`-q x`, `--jq x`, `--jq=x`, `-qx`, `-q=x`). Pega a mais
@@ -89,6 +88,8 @@ export function classificarGh(argv: string[]): ResultadoGh {
   if (jq === null) return recusa('Flags curtas combinadas com -q não são aceitas.');
   if (jq.some((e) => /\benv\b|\$ENV/.test(e))) return recusa('O jq do agente não lê o ambiente (env, $ENV).');
   if (grupo === 'api') return classificarApi(resto);
+  // O texto da busca tem operadores e qualificadores (repo:, org:, OR, parênteses...) que escapam do -R.
+  if (grupo === 'search') return recusa(MSG_SEM_BUSCA);
   const subcomandos = LEITURAS[grupo];
   if (!subcomandos) return recusa(`"gh ${grupo}" não é de leitura.`);
   return classificarComando(grupo, subcomandos, resto);
@@ -163,16 +164,16 @@ function classificarComando(grupo: string, subcomandos: ReadonlySet<string>, res
 
   if (sub === undefined) return recusa(`"gh ${grupo}" sem subcomando.`);
 
-  // A busca não fica no repositório da tarefa sozinha: exige um -R e recusa qualificadores que apontem outro.
-  if (grupo === 'search') {
-    if (posicionais.some((a) => a === '--owner' || a.startsWith('--owner='))) return recusa(MSG_QUALIFICADOR);
-    if (posicionais.some(temQualificador)) return recusa(MSG_QUALIFICADOR);
-    if (repos.size !== 1) return recusa('"gh search" precisa de exatamente um -R dono/repo.');
-  }
-  if ((grupo === 'pr' || grupo === 'issue') && sub === 'list') {
+  // `-S/--search` de pr e issue é a mesma busca em texto livre do `gh search`.
+  if (grupo === 'pr' || grupo === 'issue') {
     const busca = valoresDaFlag(resto, 'S', '--search');
-    if (busca === null) return recusa('Flags curtas combinadas com -S não são aceitas.');
-    if (busca.some(temQualificador)) return recusa(MSG_QUALIFICADOR);
+    if (busca === null || busca.length > 0) return recusa(MSG_SEM_BUSCA);
+  }
+  // `pr checks --watch` prende o intermediário até o timeout.
+  if (grupo === 'pr' && sub === 'checks') {
+    const intervalo = valoresDaFlag(resto, 'i', '--interval');
+    const vigia = posicionais.some((a) => a === '--watch' || a.startsWith('--watch='));
+    if (vigia || intervalo === null || intervalo.length > 0) return recusa('"gh pr checks" sem --watch: rode de novo para ver o estado.');
   }
 
   if (grupo === 'repo') {
