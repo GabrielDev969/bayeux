@@ -30,22 +30,15 @@ const COR: Record<EstadoPasso, string> = {
   pulado: 'text-texto-2',
 };
 
-export interface RevisaoRetida {
-  passo: string;
-  numero: number;
-}
-
 interface PropsLista {
   andamento: Andamento;
-  /** Revisão no PR que não acordou o passo (de fora ou com trecho suspeito): o usuário lê na aba do PR. */
-  retida: RevisaoRetida | null;
   ocupado: boolean;
   aoAgir: (passo: string, acao: AcaoDoPassoNaTela) => void;
   aoAbrirPr: () => void;
 }
 
 /** Passos da tarefa e o estado de cada um, com as ações (Continuar, Pular, Feito). Só desenha: os dados vêm do andamento. */
-export function ListaAndamento({ andamento, retida, ocupado, aoAgir, aoAbrirPr }: PropsLista) {
+export function ListaAndamento({ andamento, ocupado, aoAgir, aoAbrirPr }: PropsLista) {
   return (
     <section aria-label="Andamento do processo" className="flex flex-col gap-1.5 border-b border-borda px-4 py-2">
       <h2 className="text-[11px] font-medium tracking-wide text-texto-2 uppercase">
@@ -77,12 +70,19 @@ export function ListaAndamento({ andamento, retida, ocupado, aoAgir, aoAbrirPr }
               {passo.quem === 'usuario' && passo.acao === 'confirmar' && e === 'aguardando-usuario' && passo.texto && (
                 <span className="pl-5 text-[12px] text-texto">{passo.texto}</span>
               )}
-              {retida && retida.passo === passo.id && (
-                <span className="flex flex-wrap items-center gap-2 pl-5 text-[12px] text-texto">
-                  Revisão retida: de fora ou suspeita
-                  <Botao tamanho="pequeno" variante="secundaria" onClick={aoAbrirPr}>
-                    Ver no PR
-                  </Botao>
+              {estado?.retida && (
+                <span className="flex flex-col gap-0.5 pl-5 text-[12px] text-texto">
+                  <span className="flex flex-wrap items-center gap-2">
+                    Revisão retida: de fora ou suspeita (PR #{estado.retida.numero})
+                    <Botao tamanho="pequeno" variante="secundaria" onClick={aoAbrirPr}>
+                      Ver no PR
+                    </Botao>
+                  </span>
+                  {estado.retida.itens.map((i) => (
+                    <span key={`${i.tipo}:${i.id}`} className="text-texto-2">
+                      @{i.autor}: {i.motivo}
+                    </span>
+                  ))}
                 </span>
               )}
             </li>
@@ -97,7 +97,6 @@ export function ListaAndamento({ andamento, retida, ocupado, aoAgir, aoAbrirPr }
 export function AndamentoProcesso({ projetoId, tarefaId, aoAbrirPr }: { projetoId: string; tarefaId: string; aoAbrirPr: () => void }) {
   const { cliente, ouvirEventos } = useApp();
   const [andamento, setAndamento] = useState<Andamento | null>(null);
-  const [retida, setRetida] = useState<RevisaoRetida | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
 
@@ -119,12 +118,11 @@ export function AndamentoProcesso({ projetoId, tarefaId, aoAbrirPr }: { projetoI
       ouvirEventos((e) => {
         if (e.tipo === 'tarefa.processo' && e.tarefaId === tarefaId) {
           setAndamento(e.andamento);
-          // O passo seguiu: a revisão que estava retida deixa de ser pendência dele.
-          setRetida((r) => (r && !['esperando-gatilho', 'aguardando-usuario', 'pendente'].includes(e.andamento.passos.find((p) => p.id === r.passo)?.estado ?? 'pendente') ? null : r));
         }
-        if (e.tipo === 'processo.revisao-retida' && e.tarefaId === tarefaId) setRetida({ passo: e.passo, numero: e.numero });
+        // O resumo da revisão retida vem no andamento (sobrevive a recarregar); o evento só pede a leitura de novo.
+        if (e.tipo === 'processo.revisao-retida' && e.tarefaId === tarefaId) void carregar();
       }),
-    [ouvirEventos, tarefaId],
+    [ouvirEventos, tarefaId, carregar],
   );
 
   async function agir(passo: string, acao: AcaoDoPassoNaTela) {
@@ -144,7 +142,7 @@ export function AndamentoProcesso({ projetoId, tarefaId, aoAbrirPr }: { projetoI
   if (!andamento) return null;
   return (
     <>
-      <ListaAndamento andamento={andamento} retida={retida} ocupado={ocupado} aoAgir={(p, a) => void agir(p, a)} aoAbrirPr={aoAbrirPr} />
+      <ListaAndamento andamento={andamento} ocupado={ocupado} aoAgir={(p, a) => void agir(p, a)} aoAbrirPr={aoAbrirPr} />
       {erro && (
         <div className="px-4 pt-2">
           <Aviso>{erro}</Aviso>

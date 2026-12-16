@@ -88,20 +88,21 @@ const andamento = (estado: AndamentoProcesso['passos'][number]['estado'], extra:
 
 describe('AndamentoProcesso', () => {
   it('mostra o estado de cada passo', () => {
-    const html = renderToStaticMarkup(<ListaAndamento andamento={andamento('esperando-gatilho')} retida={null} ocupado={false} aoAgir={() => undefined} aoAbrirPr={() => undefined} />);
+    const html = renderToStaticMarkup(<ListaAndamento andamento={andamento('esperando-gatilho')} ocupado={false} aoAgir={() => undefined} aoAbrirPr={() => undefined} />);
     expect(html).toContain('Esperando revisão no PR');
     expect(html).toContain('Pendente');
-    const rodando = renderToStaticMarkup(<ListaAndamento andamento={andamento('rodando')} retida={null} ocupado={false} aoAgir={() => undefined} aoAbrirPr={() => undefined} />);
+    const rodando = renderToStaticMarkup(<ListaAndamento andamento={andamento('rodando')} ocupado={false} aoAgir={() => undefined} aoAbrirPr={() => undefined} />);
     expect(rodando).toContain('Rodando');
   });
 
-  it('revisão retida leva à aba do PR', () => {
+  it('revisão retida vem do andamento (sobrevive a recarregar) e leva à aba do PR', () => {
     const abrir = vi.fn();
     const arvore = (
       ListaAndamento as unknown as (p: Parameters<typeof ListaAndamento>[0]) => ReactNode
-    )({ andamento: andamento('esperando-gatilho'), retida: { passo: 'codigo', numero: 7 }, ocupado: false, aoAgir: () => undefined, aoAbrirPr: abrir });
+    )({ andamento: andamento('esperando-gatilho', { retida: { numero: 7, itens: [{ id: 921, tipo: 'revisao', autor: 'estranho', motivo: 'não é do repositório' }] } }), ocupado: false, aoAgir: () => undefined, aoAbrirPr: abrir });
     const html = renderToStaticMarkup(arvore);
     expect(html).toContain('Revisão retida: de fora ou suspeita');
+    expect(html).toContain('@estranho: não é do repositório');
     achar(arvore, 'Ver no PR')!.props.onClick!();
     expect(abrir).toHaveBeenCalledOnce();
   });
@@ -121,7 +122,7 @@ describe('AndamentoProcesso', () => {
     const p: Processo = { ...PROCESSO_PADRAO, passos: [{ id: 'conferir', nome: 'Conferir', quem: 'usuario', acao: 'confirmar', texto: 'Abra o app.', campos: [], provas: [] }, PROCESSO_PADRAO.passos[2]!] };
     const a: AndamentoProcesso = { processo: p, padrao: false, passoAtual: 'conferir', passos: [{ id: 'conferir', estado: 'aguardando-usuario', rodadas: 1, iniciadoEm: null, terminadoEm: null, aviso: null }, { id: 'publicar', estado: 'pendente', rodadas: 0, iniciadoEm: null, terminadoEm: null, aviso: null }] };
     const aoAgir = vi.fn();
-    const arvore = (ListaAndamento as unknown as (p: Parameters<typeof ListaAndamento>[0]) => ReactNode)({ andamento: a, retida: null, ocupado: false, aoAgir, aoAbrirPr: () => undefined });
+    const arvore = (ListaAndamento as unknown as (p: Parameters<typeof ListaAndamento>[0]) => ReactNode)({ andamento: a, ocupado: false, aoAgir, aoAbrirPr: () => undefined });
     expect(renderToStaticMarkup(arvore)).toContain('Feito');
     achar(arvore, 'Feito')!.props.onClick!();
     expect(aoAgir).toHaveBeenCalledWith('conferir', 'feito');

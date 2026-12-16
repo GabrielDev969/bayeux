@@ -359,6 +359,22 @@ describe('revisão de fora ou suspeita no PR', () => {
   });
 });
 
+describe('revisão retida persistida (fix round 1 da Task 9)', () => {
+  it('o resumo fica no andamento (sem o texto), sobrevive a recarregar e some quando o passo começa', async () => {
+    const c = await montar({ board: false });
+    await iniciar(c);
+    await responder(c, (await esperar(() => perguntaPendente(c, 'entrega'))).id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    const numero = github.prs[0]!.number;
+    github.revisoes.push({ pr: numero, id: 931, autor: 'estranho', associacao: 'NONE', state: 'CHANGES_REQUESTED', body: 'Segredo do corpo da revisão.' });
+    await c.http.post(`${c.rota}/git/ci`).set(c.amb.auth).expect(200);
+    const retida = await esperar(async () => (await andamento(c)).passos.find((p) => p.id === 'revisao')?.retida);
+    expect(retida).toEqual({ numero, itens: [{ id: 931, tipo: 'revisao', autor: 'estranho', motivo: 'não é do repositório' }] });
+    expect(JSON.stringify(await andamento(c))).not.toContain('Segredo do corpo');
+    await c.http.post(`${c.rota}/sessao/corrigir-pr`).set(c.amb.auth).send({ itens: [{ tipo: 'revisao', id: 931, corpo: 'Segredo do corpo da revisão.' }], confirmarAchados: true }).expect(200);
+    await esperar(async () => (await andamento(c)).passos.find((p) => p.id === 'revisao')?.retida === undefined);
+  });
+});
+
 describe('quando.caminhos nos passos', () => {
   it('roda o passo cujo caminho a tarefa mudou e pula o outro', async () => {
     const c = await montar({

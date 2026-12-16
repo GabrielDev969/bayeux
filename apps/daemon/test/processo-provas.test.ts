@@ -9,6 +9,7 @@ import { BANCO, type Banco } from '../src/banco/banco';
 import { projetos } from '../src/banco/schema';
 import { lerProva, validarProvas } from '../src/agentes/entrega';
 import { cortarUtf8, ferramentasQueFaltam } from '../src/processo/provas';
+import { ExecucaoService } from '../src/processo/execucao.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 
 /** Provas por passo e conferência das ferramentas (v0.14, Task 7). */
@@ -179,6 +180,20 @@ describe('passo com provas e sem a ferramenta', () => {
     await iniciar(c);
     await esperar(() => perguntaEntrega(c));
     expect((await andamento(c)).passos.find((p) => p.id === 'gravar')!.aviso).toBeNull();
+  });
+});
+
+describe('pular o passo que espera as ferramentas', () => {
+  it('limpa a espera guardada (a revisão retida do passo) e marca o passo como pulado', async () => {
+    const c = await montar('video');
+    await iniciar(c);
+    await esperar(async () => (await andamento(c)).passos.find((p) => p.id === 'gravar')!.estado === 'aguardando-usuario');
+    const guardadas = (c.amb.app.get(ExecucaoService) as unknown as { revisoesRetidas: Map<string, string> }).revisoesRetidas;
+    guardadas.set(`${c.tarefaId}:gravar`, 'revisão guardada');
+    // O passo seguinte (aprovar-entrega) pode recusar por não haver entrega; o que importa aqui é o estado do passo pulado.
+    await c.http.post(`${c.rota}/processo/passos/gravar/pular`).set(c.amb.auth);
+    expect(guardadas.has(`${c.tarefaId}:gravar`)).toBe(false);
+    expect((await andamento(c)).passos.find((p) => p.id === 'gravar')).toMatchObject({ estado: 'pulado', aviso: 'Pulado por você.' });
   });
 });
 

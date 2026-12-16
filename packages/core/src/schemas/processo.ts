@@ -269,6 +269,12 @@ export type ProcessoDoProjeto = z.infer<typeof ProcessoDoProjeto>;
 export const EstadoPasso = z.enum(['pendente', 'esperando-gatilho', 'rodando', 'aguardando-usuario', 'concluido', 'falhou', 'pulado']);
 export type EstadoPasso = z.infer<typeof EstadoPasso>;
 
+export const RevisaoRetida = z.object({
+  numero: z.number().int(),
+  itens: z.array(z.object({ id: z.number().int(), tipo: z.enum(['revisao', 'conversa', 'linha']), autor: z.string(), motivo: z.string() })),
+});
+export type RevisaoRetida = z.infer<typeof RevisaoRetida>;
+
 export const AndamentoProcesso = z.object({
   /** Cópia congelada quando a tarefa começou. */
   processo: Processo,
@@ -283,6 +289,8 @@ export const AndamentoProcesso = z.object({
       iniciadoEm: z.string().nullable(),
       terminadoEm: z.string().nullable(),
       aviso: z.string().nullable(),
+      /** Revisão no PR que não acordou o passo (de fora ou suspeita): só quem, o quê e por quê, nunca o texto dela. */
+      retida: RevisaoRetida.optional(),
     }),
   ),
 });

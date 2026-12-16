@@ -319,7 +319,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
   private iniciarPasso(tarefaId: string, passoId: string, estado: 'rodando' | 'aguardando-usuario'): void {
     const a = this.processo.andamento(tarefaId)!;
     const atual = this.estadoDe(a, passoId);
-    this.processo.marcar(tarefaId, passoId, { estado, rodadas: atual.rodadas + 1, iniciadoEm: new Date().toISOString(), terminadoEm: null, aviso: null });
+    this.processo.marcar(tarefaId, passoId, { estado, rodadas: atual.rodadas + 1, iniciadoEm: new Date().toISOString(), terminadoEm: null, aviso: null, retida: undefined });
     const passo = this.passoDe(a, passoId);
     if (passo.coluna) this.porNaColuna(tarefaId, passo, passo.coluna);
   }
@@ -364,7 +364,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
     // Só o passo da vez termina (o fim da equipe pode chegar depois de o usuário já ter aprovado).
     if (!ESTADOS_NA_VEZ.includes(this.estadoDe(a, passoId).estado)) return;
     // Sem aviso novo, fica o desta rodada (ex.: a coluna que não existe no quadro).
-    this.processo.marcar(tarefaId, passoId, { estado: resultado, terminadoEm: new Date().toISOString(), aviso: aviso ?? this.estadoDe(a, passoId).aviso });
+    this.processo.marcar(tarefaId, passoId, { estado: resultado, terminadoEm: new Date().toISOString(), aviso: aviso ?? this.estadoDe(a, passoId).aviso, retida: undefined });
     if (resultado === 'falhou') return;
     const passo = this.passoDe(a, passoId);
     if (passo.colunaAoTerminar) this.porNaColuna(tarefaId, passo, passo.colunaAoTerminar);
@@ -534,7 +534,9 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
       throw new ConflictException({ mensagem: 'Este passo não pode ser pulado agora.' });
     }
     if (passo.quem === 'usuario') this.sessoes.fecharConfirmacao(projetoId, tarefaId, passoId, 'Pulado');
-    this.processo.marcar(tarefaId, passoId, { estado: 'pulado', terminadoEm: new Date().toISOString(), aviso: 'Pulado por você.' });
+    // Pulou um passo que esperava as ferramentas das provas: a revisão guardada para ele não vale mais.
+    this.revisoesRetidas.delete(`${tarefaId}:${passoId}`);
+    this.processo.marcar(tarefaId, passoId, { estado: 'pulado', terminadoEm: new Date().toISOString(), aviso: 'Pulado por você.', retida: undefined });
     this.tarefas.anotarNoHistorico(projetoId, tarefaId, 'sistema', `Você pulou o passo ${passo.nome}.`);
     await this.seguir(tarefaId, a.processo.passos.indexOf(passo));
   }
@@ -546,7 +548,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
       throw new ConflictException({ mensagem: 'Este passo não falhou: não há o que continuar.' });
     }
     if (passo.acao === 'publicar') {
-      await this.tentarDeNovo(this.tarefas.obter(projetoId, tarefaId).tarefa);
+      await this.tentarDeNovo(this.tarefas.obter(projetoId, tarefaId).tarefa, passoId);
       return;
     }
     await this.comecarPasso(tarefaId, passo);
@@ -836,6 +838,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
   private async levarAoGatilho(tarefaId: string, passo: PassoProcesso, texto: string): Promise<void> {
     const a = this.processo.andamento(tarefaId)!;
     if (this.estadoDe(a, passo.id).estado === 'rodando') {
+      this.processo.marcar(tarefaId, passo.id, { retida: undefined });
       const sessaoId = this.sessoes.sessaoDoPasso(tarefaId, passo.id);
       if (sessaoId) await this.sessoes.lembrar(sessaoId, texto);
       return;
@@ -876,6 +879,7 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
           'erro',
         );
       }
+      this.processo.marcar(e.tarefaId, passo.id, { retida: { numero: e.numero, itens } });
       this.eventos.emitir({ tipo: 'processo.revisao-retida', projetoId, tarefaId: e.tarefaId, passo: passo.id, numero: e.numero, itens });
     }
     if (!confiaveis.length) return;
@@ -984,10 +988,10 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
    * ligada, só com a aprovação ainda valendo). O passo `publicar` que falhou roda de novo e termina concluído ou
    * falhou; sem passo que falhou, só publica.
    */
-  async tentarDeNovo(tarefa: Tarefa): Promise<GitTarefa[]> {
+  async tentarDeNovo(tarefa: Tarefa, passoId?: string): Promise<GitTarefa[]> {
     const a = this.processo.andamento(tarefa.id);
     const publicacoes = a ? a.processo.passos.filter((p) => p.acao === 'publicar') : [];
-    const falhou = a ? [...publicacoes].reverse().find((p) => this.estadoDe(a, p.id).estado === 'falhou') : undefined;
+    const falhou = a ? (passoId ? publicacoes.find((p) => p.id === passoId) : [...publicacoes].reverse().find((p) => this.estadoDe(a, p.id).estado === 'falhou')) : undefined;
     const passo = falhou ?? [...publicacoes].reverse().find((p) => a && this.estadoDe(a, p.id).estado !== 'pendente') ?? publicacoes[0] ?? null;
     if (falhou) this.iniciarPasso(tarefa.id, falhou.id, 'rodando');
     let gits: GitTarefa[];
