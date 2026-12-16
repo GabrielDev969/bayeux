@@ -85,6 +85,14 @@ describe('detectarStack', () => {
     expect(stack).toEqual({ node: '22', next: '15', react: '19', nestjs: '11', stripe: '17', typescript: '5' });
   });
 
+  it('reconhece React Router + Vite', () => {
+    expect(detectarStack({ dependencies: { 'react-router': '^7.1.0' }, devDependencies: { vite: '6.0.1' } })).toEqual({
+      'react-router': '7',
+      vite: '6',
+    });
+    expect(detectarStack({ dependencies: { 'react-router-dom': '6.28.0' } })).toEqual({ 'react-router': '6' });
+  });
+
   it('ignora dependências de workspace, git e entradas inválidas', () => {
     expect(detectarStack({ dependencies: { next: 'workspace:*', react: 'github:fb/react' } })).toEqual({});
     expect(detectarStack(null)).toEqual({});

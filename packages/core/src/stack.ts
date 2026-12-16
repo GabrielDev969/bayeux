@@ -20,6 +20,8 @@ const CONHECIDAS: Record<string, string> = {
   stripe: 'stripe',
   tailwindcss: 'tailwind',
   vite: 'vite',
+  'react-router': 'react-router',
+  'react-router-dom': 'react-router',
 };
 
 interface PackageJsonParcial {
