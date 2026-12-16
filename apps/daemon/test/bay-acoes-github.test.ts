@@ -285,6 +285,14 @@ describe('Bay liga o board', () => {
     expect((await quadros()).some((q) => q.tipo === 'github')).toBe(false);
   });
 
+  it('GitHub desconectado: o erro manda conectar e oferece abrir as Configurações', async () => {
+    await http.delete('/github').set(amb.auth).expect(200);
+    responder('ligar_board', { link: LINK });
+    const { falar } = await conversar();
+    const r = await falar('liga o board do painel');
+    expect(r.acoes[0]!.erros.join(' ')).toMatch(/Conecte o GitHub.*Posso abrir as Configurações para você conectar\./);
+  });
+
   it('board já ligado: o cartão nasce com erro', async () => {
     await ligar();
     responder('ligar_board', { link: LINK });

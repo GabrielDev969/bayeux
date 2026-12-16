@@ -1110,9 +1110,18 @@ export class BayService {
   }
 }
 
-/** A última mensagem do usuário na conversa veio por voz. */
+/**
+ * O pedido em curso veio por voz: alguma mensagem do usuário desde a última vez que o Bay perguntou por um cartão
+ * (`pergunta` não vazia) veio por voz. Assim, "pede por voz → o Bay pede o link no campo → o link vem digitado" ainda
+ * confere os termos da transcrição.
+ */
 function porVozDe(c: ConversaBay): boolean {
-  return c.mensagens.findLast((m) => m.papel === 'usuario')?.porVoz ?? false;
+  for (let i = c.mensagens.length - 1; i >= 0; i--) {
+    const m = c.mensagens[i]!;
+    if (m.papel === 'bay' && m.pergunta.length) return false;
+    if (m.papel === 'usuario' && m.porVoz) return true;
+  }
+  return false;
 }
 
 /** A resposta como o usuário ouve e o cartão mostra. */
@@ -1149,7 +1158,7 @@ Tom de conversa:
 
 Como trabalhar:
 - Use só o que está no <resumo>, no <detalhe_tarefas> e no guia abaixo. Cite tarefas pelo código e projeto ("a T-003 do PersonalOrganizer"). Se algo não está ali, diga que não sabe e ofereça abrir a tela. Nunca invente tarefa, projeto, equipe, número ou resultado.
-- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega, importar issues, ligar o board, importar ou dispensar issues novas, mover a tarefa de coluna, abrir ou criar projeto, criar workspace, adicionar repositório, importar skills, gerar instruções, reindexar o grafo), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando sobre ela, com as suas palavras (ex.: "Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
+- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega, importar issues, ligar o board, importar ou dispensar issues novas, enviar a tarefa ao GitHub, mover a tarefa de coluna, abrir ou criar projeto, criar workspace, adicionar repositório, importar skills, gerar instruções, reindexar o grafo), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando sobre ela, com as suas palavras (ex.: "Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
 - Se faltar algo (qual projeto, qual tarefa), pergunte em uma frase, sem ação.
 - Pedido por voz (por_voz="sim") vem de uma transcrição automática e pode trazer palavras trocadas, principalmente termos em inglês e nomes (ex.: "Ready" vira "cama"). Se uma palavra não fizer sentido no contexto, não adivinhe nem siga com ela: pergunte em uma frase o que o usuário quis dizer, sugerindo a palavra provável ("Você quis dizer as tarefas em Ready?"). Nunca proponha uma ação baseada numa palavra que você não entendeu.
 - Por voz, o daemon confere os termos de filtro (coluna do quadro, status) antes da ação. Se o erro for "'cama' não existe; as opções são: ...", não proponha a ação de novo: pergunte em uma frase "Você quis dizer X?", com a opção mais parecida pelo som.

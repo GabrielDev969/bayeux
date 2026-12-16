@@ -12,7 +12,7 @@ export function normalizarFala(texto: string): string {
     .trim();
 }
 
-const SIM = /\b(sim|pode|podes|confirma|confirmo|confirmado|cria|crie|manda|mande|isso|beleza|blz|ok|okay|faz|faca|vai|bora|inicia|inicie|comeca|comece|continua|continue|pausa|pause|interrompe|grava|grave|responde|criar|importar|enviar|iniciar|comecar|mover|gravar|mandar|confirmar|claro|fechado|perfeito|certo|positivo|exato|demorou)\b/;
+const SIM = /\b(sim|pode|podes|confirma|confirmo|confirmado|cria|crie|manda|mande|isso|beleza|blz|ok|okay|faz|faca|vai|bora|inicia|inicie|comeca|comece|continua|continue|pausa|pause|interrompe|grava|grave|responde|importa|move|liga|dispensa|clona|abre|gera|reindexa|adiciona|criar|importar|enviar|iniciar|comecar|mover|gravar|mandar|confirmar|ligar|dispensar|clonar|abrir|gerar|reindexar|adicionar|claro|fechado|perfeito|certo|positivo|exato|demorou)\b/;
 const NAO = /\b(nao|espera|espere|calma|perai|pera|cancela|cancele|muda|mude|arruma|arrume|troca|troque|corrige|corrija|ajusta|ajuste|antes|mas|porem|so que|errado|nunca|negativo|parar|pare|depois|amanha|mais tarde)\b/;
 const MAX_PALAVRAS = 12;
 /**

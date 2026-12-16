@@ -138,8 +138,7 @@ async function validarImportar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'importar
     // Sem board, só o repositório sem remoto do GitHub pede o link do board; o resto (GitHub desconectado,
     // limite, falha do GitHub) é o erro dele, com a tela que resolve.
     if (semBoard && msg === SEM_REMOTO_GITHUB) return { ...a, erros: [`${FALTA_LINK_DO_BOARD} (${msg})`] };
-    if (msg.startsWith('Conecte o GitHub')) return { ...a, erros: [`${msg} Posso abrir as Configurações para você conectar.`] };
-    return { ...a, erros: [msg] };
+    return { ...a, erros: [comOfertaDeConectar(msg)] };
   }
   // Trecho suspeito de prompt injection: fica fora do cartão; só a tela de importar confirma (D-019).
   const suspeitas = previa.issues.filter((i) => i.achados.length);
@@ -220,11 +219,21 @@ async function executarImportar(ctx: ContextoAcao, projetoId: string, d: Dados<'
   ].join(' ');
 }
 
+/** GitHub desconectado: o erro ganha a oferta de abrir as Configurações (a tela que resolve). */
+function comOfertaDeConectar(msg: string): string {
+  return msg.startsWith('Conecte o GitHub') ? `${msg} Posso abrir as Configurações para você conectar.` : msg;
+}
+
 // ── ligar_board ──────────────────────────────────────────────────────────────
 
 async function validarLigar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'ligar_board'>, projeto: { id: string; nome: string }): Promise<AcaoBay> {
   a.titulo = `Ligar o board a ${projeto.nome}`;
-  const l = await ctx.board.lerParaLigar(projeto.id, d.link);
+  let l;
+  try {
+    l = await ctx.board.lerParaLigar(projeto.id, d.link);
+  } catch (erro) {
+    return { ...a, erros: [comOfertaDeConectar(mensagemDe(erro))] };
+  }
   a.titulo = `Ligar o board "${l.titulo}" a ${projeto.nome}`;
   a.detalhes = [
     `Project: ${l.project} · ${l.url}`,

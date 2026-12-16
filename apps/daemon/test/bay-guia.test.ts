@@ -98,6 +98,32 @@ describe('prompt e guia da v0.15', () => {
     expect(GUIA_DO_BAYEUX).toContain('Atualizado até a v0.15');
     expect(GUIA_DO_BAYEUX).not.toMatch(/não movo/);
     expect(GUIA_DO_BAYEUX).toContain('Eu faço por você');
+    // A linha inteira do "Eu faço por você" (até a quebra de linha) cita cada ação.
+    const linha = /Eu faço por você[^\n]*/.exec(GUIA_DO_BAYEUX)![0];
+    for (const acao of [
+      'criar',
+      'iniciar',
+      'continuar',
+      'pausar',
+      'interromper',
+      'responder o agente',
+      'mover a tarefa de coluna',
+      'propor equipe, agente e processo de entrega',
+      'abrir pasta ou criar projeto',
+      'criar workspace',
+      'adicionar repositório',
+      'ligar o board',
+      'importar issues',
+      'dispensar issues novas',
+      'enviar a tarefa ao GitHub',
+      'importar skills',
+      'gerar instruções',
+      'reindexar o grafo',
+      'abrir a tela certa',
+    ])
+      expect(linha, `"Eu faço por você": ${acao}`).toContain(acao);
+    // O prompt lista o envio ao GitHub entre o que muda ou gasta.
+    expect(/muda ou gasta \(([^)]*)\)/.exec(sistema)![1]).toContain('enviar a tarefa ao GitHub');
     for (const tipo of ['abrir_projeto', 'criar_workspace', 'adicionar_repositorio', 'importar_skills', 'gerar_instrucoes', 'reindexar_grafo', 'mover_coluna', 'ligar_board', 'importar_issues', 'enviar_tarefa_github', 'propor_processo'])
       expect(GUIA_DO_BAYEUX, `guia: ${tipo}`).toContain(tipo);
   });

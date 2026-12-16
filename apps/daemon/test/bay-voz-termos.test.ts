@@ -154,6 +154,34 @@ describe('Bay confere os termos da transcrição', () => {
     expect(r.acoes).toEqual([]);
   });
 
+  it('pedido por voz e o resto digitado (link no campo): a conferência da transcrição continua valendo', async () => {
+    await tarefaNoBoard();
+    const conversa = ConversaBay.parse((await http.post('/bay/conversas').set(amb.auth).send({}).expect(201)).body);
+    const mandar = async (texto: string, porVoz: boolean) =>
+      ConversaBay.parse((await http.post(`/bay/conversas/${conversa.id}/mensagens`).set(amb.auth).send({ texto, porVoz }).expect(200)).body);
+    // 1ª vez: o Bay só pede um dado, sem cartão.
+    fake.respostaResumo = () => 'Qual tarefa?';
+    await mandar('move para cama', true);
+    // 2ª vez: a resposta vem digitada; a ação usa o termo da transcrição.
+    responder('mover_coluna', { tarefa: 'T-001', coluna: 'cama' });
+    const r = await mandar('T-001', false);
+    expect(fake.resumos.at(-1)!.prompt).toMatch(/'cama' não existe; as opções são: Triage/);
+    expect(r.acoes).toEqual([]);
+  });
+
+  it('depois de um cartão perguntado, o pedido novo digitado não herda a voz', async () => {
+    await tarefaNoBoard();
+    const conversa = ConversaBay.parse((await http.post('/bay/conversas').set(amb.auth).send({}).expect(201)).body);
+    const mandar = async (texto: string, porVoz: boolean) =>
+      ConversaBay.parse((await http.post(`/bay/conversas/${conversa.id}/mensagens`).set(amb.auth).send({ texto, porVoz }).expect(200)).body);
+    responder('mover_coluna', { tarefa: 'T-001', coluna: 'Done' }, false);
+    const primeira = await mandar('move a T-001 para Done', true);
+    expect(primeira.mensagens.at(-1)!.pergunta).toEqual([0]);
+    responder('mover_coluna', { tarefa: 'T-001', coluna: 'cama' }, false);
+    const r = await mandar('agora move a T-001 para cama', false);
+    expect(r.acoes[1]!.erros[0]).toMatch(/^Coluna cama não existe\. Colunas: /);
+  });
+
   it('mover_coluna por texto com coluna "cama": continua a mensagem do service', async () => {
     await tarefaNoBoard();
     responder('mover_coluna', { tarefa: 'T-001', coluna: 'cama' }, false);

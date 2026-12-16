@@ -52,6 +52,18 @@ describe('Bay: trava da confirmação falada (D-019, revisão de 2026-12-16)', (
   ])('"%s" não confirma', (t) => {
     expect(ehConfirmacao(t)).toBe(false);
   });
+  it.each(['importa', 'move', 'liga', 'dispensa', 'clona', 'abre', 'gera', 'reindexa', 'adiciona', 'importa as duas', 'Move pra Done.', 'liga o board'])(
+    'imperativo das ações novas "%s" confirma',
+    (t) => {
+      expect(ehConfirmacao(t)).toBe(true);
+    },
+  );
+  it.each(['importa?', 'não move', 'move ou espera', 'liga depois', 'dispensa mas muda antes', 'clona qual?', 'abre o que', 'gera ou não', 'reindexa amanhã', 'adiciona? não'])(
+    'imperativo com pergunta ou negação "%s" não confirma',
+    (t) => {
+      expect(ehConfirmacao(t)).toBe(false);
+    },
+  );
   it('a pergunta tem de ser a última coisa da resposta', () => {
     expect(terminaPerguntando('Ficou assim. Posso criar?')).toBe(true);
     expect(terminaPerguntando('Posso criar? Depois eu te aviso.')).toBe(false);
