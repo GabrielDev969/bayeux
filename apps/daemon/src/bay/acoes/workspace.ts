@@ -1,9 +1,10 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ARQUIVO_WORKSPACE, CriarProjeto, DadosAcaoBay, type AcaoBay, type CampoBay, type EventoClone } from '@bayeux/core';
 import { and, eq, ne } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { readdir, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join } from 'node:path';
 import { projetos } from '../../banco/schema';
 import { pastaExistente } from '../../comum/projeto';
 import { nomeDoRepositorio, repoDoGithub } from '../../git/repositorio';
@@ -29,7 +30,23 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 
 /** `dono/nome` de um link de repositório do GitHub (`https://github.com/dono/repo[.git]`); `null` para outros links. */
 function repoDoLink(link: string): string | null {
-  return /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/.test(link.replace(/\/+$/, '')) ? repoDoGithub(link) : null;
+  return /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/.test(semBarraNoFim(link)) ? repoDoGithub(link) : null;
+}
+const semBarraNoFim = (link: string) => link.replace(/\/+$/, '');
+
+/** Arquivos que o sistema põe sozinho numa pasta: ela continua "vazia" para o workspace. */
+const DO_SISTEMA = new Set(['.DS_Store', 'Thumbs.db']);
+
+export const CAMINHO_INCOMPLETO = 'Use o caminho completo da pasta (ex.: /Users/…) ou escolha pelo campo.';
+
+/**
+ * Caminho como o usuário disse, completo: `~` vira a pasta do usuário; outro caminho relativo é recusado (ele
+ * valeria a partir da pasta do daemon, não de onde o usuário imagina).
+ */
+function caminhoCompleto(caminho: string): string {
+  const c = caminho === '~' ? homedir() : caminho.startsWith('~/') ? join(homedir(), caminho.slice(2)) : caminho;
+  if (!isAbsolute(c)) throw new BadRequestException({ mensagem: `${caminho}: ${CAMINHO_INCOMPLETO}` });
+  return c;
 }
 
 /** Ações que clonam: o cartão vai para `rodando` (evento `bay.acao`) antes de começar. */
@@ -39,7 +56,7 @@ export function ehAcaoDemorada(a: AcaoBay): boolean {
 
 /** O campo que o chat mostra quando o cartão falhou só pelo que o usuário escolhe (a pasta do projeto). */
 export function campoWorkspace(a: AcaoBay): CampoBay | null {
-  if (a.tipo === 'abrir_projeto' && a.erros.some((e) => e.startsWith(FALTA_PASTA_DO_PROJETO))) return { tipo: 'pasta', para: 'abrir_projeto', rotulo: 'Pasta do projeto' };
+  if (a.tipo === 'abrir_projeto' && a.erros.some((e) => e.startsWith(FALTA_PASTA_DO_PROJETO) || e.endsWith(CAMINHO_INCOMPLETO))) return { tipo: 'pasta', para: 'abrir_projeto', rotulo: 'Pasta do projeto' };
   return null;
 }
 
@@ -52,8 +69,8 @@ export function perguntaWorkspace(ctx: ContextoAcao, a: AcaoBay): PerguntaDoCart
   if (d.tipo === 'criar_workspace') {
     const n = d.repositorios.length;
     return n
-      ? { numero: n, pergunta: `Crio o workspace ${d.nome} com ${plural(n, 'repositório', 'repositórios')}?` }
-      : { contem: 'sem repositórios', pergunta: `Crio o workspace ${d.nome} sem repositórios?` };
+      ? { numero: n, pergunta: `Crio o workspace ${d.nome} em ${d.pasta} com ${plural(n, 'repositório', 'repositórios')}?` }
+      : { contem: 'sem repositórios', pergunta: `Crio o workspace ${d.nome} em ${d.pasta} sem repositórios?` };
   }
   if (d.tipo === 'adicionar_repositorio') {
     const ws = a.projetoId ? buscarProjetoDaAcao(ctx, a.projetoId)?.nome : undefined;
@@ -115,7 +132,9 @@ async function clonar(ctx: ContextoAcao, wsId: string, link: string): Promise<{ 
     const { repoId } = await ctx.workspaces.adicionarPorUrl(wsId, link, repo);
     const fim = await new Promise<EventoClone>((ok) => {
       conferir = () => {
-        const f = fins.find((e) => e.repoId === repoId);
+        // O fim com o mesmo id; ou, se o id do fim mudou (o registro confirmou outro id), o primeiro fim deste
+        // workspace depois que este clone saiu da lista dos que estão rodando: nunca fica esperando para sempre.
+        const f = fins.find((e) => e.repoId === repoId) ?? (ctx.workspaces.emClone(wsId, repoId) ? undefined : fins.at(-1));
         if (f) ok(f);
       };
       conferir();
@@ -137,14 +156,14 @@ async function validarCriar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'criar_works
   let estado = '';
   try {
     // As mesmas checagens do "Novo workspace", sem criar nada.
-    const p = await ctx.workspaces.conferirPastaNova(d.pasta);
+    const p = await ctx.workspaces.conferirPastaNova(caminhoCompleto(d.pasta));
     pasta = p.absoluta;
     estado = p.existe ? ' (vazia)' : ' (nova)';
-    if (p.existe && (await readdir(p.absoluta)).length) erros.push(`A pasta ${p.absoluta} já existe e não está vazia: escolha uma pasta nova ou vazia.`);
+    if (p.existe && (await readdir(p.absoluta)).some((f) => !DO_SISTEMA.has(f))) erros.push(`A pasta ${p.absoluta} já existe e não está vazia: escolha uma pasta nova ou vazia.`);
   } catch (erro) {
     erros.push(mensagemDe(erro));
   }
-  const repos = d.repositorios.map((link) => ({ link, repo: repoDoLink(link) }));
+  const repos = d.repositorios.map((link) => ({ link: semBarraNoFim(link), repo: repoDoLink(link) }));
   for (const r of repos) if (!r.repo) erros.push(`${r.link} não é um link de repositório do GitHub (https://github.com/dono/repo).`);
   const pastas = new Map<string, string[]>();
   for (const r of repos.filter((x) => x.repo)) {
@@ -152,7 +171,7 @@ async function validarCriar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'criar_works
     pastas.set(nome, [...(pastas.get(nome) ?? []), r.repo!]);
   }
   for (const [nome, lista] of pastas) if (lista.length > 1) erros.push(`${lista.join(' e ')} iriam para a mesma pasta ${nome}: deixe só um.`);
-  a.dados = { ...a.dados, pasta };
+  a.dados = { ...a.dados, pasta, repositorios: repos.map((r) => r.link) };
   a.detalhes = [
     `Pasta: ${pasta}${estado}`,
     ...(repos.length
@@ -192,6 +211,7 @@ async function validarAdicionar(
   if (d.link) {
     const repo = repoDoLink(d.link);
     if (!repo) return { ...a, erros: [`${d.link} não é um link de repositório do GitHub (https://github.com/dono/repo).`] };
+    a.dados = { ...a.dados, link: semBarraNoFim(d.link) };
     a.titulo = `Adicionar ${repo} ao workspace ${ws.nome}`;
     const destino = join(ws.caminho, nomeDoRepositorio(d.link));
     a.detalhes = [`Clona ${d.link} em ${destino}`, ...papel];
@@ -203,10 +223,12 @@ async function validarAdicionar(
   }
   let pasta: string;
   try {
-    pasta = await ctx.workspaces.conferirLocal(ws.id, d.caminho!);
+    pasta = await ctx.workspaces.conferirLocal(ws.id, caminhoCompleto(d.caminho!));
   } catch (erro) {
     return { ...a, erros: [mensagemDe(erro)] };
   }
+  // A execução usa a pasta que o cartão mostrou.
+  a.dados = { ...a.dados, caminho: pasta };
   a.titulo = `Adicionar ${basename(pasta)} ao workspace ${ws.nome}`;
   a.detalhes = [`Pasta: ${pasta} (fica onde está e não recebe nada do Bayeux)`, ...papel];
   return { ...a, erros: [] };
@@ -226,7 +248,14 @@ async function executarAdicionar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'adicio
     repoId = (await ctx.workspaces.adicionarLocal(ws.id, d.caminho!)).id;
     rotulo = repoId;
   }
-  if (d.papel) await ctx.workspaces.mudarRepositorio(ws.id, repoId, { papel: d.papel });
+  if (d.papel) {
+    try {
+      await ctx.workspaces.mudarRepositorio(ws.id, repoId, { papel: d.papel });
+    } catch (erro) {
+      // O repositório já entrou: o cartão fica feito e diz o que faltou.
+      return `${rotulo} adicionado; o papel não foi definido: ${mensagemDe(erro)}`;
+    }
+  }
   return `Adicionei ${rotulo} ao workspace ${ws.nome}.`;
 }
 
@@ -242,33 +271,48 @@ function aberto(ctx: ContextoAcao, pasta: string) {
 }
 
 async function validarAbrir(ctx: ContextoAcao, a: AcaoBay, d: Dados<'abrir_projeto'>): Promise<AcaoBay> {
+  let caminho: string;
+  try {
+    caminho = caminhoCompleto(d.caminho);
+  } catch (erro) {
+    return { ...a, erros: [mensagemDe(erro)] };
+  }
+  const antes: string[] = [];
   if (d.criar) {
     a.titulo = `Criar o projeto ${d.criar.nome}`;
-    const v = CriarProjeto.safeParse({ caminho: d.caminho, nome: d.criar.nome });
+    const v = CriarProjeto.safeParse({ caminho, nome: d.criar.nome });
     if (!v.success) return { ...a, erros: v.error.issues.map((i) => i.message) };
     let pai: string;
     try {
-      pai = await pastaExistente(d.caminho);
+      pai = await pastaExistente(caminho);
     } catch (erro) {
       return { ...a, erros: [mensagemDe(erro)] };
     }
     const alvo = join(pai, d.criar.nome);
-    // Cria só uma pasta nova: a que já existe nunca recebe a estrutura por cima.
-    if (existsSync(alvo)) return { ...a, erros: [`Já existe um item chamado "${d.criar.nome}" em ${pai}: para abri-lo, peça sem criar.`] };
-    a.detalhes = [`Cria a pasta ${alvo} com a estrutura inicial e abre como projeto.`];
-    return { ...a, erros: [] };
+    if (!existsSync(alvo)) {
+      // A execução usa a pasta-pai que o cartão mostrou.
+      a.dados = { ...a.dados, caminho: pai };
+      a.detalhes = [`Cria a pasta ${alvo} com a estrutura inicial e abre como projeto.`];
+      return { ...a, erros: [] };
+    }
+    // A pasta já existe: nunca recebe a estrutura por cima; o cartão vira "abrir".
+    const { criar: _criar, ...resto } = a.dados;
+    a.dados = resto;
+    caminho = alvo;
+    antes.push(`A pasta ${alvo} já existe; vou abri-la.`);
   }
-  a.titulo = `Abrir ${basename(d.caminho)}`;
+  a.titulo = `Abrir ${basename(caminho)}`;
   let pasta: string;
   try {
-    pasta = await pastaExistente(d.caminho);
+    pasta = await pastaExistente(caminho);
   } catch (erro) {
-    const msg = mensagemDe(erro);
-    return { ...a, erros: [msg.endsWith('não existe.') ? `${FALTA_PASTA_DO_PROJETO} (${d.caminho} não existe)` : msg] };
+    return { ...a, erros: [erro instanceof NotFoundException ? `${FALTA_PASTA_DO_PROJETO} (${caminho} não existe)` : mensagemDe(erro)] };
   }
+  // A execução e a pergunta usam a pasta que o cartão mostrou.
+  a.dados = { ...a.dados, caminho: pasta };
   const ja = aberto(ctx, pasta);
   a.titulo = `Abrir ${ja?.nome ?? basename(pasta)}`;
-  a.detalhes = [`Pasta: ${pasta}`];
+  a.detalhes = [...antes, `Pasta: ${pasta}`];
   if (ja) {
     a.projetoId = ja.id;
     a.detalhes.push(`Já está aberto no Bayeux: nada muda.`);
@@ -282,7 +326,7 @@ async function executarAbrir(ctx: ContextoAcao, a: AcaoBay, d: Dados<'abrir_proj
     a.projetoId = r.projeto.id;
     return `Criei e abri o projeto ${r.projeto.nome} em ${r.projeto.caminho}.`;
   }
-  const ja = aberto(ctx, await pastaExistente(d.caminho));
+  const ja = aberto(ctx, await realpath(d.caminho).catch(() => d.caminho));
   const tipo = (t: string) => (t === 'workspace' ? 'workspace' : 'projeto');
   if (ja) {
     a.projetoId = ja.id;

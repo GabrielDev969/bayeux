@@ -3,11 +3,13 @@ import { FakeProvider } from '@bayeux/providers';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BadRequestException } from '@nestjs/common';
 import { EventosService } from '../src/eventos/eventos.service';
+import { WorkspacesService } from '../src/workspaces/workspaces.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { git } from './workspace-ajudantes';
 
@@ -39,6 +41,7 @@ let tmp: string;
 let estados: AcaoBay['estado'][];
 
 const link = (nome: string) => `https://github.com/org/${nome}`;
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Remoto bare com um commit (o "GitHub" do teste). */
 async function remoto(nome: string): Promise<void> {
@@ -99,7 +102,7 @@ describe('Bay cria workspace', () => {
     const texto = acao.detalhes.join('\n');
     expect(texto).toContain(pasta);
     for (const n of ['org/api', 'org/web', 'org/infra']) expect(texto).toContain(n);
-    expect(r.mensagens.at(-1)!.texto).toMatch(/Crio o workspace Painel Wave com 3 repositórios\?$/);
+    expect(r.mensagens.at(-1)!.texto).toMatch(new RegExp(`Crio o workspace Painel Wave em ${esc(pasta)} com 3 repositórios\\?$`));
     // Nada antes do sim.
     expect(existsSync(pasta)).toBe(false);
 
@@ -156,10 +159,15 @@ describe('Bay cria workspace', () => {
     expect(r.acoes[0]!.erros.join(' ')).toMatch(/gitlab\.com\/org\/api.*GitHub/);
     expect(r.acoes[0]!.erros.join(' ')).toMatch(/não está vazia/);
 
-    responder('criar_workspace', { nome: 'Vazio', pasta: join(tmp, 'vazio'), repositorios: [] });
+    // Pasta só com o que o sistema põe sozinho conta como vazia.
+    const vazio = join(tmp, 'vazio');
+    await mkdir(vazio);
+    await writeFile(join(vazio, '.DS_Store'), '');
+    await writeFile(join(vazio, 'Thumbs.db'), '');
+    responder('criar_workspace', { nome: 'Vazio', pasta: vazio, repositorios: [] });
     const v = await falar('cria o workspace vazio');
     expect(v.acoes[1]!.erros).toEqual([]);
-    expect(v.mensagens.at(-1)!.texto).toMatch(/Crio o workspace Vazio sem repositórios\?$/);
+    expect(v.mensagens.at(-1)!.texto).toMatch(new RegExp(`Crio o workspace Vazio em ${esc(vazio)} sem repositórios\\?$`));
     const c = ConversaBay.parse((await confirmar(1).expect(200)).body);
     expect(c.acoes[1]).toMatchObject({ estado: 'feita', resultado: 'Workspace Vazio criado, ainda sem repositórios.' });
   });
@@ -221,7 +229,8 @@ describe('Bay abre projeto', () => {
     responder('abrir_projeto', { caminho: pasta });
     const { falar, confirmar } = await conversar();
     const r = await falar('abre a loja');
-    expect(r.mensagens.at(-1)!.texto).toMatch(new RegExp(`Abro a pasta ${pasta.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\?$`));
+    // A pergunta mostra a pasta real, a mesma que a execução usa.
+    expect(r.mensagens.at(-1)!.texto).toMatch(new RegExp(`Abro a pasta ${esc(await realpath(pasta))}\\?$`));
     expect(await projetos()).toHaveLength(0);
     const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
     expect(c.acoes[0]).toMatchObject({ estado: 'feita', resultado: 'Abri o projeto loja.' });
@@ -246,9 +255,13 @@ describe('Bay abre projeto', () => {
     expect(c.acoes[0]!.resultado).toMatch(/^Criei e abri o projeto novo/);
     expect(existsSync(join(amb.dirProjetos, 'novo', '.bayeux'))).toBe(true);
 
-    // A pasta já existe: o cartão recusa em vez de criar por cima.
+    // A pasta já existe: o cartão vira "abrir" em vez de criar por cima.
     const de_novo = await falar('cria o projeto novo');
-    expect(de_novo.acoes[1]!.erros.join(' ')).toMatch(/Já existe/);
+    expect(de_novo.acoes[1]!.erros).toEqual([]);
+    expect(de_novo.acoes[1]!.detalhes[0]).toMatch(/já existe; vou abri-la/);
+    const c2 = ConversaBay.parse((await confirmar(1).expect(200)).body);
+    expect(c2.acoes[1]).toMatchObject({ estado: 'feita', resultado: 'O projeto novo já está aberto no Bayeux.' });
+    expect(await projetos()).toHaveLength(1);
   });
 
   it('pelo campo: sem a pasta, o Bay pede no seletor; com a pasta escolhida, o cartão', async () => {
@@ -271,5 +284,93 @@ describe('Bay abre projeto', () => {
     const r = await falar('abre o projeto');
     expect(r.acoes[0]!.erros.join(' ')).toMatch(/falta a pasta/);
     expect(r.mensagens.at(-1)!.campo).toEqual({ tipo: 'pasta', para: 'abrir_projeto', rotulo: 'Pasta do projeto' });
+  });
+});
+
+describe('caminhos e links (rodada de correção 1)', () => {
+  it('"~" vira a pasta do usuário; caminho relativo é recusado nas três ações', async () => {
+    const nome = `bayeux-teste-nao-existe-${Date.now()}`;
+    responder('criar_workspace', { nome: 'X', pasta: `~/${nome}`, repositorios: [] });
+    const { falar } = await conversar();
+    const r = await falar('cria o workspace');
+    expect(r.acoes[0]!.detalhes[0]).toBe(`Pasta: ${join(homedir(), nome)} (nova)`);
+    expect(r.acoes[0]!.erros.join(' ')).not.toMatch(/caminho completo/);
+    expect(existsSync(join(homedir(), nome))).toBe(false);
+
+    for (const [i, [tipo, dados]] of ([
+      ['criar_workspace', { nome: 'X', pasta: '.', repositorios: [] }],
+      ['criar_workspace', { nome: 'X', pasta: 'rel/x', repositorios: [] }],
+      ['abrir_projeto', { caminho: '.' }],
+      ['abrir_projeto', { caminho: 'rel/x', criar: { nome: 'y' } }],
+    ] as const).entries()) {
+      responder(tipo, dados);
+      const x = await falar('de novo');
+      expect(x.acoes[i + 1]!.erros.join(' ')).toContain('Use o caminho completo da pasta (ex.: /Users/…) ou escolha pelo campo.');
+    }
+    // No abrir_projeto, o campo de pasta aparece junto.
+    expect((await falar('de novo')).mensagens.at(-1)!.campo).toMatchObject({ tipo: 'pasta', para: 'abrir_projeto' });
+
+    const { id } = ProjetoDetalhe.parse((await http.post('/workspaces').set(amb.auth).send({ pasta: join(tmp, 'ws'), nome: 'W' }).expect(201)).body).projeto;
+    responder('adicionar_repositorio', { projeto: id, caminho: 'rel/x' });
+    const y = await falar('adiciona');
+    expect(y.acoes.at(-1)!.erros.join(' ')).toContain('Use o caminho completo da pasta');
+  });
+
+  it('só link https do GitHub; a barra no fim é aceita', async () => {
+    const { falar } = await conversar();
+    const recusados = ['git@github.com:org/x.git', 'https://user:tok@github.com/org/x', 'file:///tmp/x', '/tmp/x'];
+    for (const [i, l] of recusados.entries()) {
+      responder('criar_workspace', { nome: 'X', pasta: join(tmp, 'ws'), repositorios: [l] });
+      const r = await falar('cria');
+      expect(r.acoes[i]!.erros).toEqual([`${l} não é um link de repositório do GitHub (https://github.com/dono/repo).`]);
+    }
+    await remoto('api');
+    responder('criar_workspace', { nome: 'X', pasta: join(tmp, 'ws'), repositorios: [`${link('api')}/`] });
+    const r = await falar('cria');
+    expect(r.acoes[4]!.erros).toEqual([]);
+    expect(r.acoes[4]!.dados['repositorios']).toEqual([link('api')]);
+  });
+});
+
+describe('adicionar repositório: falhas (rodada de correção 1)', () => {
+  async function workspace(): Promise<string> {
+    const { body } = await http.post('/workspaces').set(amb.auth).send({ pasta: join(tmp, 'Painel Wave'), nome: 'Painel Wave' }).expect(201);
+    return ProjetoDetalhe.parse(body).projeto.id;
+  }
+
+  it('o clone falha: o cartão fica "falhou" com o motivo', async () => {
+    const id = await workspace();
+    responder('adicionar_repositorio', { projeto: id, link: link('infra') });
+    const { falar, confirmar } = await conversar();
+    await falar('adiciona o infra');
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]).toMatchObject({ estado: 'falhou', resultado: 'Repositório não encontrado no GitHub.' });
+    expect(estados).toEqual(['rodando', 'falhou']);
+  });
+
+  it('clonou mas o papel falhou: feito, dizendo que o papel não foi definido', async () => {
+    await remoto('api');
+    const id = await workspace();
+    vi.spyOn(amb.app.get(WorkspacesService), 'mudarRepositorio').mockRejectedValue(new BadRequestException({ mensagem: 'Papel recusado.' }));
+    responder('adicionar_repositorio', { projeto: id, link: link('api'), papel: 'backend' });
+    const { falar, confirmar } = await conversar();
+    await falar('adiciona o api');
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]).toMatchObject({ estado: 'feita', resultado: 'org/api adicionado; o papel não foi definido: Papel recusado.' });
+    expect((await repositorios(id)).map((x) => x.id)).toEqual(['api']);
+  });
+
+  it('o fim do clone chega com outro id: não fica esperando para sempre', async () => {
+    const id = await workspace();
+    const ws = amb.app.get(WorkspacesService);
+    vi.spyOn(ws, 'adicionarPorUrl').mockImplementation((wsId) => {
+      setTimeout(() => amb.app.get(EventosService).emitir({ tipo: 'workspace.clone', workspaceId: wsId, repoId: 'api-2', estado: 'concluido' }), 20);
+      return Promise.resolve({ repoId: 'api' });
+    });
+    responder('adicionar_repositorio', { projeto: id, link: link('api') });
+    const { falar, confirmar } = await conversar();
+    await falar('adiciona o api');
+    const c = ConversaBay.parse((await confirmar(0).expect(200)).body);
+    expect(c.acoes[0]).toMatchObject({ estado: 'feita', resultado: 'Adicionei org/api ao workspace Painel Wave.' });
   });
 });

@@ -158,6 +158,11 @@ export class WorkspacesService {
     return { absoluta, existe: existente === absoluta };
   }
 
+  /** O clone de `repoId` ainda está rodando neste workspace (o Bay espera o fim dele). */
+  emClone(wsId: string, repoId: string): boolean {
+    return this.clonando.get(wsId)?.has(repoId) ?? false;
+  }
+
   /** Cria o workspace na pasta (vazia ou nova) e o abre. */
   async criar(c: CriarWorkspace): Promise<ProjetoDetalhe> {
     // Tudo é conferido antes de criar a pasta: uma raiz recusada não deixa pasta para trás.

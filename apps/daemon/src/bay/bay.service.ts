@@ -54,7 +54,7 @@ import { IssuesNovasService } from '../quadros/issues-novas.service';
 import { QuadrosService } from '../quadros/quadros.service';
 import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
-import type { ContextoAcao, PerguntaDoCartao } from './acoes/contexto';
+import { mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './acoes/contexto';
 import { ehAcaoGithub, ehDadosGithub, executarAcaoGithub, FALTA_LINK_DO_BOARD, perguntaGithub, validarAcaoGithub } from './acoes/github';
 import {
   campoWorkspace,
@@ -659,8 +659,7 @@ export class BayService {
       acao.confirmadaPor = por;
       if (acao.tipo === 'criar_tarefa' && conversa.rascunho?.acao === acao.n) conversa.rascunho = null;
     } catch (erro) {
-      const r = (erro as { response?: { mensagem?: string } }).response;
-      acao.resultado = r?.mensagem ?? (erro as Error).message;
+      acao.resultado = mensagemDe(erro);
       acao.estado = 'falhou';
     }
     this.eventos.emitir({ tipo: 'bay.acao', conversaId: id, acao });
@@ -722,8 +721,7 @@ export class BayService {
     try {
       return await this.validar(base, r.data, porVoz);
     } catch (erro) {
-      const resposta = (erro as { response?: { mensagem?: string } }).response;
-      return { ...base, erros: [resposta?.mensagem ?? (erro as Error).message] };
+      return { ...base, erros: [mensagemDe(erro)] };
     }
   }
 
