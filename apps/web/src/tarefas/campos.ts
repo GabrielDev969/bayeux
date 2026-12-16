@@ -42,7 +42,7 @@ export function diaMes(data: string): string {
   return `${d}/${m}`;
 }
 
-export function labelsDoCartao(labels: string[], max = 3): { visiveis: string[]; mais: number } {
+export function labelsDoCartao(labels: string[], max = 2): { visiveis: string[]; mais: number } {
   return { visiveis: labels.slice(0, max), mais: Math.max(0, labels.length - max) };
 }
 

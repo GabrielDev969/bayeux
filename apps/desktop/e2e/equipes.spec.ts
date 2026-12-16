@@ -86,11 +86,11 @@ test.describe('v0.10 — equipes de agentes', () => {
     await expect(janela.getByRole('tablist', { name: 'Agentes' }).getByRole('tab', { name: /T-001/ }).getByRole('img', { name: 'Pronto' })).toBeVisible();
     expect(await readFile(join(pasta, 'src', 'cupom-vencido.ts'), 'utf8')).toContain('Este cupom venceu.');
 
-    // O cartão no quadro mostra a equipe e o retorno.
+    // O cartão no quadro tem altura padrão: a equipe e o retorno ficam no title (e na tarefa, em SecaoEquipe).
     await janela.getByRole('navigation', { name: 'Projeto next-loja' }).getByRole('button', { name: /Tarefas/ }).click();
     const cartaoTarefa = janela.getByRole('article', { name: /T-001 Cupom vencido/ });
-    await expect(cartaoTarefa.getByTestId('linha-equipe')).toContainText('Equipe entregou para revisão');
-    await expect(cartaoTarefa.getByTitle('1 retorno(s) para a execução')).toBeVisible();
+    await expect(cartaoTarefa).toHaveAttribute('title', /Equipe: Equipe entregou para revisão/);
+    await expect(cartaoTarefa).toHaveAttribute('title', /1 retorno\(s\) para a execução/);
     await app.close();
   });
 });

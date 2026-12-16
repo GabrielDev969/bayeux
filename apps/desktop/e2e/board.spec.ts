@@ -190,7 +190,7 @@ test.describe('v0.13 — tarefas e board', () => {
     for (const codigo of ['T-001', 'T-002']) {
       const campos = ready
         .getByRole('article', { name: new RegExp(`^${codigo} `) })
-        .getByTestId('campos-do-cartao');
+        .getByTestId('cartao-campos');
       await expect(campos).toContainText('P1');
       await expect(campos.getByTitle('Tamanho')).toHaveText('M');
       await expect(campos).toContainText('3 pts');
@@ -263,7 +263,7 @@ test.describe('v0.13 — tarefas e board', () => {
     await main.getByRole('combobox', { name: 'Quadro' }).selectOption({ label: 'Só no Bayeux' });
     const nova = main.getByRole('article', { name: /^T-003 / });
     await expect(nova).toBeVisible();
-    await expect(nova.getByTestId('campos-do-cartao')).toContainText('30/12');
+    await expect(nova.getByTestId('cartao-campos')).toContainText('30/12');
     await nova.hover();
     await main.getByRole('button', { name: 'Mover T-003' }).click();
     await janela.getByRole('menuitem', { name: 'Enviar ao GitHub' }).click();
