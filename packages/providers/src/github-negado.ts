@@ -748,6 +748,8 @@ function trechoNegado(palavras: Palavra[], ctx: Contexto): boolean {
     if (prog === 'security') return true;
     // Ajudantes de credencial do git (`git-credential-osxkeychain get`): devolvem o token guardado do GitHub.
     if (prog.startsWith('git-credential-')) return true;
+    // Ambiente de outro processo (`ps -E`, `ps eww`): o `gh` que o daemon roda leva o token no ambiente.
+    if (prog === 'ps' && resto.some((a) => /^-[A-Za-z]*E/.test(a) || /^[A-Za-z]*e[A-Za-z]*$/.test(a))) return true;
     if (prog === 'git') return gitNegado(resto, { ...ctx, viaXargs, troca });
     if (prog === 'gh') return ghNegado(resto, { ...ctx, viaXargs, troca });
     return false;
@@ -793,7 +795,7 @@ function ehConta(interno: string): boolean {
  * Texto que cita a pasta do gh do usuário, o `hosts.yml` dela, a pasta do gh do daemon ou o `daemon.json` (o token da
  * API do daemon: com ele o agente chamaria qualquer rota, como enviar ao GitHub ou responder a trava).
  */
-const CITA_CREDENCIAL = /\.config[\\/]+gh(?![A-Za-z0-9_.-])|\bgh[\\/]+hosts\.ya?ml|gh-daemon|daemon\.json/i;
+const CITA_CREDENCIAL = /\.config[\\/]+gh(?![A-Za-z0-9_.-])|\bgh[\\/]+hosts\.ya?ml|gh-daemon|daemon\.json|\/proc\/[^\s'"]*\/environ/i;
 
 /** Pastas com a credencial do gh: a do usuário (Linux, macOS, Windows, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`) e as da sessão. */
 function pastasProtegidas(protegidos: string[] | undefined): string[] {

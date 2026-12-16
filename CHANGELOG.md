@@ -2,6 +2,15 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
+## [0.15.0-1] — 2026-12-16
+
+Correções de segurança achadas pela revisão automática depois do push da v0.15.
+
+### Corrigido
+
+- Ao voltar a perguntar por um cartão antigo (`<perguntar n>`), a pergunta é sempre a do Bayeux, com o título do cartão: a IA não consegue marcar um cartão e perguntar outra coisa. Num cartão perguntado de novo, até o "sim" digitado e exato passa pela classificação da IA.
+- O agente não lê o ambiente de outro processo (`ps -E`, `ps eww`, `/proc/N/environ`), onde o `gh` que o daemon roda leva o token do GitHub. O risco por script do mesmo usuário continua no limite da D-027; ler o GitHub dentro do daemon, sem o `gh`, foi para "Ideias para depois".
+
 ## [0.15.0] — 2026-12-16
 
 Bay que faz tudo: o Bay passa a operar o Bayeux, não só levar à tela. Importar issues, criar um workspace, ligar o board, importar skills, gerar instruções, reindexar o grafo e mover a tarefa de coluna viram ações do Bay, cada uma com o cartão da prévia e só depois do sim, pelo mesmo service que a tela usa. O que não se dita (link, pasta, arquivo) o Bay pede num campo no próprio chat. E o agente ganha um `gh` só de leitura de verdade: a sessão não recebe mais a credencial do `gh` da máquina (D-027).
