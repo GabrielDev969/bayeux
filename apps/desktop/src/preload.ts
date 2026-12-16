@@ -1,13 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 /**
- * Única ponte entre a interface e o sistema: dados de conexão com o daemon, os seletores de pasta e de PDF,
+ * Única ponte entre a interface e o sistema: dados de conexão com o daemon, os seletores de pasta, de arquivo e de PDF,
  * abrir outra janela do app, o ícone do app e o clique numa notificação (abrir a tarefa).
  * Todo o resto passa pela API do daemon.
  */
 contextBridge.exposeInMainWorld('bayeux', {
   conexao: (): Promise<{ url: string; token: string }> => ipcRenderer.invoke('bayeux:conexao'),
   escolherPasta: (titulo?: string): Promise<string | null> => ipcRenderer.invoke('bayeux:escolher-pasta', titulo),
+  /** Seletor de arquivo (campo do Bay, v0.15); devolve só o caminho: quem confere é o daemon. */
+  escolherArquivo: (titulo?: string): Promise<string | null> => ipcRenderer.invoke('bayeux:escolher-arquivo', titulo),
   /** Seletor de PDF (pacote de docs a partir de PDF, v0.8); devolve só o caminho. */
   escolherPdf: (titulo?: string): Promise<string | null> => ipcRenderer.invoke('bayeux:escolher-pdf', titulo),
   novaJanela: (projetoId?: string): Promise<void> => ipcRenderer.invoke('bayeux:nova-janela', projetoId),

@@ -1,6 +1,6 @@
 'use client';
 
-import { CAMPOS_TAREFA_BAY, SUGESTOES_BAY, type AcaoBay, type ConversaBay, type EstadoFala, type EstadoVoz, type RascunhoTarefaBay } from '@bayeux/core';
+import { CAMPOS_TAREFA_BAY, SUGESTOES_BAY, type AcaoBay, type AnexoBay, type ConversaBay, type EstadoFala, type EstadoVoz, type RascunhoTarefaBay } from '@bayeux/core';
 import { Bell, Check, Ear, EarOff, ExternalLink, Loader2, Mic, MicOff, Plus, Send, Trash2, Undo2, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
@@ -8,6 +8,7 @@ import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
 import { PAGINAS_DE_PROJETO } from '@/estado/navegacao';
+import { CampoBay, campoDaMensagem } from './CampoBay';
 import { paginaDoDestino } from './destinos';
 import { cn } from '@/lib/utils';
 import { falaLigada, falar, ligarFala, ouvirNivelDaFala, pararDeFalar, usarVozDoBay } from './fala';
@@ -63,7 +64,7 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
   const [nomePulado, setNomePulado] = useState(true);
   /** O que o tratamento do aviso precisa ler sem refazer a inscrição nos eventos. */
   const agora = useRef({ aberto: false, ocupado: false, anunciar: (_t: string) => {} });
-  const enviarRef = useRef<(t: string, porVoz?: boolean) => Promise<void>>(async () => {});
+  const enviarRef = useRef<(t: string, porVoz?: boolean) => Promise<boolean>>(async () => false);
 
   useEffect(() => {
     setComFala(falaLigada());
@@ -194,15 +195,17 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
   }, [aberto, conversa?.mensagens.length, pensando]);
 
   const enviar = useCallback(
-    async (t: string, porVoz = false) => {
+    /** Devolve `false` se a mensagem não chegou ao Bay (o campo do chat volta a aparecer). */
+    async (t: string, porVoz = false, anexo?: AnexoBay): Promise<boolean> => {
       const msg = t.trim();
-      if (!cliente || !msg || pensando) return;
+      if (!cliente || !msg || pensando) return false;
       if (!porVoz) escutasSeguidas.current = 0;
       setErro(null);
       // Por voz, o que o usuário está digitando fica na caixa.
       if (!porVoz) setTexto('');
       setPensando(true);
       calar();
+      const antes = conversa;
       try {
         let c = conversa;
         if (!c) {
@@ -210,7 +213,7 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
           localStorage.setItem(CHAVE_CONVERSA, c.id);
         }
         setConversa({ ...c, mensagens: [...c.mensagens, { papel: 'usuario', texto: msg, acoes: [], pergunta: [], porVoz, campo: null, aviso: null, em: new Date().toISOString() }] });
-        const r = await cliente.falarComBay(c.id, msg, porVoz);
+        const r = await cliente.falarComBay(c.id, msg, porVoz, anexo);
         setConversa(r);
         const ultima = r.mensagens.at(-1);
         const daUltima = (ultima?.acoes ?? []).map((n) => r.acoes[n]).filter((a): a is AcaoBay => !!a);
@@ -224,10 +227,14 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
           if (falaLigada()) dizer(ultima.texto, depois);
           else depois?.();
         }
+        return true;
       } catch (e) {
         setErro(mensagem(e, 'Não consegui falar com o Bay.'));
-        if (!porVoz) setTexto(msg);
+        // Recusado com anexo (ex.: parece segredo): nada foi gravado; a conversa volta e o campo reaparece.
+        if (anexo) setConversa(antes);
+        else if (!porVoz) setTexto(msg);
         setAberto(true);
+        return false;
       } finally {
         setPensando(false);
       }
@@ -480,6 +487,10 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
                     />
                   ) : null;
                 })}
+                {(() => {
+                  const campo = campoDaMensagem(conversa, i);
+                  return campo ? <CampoBay campo={campo} desabilitado={pensando} enviar={(t, anexo) => enviar(t, false, anexo)} /> : null;
+                })()}
               </div>
             ))}
             {conversa?.rascunho && (

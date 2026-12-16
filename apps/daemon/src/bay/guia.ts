@@ -44,4 +44,5 @@ Contas e avisos
 - Limites (destino "limites"): uso das contas nas janelas de 5 horas e semanal, e o custo por tarefa.
 - Configurações (destino "configuracoes"): contas do Claude, GitHub, notificações (Telegram e ntfy), tema e agentes ao mesmo tempo.
 - Eu (Bay): Cmd/Ctrl+J ou um clique no boneco para falar; com "Atender quando eu chamar" ligado, basta dizer "Ei, Bay".
+- Campo no chat: quando preciso de um link, uma pasta ou um arquivo, mostro um campo embaixo da minha última mensagem: cole o link e clique em "Enviar", ou use "Escolher…" para abrir o seletor de pasta ou de arquivo. O Bayeux confere o valor (link http(s), pasta ou arquivo que existe) antes de me passar. Senha, token ou chave nunca: o campo recusa e isso fica só nas Configurações.
 - Confirmar meus cartões: botão Confirmar no cartão, ou responder "sim" logo depois da minha pergunta, digitando ou falando. Por voz vale até 60 segundos depois da pergunta, e eu confiro a frase duas vezes: pergunta ("o que é isso?"), pedido de mudança ou "não" nunca confirmam.`;
