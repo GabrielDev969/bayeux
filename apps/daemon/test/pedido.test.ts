@@ -4,6 +4,7 @@ import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { lerProposta } from '../src/tarefas/pedido.service';
 import { GrafoService } from '../src/grafo/grafo.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 
@@ -180,5 +181,26 @@ describe('pedidoAceito', () => {
   it('sem pedidoAceito (processo padrão) o iniciar segue igual', async () => {
     await writeFile(join(pasta, '.bayeux', 'processo.yaml'), PROCESSO.replace('pedidoAceito: true', 'pedidoAceito: false'));
     await http.post(`${r}/iniciar`).set(amb.auth).send({}).expect(201);
+  });
+});
+
+describe('lerProposta', () => {
+  it('tolera aspas e entidades no resumo e nunca perde a proposta', () => {
+    expect(lerProposta('<pedido resumo="Diz &quot;oi&quot; e \'x\'">\nTexto\n</pedido>')).toEqual([{ resumo: 'Diz "oi" e \'x\'', pedido: 'Texto\n' }]);
+    expect(lerProposta('<pedido resumo="Diz "oi" a > b">\nTexto\n</pedido>')[0]).toMatchObject({ resumo: 'Diz "oi" a > b' });
+    expect(lerProposta('<pedido resumo=sem-aspas>\nTexto\n</pedido>')).toEqual([{ resumo: 'Pedido novo', pedido: 'Texto\n' }]);
+    expect(lerProposta('<pedido>\nTexto\n</pedido>')).toEqual([{ resumo: 'Pedido novo', pedido: 'Texto\n' }]);
+    expect(lerProposta('sem bloco')).toEqual([]);
+  });
+});
+
+describe('conversa corrompida', () => {
+  it('guarda o arquivo ruim ao lado e recomeça', async () => {
+    const arquivo = join(pasta, tarefa.tarefa.pasta, 'conversa-pedido.json');
+    await writeFile(arquivo, '{ não é json');
+    const c = ConversaPedido.parse(await conversar('oi'));
+    expect(c.mensagens).toHaveLength(2);
+    expect(await readFile(join(pasta, tarefa.tarefa.pasta, 'conversa-pedido.corrompido.json'), 'utf8')).toBe('{ não é json');
+    expect(JSON.parse(await readFile(arquivo, 'utf8')).mensagens).toHaveLength(2);
   });
 });

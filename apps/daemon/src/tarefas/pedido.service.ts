@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ConversaPedido,
   type DiffPedido,
@@ -10,7 +10,7 @@ import {
 import { diffLinhas } from '@bayeux/library';
 import type { AIProvider } from '@bayeux/providers';
 import { randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PROVEDOR } from '../agentes/provedor';
 import { conversarComIa, ErroMotor } from '../assistente/motor';
@@ -32,7 +32,8 @@ const MAX_CARACTERES_TRECHOS = 30_000;
 const MAX_BYTES_ARQUIVO = 1_000_000;
 const MAX_MENSAGENS_NO_CONTEXTO = 20;
 const NOME_VERSAO = /^(T-\d{3,})-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.md$/;
-const BLOCO = /<pedido(?:\s+resumo="([^"]*)")?\s*>([\s\S]*?)<\/pedido>/;
+const BLOCO = /<pedido\b(\s+resumo\s*=\s*"[\s\S]*?"\s*|[^>]*)>([\s\S]*?)<\/pedido>/;
+const RESUMO = /resumo\s*=\s*"([\s\S]*?)"\s*$/;
 
 interface Lido {
   resumo: string;
@@ -51,6 +52,7 @@ const comoDado = (texto: string) =>
 @Injectable()
 export class PedidoService {
   private readonly fila = new FilaPorChave();
+  private readonly log = new Logger(PedidoService.name);
 
   constructor(
     @Inject(BANCO) private readonly banco: Banco,
@@ -206,6 +208,16 @@ export class PedidoService {
       const c = ConversaPedido.parse(JSON.parse(texto));
       return { ...c, tarefaId };
     } catch {
+      // Arquivo corrompido: guarda uma vez ao lado (sem sobrescrever uma cópia antiga) e começa do zero.
+      this.log.warn(`${pasta}/${ARQUIVO_CONVERSA} está corrompido; movido para conversa-pedido.corrompido.json e a conversa recomeça.`);
+      try {
+        await verificarSemLinks(raiz, `${pasta}/conversa-pedido.corrompido.json`);
+        if ((await lerTexto(raiz, `${pasta}/conversa-pedido.corrompido.json`)) === null) {
+          await rename(join(raiz, pasta, ARQUIVO_CONVERSA), join(raiz, pasta, 'conversa-pedido.corrompido.json'));
+        }
+      } catch {
+        // Sem como guardar a cópia: a conversa nova sobrescreve.
+      }
       return null;
     }
   }
@@ -281,10 +293,18 @@ function ordemDoNome(arquivo: string): number {
   return Number(/-(\d+)\.md$/.exec(arquivo.replace(/-\d{8}-\d{6}/, ''))?.[1] ?? 0);
 }
 
-function lerProposta(texto: string): Lido[] {
+function desescapar(t: string): string {
+  return t.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+export function lerProposta(texto: string): Lido[] {
   const m = BLOCO.exec(texto);
   const pedido = m?.[2]?.trim();
-  return pedido ? [{ resumo: m?.[1]?.trim() || 'Pedido novo', pedido: `${pedido}\n` }] : [];
+  if (!pedido) return [];
+  // Aspas dentro do resumo e entidades são toleradas; atributo ilegível não perde a proposta.
+  const bruto = RESUMO.exec(m?.[1] ?? '')?.[1];
+  const resumo = bruto ? desescapar(bruto).trim() : '';
+  return [{ resumo: resumo || 'Pedido novo', pedido: `${pedido}\n` }];
 }
 
 const SISTEMA_PEDIDO = `bayeux:pedido
