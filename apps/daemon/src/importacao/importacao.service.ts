@@ -19,6 +19,7 @@ import { BadRequestException, ConflictException, HttpException, Inject, Injectab
 import { lstat, mkdir, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { PROVEDOR } from '../agentes/provedor';
+import { trechosQueConflitam } from '../processo/conflitos';
 import { BANCO, type Banco } from '../banco/banco';
 import { BibliotecaService } from '../biblioteca/biblioteca.service';
 import { gravar, ler, lerTexto } from '../comum/arquivos';
@@ -175,6 +176,7 @@ export class ImportacaoService {
         motivo: sugestao.motivo,
         caminhosFixos,
         criaBranchOuWorktree,
+        conflitos: item.arquivos.flatMap((a) => trechosQueConflitam(a.conteudo).map((t) => ({ ...t, arquivo: a.caminho }))).slice(0, 100),
         achadosInjecao: verificarInjecao(item.arquivos.map((a) => ({ caminho: a.caminho, conteudo: a.conteudo }))),
         jaExiste: await this.jaExiste(linha.caminho, dados.relativa, item),
         pulados: item.pulados,

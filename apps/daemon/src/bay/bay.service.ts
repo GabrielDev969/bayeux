@@ -11,6 +11,8 @@ import {
   RascunhoTarefaBay,
   ROTULO_ACAO_BAY,
   ROTULO_STATUS_TAREFA,
+  lerProcessoYaml,
+  processoParaYaml,
   type LocalTarefa,
   type Pergunta,
   type RespostaPeloBay,
@@ -37,6 +39,9 @@ import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { ContasService } from '../contas/contas.service';
 import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
+import { diffLinhas } from '@bayeux/library';
+import { ProcessoService } from '../processo/processo.service';
+import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
 import { errosDaResposta, perguntaPorExtenso, type AvisoBay } from './avisos';
 import { BayContextoService } from './bay-contexto.service';
@@ -95,6 +100,8 @@ export class BayService {
     private readonly assistente: AssistenteService,
     private readonly eventos: EventosService,
     private readonly grafo: GrafoService,
+    private readonly processo: ProcessoService,
+    private readonly proposta: PropostaProcessoService,
   ) {}
 
   private readonly fila = new FilaPorChave();
@@ -345,8 +352,16 @@ export class BayService {
       const conversa = this.paraConversa(linha);
       const acao = conversa.acoes[n];
       if (!acao) throw new NotFoundException({ mensagem: 'Ação não encontrada.' });
-      if (acao.estado !== 'feita' || (acao.tipo !== 'propor_equipe' && acao.tipo !== 'propor_agente') || !acao.projetoId) {
-        throw new ConflictException({ mensagem: 'Só dá para desfazer uma equipe ou um agente gravado.' });
+      if (acao.estado !== 'feita' || (acao.tipo !== 'propor_equipe' && acao.tipo !== 'propor_agente' && acao.tipo !== 'propor_processo') || !acao.projetoId) {
+        throw new ConflictException({ mensagem: 'Só dá para desfazer uma equipe, um agente ou um processo gravado.' });
+      }
+      if (acao.tipo === 'propor_processo') {
+        await this.processo.desfazer(acao.projetoId);
+        acao.estado = 'desfeita';
+        acao.resultado = 'Desfeito: o processo voltou ao que era.';
+        this.gravar(linha, conversa, 0);
+        this.eventos.emitir({ tipo: 'bay.acao', conversaId: id, acao });
+        return this.obter(id);
       }
       const dados = DadosAcaoBay.parse({ ...acao.dados, tipo: acao.tipo }) as Extract<DadosAcaoBay, { tipo: 'propor_equipe' | 'propor_agente' }>;
       await this.assistente.voltarProposta(acao.projetoId, acao.tipo === 'propor_equipe' ? 'equipe' : 'agente', dados.id, acao.anterior);
@@ -584,6 +599,8 @@ export class BayService {
       return { ...a, erros: v.erros };
     }
 
+    if (d.tipo === 'propor_processo') return this.validarProcesso(a, d, projeto);
+
     const t = this.tarefaPorCodigo(projeto.id, d.tarefa);
     if (!t) return { ...a, titulo: `${ROTULO_ACAO_BAY[d.tipo]} ${d.tarefa}`, erros: [`A tarefa ${d.tarefa} não existe em ${projeto.nome}. Use um código do resumo.`] };
     a.tarefaId = t.id;
@@ -642,6 +659,50 @@ export class BayService {
       }
     }
     return { ...a, erros };
+  }
+
+  /**
+   * `propor_processo`: o daemon monta a proposta (uma chamada à IA, validada) e o cartão mostra os passos e,
+   * se já há um `processo.yaml`, o diff. Nada é gravado antes do sim.
+   */
+  private async validarProcesso(a: AcaoBay, d: Extract<DadosAcaoBay, { tipo: 'propor_processo' }>, projeto: { id: string; nome: string }): Promise<AcaoBay> {
+    a.titulo = `Gravar o processo de entrega de ${projeto.nome}`;
+    let processo;
+    let yaml: string;
+    let avisos: string[];
+    let conflitos: { skill: string; trechos: unknown[] }[];
+    if (d.conteudo) {
+      try {
+        processo = lerProcessoYaml(d.conteudo);
+      } catch (e) {
+        return { ...a, erros: [(e as Error).message] };
+      }
+      const v = await this.processo.validar(projeto.id, processo);
+      if (v.erros.length) return { ...a, erros: v.erros };
+      yaml = processoParaYaml(processo);
+      avisos = v.avisos;
+      conflitos = await this.processo.conflitosDe(projeto.id, processo);
+    } else {
+      const p = await this.proposta.propor(projeto.id, d.pedido);
+      ({ processo, yaml, avisos, conflitos } = p);
+    }
+    a.dados = { ...a.dados, conteudo: yaml };
+    a.detalhes = [
+      `${processo.nome} · trava ${processo.trava ? 'ligada' : 'desligada'}`,
+      ...processo.passos.map((s, i) => {
+        const quem = s.quem === 'agente' ? 'agente' : s.quem === 'equipe' ? 'equipe' : s.quem === 'usuario' ? 'você' : 'Bayeux';
+        return `${i + 1}. ${s.id} · ${quem}${s.skill ? ` · skill ${s.skill}` : ''}${s.acao ? ` · ${s.acao}` : ''}${s.coluna ? ` · coluna ${s.coluna}` : ''}`;
+      }),
+    ];
+    for (const c of conflitos) a.detalhes.push(`A skill ${c.skill} tem ${c.trechos.length} trecho(s) que no processo são do Bayeux (a skill não é alterada).`);
+    const atual = await this.processo.textoAtual(projeto.id);
+    if (atual !== null) {
+      const { linhas } = diffLinhas(atual, yaml, 200);
+      a.detalhes.push('Mudanças no processo.yaml atual:', ...linhas.filter((l) => l.tipo !== 'igual').map((l) => `${l.tipo === 'removida' ? '-' : '+'} ${l.texto}`));
+    }
+    const notas = [...avisos, ...(processo.trava ? [] : ['A trava está desligada: o processo publica sem perguntar.'])];
+    if (notas.length) a.aviso = notas.join(' ');
+    return { ...a, erros: [] };
   }
 
   /** `abrir`: a tela existe, e o projeto e a tarefa também quando a tela pede. */
@@ -713,6 +774,17 @@ export class BayService {
       case 'interromper':
         await this.sessoes.interromper(projetoId, acao.tarefaId!);
         return `Interrompi o agente de ${d.tarefa}.`;
+      case 'propor_processo': {
+        if (!d.conteudo) throw new BadRequestException({ mensagem: 'A proposta do processo não tem conteúdo.' });
+        let p;
+        try {
+          p = lerProcessoYaml(d.conteudo);
+        } catch (e) {
+          throw new BadRequestException({ mensagem: (e as Error).message });
+        }
+        await this.processo.gravar(projetoId, p);
+        return `Processo "${p.nome}" gravado no projeto.`;
+      }
       case 'propor_equipe':
       case 'propor_agente': {
         const tipo = d.tipo === 'propor_equipe' ? 'equipe' : 'agente';
@@ -828,7 +900,7 @@ Tom de conversa:
 
 Como trabalhar:
 - Use só o que está no <resumo>, no <detalhe_tarefas> e no guia abaixo. Cite tarefas pelo código e projeto ("a T-003 do PersonalOrganizer"). Se algo não está ali, diga que não sabe e ofereça abrir a tela. Nunca invente tarefa, projeto, equipe, número ou resultado.
-- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe ou agente), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando ("Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
+- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando ("Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
 - Se faltar algo (qual projeto, qual tarefa), pergunte em uma frase, sem ação.
 - Pedido por voz (por_voz="sim") vem de uma transcrição automática e pode trazer palavras trocadas, principalmente termos em inglês e nomes (ex.: "Ready" vira "cama"). Se uma palavra não fizer sentido no contexto, não adivinhe nem siga com ela: pergunte em uma frase o que o usuário quis dizer, sugerindo a palavra provável ("Você quis dizer as tarefas em Ready?"). Nunca proponha uma ação baseada numa palavra que você não entendeu.
 - A transcrição erra termos em inglês de um jeito previsível: leia pelo som. Vocabulário comum: ${VOCABULARIO_VOZ}. Exemplos de erros reais: "Readi", "reagir" ou "cama" → Ready; "Doni" ou "Donny" → Done; "em progresso" → In progress; "Puro Recuesti" ou "puro request" → pull request; "ischos" ou "rihos" → issues; "Githab" → GitHub; "neste JS" ou "mês JS" → NestJS; "endipoint" → endpoint; "borde" → board; "espaço" (logo antes do nome de um workspace) → workspace. Nomes de projetos e repositórios vêm do <resumo>: "Painel Wave" ou "Paidal Wave" → PainelWave. Quando o som bate claramente com um termo, use o termo; quando houver dúvida, confirme.
@@ -862,6 +934,7 @@ Ações (o "projeto" é o id que aparece em "(projeto: ...)"; a "tarefa" é o c�
 - interromper: {"projeto": "...", "tarefa": "T-003"}
 - propor_equipe: {"projeto": "...", "id": "id-da-equipe", "conteudo": "equipe.yaml inteiro"}
 - propor_agente: {"projeto": "...", "id": "id-do-agente", "conteudo": "o agente inteiro no formato abaixo"}
+- propor_processo (processo de entrega do projeto: passos, skills, trava; o Bayeux monta a proposta e mostra os passos no cartão, você não escreve o YAML): {"projeto": "...", "pedido": "o que o usuário quer no processo (opcional)"}
 - abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destinos tarefa e enviar_tarefa)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "board" abre a seção Board da visão geral do projeto ou workspace (ligar o GitHub Project); "enviar_tarefa" abre a tarefa já com o "Enviar ao GitHub" aberto; "importar_skills" abre a importação de skills e regras. Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
 
 ${GUIA_DO_BAYEUX}${comFormato ? `\n\n${formatoEquipeEAgente()}` : ''}`;

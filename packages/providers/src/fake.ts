@@ -539,6 +539,7 @@ export class FakeProvider implements AIProvider {
     const pesquisa = respostaDoPesquisador(opts);
     if (pesquisa !== null) return Promise.resolve({ texto: pesquisa, usd: 0.002 });
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
+    if (opts.sistema.startsWith('bayeux:processo')) return Promise.resolve({ texto: respostaDoProcesso(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
@@ -1034,6 +1035,49 @@ export function respostaDaImportacao(opts: OpcoesResumo): string {
   return JSON.stringify({ itens });
 }
 
+/**
+ * Proposta de processo simulada (v0.14): o POP do Devlytics do PainelWave. "fake-invalida" no pedido faz a
+ * 1ª resposta publicar sem aprovação (o daemon pede a correção com `<erros>`).
+ */
+export function respostaDoProcesso(opts: OpcoesResumo): string {
+  const pedido = /<pedido>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
+  const invalida = /fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt);
+  return `Montei o processo do time a partir das skills wave-*.
+
+<processo>
+nome: POP do Devlytics
+trava: true
+pedidoAceito: false
+passos:
+  - pegar-issue:
+      quem: agente
+      skill: wave-pegar-issue
+      campos: [responsavel, inicio, pontos]
+  - preparar-git:
+      quem: bayeux
+      acao: preparar-git
+      coluna: In progress
+  - codigo:
+      quem: equipe
+  - portoes:
+      quem: agente
+      skill: wave-entregar
+      provas: [saida-testes, prints]${invalida ? '' : `
+  - aprovacao:
+      quem: usuario
+      acao: aprovar-entrega`}
+  - publicar:
+      quem: bayeux
+      acao: publicar
+      rascunho: true
+      coluna: In review
+  - revisao:
+      quem: agente
+      skill: wave-revisao-e-merge
+      gatilho: revisao-no-pr
+</processo>`;
+}
+
 export function respostaDoBay(opts: OpcoesResumo): string {
   const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
@@ -1050,6 +1094,9 @@ export function respostaDoBay(opts: OpcoesResumo): string {
   // Agente esperando (v0.11): ler a pergunta pendente do <detalhe_tarefas> e responder pela escolha do usuário.
   const espera = respostaAoAgente(opts.prompt, pedido);
   if (espera) return espera;
+  if (/processo de entrega/i.test(pedido)) {
+    return `Preparei o processo de entrega do ${projeto.nome}, é só confirmar.\n\n${acao('propor_processo', {})}`;
+  }
   if (/fake-invalida/.test(pedido) && !/<erros>/.test(opts.prompt)) return `Preparei, é só confirmar.\n\n${acao('iniciar_tarefa', { tarefa: 'T-999' })}`;
   if (/come[çc]a|inicia/i.test(pedido)) {
     const codigo = /T-\d{3,}/.exec(pedido)?.[0] ?? /^(T-\d{3,})/.exec(grupo('A fazer')[0] ?? '')?.[1];

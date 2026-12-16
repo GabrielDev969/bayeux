@@ -1,15 +1,23 @@
 import { Body, Controller, Get, Param, Post, Put, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
-import { Processo, type AndamentoProcesso } from '@bayeux/core';
+import { Processo, type AndamentoProcesso, type PropostaProcesso } from '@bayeux/core';
+import { z } from 'zod';
 import { ZodPipe } from '../comum/zod.pipe';
 import { ExecucaoService } from './execucao.service';
+import { PropostaProcessoService } from './proposta.service';
 import { ProcessoService, type ProcessoDoProjeto } from './processo.service';
+
+const PedidoProposta = z.object({ pedido: z.string().trim().min(1).max(2000).optional() });
+type PedidoProposta = z.infer<typeof PedidoProposta>;
 
 @ApiBearerAuth()
 @Controller('projetos/:id/processo')
 export class ProcessoController {
-  constructor(private readonly processo: ProcessoService) {}
+  constructor(
+    private readonly processo: ProcessoService,
+    private readonly proposta: PropostaProcessoService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Processo de entrega do projeto (o padrão se não houver processo.yaml)' })
@@ -21,7 +29,13 @@ export class ProcessoController {
   @ApiOperation({ summary: 'Grava o processo.yaml (422 com os erros se for inválido)' })
   async gravar(@Param('id') id: string, @Body(new ZodPipe(Processo)) corpo: Processo): Promise<ProcessoDoProjeto> {
     const r = await this.processo.gravar(id, corpo);
-    return { processo: r.processo, padrao: false, avisos: r.avisos, conflitos: [] };
+    return { processo: r.processo, padrao: false, avisos: r.avisos, conflitos: await this.processo.conflitosDe(id, r.processo) };
+  }
+
+  @Post('proposta')
+  @ApiOperation({ summary: 'O Bay propõe um processo a partir das skills, das regras e do quadro (não grava: aplicar é o PUT)' })
+  propor(@Param('id') id: string, @Body(new ZodPipe(PedidoProposta)) corpo: PedidoProposta): Promise<PropostaProcesso> {
+    return this.proposta.propor(id, corpo.pedido);
   }
 
   @Post('desfazer')

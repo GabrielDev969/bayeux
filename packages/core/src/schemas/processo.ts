@@ -231,6 +231,30 @@ export function lerProcessoYaml(texto: string): Processo {
   return r.data;
 }
 
+// ── Trechos de skills que conflitam com o processo (Task 8) ──────────────────
+
+export const MOTIVOS_CONFLITO = ['worktree', 'branch', 'push', 'pr', 'github'] as const;
+export const MotivoConflito = z.enum(MOTIVOS_CONFLITO);
+export type MotivoConflito = z.infer<typeof MotivoConflito>;
+
+/** Nota mostrada ao lado de cada trecho: no processo, o Bayeux faz isso (a skill nunca é reescrita, D-023). */
+export const NOTA_CONFLITO = 'este passo é do Bayeux no processo';
+
+export const TrechoConflito = z.object({ linha: z.number().int().positive(), trecho: z.string(), motivo: MotivoConflito });
+export type TrechoConflito = z.infer<typeof TrechoConflito>;
+
+export const ConflitosDaSkill = z.object({ skill: z.string(), trechos: z.array(TrechoConflito) });
+export type ConflitosDaSkill = z.infer<typeof ConflitosDaSkill>;
+
+/** Resposta de `POST /projetos/:id/processo/proposta`: a proposta validada, ainda não gravada. */
+export const PropostaProcesso = z.object({
+  processo: Processo,
+  yaml: z.string(),
+  avisos: z.array(z.string()),
+  conflitos: z.array(ConflitosDaSkill),
+});
+export type PropostaProcesso = z.infer<typeof PropostaProcesso>;
+
 // ── Andamento por tarefa ─────────────────────────────────────────────────────
 
 export const EstadoPasso = z.enum(['pendente', 'esperando-gatilho', 'rodando', 'aguardando-usuario', 'concluido', 'falhou', 'pulado']);

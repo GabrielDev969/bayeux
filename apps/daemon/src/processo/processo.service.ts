@@ -4,6 +4,7 @@ import {
   EntradaEntrega,
   AGENTE_UNICO,
   AndamentoProcesso,
+  ConflitosDaSkill,
   ID_EQUIPE_PADRAO,
   MODELOS_EQUIPE,
   PROCESSO_PADRAO,
@@ -17,22 +18,26 @@ import {
 import { asc, eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../banco/banco';
 import { colunas, quadros, tarefasProcesso } from '../banco/schema';
-import { apagar, gravar as gravarArquivo, lerTexto, listarArquivos, listarPastas } from '../comum/arquivos';
+import { apagar, gravar as gravarArquivo, lerTexto, listarArquivos } from '../comum/arquivos';
 import { FilaPorChave } from '../comum/fila';
 import { buscarProjeto, dadosDe, projetoQueGrava } from '../comum/projeto';
 import { EventosService } from '../eventos/eventos.service';
 import { AGENTES_EMBUTIDOS } from '../agentes/agentes-equipe';
+import { trechosQueConflitam } from './conflitos';
+import { skillsConhecidas } from './skills';
 
 const ARQUIVO = 'processo.yaml';
 const ANTERIOR = '.processo-anterior.yaml';
+/** Guardado em `ANTERIOR` quando não havia arquivo: desfazer apaga o `processo.yaml` e volta ao padrão. */
+const SEM_ARQUIVO = '# sem processo.yaml: valia o processo padrão\n';
 const NOME_ITEM = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export interface ProcessoDoProjeto {
   processo: Processo;
   padrao: boolean;
   avisos: string[];
-  /** Preenchido na Task 8 (trechos das skills que conflitam com o processo). */
-  conflitos: never[];
+  /** Trechos das skills usadas pelo processo que o Bayeux faz no lugar delas (só as skills com trechos). */
+  conflitos: ConflitosDaSkill[];
 }
 
 /** Como o usuário iniciou a tarefa: o passo `equipe` que vem depois de outro passo começa assim. */
@@ -52,8 +57,8 @@ export class ProcessoService {
 
   private readonly fila = new FilaPorChave();
 
-  /** Contexto da validação: o que o projeto tem (skills do projeto; agentes e equipes do projeto e embutidos). */
-  private async contexto(projetoId: string): Promise<ContextoProcesso> {
+  /** Contexto da validação: o que o projeto tem (skills do projeto e as globais; agentes e equipes do projeto e embutidos). */
+  async contexto(projetoId: string): Promise<ContextoProcesso> {
     const projeto = buscarProjeto(this.banco, projetoId);
     const dados = dadosDe(this.banco, projeto);
     const nomes = async (pasta: string, ext: RegExp): Promise<string[]> =>
@@ -62,7 +67,7 @@ export class ProcessoService {
             .map((a) => ext.exec(a)?.[1])
             .filter((x): x is string => !!x && NOME_ITEM.test(x))
         : [];
-    const skills = dados.raiz ? (await listarPastas(dados.raiz, `${dados.relativa}/skills`).catch(() => [] as string[])).filter((n) => NOME_ITEM.test(n)) : [];
+    const skills = (await skillsConhecidas(dados)).map((k) => k.nome);
     const agentes = [...Object.keys(AGENTES_EMBUTIDOS), AGENTE_EXECUTOR_SKILL, ...(await nomes('agentes', /([^/]+)\.md$/))];
     const equipes = [AGENTE_UNICO, ID_EQUIPE_PADRAO, ...Object.keys(MODELOS_EQUIPE), ...(await nomes('equipes', /([^/]+)\.yaml$/))];
     return { skills: [...new Set(skills)], agentes: [...new Set(agentes)], equipes: [...new Set(equipes)], colunas: this.colunasDoQuadro(projetoId) };
@@ -93,7 +98,28 @@ export class ProcessoService {
   async estado(projetoId: string): Promise<ProcessoDoProjeto> {
     const { processo, padrao } = await this.doProjeto(projetoId);
     const avisos = padrao ? [] : validarProcesso(processo, await this.contexto(projetoId)).avisos;
-    return { processo, padrao, avisos, conflitos: [] };
+    return { processo, padrao, avisos, conflitos: await this.conflitosDe(projetoId, processo) };
+  }
+
+  /** Erros e avisos de um processo para este projeto (a mesma conferência do `PUT`). */
+  async validar(projetoId: string, p: Processo): Promise<{ erros: string[]; avisos: string[] }> {
+    return validarProcesso(p, await this.contexto(projetoId));
+  }
+
+  /** Texto do `processo.yaml` atual; `null` se não há arquivo (vale o padrão). */
+  textoAtual(projetoId: string): Promise<string | null> {
+    return lerTexto(dadosDe(this.banco, buscarProjeto(this.banco, projetoId)).pasta, ARQUIVO);
+  }
+
+  /** Trechos que conflitam em cada skill usada pelo processo (D-023: só marca, nunca reescreve a skill). */
+  async conflitosDe(projetoId: string, processo: Processo): Promise<ConflitosDaSkill[]> {
+    const usadas = [...new Set(processo.passos.map((s) => s.skill).filter((x): x is string => !!x))];
+    if (!usadas.length) return [];
+    const conhecidas = await skillsConhecidas(dadosDe(this.banco, buscarProjeto(this.banco, projetoId)));
+    return usadas.flatMap((nome) => {
+      const trechos = trechosQueConflitam(conhecidas.find((k) => k.nome === nome)?.texto ?? '');
+      return trechos.length ? [{ skill: nome, trechos }] : [];
+    });
   }
 
   /** Valida e grava o `processo.yaml`, guardando a versão anterior para `desfazer`. */
@@ -104,7 +130,7 @@ export class ProcessoService {
     if (erros.length) throw new UnprocessableEntityException({ mensagem: `O processo tem erros: ${erros.join(' ')}`, detalhes: { erros } });
     await this.fila.rodar(projetoId, async () => {
       const atual = await lerTexto(dados.pasta, ARQUIVO);
-      if (atual !== null) await gravarArquivo(dados.pasta, ANTERIOR, atual);
+      await gravarArquivo(dados.pasta, ANTERIOR, atual ?? SEM_ARQUIVO);
       await gravarArquivo(dados.pasta, ARQUIVO, processoParaYaml(p));
     });
     return { processo: p, avisos };
@@ -117,7 +143,8 @@ export class ProcessoService {
     await this.fila.rodar(projetoId, async () => {
       const anterior = await lerTexto(dados.pasta, ANTERIOR);
       if (anterior === null) throw new ConflictException({ mensagem: 'Não há versão anterior do processo para voltar.' });
-      await gravarArquivo(dados.pasta, ARQUIVO, anterior);
+      if (anterior === SEM_ARQUIVO) await apagar(dados.pasta, ARQUIVO, '.');
+      else await gravarArquivo(dados.pasta, ARQUIVO, anterior);
       await apagar(dados.pasta, ANTERIOR, '.');
     });
   }

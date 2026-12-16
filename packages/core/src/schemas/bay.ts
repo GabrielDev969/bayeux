@@ -23,6 +23,7 @@ export const TIPOS_ACAO_BAY = [
   'interromper',
   'propor_equipe',
   'propor_agente',
+  'propor_processo',
   'abrir',
   'responder_pergunta',
 ] as const;
@@ -38,6 +39,7 @@ export const ROTULO_ACAO_BAY: Record<TipoAcaoBay, string> = {
   interromper: 'Interromper o agente',
   propor_equipe: 'Gravar equipe',
   propor_agente: 'Gravar agente',
+  propor_processo: 'Gravar processo de entrega',
   abrir: 'Abrir',
   responder_pergunta: 'Responder a pergunta do agente',
 };
@@ -196,6 +198,13 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     projeto: z.uuid(),
     id: IdItem,
     conteudo: z.string().min(1).max(50_000),
+  }),
+  /** O daemon monta a proposta (`conteudo`, o `processo.yaml`) ao validar; confirmar só grava. */
+  z.object({
+    tipo: z.literal('propor_processo'),
+    projeto: z.uuid(),
+    pedido: z.string().trim().min(1).max(2000).optional(),
+    conteudo: z.string().min(1).max(50_000).optional(),
   }),
   z.object({
     tipo: z.literal('abrir'),
