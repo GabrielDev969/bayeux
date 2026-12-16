@@ -24,9 +24,9 @@ export type Pagina =
    */
   | { tipo: 'biblioteca'; aba?: 'itens' | 'docs'; novoPacote?: PedidoNovoPacote }
   /** Visão geral do projeto em foco. */
-  | { tipo: 'projeto'; secao?: 'board' }
+  | { tipo: 'projeto'; secao?: 'board' | 'processo' }
   /** Repositórios de um workspace e o clone ao vivo (v0.12). */
-  | { tipo: 'workspace'; secao?: 'board' }
+  | { tipo: 'workspace'; secao?: 'board' | 'processo' }
   /** `noId`: nó a selecionar ao abrir (paleta de comandos). */
   | { tipo: 'grafo'; noId?: string }
   | { tipo: 'instrucoes' }
@@ -35,7 +35,8 @@ export type Pagina =
   /** `importar`: abre já com o "Importar do GitHub" aberto (pedido ao Bay). */
   | { tipo: 'tarefas'; importar?: boolean }
   | { tipo: 'nova-tarefa' }
-  | { tipo: 'tarefa'; tarefaId: string; enviar?: boolean };
+  /** `aba`: abre já na conversa ou no histórico do pedido (pedido ao Bay). */
+  | { tipo: 'tarefa'; tarefaId: string; enviar?: boolean; aba?: 'conversa' | 'historico' };
 
 export type TipoPagina = Pagina['tipo'];
 

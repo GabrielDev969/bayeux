@@ -14,7 +14,7 @@ import { useQuadros } from '@/quadros/useQuadros';
 import { TelaProcesso } from '@/processo/TelaProcesso';
 
 /** Tela de um workspace: nome, pasta, avisos e os repositórios com o clone ao vivo. */
-export function TelaWorkspace({ id, secao }: { id: string; secao?: 'board' }) {
+export function TelaWorkspace({ id, secao }: { id: string; secao?: 'board' | 'processo' }) {
   const { quadros } = useQuadros(id);
   const { cliente } = useApp();
   const [detalhe, setDetalhe] = useState<ProjetoDetalhe | null>(null);
@@ -52,7 +52,7 @@ export function TelaWorkspace({ id, secao }: { id: string; secao?: 'board' }) {
       <ListaRepositorios workspaceId={id} repositorios={detalhe.repositorios ?? []} recarregar={recarregar} />
       <SecaoBoard projetoId={id} quadros={quadros} rolar={secao === 'board'} />
       {quadros && !temBoardLigado(quadros) && <StatusNasIssues projetoId={id} />}
-      <TelaProcesso projetoId={id} />
+      <TelaProcesso projetoId={id} rolar={secao === 'processo'} />
     </div>
   );
 }

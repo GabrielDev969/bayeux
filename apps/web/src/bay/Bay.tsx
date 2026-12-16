@@ -1,12 +1,14 @@
 'use client';
 
-import { CAMPOS_TAREFA_BAY, SUGESTOES_BAY, type AcaoBay, type ConversaBay, type DestinoBay, type EstadoFala, type EstadoVoz, type RascunhoTarefaBay } from '@bayeux/core';
+import { CAMPOS_TAREFA_BAY, SUGESTOES_BAY, type AcaoBay, type ConversaBay, type EstadoFala, type EstadoVoz, type RascunhoTarefaBay } from '@bayeux/core';
 import { Bell, Check, Ear, EarOff, ExternalLink, Loader2, Mic, MicOff, Plus, Send, Trash2, Undo2, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Botao } from '@/componentes/ui/botao';
 import { useApp } from '@/estado/AppContexto';
+import { PAGINAS_DE_PROJETO } from '@/estado/navegacao';
+import { paginaDoDestino } from './destinos';
 import { cn } from '@/lib/utils';
 import { falaLigada, falar, ligarFala, ouvirNivelDaFala, pararDeFalar, usarVozDoBay } from './fala';
 import { abrirAjustesMicrofone, ERRO_MICROFONE } from './microfone';
@@ -147,21 +149,11 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
   /** Ação `abrir`: leva à tela pedida (roda sem confirmação, só navega). */
   const navegar = useCallback(
     (a: AcaoBay) => {
-      const destino = a.dados['destino'] as DestinoBay | undefined;
-      if (!destino) return;
-      if (destino === 'tarefa' && a.projetoId && a.tarefaId) return focarProjeto(a.projetoId, { tipo: 'tarefa', tarefaId: a.tarefaId });
-      if (destino === 'enviar_tarefa' && a.projetoId && a.tarefaId)
-        return focarProjeto(a.projetoId, { tipo: 'tarefa', tarefaId: a.tarefaId, enviar: true });
-      if (a.projetoId) {
-        const ehWorkspace = projetos.find((p) => p.id === a.projetoId)?.tipo === 'workspace';
-        if (destino === 'projeto' || destino === 'workspace')
-          return focarProjeto(a.projetoId, { tipo: ehWorkspace ? 'workspace' : 'projeto' });
-        if (destino === 'board') return focarProjeto(a.projetoId, { tipo: ehWorkspace ? 'workspace' : 'projeto', secao: 'board' });
-        if (destino === 'importar_issues') return focarProjeto(a.projetoId, { tipo: 'tarefas', importar: true });
-        if (destino === 'importar_skills') return focarProjeto(a.projetoId, { tipo: 'importacao' });
-        if (destino === 'tarefas' || destino === 'grafo' || destino === 'instrucoes') return focarProjeto(a.projetoId, { tipo: destino });
-      }
-      if (destino === 'projetos' || destino === 'biblioteca' || destino === 'limites' || destino === 'configuracoes') ir({ tipo: destino });
+      const ehWorkspace = projetos.find((p) => p.id === a.projetoId)?.tipo === 'workspace';
+      const pagina = paginaDoDestino(a, ehWorkspace);
+      if (!pagina) return;
+      if (a.projetoId && PAGINAS_DE_PROJETO.has(pagina.tipo)) focarProjeto(a.projetoId, pagina);
+      else ir(pagina);
     },
     [focarProjeto, ir, projetos],
   );

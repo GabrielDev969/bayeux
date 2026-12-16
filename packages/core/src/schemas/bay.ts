@@ -59,7 +59,9 @@ export const DESTINOS_BAY = [
   'tarefa',
   'enviar_tarefa',
   'importar_issues',
+  'issues_novas',
   'board',
+  'processo',
   'grafo',
   'instrucoes',
   'importar_skills',
@@ -68,6 +70,11 @@ export const DESTINOS_BAY = [
   'configuracoes',
 ] as const;
 export const DestinoBay = z.enum(DESTINOS_BAY);
+
+/** Abas da tela da tarefa que o Bay abre: `pedido` é "Conversar sobre o pedido" (v0.14). */
+export const ABAS_TAREFA_BAY = ['pedido', 'historico'] as const;
+export const AbaTarefaBay = z.enum(ABAS_TAREFA_BAY);
+export type AbaTarefaBay = z.infer<typeof AbaTarefaBay>;
 export type DestinoBay = z.infer<typeof DestinoBay>;
 export const DESTINOS_DE_PROJETO: readonly DestinoBay[] = [
   'projeto',
@@ -76,7 +83,9 @@ export const DESTINOS_DE_PROJETO: readonly DestinoBay[] = [
   'tarefa',
   'enviar_tarefa',
   'importar_issues',
+  'issues_novas',
   'board',
+  'processo',
   'grafo',
   'instrucoes',
   'importar_skills',
@@ -226,6 +235,7 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     destino: DestinoBay,
     projeto: z.uuid().optional(),
     tarefa: CodigoTarefa.optional(),
+    aba: AbaTarefaBay.optional(),
   }),
   /**
    * Responde a pergunta pendente do agente (a mais recente da tarefa), no formato de `RespostaPergunta`.

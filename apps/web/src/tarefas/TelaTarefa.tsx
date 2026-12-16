@@ -227,10 +227,12 @@ export function TelaTarefa({
   projetoId,
   tarefaId,
   enviar = false,
+  abaInicial,
 }: {
   projetoId: string;
   tarefaId: string;
   enviar?: boolean;
+  abaInicial?: 'conversa' | 'historico';
 }) {
   const { cliente, ouvirEventos, despacharAbas, ir, contas, projetos, sessoes } = useApp();
   const { quadros } = useQuadros(projetoId);
@@ -243,7 +245,10 @@ export function TelaTarefa({
   const [versao, setVersao] = useState(0);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
-  const [aba, setAba] = useState<AbaTarefa>('prompt');
+  const [aba, setAba] = useState<AbaTarefa>(abaInicial ?? 'prompt');
+  useEffect(() => {
+    if (abaInicial) setAba(abaInicial);
+  }, [abaInicial]);
   const { git, repositorios } = useGitDaTarefa(projetoId, tarefaId);
   const prs: AbaDePr[] = git?.pr
     ? [{ repoId: '', numero: git.pr.numero }]

@@ -2,7 +2,7 @@
 
 import { travaDoPasso, type ContextoProcesso, type PassoProcesso, type Processo, type ProcessoDoProjeto, type PropostaProcesso as Proposta } from '@bayeux/core';
 import { ArrowDown, ArrowUp, Lock, LockOpen, Plus, Trash2, TriangleAlert, Undo2, Wand2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErroDaemon } from '@/api/cliente';
 import { Aviso } from '@/componentes/Aviso';
 import { Carregando } from '@/componentes/Carregando';
@@ -233,7 +233,7 @@ export function VisaoProcesso({ dados, contexto, ocupado = false, erro = null, p
 }
 
 /** Seção "Processo de entrega" do projeto e do workspace, ao lado de "Equipe e verificação". */
-export function TelaProcesso({ projetoId }: { projetoId: string }) {
+export function TelaProcesso({ projetoId, rolar }: { projetoId: string; rolar?: boolean }) {
   const { cliente } = useApp();
   const { quadros } = useQuadros(projetoId);
   const [dados, setDados] = useState<ProcessoDoProjeto | null>(null);
@@ -241,6 +241,10 @@ export function TelaProcesso({ projetoId }: { projetoId: string }) {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [proposta, setProposta] = useState<Proposta | null>(null);
+  const raiz = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (rolar && dados) raiz.current?.scrollIntoView?.({ block: 'start' });
+  }, [rolar, dados]);
 
   useEffect(() => {
     if (!cliente) return;
@@ -298,7 +302,7 @@ export function TelaProcesso({ projetoId }: { projetoId: string }) {
   }
 
   return (
-    <section className="flex flex-col gap-2" aria-label="Processo de entrega">
+    <section ref={raiz} className="flex flex-col gap-2" aria-label="Processo de entrega">
       <h2 className="text-[13px] font-medium text-texto">Processo de entrega</h2>
       {!dados ? (
         erro ? (
