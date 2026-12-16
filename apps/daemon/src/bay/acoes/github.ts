@@ -2,8 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 import { DadosAcaoBay, type AcaoBay, type QuadroBoard, type TarefaDetalhe } from '@bayeux/core';
 import { SEM_REMOTO_GITHUB } from '../../git/issues.service';
 import { JA_LIGADO } from '../../quadros/board.service';
+import { nomeDaColunaNoPrompt } from '../../quadros/nome-coluna';
 import { FORA_DAS_ISSUES_NOVAS } from '../../quadros/issues-novas.service';
-import { buscarProjetoDaAcao, comProjeto, mensagemDe, plural, type ContextoAcao, type PerguntaDoCartao } from './contexto';
+import { buscarProjetoDaAcao, comProjeto, mensagemDe, plural, termoDesconhecido, type ContextoAcao, type PerguntaDoCartao } from './contexto';
 
 /**
  * Ações de GitHub do Bay (v0.15): importar issues, ligar o board e as issues novas. Validar monta a prévia
@@ -123,6 +124,12 @@ async function validarImportar(ctx: ContextoAcao, a: AcaoBay, d: Dados<'importar
   const quadro = ctx.board.quadroGithub(projeto.id);
   const semBoard = !quadro && !d.filtro.project;
   if (semBoard && SO_DO_BOARD.some((k) => d.filtro[k] !== undefined)) return { ...a, erros: [FALTA_LINK_DO_BOARD] };
+  // Por voz, a coluna vem de uma transcrição que pode ter errado ("cama" por Ready): confere antes da prévia.
+  // As labels não são conferidas: o service só as conhece com uma chamada nova ao GitHub.
+  if (ctx.porVoz && d.filtro.status && quadro && (!d.filtro.project || d.filtro.project.toLowerCase() === quadro.project?.toLowerCase())) {
+    const erro = termoDesconhecido(d.filtro.status, quadro.colunas.map((c) => nomeDaColunaNoPrompt(c.nome)));
+    if (erro) return { ...a, erros: [erro] };
+  }
   let previa;
   try {
     previa = await ctx.issues.previa(projeto.id, d.filtro);

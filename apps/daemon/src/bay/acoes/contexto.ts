@@ -51,6 +51,20 @@ export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1
 /** Até `MAX_LISTA` itens separados por vírgula, com "e mais N" no fim. */
 export const lista = (itens: string[]) => [...itens.slice(0, MAX_LISTA), ...(itens.length > MAX_LISTA ? [`e mais ${itens.length - MAX_LISTA}`] : [])].join(', ');
 
+/** Sem acento, sem caixa e sem espaços nas pontas: como "Ready", "ready " e "Ríady" se comparam. */
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+/**
+ * Termo de pedido por voz conferido contra o que existe (colunas do quadro, labels...): `null` se existe (sem
+ * acento e sem caixa) ou se não há o que conferir; senão a mensagem que volta ao Bay pela correção do motor.
+ */
+export function termoDesconhecido(termo: string, conhecidos: string[]): string | null {
+  if (!conhecidos.length) return null;
+  const t = semAcento(termo);
+  if (conhecidos.some((c) => semAcento(c) === t)) return null;
+  return `'${termo}' não existe; as opções são: ${lista(conhecidos)}`;
+}
+
 export type ProjetoDaAcao = typeof projetos.$inferSelect;
 
 export function buscarProjetoDaAcao(ctx: ContextoAcao, id: string): ProjetoDaAcao | undefined {

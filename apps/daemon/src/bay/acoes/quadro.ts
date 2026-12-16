@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { tarefas, tarefasColunas } from '../../banco/schema';
 import { nomeDaColunaNoPrompt } from '../../quadros/nome-coluna';
 import { mensagemColunaInexistente } from '../../quadros/quadros.service';
-import { buscarProjetoDaAcao, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao, type ProjetoDaAcao } from './contexto';
+import { buscarProjetoDaAcao, comProjeto, mensagemDe, termoDesconhecido, type ContextoAcao, type PerguntaDoCartao, type ProjetoDaAcao } from './contexto';
 
 /**
  * Ação de quadro do Bay (v0.15): mover a tarefa de coluna. A prévia só lê (quadro, coluna de origem e de destino, e
@@ -113,6 +113,9 @@ async function validarMover(ctx: ContextoAcao, a: AcaoBay, d: Dados<'mover_colun
   } catch (erro) {
     return { ...a, erros: [mensagemDe(erro)] };
   }
+  // Por voz, a coluna pode ser erro de transcrição: a mensagem com as opções leva o Bay a perguntar.
+  const desconhecida = ctx.porVoz ? termoDesconhecido(d.coluna, quadro.colunas.map((c) => nome(c.nome))) : null;
+  if (desconhecida) return { ...a, erros: [desconhecida] };
   const coluna = await ctx.quadros.colunaPorNome(projeto.id, tarefa.id, d.coluna, quadro.id);
   if (!coluna) return { ...a, erros: [mensagemColunaInexistente(d.coluna, quadro.colunas.map((c) => nome(c.nome)))] };
   const atual = colunaAtual(ctx, tarefa.id, quadro);

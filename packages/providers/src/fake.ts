@@ -1112,11 +1112,31 @@ export function respostaDoPedido(opts: OpcoesResumo): string {
   return `Entendi. Uma pergunta: isso vale também para os outros fluxos?\n\n<pedido resumo="Acrescenta ao pedido: ${mensagem.slice(0, 80).replace(/"/g, "'")}">\n${novo}</pedido>`;
 }
 
+/** Distância de edição simples, sem caixa (a opção mais parecida de um termo estranho). */
+function distancia(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let linha = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const nova = [i];
+    for (let j = 1; j <= y.length; j++) nova[j] = Math.min(nova[j - 1]! + 1, linha[j]! + 1, linha[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+    linha = nova;
+  }
+  return linha[y.length]!;
+}
+
 export function respostaDoBay(opts: OpcoesResumo): string {
   const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
   const projetos = [...resumo.matchAll(/^## Projeto (.+) \(projeto: ([0-9a-f-]{36})\)$/gm)].map((m) => ({ nome: m[1]!, id: m[2]!, inicio: m.index }));
   const projeto = projetos.find((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())) ?? projetos[0];
+  // Correção de termo estranho da transcrição (v0.15): pergunta pela opção mais parecida, sem propor a ação.
+  const desconhecido = /'([^']+)' não existe; as opções são: ([^\n]+)/.exec(/<erros>\n([\s\S]*?)\n<\/erros>/.exec(opts.prompt)?.[1] ?? '');
+  if (desconhecido) {
+    const opcoes = desconhecido[2]!.split(', ').filter((o) => !/^e mais \d+$/.test(o));
+    const proxima = opcoes.reduce((melhor, o) => (distancia(o, desconhecido[1]!) < distancia(melhor, desconhecido[1]!) ? o : melhor), opcoes[0]!);
+    return `Não entendi "${desconhecido[1]}". Você quis dizer ${proxima}?`;
+  }
   // Abrir uma pasta (v0.15): não precisa de projeto aberto; sem a pasta, pede pelo seletor.
   if (/abr[ea] a pasta/i.test(pedido)) {
     const pasta = /<anexo tipo="pasta">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1];
