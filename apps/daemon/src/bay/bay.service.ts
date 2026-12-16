@@ -59,6 +59,7 @@ import { UsoService } from '../uso/uso.service';
 import { mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './acoes/contexto';
 import { ehAcaoGithub, ehDadosGithub, executarAcaoGithub, FALTA_LINK_DO_BOARD, perguntaGithub, validarAcaoGithub } from './acoes/github';
 import { campoInstrucoes, ehAcaoInstrucoes, ehDadosInstrucoes, executarAcaoInstrucoes, perguntaInstrucoes, validarAcaoInstrucoes } from './acoes/instrucoes';
+import { ehAcaoQuadro, ehDadosQuadro, executarAcaoQuadro, perguntaQuadro, validarAcaoQuadro } from './acoes/quadro';
 import {
   campoWorkspace,
   ehAcaoDemorada,
@@ -163,6 +164,7 @@ export class BayService {
     if (ehAcaoGithub(a.tipo)) return perguntaGithub(this.contextoAcao(porVoz), a);
     if (ehAcaoWorkspace(a.tipo)) return perguntaWorkspace(this.contextoAcao(porVoz), a);
     if (ehAcaoInstrucoes(a.tipo)) return perguntaInstrucoes(this.contextoAcao(porVoz), a);
+    if (ehAcaoQuadro(a.tipo)) return perguntaQuadro(this.contextoAcao(porVoz), a);
     return null;
   }
 
@@ -741,10 +743,7 @@ export class BayService {
     if (ehDadosGithub(d)) return validarAcaoGithub(this.contextoAcao(porVoz), a, d);
     if (ehDadosWorkspace(d)) return validarAcaoWorkspace(this.contextoAcao(porVoz), a, d);
     if (ehDadosInstrucoes(d)) return validarAcaoInstrucoes(this.contextoAcao(porVoz), a, d);
-    // Ação da v0.15 ainda sem service ligado (Task 10): falha na validação e nada roda.
-    if (d.tipo === 'mover_coluna') {
-      return { ...a, titulo: ROTULO_ACAO_BAY[d.tipo], erros: ['Ainda não sei fazer isso.'] };
-    }
+    if (ehDadosQuadro(d)) return validarAcaoQuadro(this.contextoAcao(porVoz), a, d);
     const projeto = this.banco.select().from(projetos).where(eq(projetos.id, d.projeto)).get();
     if (!projeto) return { ...a, erros: [`Projeto não encontrado: ${d.projeto}. Use o id que está no resumo.`] };
     a.projetoId = projeto.id;
@@ -959,6 +958,7 @@ export class BayService {
     if (ehAcaoGithub(acao.tipo)) return executarAcaoGithub(this.contextoAcao(porVoz), acao);
     if (ehAcaoWorkspace(acao.tipo)) return executarAcaoWorkspace(this.contextoAcao(porVoz), acao);
     if (ehAcaoInstrucoes(acao.tipo)) return executarAcaoInstrucoes(this.contextoAcao(porVoz), acao);
+    if (ehAcaoQuadro(acao.tipo)) return executarAcaoQuadro(this.contextoAcao(porVoz), acao);
     const d = DadosAcaoBay.parse({ ...acao.dados, tipo: acao.tipo });
     const projetoId = acao.projetoId!;
     switch (d.tipo) {
@@ -1149,7 +1149,7 @@ Tom de conversa:
 
 Como trabalhar:
 - Use só o que está no <resumo>, no <detalhe_tarefas> e no guia abaixo. Cite tarefas pelo código e projeto ("a T-003 do PersonalOrganizer"). Se algo não está ali, diga que não sabe e ofereça abrir a tela. Nunca invente tarefa, projeto, equipe, número ou resultado.
-- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega, importar issues, ligar o board, importar ou dispensar issues novas), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando sobre ela, com as suas palavras (ex.: "Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
+- Perguntas você só responde. Quando o usuário pedir algo que muda ou gasta (criar, iniciar, continuar, responder um agente, pausar, interromper, gravar equipe, agente ou processo de entrega, importar issues, ligar o board, importar ou dispensar issues novas, mover a tarefa de coluna), proponha a ação num bloco <acao tipo="TIPO">{json}</acao>, um por ação, e termine perguntando sobre ela, com as suas palavras (ex.: "Posso iniciar?"). Nunca diga que já fez: o usuário confirma no cartão ou respondendo "sim".
 - Se faltar algo (qual projeto, qual tarefa), pergunte em uma frase, sem ação.
 - Pedido por voz (por_voz="sim") vem de uma transcrição automática e pode trazer palavras trocadas, principalmente termos em inglês e nomes (ex.: "Ready" vira "cama"). Se uma palavra não fizer sentido no contexto, não adivinhe nem siga com ela: pergunte em uma frase o que o usuário quis dizer, sugerindo a palavra provável ("Você quis dizer as tarefas em Ready?"). Nunca proponha uma ação baseada numa palavra que você não entendeu.
 - A transcrição erra termos em inglês de um jeito previsível: leia pelo som. Vocabulário comum: ${VOCABULARIO_VOZ}. Exemplos de erros reais: "Readi", "reagir" ou "cama" → Ready; "Doni" ou "Donny" → Done; "em progresso" → In progress; "Puro Recuesti" ou "puro request" → pull request; "ischos" ou "rihos" → issues; "Githab" → GitHub; "neste JS" ou "mês JS" → NestJS; "endipoint" → endpoint; "borde" → board; "espaço" (logo antes do nome de um workspace) → workspace. Nomes de projetos e repositórios vêm do <resumo>: "Painel Wave" ou "Paidal Wave" → PainelWave. Quando o som bate claramente com um termo, use o termo; quando houver dúvida, confirme.
@@ -1196,6 +1196,7 @@ Ações (o "projeto" é o id que aparece em "(projeto: ...)"; a "tarefa" é o c�
 - importar_skills (importa skills, agentes e regras de uma pasta, pela análise da tela de importação; o cartão lista cada item com o destino sugerido e os avisos): {"projeto": "...", "pasta": "caminho absoluto da pasta (ex.: ~/.claude/skills)"}. Sem a pasta, peça com <campo tipo="pasta" para="importar_skills" rotulo="Pasta das skills"/>. Você não sabe quantos itens são antes da análise: o Bayeux pergunta com os números do cartão. Item com trecho suspeito fica de fora: só a tela de importação o importa (ofereça abrir "importar_skills").
 - gerar_instrucoes (gera o AGENTS.md, o CLAUDE.md e a pasta .claude a partir das fontes, sem sobrescrever o que é de fora ou foi editado à mão): {"projeto": "..."}. Não vale para um repositório de workspace: use o workspace.
 - reindexar_grafo (reindexa o grafo em segundo plano; num workspace, cada repositório): {"projeto": "...", "completo": false}. "completo": true só quando o usuário pedir para reanalisar tudo.
+- mover_coluna (move a tarefa para outra coluna pelo mesmo arrastar da tela; com board do GitHub, mover é mover no GitHub; o cartão mostra "T-003: Ready → In progress"): {"projeto": "...", "tarefa": "T-003", "coluna": "nome da coluna, como no quadro", "quadroId": "(opcional)"}. Board sem configurar ou só de leitura não move pelo Bayeux: o cartão diz o motivo.
 - abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destinos tarefa e enviar_tarefa)", "aba": "pedido|historico (só no destino tarefa, opcional)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "board" abre a seção Board da visão geral do projeto ou workspace (ligar o GitHub Project); "enviar_tarefa" abre a tarefa já com o "Enviar ao GitHub" aberto; "importar_skills" abre a importação de skills e regras; "processo" abre o Processo de entrega da visão geral do projeto ou workspace; "issues_novas" abre as Tarefas, onde fica o aviso das issues novas para o usuário; "tarefa" com "aba" abre direto "Conversar sobre o pedido" (pedido) ou o "Histórico do pedido" (historico). Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
 
 ${GUIA_DO_BAYEUX}${comFormato ? `\n\n${formatoEquipeEAgente()}` : ''}`;

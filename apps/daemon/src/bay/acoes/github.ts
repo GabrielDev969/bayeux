@@ -3,7 +3,7 @@ import { DadosAcaoBay, type AcaoBay, type QuadroBoard, type TarefaDetalhe } from
 import { SEM_REMOTO_GITHUB } from '../../git/issues.service';
 import { JA_LIGADO } from '../../quadros/board.service';
 import { FORA_DAS_ISSUES_NOVAS } from '../../quadros/issues-novas.service';
-import { buscarProjetoDaAcao, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './contexto';
+import { buscarProjetoDaAcao, comProjeto, mensagemDe, plural, type ContextoAcao, type PerguntaDoCartao } from './contexto';
 
 /**
  * Ações de GitHub do Bay (v0.15): importar issues, ligar o board e as issues novas. Validar monta a prévia
@@ -28,7 +28,6 @@ const MAX_TITULOS = 10;
 const LOTE = 50;
 
 const chave = (i: Item) => `${i.repo.toLowerCase()}#${i.numero}`;
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const numeros = (lista: Item[]) => lista.map((i) => `#${i.numero}`).join(', ');
 const item = (i: Item): Item => ({ repo: i.repo, numero: i.numero });
 function lotes<T>(lista: T[]): T[][] {

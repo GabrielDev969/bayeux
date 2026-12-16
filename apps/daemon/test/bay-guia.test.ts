@@ -43,9 +43,11 @@ describe('guia do Bay', () => {
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
     expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
-    // O Bay não move cartões (v0.15): quem move é o usuário ou o agente.
-    expect(GUIA_DO_BAYEUX).toContain('seja você ou o agente');
-    expect(GUIA_DO_BAYEUX).not.toContain('eu ou o agente');
+    // O Bay move cartões com o sim, pelo cartão (v0.15); com board, mover é mover no GitHub.
+    expect(GUIA_DO_BAYEUX).not.toContain('eu não movo cartões');
+    expect(GUIA_DO_BAYEUX).toContain('Eu movo com o seu sim, pelo cartão (ação mover_coluna');
+    expect(GUIA_DO_BAYEUX).toContain('com board, mover é mover no GitHub');
+    expect(sistemaDoBay(false)).toContain('- mover_coluna (');
     expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
   });
 });

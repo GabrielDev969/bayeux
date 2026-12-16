@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import { projetos } from '../../banco/schema';
 import { pastaExistente } from '../../comum/projeto';
 import { nomeDoRepositorio, repoDoGithub } from '../../git/repositorio';
-import { buscarProjetoDaAcao, CAMINHO_INCOMPLETO, caminhoCompleto, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './contexto';
+import { buscarProjetoDaAcao, CAMINHO_INCOMPLETO, caminhoCompleto, comProjeto, mensagemDe, plural, type ContextoAcao, type PerguntaDoCartao } from './contexto';
 
 /**
  * Ações de workspace e projeto do Bay (v0.15): criar um workspace (clonando os repositórios um por um), adicionar
@@ -24,8 +24,6 @@ export const ehDadosWorkspace = (d: DadosAcaoBay): d is Dados<TipoWorkspace> => 
 
 /** Erro do `abrir_projeto` com uma pasta que não existe: o Bay mostra o campo de pasta. */
 export const FALTA_PASTA_DO_PROJETO = 'Para abrir, falta a pasta do projeto: escolha uma pasta que existe ou peça para criar uma nova.';
-
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
 /** `dono/nome` de um link de repositório do GitHub (`https://github.com/dono/repo[.git]`); `null` para outros links. */
 function repoDoLink(link: string): string | null {

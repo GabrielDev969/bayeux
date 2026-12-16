@@ -11,7 +11,9 @@ import {
   CAMINHO_INCOMPLETO,
   caminhoCompleto,
   comProjeto,
+  lista,
   mensagemDe,
+  plural,
   type ContextoAcao,
   type PerguntaDoCartao,
   type ProjetoDaAcao,
@@ -34,16 +36,12 @@ export const ehDadosInstrucoes = (d: DadosAcaoBay): d is Dados<TipoInstrucoes> =
 export const FALTA_PASTA_DAS_SKILLS = 'Para importar, falta a pasta das skills: escolha uma pasta que existe.';
 /** O que o resultado oferece quando um item ficou de fora por trecho suspeito. */
 export const OFERECE_IMPORTACAO = 'Posso abrir a tela de importação para você revisar.';
-/** Arquivos que o cartão e o resultado listam por grupo (o resto vira "e mais N"). */
-const MAX_LISTA = 10;
 
 /** Item da prévia que entra na importação (o que o cartão mostrou). */
 type ItemDoCartao = { id: string; nome: string; destino: 'workspace' | 'biblioteca' };
 /** Item que fica de fora por trecho suspeito (filtro de injeção). */
 type ItemDeFora = { id: string; nome: string };
 
-const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
-const lista = (itens: string[]) => [...itens.slice(0, MAX_LISTA), ...(itens.length > MAX_LISTA ? [`e mais ${itens.length - MAX_LISTA}`] : [])].join(', ');
 const ROTULO_DESTINO = { workspace: 'instruções do projeto', biblioteca: 'biblioteca global' } as const;
 
 /** O campo de pasta quando o cartão de importar falhou só pela pasta. */

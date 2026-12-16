@@ -42,6 +42,15 @@ export type PerguntaDoCartao = { pergunta: string } & ({ numero: number } | { co
 /** A mensagem de um erro dos services (`{ mensagem }` do Nest) ou a do erro comum. */
 export const mensagemDe = (erro: unknown): string => (erro as { response?: { mensagem?: string } }).response?.mensagem ?? (erro as Error).message;
 
+/** Itens que o cartão e o resultado listam por grupo (o resto vira "e mais N"). */
+export const MAX_LISTA = 10;
+
+/** "1 issue", "3 issues". */
+export const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+/** Até `MAX_LISTA` itens separados por vírgula, com "e mais N" no fim. */
+export const lista = (itens: string[]) => [...itens.slice(0, MAX_LISTA), ...(itens.length > MAX_LISTA ? [`e mais ${itens.length - MAX_LISTA}`] : [])].join(', ');
+
 export type ProjetoDaAcao = typeof projetos.$inferSelect;
 
 export function buscarProjetoDaAcao(ctx: ContextoAcao, id: string): ProjetoDaAcao | undefined {
