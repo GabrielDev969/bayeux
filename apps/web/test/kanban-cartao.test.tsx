@@ -3,6 +3,7 @@ import type { QuadroBoard, Tarefa } from '@bayeux/core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { labelsDoCartao } from '../src/tarefas/campos';
+import { ResumoDaEquipe } from '../src/tarefas/SecaoEquipe';
 import { ALTURA_CARTAO, Cartao } from '../src/tarefas/Kanban';
 
 /** Cartões do Kanban com altura padrão (v0.14, Task 13). Sem DOM: renderiza em texto. */
@@ -78,7 +79,8 @@ describe('Cartao do Kanban', () => {
     });
     const html = render(cheia);
     expect(html).toContain('+4');
-    expect(html).not.toContain('>c<');
+    const rotulos = [...html.matchAll(/data-testid="cartao-label"[^>]*>([^<]*)</g)].map((m) => m[1]);
+    expect(rotulos).toEqual(['a', 'b']);
   });
 
   it('o title traz os detalhes completos', () => {
@@ -87,5 +89,26 @@ describe('Cartao do Kanban', () => {
     for (const trecho of ['T-002', 'api · web', 'P1', 'M', '3 pts', '20/12', 'a, b, c, d, e, f'])
       expect(title).toContain(trecho);
     expect(html).toContain('aria-label="T-002 Um título');
+  });
+});
+
+describe('ResumoDaEquipe', () => {
+  const orq = (degrau: number) =>
+    ({
+      tarefaId: 't1',
+      estado: 'concluida',
+      retornos: 1,
+      degrau,
+      rodada: 1,
+      equipe: { maxRetornos: 3, orcamentoPorTarefaUsd: null },
+      etapas: [],
+      custoUsd: 0,
+    }) as never;
+  it('mostra Retornos e só mostra Escalada quando há degrau', () => {
+    const com = renderToStaticMarkup(<ResumoDaEquipe orq={orq(2)} />);
+    expect(com).toContain('Retornos');
+    expect(com).toContain('Escalada');
+    expect(com).toContain('2 degrau(s) acima do agente');
+    expect(renderToStaticMarkup(<ResumoDaEquipe orq={orq(0)} />)).not.toContain('Escalada');
   });
 });

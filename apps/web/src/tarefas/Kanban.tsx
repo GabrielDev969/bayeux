@@ -255,12 +255,13 @@ export function Cartao({
             </span>
           )}
           {tarefa.urgente && (
-            <span className="rounded border border-borda px-1 text-[10px] text-texto">urgente</span>
+            <span className="rounded border border-borda px-1 text-[10px] leading-none text-texto">urgente</span>
           )}
           {labels.visiveis.map((l) => (
             <span
               key={l}
-              className="max-w-16 truncate rounded border border-borda px-1 text-[10px] text-texto"
+              data-testid="cartao-label"
+              className="max-w-16 truncate rounded border border-borda px-1 text-[10px] leading-none text-texto"
             >
               {l}
             </span>

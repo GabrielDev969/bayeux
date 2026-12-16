@@ -91,6 +91,11 @@ test.describe('v0.10 — equipes de agentes', () => {
     const cartaoTarefa = janela.getByRole('article', { name: /T-001 Cupom vencido/ });
     await expect(cartaoTarefa).toHaveAttribute('title', /Equipe: Equipe entregou para revisão/);
     await expect(cartaoTarefa).toHaveAttribute('title', /1 retorno\(s\) para a execução/);
+    // Visível na tarefa (a seção Equipe).
+    await cartaoTarefa.getByRole('button', { name: /^T-001 / }).click();
+    const secao = janela.getByRole('main');
+    await expect(secao.getByText('Retornos', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText(/^1 de /);
+    await expect(secao.getByText('Agora', { exact: true }).locator('xpath=following-sibling::dd[1]')).toContainText('Equipe entregou para revisão');
     await app.close();
   });
 });
