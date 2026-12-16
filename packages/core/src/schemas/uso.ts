@@ -45,6 +45,7 @@ export const ETAPAS_USO = [
   'importacao',
   'assistente',
   'bay',
+  'bay-confirmacao',
 ] as const;
 export const EtapaUso = z.enum(ETAPAS_USO);
 export type EtapaUso = z.infer<typeof EtapaUso>;

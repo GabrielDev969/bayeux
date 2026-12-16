@@ -63,6 +63,9 @@ function paraColuna(c: LinhaColuna): Coluna {
   };
 }
 
+/** Erro de coluna que não existe nos quadros da tarefa, com as colunas que existem (agente e Bay). */
+export const mensagemColunaInexistente = (nome: string, nomes: string[]): string => `Coluna ${nome} não existe. Colunas: ${nomes.join(', ')}.`;
+
 /** O Bayeux escreve no quadro: o local sempre; o do GitHub só configurado e com permissão de escrita. */
 export function quadroEscreve(
   quadro: Pick<QuadroBoard, 'tipo' | 'configurado' | 'permissoes'>,
@@ -133,8 +136,11 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     return Promise.resolve(this.carregar(dono));
   }
 
-  /** Coluna de nome `nome` (sem diferenciar maiúsculas) nos quadros da tarefa; `null` se não houver. */
-  colunaPorNome(projetoId: string, tarefaId: string, nome: string): Promise<Coluna | null> {
+  /**
+   * Coluna de nome `nome` (sem diferenciar maiúsculas) nos quadros da tarefa, ou só no quadro `soNoQuadro`;
+   * `null` se não houver.
+   */
+  colunaPorNome(projetoId: string, tarefaId: string, nome: string, soNoQuadro?: string): Promise<Coluna | null> {
     const dono = this.dono(projetoId);
     this.garantirLocal(dono, true);
     const alvo = nome.trim().toLowerCase();
@@ -144,7 +150,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
       .where(eq(tarefasColunas.tarefaId, tarefaId))
       .all()
       .map((l) => l.q);
-    const quadrosDela = dosQuadros.length ? dosQuadros : this.carregar(dono).map((q) => q.id);
+    const quadrosDela = soNoQuadro ? [soNoQuadro] : dosQuadros.length ? dosQuadros : this.carregar(dono).map((q) => q.id);
     for (const quadroId of quadrosDela) {
       const c = this.banco
         .select()
@@ -214,7 +220,7 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
     });
     if (!achadas.length) {
       throw new BadRequestException({
-        mensagem: `Coluna ${nome} não existe. Colunas: ${this.nomesDasColunas(projetoId, tarefaId).join(', ')}.`,
+        mensagem: mensagemColunaInexistente(nome, this.nomesDasColunas(projetoId, tarefaId)),
       });
     }
     return achadas;
@@ -409,7 +415,21 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
    */
   async arrastar(projetoId: string, tarefaId: string, corpo: MoverColuna): Promise<TarefaDetalhe> {
     const dono = this.dono(projetoId);
-    const alvo = this.carregar(dono).find((q) => q.id === corpo.quadroId);
+    this.conferirArrastar(dono, corpo.quadroId);
+    const coluna = this.banco.select().from(colunas).where(eq(colunas.id, corpo.colunaId)).get();
+    const detalhe = this.mover(dono, tarefaId, corpo, 'usuario');
+    const status = coluna ? STATUS_DO_PAPEL[coluna.papel as PapelColuna] : null;
+    if (status && status !== detalhe.tarefa.status)
+      return this.tarefas.mudarStatus(dono, tarefaId, status, 'usuario');
+    return detalhe;
+  }
+
+  /**
+   * Só lê: o usuário pode arrastar no quadro `quadroId`? Board em que o Bayeux não escreve dá 409 com o motivo
+   * (o `arrastar` e a prévia do Bay usam a mesma regra).
+   */
+  conferirArrastar(projetoId: string, quadroId: string): void {
+    const alvo = this.carregar(this.dono(projetoId)).find((q) => q.id === quadroId);
     // Board em que o Bayeux não escreve: mover só aqui deixaria o cartão diferente do board para sempre.
     if (alvo && !quadroEscreve(alvo))
       throw new ConflictException({
@@ -417,12 +437,6 @@ export class QuadrosService implements OnModuleInit, OnModuleDestroy {
           ? `Só leitura: ${alvo.permissoes?.falta ?? 'falta a permissão de escrever no board.'} Mova no GitHub.`
           : 'Board sem configurar: configure na seção Board para mover.',
       });
-    const coluna = this.banco.select().from(colunas).where(eq(colunas.id, corpo.colunaId)).get();
-    const detalhe = this.mover(dono, tarefaId, corpo, 'usuario');
-    const status = coluna ? STATUS_DO_PAPEL[coluna.papel as PapelColuna] : null;
-    if (status && status !== detalhe.tarefa.status)
-      return this.tarefas.mudarStatus(dono, tarefaId, status, 'usuario');
-    return detalhe;
   }
 
   // ── Reações aos eventos ─────────────────────────────────────────────────────

@@ -14,7 +14,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Canal } from './canal.js';
 import { regraCobre, regraPara } from './permissoes.js';
-import { negarEscritaGithub } from './github-negado.js';
+import { negarEscritaGithub, regrasDaSessao } from './github-negado.js';
+import { ambienteDaSessao } from './ambiente.js';
 import { somarUso, zerado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import {
   ErroProvedor,
@@ -460,6 +461,8 @@ export class FakeProvider implements AIProvider {
   readonly modos: ModoPermissao[] = [];
   /** Opções recebidas ao iniciar ou retomar cada sessão (o teste confere agentes e plugins). */
   readonly opcoesRecebidas: OpcoesSessao[] = [];
+  /** Ambiente que o processo do agente receberia em cada sessão iniciada ou retomada (`ambienteDaSessao`). */
+  readonly ambientesRecebidos: Record<string, string>[] = [];
   private readonly sessoes = new Map<string, Registro>();
 
   constructor(
@@ -541,6 +544,7 @@ export class FakeProvider implements AIProvider {
     if (opts.sistema.startsWith('bayeux:assistente')) return Promise.resolve({ texto: respostaDoAssistente(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:processo')) return Promise.resolve({ texto: respostaDoProcesso(opts), usd: 0.004 });
     if (opts.sistema.startsWith('bayeux:pedido')) return Promise.resolve({ texto: respostaDoPedido(opts), usd: 0.003 });
+    if (opts.sistema.startsWith('bayeux:confirmacao')) return Promise.resolve({ texto: respostaDaConfirmacao(opts), usd: 0.0005 });
     if (opts.sistema.startsWith('bayeux:bay')) return Promise.resolve({ texto: respostaDoBay(opts), usd: 0.003 });
     if (opts.sistema.startsWith('bayeux:importacao')) return Promise.resolve({ texto: respostaDaImportacao(opts), usd: 0.001 });
     const item = /bayeux:gerar-item:(skill|agente|padrao)/.exec(opts.sistema)?.[1];
@@ -569,6 +573,7 @@ export class FakeProvider implements AIProvider {
 
   iniciarSessao(opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);
+    this.ambientesRecebidos.push(ambienteDaSessao(opts, process.env));
     const id = randomUUID();
     const registro = this.novoRegistro(opts, 0);
     if (opts.etapa || opts.passo) {
@@ -582,6 +587,7 @@ export class FakeProvider implements AIProvider {
 
   retomarSessao(sessaoId: string, opts: OpcoesSessao): Promise<SessaoProvedor> {
     this.opcoesRecebidas.push(opts);
+    this.ambientesRecebidos.push(ambienteDaSessao(opts, process.env));
     const atual = this.sessoes.get(sessaoId);
     if (atual) atual.opts = opts;
     // Depois de reiniciar, a sessão já rodou antes (o daemon só retoma o que existe).
@@ -857,7 +863,8 @@ export class FakeProvider implements AIProvider {
         case 'permissao': {
           const entrada = { command: passo.comando };
           // Push, PR e escrita no GitHub são do Bayeux: negados sem pergunta, em todo modo (como no Claude Code).
-          const doBayeux = r.opts.negarGithub ? negarEscritaGithub('Bash', entrada, r.opts.negarGithub) : null;
+          const regras = regrasDaSessao(r.opts);
+          const doBayeux = regras ? negarEscritaGithub('Bash', entrada, regras) : null;
           if (doBayeux) {
             const id = randomUUID();
             canal.enviar({ tipo: 'ferramenta', id, nome: 'Bash', resumo: passo.comando });
@@ -1027,6 +1034,20 @@ function respostaAoAgente(prompt: string, pedido: string): string | null {
   return pergunta ? acao({ tipo: 'escolha', respostas: { [pergunta]: opcao } }, `"${opcao}"`) : null;
 }
 
+/**
+ * Classificação simulada da frase dita depois de uma pergunta do Bay (v0.15): determinística, pela frase
+ * entre `<frase>`. Pergunta vem antes de tudo ("o que é isso" nunca confirma).
+ */
+export function respostaDaConfirmacao(opts: OpcoesResumo): string {
+  const original = /<frase>\n([\s\S]*?)\n<\/frase>/.exec(opts.prompt)?.[1] ?? '';
+  const t = original.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (original.includes('?') || /\b(o que|que|qual|como|quando|onde|quem|quanto)\b/.test(t)) return 'pergunta';
+  if (/\b(muda|mude|troca|troque|mas|arruma|ajusta)\b/.test(t)) return 'muda';
+  if (/\b(nao|cancela|espera|calma|negativo)\b/.test(t)) return 'nega';
+  if (/\b(sim|isso|pode|confirmo|confirma|ok|claro|beleza|bora|manda|cria|importa|faz)\b/.test(t)) return 'confirma';
+  return 'outro';
+}
+
 /** Análise da importação (v0.12): `wave-*` → workspace, `graphify` → biblioteca, o resto → workspace. */
 export function respostaDaImportacao(opts: OpcoesResumo): string {
   const itens = [...opts.prompt.matchAll(/<item id="([^"]+)" tipo="[^"]+" nome="([^"]*)">/g)].map(([, id, nome]) => {
@@ -1091,11 +1112,60 @@ export function respostaDoPedido(opts: OpcoesResumo): string {
   return `Entendi. Uma pergunta: isso vale também para os outros fluxos?\n\n<pedido resumo="Acrescenta ao pedido: ${mensagem.slice(0, 80).replace(/"/g, "'")}">\n${novo}</pedido>`;
 }
 
+/** Distância de edição simples, sem caixa (a opção mais parecida de um termo estranho). */
+function distancia(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  let linha = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const nova = [i];
+    for (let j = 1; j <= y.length; j++) nova[j] = Math.min(nova[j - 1]! + 1, linha[j]! + 1, linha[j - 1]! + (x[i - 1] === y[j - 1] ? 0 : 1));
+    linha = nova;
+  }
+  return linha[y.length]!;
+}
+
+/** O anexo do pedido atual (logo depois de `</pedido>`), não os do histórico. */
+function anexoDoPedido(prompt: string, tipo: 'link' | 'pasta'): string | undefined {
+  return new RegExp(`</pedido>\\n\\n<anexo tipo="${tipo}">\\n([^\\n]+)\\n</anexo>`).exec(prompt)?.[1];
+}
+
+/** A última fala do usuário antes do pedido atual (o que ele pediu antes de colar o link ou escolher a pasta). */
+function falaAnterior(prompt: string): string {
+  const historico = /<historico>\n([\s\S]*?)\n<\/historico>/.exec(prompt)?.[1] ?? '';
+  return [...historico.matchAll(/<usuario>\n([^\n]*)/g)].at(-1)?.[1] ?? '';
+}
+
 export function respostaDoBay(opts: OpcoesResumo): string {
   const pedido = /<pedido[^>]*>\n([\s\S]*?)\n<\/pedido>/.exec(opts.prompt)?.[1] ?? '';
   const resumo = /<resumo>\n([\s\S]*?)\n<\/resumo>/.exec(opts.prompt)?.[1] ?? '';
   const projetos = [...resumo.matchAll(/^## Projeto (.+) \(projeto: ([0-9a-f-]{36})\)$/gm)].map((m) => ({ nome: m[1]!, id: m[2]!, inicio: m.index }));
   const projeto = projetos.find((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())) ?? projetos[0];
+  // Correção de termo estranho da transcrição (v0.15): pergunta pela opção mais parecida, sem propor a ação.
+  const desconhecido = /'([^']+)' não existe; as opções são: ([^\n]+)/.exec(/<erros>\n([\s\S]*?)\n<\/erros>/.exec(opts.prompt)?.[1] ?? '');
+  if (desconhecido) {
+    const opcoes = desconhecido[2]!.split(', ').filter((o) => !/^e mais \d+$/.test(o));
+    const proxima = opcoes.reduce((melhor, o) => (distancia(o, desconhecido[1]!) < distancia(melhor, desconhecido[1]!) ? o : melhor), opcoes[0]!);
+    return `Não entendi "${desconhecido[1]}". Você quis dizer ${proxima}?`;
+  }
+  // Abrir uma pasta (v0.15): não precisa de projeto aberto; sem a pasta, pede pelo seletor.
+  if (/abr[ea] a pasta/i.test(pedido)) {
+    const pasta = /<anexo tipo="pasta">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1];
+    if (!pasta) return 'Qual pasta?\n\n<campo tipo="pasta" para="abrir_projeto" rotulo="Pasta do projeto"/>';
+    return `Abro essa pasta como projeto.\n\n<acao tipo="abrir_projeto">${JSON.stringify({ caminho: pasta })}</acao>`;
+  }
+  // Criar um workspace (v0.15): o nome e os links vêm da fala; a pasta, do seletor (campo de pasta).
+  const pastaColada = anexoDoPedido(opts.prompt, 'pasta');
+  const falaWs = /cria o workspace/i.test(pedido) ? pedido : pastaColada ? falaAnterior(opts.prompt) : '';
+  const nomeWs = /cria o workspace (\S+)/i.exec(falaWs)?.[1];
+  if (nomeWs) {
+    if (!pastaColada) return `Em qual pasta crio o workspace ${nomeWs}?\n\n<campo tipo="pasta" para="criar_workspace" rotulo="Pasta do workspace"/>`;
+    const repositorios = [...falaWs.matchAll(/https:\/\/github\.com\/[^\s,]+/g)].map((m) => m[0]);
+    return `Monto o workspace ${nomeWs}.\n\n<acao tipo="criar_workspace">${JSON.stringify({ nome: nomeWs, pasta: pastaColada, repositorios })}</acao>`;
+  }
+  // "O que é isso?" com um cartão pendente (v0.15): explica, sem propor nem confirmar nada.
+  const pendente = /<acoes_pendentes>\n- #\d+ [a-z_]+: ([^\n]+)/.exec(opts.prompt)?.[1];
+  if (pendente && /o que [eé] isso/i.test(pedido)) return `É o cartão "${pendente}": nada acontece até você confirmar.`;
   if (!projeto) return 'Você ainda não tem projetos abertos no Bayeux.';
   const fim = projetos.find((p) => p.inicio > projeto.inicio)?.inicio ?? resumo.length;
   const trecho = resumo.slice(projeto.inicio, fim);
@@ -1112,6 +1182,21 @@ export function respostaDoBay(opts: OpcoesResumo): string {
     const alvo = alvos.filter((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())).sort((a, b) => b.nome.length - a.nome.length)[0] ?? projeto;
     const codigo = /T-\d{3,}/.exec(pedido)![0];
     return `Preparei o envio da ${codigo} ao GitHub, é só confirmar.\n\n<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: alvo.id, tarefa: codigo })}</acao>`;
+  }
+  // Ações de GitHub (v0.15): o número de issues vem da prévia do daemon, não daqui.
+  // Sem board ligado, o daemon devolve "falta o link do board": o Bay pede o link no campo; o link colado vira o filtro.
+  const linkColado = anexoDoPedido(opts.prompt, 'link');
+  if (/importa.+ready/i.test(pedido) || (linkColado && /importa.+ready/i.test(falaAnterior(opts.prompt)))) {
+    if (/falta o link do board/i.test(/<erros>\n([\s\S]*?)\n<\/erros>/.exec(opts.prompt)?.[1] ?? '')) {
+      return `O ${projeto.nome} ainda não tem um board ligado. Me passa o link do board?\n\n<campo tipo="link" para="importar_issues" rotulo="Link do board"/>`;
+    }
+    const filtro = { status: 'Ready', responsavel: '@me', ...(linkColado ? { project: linkColado } : {}) };
+    return `Vou buscar as suas issues de Ready no ${projeto.nome}.\n\n${acao('importar_issues', { filtro })}`;
+  }
+  if (/liga.+board/i.test(pedido)) {
+    const link = /<anexo tipo="link">\n([^\n]+)\n<\/anexo>/.exec(opts.prompt)?.[1] ?? /https?:\/\/\S+/.exec(pedido)?.[0];
+    if (!link) return 'Me passa o link do board no GitHub?\n\n<campo tipo="link" para="ligar_board" rotulo="Link do board"/>';
+    return `Li o board, é só confirmar.\n\n${acao('ligar_board', { link })}`;
   }
   if (/processo de entrega/i.test(pedido)) {
     return `Preparei o processo de entrega do ${projeto.nome}, é só confirmar.\n\n${acao('propor_processo', {})}`;
@@ -1136,7 +1221,11 @@ export function respostaDoBay(opts: OpcoesResumo): string {
       return `${proxima ? `Anotado. ${PERGUNTA_FAKE[proxima] ?? `E ${proxima.toLowerCase()}?`}` : 'Ficou assim: um bug com o que acontece e como deveria ficar. Posso criar?'}\n\n${rascunho(mudanca)}`;
     }
   }
-  if (atual && /Falta: nada/.test(atual) && !/cria/i.test(pedido)) return 'Tudo bem. O rascunho continua como estava: posso criar?';
+  if (atual && /Falta: nada/.test(atual) && !/cria/i.test(pedido)) {
+    // Volta a perguntar pelo cartão da tarefa montada (v0.15: com a marca <perguntar>).
+    const cartao = /^- #(\d+) criar_tarefa:/m.exec(opts.prompt)?.[1];
+    return `Tudo bem. O rascunho continua como estava: posso criar?${cartao ? `\n\n<perguntar n="${cartao}"/>` : ''}`;
+  }
   if (/cria/i.test(pedido) && !/ para /i.test(pedido)) {
     return `Bora. Qual o título da tarefa?\n\n${rascunho({ projeto: projeto.id, tipoTarefa: /melhoria/i.test(pedido) ? 'melhoria' : 'bug' })}`;
   }

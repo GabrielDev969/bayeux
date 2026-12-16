@@ -51,6 +51,8 @@ import { labelDoStatus, textoDoStatus, type IssueRemota } from './provedores';
 export { issueExterna } from './externa';
 import { issueExterna } from './externa';
 import { textosPorPapel, type PapelSecao } from './secoes-issue';
+/** Prévia sem Project num projeto sem remoto do GitHub (o Bay pede o link do board). */
+export const SEM_REMOTO_GITHUB = 'O projeto não tem um remoto origin do GitHub. Informe um Project (dono/número) ou configure o remoto.';
 const LIMITE_CORPO = 8000;
 
 /** Escrita no GitHub pela porta única do processo de entrega (v0.14). */
@@ -492,10 +494,7 @@ export class IssuesService implements OnModuleInit, OnModuleDestroy {
     }
     const git = await this.gitService.doProjeto(projetoId);
     if (!git.repo)
-      throw new BadRequestException({
-        mensagem:
-          'O projeto não tem um remoto origin do GitHub. Informe um Project (dono/número) ou configure o remoto.',
-      });
+      throw new BadRequestException({ mensagem: SEM_REMOTO_GITHUB });
     try {
       return { issues: await provedor.issues(git.repo, filtro), aviso: null, itens: new Map(), ctx: null };
     } catch (erro) {

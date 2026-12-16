@@ -495,6 +495,7 @@ O Bay precisa olhar todos os projetos e agir neles (criar, iniciar, pausar taref
 - **Secretário** (ampliação de 2026-12-14):
   - **Confirmar falando:** um "sim" também confirma, com trava. A confirmação vale só para os cartões da última resposta do Bay, que terminou perguntando (`MensagemBay.pergunta`). A frase do usuário precisa passar por um teste determinístico no daemon: curta, com um sim claro e sem "não", "espera" ou pedido de mudança. Com um único cartão esperando, o "sim" roda sem nova chamada à IA. A IA pode marcar `<confirmar n="N"/>`, mas o daemon só roda se a frase do usuário passar no mesmo teste. O cartão registra se foi por clique, voz ou texto. Antes de iniciar ou continuar uma tarefa, a pergunta traz a estimativa.
   - **Confirmação falada desligada (revisão de 2026-12-14):** a revisão mostrou que o Whisper inventa "Isso.", "Pode.", "Certo." a partir de ruído, e uma dessas frases criou uma tarefa sozinha. Até a escuta nova (VAD por modelo, palavra de ativação dedicada e a trava por lista fechada, com prazo e vinda da escuta da própria pergunta), um "sim" por voz não roda nada: o Bay pede o botão Confirmar ou o "sim" digitado.
+  - **Confirmação falada religada (revisão de 2026-12-16, v0.15):** o "sim" por voz volta a valer com duas travas que precisam concordar: o teste determinístico do daemon, mais rígido (nunca confirma frase com cara de pergunta, mesmo sem "?", nem com "não", "espera", "muda" ou "troca"; "isso" e "pode" sozinhos só valem em frase curta e afirmativa), e uma classificação curta por IA no contexto (`confirma`, `pergunta`, `muda`, `nega`, `outro`), em que só `confirma` roda. Por voz vale ainda um prazo de 60 s depois da pergunta, e a fala tem que vir da escuta e não ser fantasma. Detalhes em D-027.
   - **Criar tarefa conversando:** o Bay monta um rascunho com blocos `<rascunho>`, perguntando uma coisa por vez. O rascunho é guardado na conversa, com o que falta calculado pelo daemon a partir dos campos obrigatórios do formulário da v0.4. O "onde" é procurado no grafo. Completo, o rascunho vira o cartão `criar_tarefa`, com a prévia do gerador.
   - **Abrir telas:** a ação `abrir` só navega e roda sem confirmação.
   - **Detalhe das tarefas citadas:** quando o pedido cita uma tarefa (T-xxx), entram também o pedido, o histórico, as últimas falas do agente e as perguntas pendentes dela, com teto de tamanho. Entra ainda um guia fixo das telas do Bayeux.
@@ -709,3 +710,36 @@ Mecanismo:
 - Merge continua sendo do time, no GitHub; uma mudança vinda do board continua sem iniciar passo, aprovar nem publicar (D-024).
 - O Bay propõe o processo (revisão e desfazer pelo usuário) e marca os trechos das skills que conflitam com o Bayeux, sem reescrevê-las.
 - Passos `agente` antes de `preparar-git` rodam na pasta do projeto só com leitura e as ferramentas do Bayeux.
+
+---
+
+## D-027 — Bay que opera o app, campo no chat, confirmação certeira e `gh` do agente pelo daemon
+
+- **Data:** 2026-12-16
+- **Versão:** v0.15
+- **Status:** aceita
+
+**Contexto**
+
+Até a v0.14 o Bay só criava, iniciava e respondia tarefas, gravava equipe, agente e processo e enviava a tarefa ao GitHub; o resto ele só abria na tela. O usuário quer pedir por voz ou texto ("importa minhas tarefas em Ready do board") e o Bay fazer. Além disso, a revisão de segurança depois do push da v0.14 mostrou que o agente usa o login do `gh` da máquina e só o leitor de comandos (`packages/providers/src/github-negado.ts`) barra a escrita: um script ou `node -e` escapa.
+
+**Decisão** (escolhas do usuário, 2026-12-16)
+
+1. **A1 — Ações novas no modelo da D-019:** um tipo de ação por operação (`importar_issues`, `criar_workspace`, `adicionar_repositorio`, `importar_skills`, `ligar_board`, `importar_issues_novas`, `dispensar_issues_novas`, `abrir_projeto`, `gerar_instrucoes`, `reindexar_grafo`, `mover_coluna`), validado no daemon, com a prévia montada pelo daemon e um cartão que roda uma vez. Cada uma chama o mesmo service da tela, com as mesmas regras (board só leitura, pasta dentro de um repositório, achados de injeção). Ficaram descartadas uma ação genérica "chamar API" pelo OpenAPI e ferramentas MCP para o Bay (já recusadas na D-019). `mover_coluna` troca a regra "eu não movo cartões". Só `abrir` roda sem confirmação.
+2. **A2 — Campo no chat:** a marca `<campo tipo="link|pasta|arquivo" .../>` (no máximo uma por mensagem) mostra um input ou o seletor do sistema, e o valor volta como anexo estruturado, tratado como dado. O daemon confere o link http(s), a existência da pasta e do arquivo, e recusa e não grava texto com cara de segredo (`ghp_`, `github_pat_`, `gho_`, `sk-`, `xox`, chave PEM). Não existe campo de senha nem de token.
+3. **A3 — Confirmação certeira:** `ehConfirmacao` mais rígido no daemon mais a classificação por IA no contexto (revisão da D-019). O "sim" digitado e exato com um único cartão pode pular a IA. Antes de ações que publicam ou gastam, a pergunta diz o que vai acontecer, com os números da prévia. O Bay nunca aprova a entrega nem as perguntas da trava do GitHub (D-026).
+4. **A4 — Palavras estranhas:** antes de propor a ação, se o pedido veio por voz e a coluna não existe no board, a ação volta como erro de validação com as opções e o Bay pergunta "Você quis dizer Ready?". Hoje só a coluna é conferida: o status do filtro de `importar_issues` (com um board ligado) e a coluna de `mover_coluna`. Label, projeto e repositório não são conferidos por voz; um valor que não existe cai no erro normal da prévia ("Nenhuma issue aberta com esses filtros."). O pedido conta como "por voz" se alguma mensagem do usuário desde a última pergunta do Bay sobre um cartão veio por voz (o pedido falado continua valendo quando o resto, como o link no campo, vem digitado).
+5. **C — `gh` só de leitura por um intermediário no daemon:** a sessão do agente nunca recebe `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` nem o `~/.config/gh` do usuário (`GH_CONFIG_DIR` aponta para uma pasta vazia do Bayeux, `GH_PROMPT_DISABLED=1`), e um `gh` do Bayeux (`~/.bayeux/bin/gh`) fica no começo do `PATH`. Ele manda `argv` e o diretório atual para `POST /agente/gh` com um token por sessão (`BAYEUX_GH_SESSAO`). O daemon confere uma lista fechada de leituras, roda o `gh` real com a conexão do GitHub do Bayeux, restringe o repositório aos da tarefa e do workspace e recusa todo o resto com a mensagem de `MSG_GH_SO_LEITURA` (falha fechada). `gh api graphql` e `gh search` ficam recusados, mesmo os de leitura: o GraphQL não dá para conferir só pelo `argv` e a busca não se restringe aos repositórios da tarefa (decisões 7 e 11 do controlador durante a implementação).
+
+**Consequência**
+
+- O leitor de comandos e a barreira do push continuam como primeira camada; o hook passa a negar também a leitura de `~/.config/gh`, da pasta do `gh` do daemon, do `~/.bayeux/daemon.json` (o token da API do daemon), do token do `gh` no chaveiro (`security`) e dos ajudantes de credencial do git (`git-credential-*`).
+- A skill `wave-revisao-e-merge` continua lendo o PR (`gh pr view`, `gh api` com GET).
+- **Limite assumido:** sem o isolamento do sistema ligado em toda sessão, um agente decidido ainda poderia achar outra credencial da máquina. O intermediário tira o caminho fácil e normal, não o impossível. O isolamento total ficou em "Ideias para depois" (2026-12-16). Exemplos do risco que sobra, porque o agente roda com o mesmo usuário do sistema que o daemon:
+  - ler outra credencial que já está na máquina: um token num `.env` de outro projeto, no chaveiro de outro app ou num arquivo de configuração de outra ferramenta (o filtro do `security` é uma barreira do leitor de comandos, e um script em Python ou Node o contorna);
+  - ler o `~/.bayeux/daemon.json` por um script (Python, Node, um caminho montado numa variável) e chamar qualquer rota do daemon com o token dele: enviar ao GitHub, mover o board, responder a pergunta da própria trava do GitHub. O hook nega o `Read` do arquivo e o comando que cita `daemon.json`, mas um script com o mesmo usuário do sistema ainda o lê; só o isolamento do sistema fecha esse caminho;
+  - ler o token do Bayeux durante a chamada ao `gh` real, pelo ambiente do processo filho (`ps -E` mostra o ambiente de processos do mesmo usuário);
+  - sobrescrever o `~/.bayeux/bin/gh` ou mexer na pasta de configuração do `gh` real entre a conferência e a execução (o daemon grava o próprio `config.yml` numa pasta por chamada, com nome aleatório e permissão só do usuário, o que estreita a janela mas não a fecha).
+
+  Só o isolamento do sistema (sandbox) fecha esses caminhos.
+- Cada ação nova entra no guia do Bay na mesma versão; ação que falha por falta de algo volta com o que falta e a oferta de abrir a tela certa.

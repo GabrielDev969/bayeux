@@ -13,6 +13,7 @@ import {
   janelasDoEvento,
   regraCobre,
   regraPara,
+  respostaDoBay,
   resumirEntrada,
   type EventoAgente,
   type EstadoConversao,
@@ -328,6 +329,53 @@ describe('limites e contexto', () => {
       e,
     );
     expect(fim).toContainEqual({ tipo: 'contexto', tokens: 1020, janela: 200000 });
+  });
+});
+
+describe('FakeProvider: classificação da confirmação do Bay (v0.15)', () => {
+  const classificar = async (frase: string) =>
+    (await new FakeProvider().resumir({ sistema: 'bayeux:confirmacao\nClassifique.', prompt: `<pergunta>\nPosso criar?\n</pergunta>\n\n<frase>\n${frase}\n</frase>`, modelo: 'haiku', cwd: '/tmp' })).texto;
+  it.each([
+    ['isso', 'confirma'],
+    ['Pode criar.', 'confirma'],
+    ['o que é isso', 'pergunta'],
+    ['isso mesmo?', 'pergunta'],
+    ['não, cancela', 'nega'],
+    ['pode, mas muda o título', 'muda'],
+    ['amanhã', 'outro'],
+  ])('"%s" → %s', async (frase, esperada) => {
+    expect(await classificar(frase)).toBe(esperada);
+  });
+});
+
+describe('FakeProvider: Bay do e2e da v0.15 (campo do link, workspace e "o que é isso?")', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const resumo = `<resumo>\n## Projeto backend (projeto: ${ID})\n</resumo>`;
+  const responder = (partes: string[]) => respostaDoBay({ sistema: 'bayeux:bay', prompt: [resumo, ...partes].join('\n\n'), modelo: 'haiku', cwd: '/tmp' });
+  const historico = (fala: string) => `<historico>\n<usuario>\n${fala}\n</usuario>\n<bay>\nCerto.\n</bay>\n</historico>`;
+  const pedido = (texto: string) => `<pedido>\n${texto}\n</pedido>`;
+
+  it('importar: sem board, pede o link no campo; o link colado vira o filtro "project"', () => {
+    const erros = '<erros>\nimportar_issues:\n- Para importar, falta o link do board: cole o link do GitHub Project.\n</erros>';
+    expect(responder([pedido('importa minhas tarefas em Ready do board'), erros])).toContain('<campo tipo="link" para="importar_issues"');
+    const link = 'https://github.com/orgs/org/projects/1/views/3';
+    const r = responder([historico('importa minhas tarefas em Ready do board'), pedido('(link colado)'), `<anexo tipo="link">\n${link}\n</anexo>`]);
+    expect(r).toContain(`"project":"${link}"`);
+    expect(r).toContain('"status":"Ready"');
+  });
+
+  it('workspace: sem a pasta, o campo; com a pasta escolhida, o cartão com o nome e os links da fala', () => {
+    const fala = 'cria o workspace Demo com https://github.com/demo/api e https://github.com/demo/web';
+    expect(responder([pedido(fala)])).toContain('<campo tipo="pasta" para="criar_workspace"');
+    const r = responder([historico(fala), pedido('(pasta escolhida)'), '<anexo tipo="pasta">\n/tmp/Demo\n</anexo>']);
+    expect(r).toContain(`<acao tipo="criar_workspace">${JSON.stringify({ nome: 'Demo', pasta: '/tmp/Demo', repositorios: ['https://github.com/demo/api', 'https://github.com/demo/web'] })}</acao>`);
+    // O anexo do histórico não conta: só o do pedido atual.
+    expect(responder([historico(fala).replace('</usuario>', '<anexo tipo="pasta">\n/tmp/Demo\n</anexo>\n</usuario>'), pedido('oi')])).not.toContain('<acao');
+  });
+
+  it('"o que é isso?" com um cartão pendente explica, sem ação nem <perguntar>', () => {
+    const r = responder(['<acoes_pendentes>\n- #2 criar_workspace: Criar o workspace Demo\n</acoes_pendentes>', pedido('o que é isso?')]);
+    expect(r).toBe('É o cartão "Criar o workspace Demo": nada acontece até você confirmar.');
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   ConversaBay,
+  type AnexoBay,
   EstadoFala,
   EstadoVoz,
   ResumoConversaBay,
@@ -706,10 +707,11 @@ export class ClienteDaemon {
     return this.req('GET', `/bay/conversas/${encodeURIComponent(id)}`, ConversaBay);
   }
 
-  falarComBay(id: string, texto: string, porVoz = false): Promise<ConversaBay> {
+  falarComBay(id: string, texto: string, porVoz = false, anexo?: AnexoBay): Promise<ConversaBay> {
     return this.req('POST', `/bay/conversas/${encodeURIComponent(id)}/mensagens`, ConversaBay, {
       texto,
       porVoz,
+      ...(anexo ? { anexo } : {}),
     });
   }
 

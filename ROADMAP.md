@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.15 — Bay que faz tudo** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
+**v0.15.1 — Bay na tela** · status: a planejar
 
 ## Regras do roadmap
 
@@ -34,7 +34,8 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
 | [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
 | [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | concluída |
-| [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
+| [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | concluída |
+| [v0.15.1](#v0151--bay-na-tela) | Bay na tela | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
 | [Depois da 1.0](#depois-da-10) | v1.1 a v2.x | — |
@@ -1002,15 +1003,73 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 
 ## v0.15 — Bay que faz tudo
 
-**Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela.
+**Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela, e o agente ganhar um `gh` só de leitura de verdade.
 
-**Status:** a planejar (pedido do usuário em 2026-12-15, na validação da v0.12). Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam.
+**Status:** concluída em 2026-12-16 e fechada pelo usuário (plano aprovado em 2026-12-16; desenho em `docs/superpowers/specs/2026-12-16-bay-que-faz-tudo-design.md`; plano em `docs/superpowers/plans/2026-12-16-v0.15-bay-que-faz-tudo.md`). Pedido do usuário em 2026-12-15, na validação da v0.12. Fica depois das v0.13 e v0.14 porque passa a operar o que elas criam. O item "Bay surgindo na tela" saiu desta versão e virou a [v0.15.1](#v0151--bay-na-tela) (decisão do usuário em 2026-12-16).
 
-- Toda ação do app vira ação do Bay, com cartão de confirmação: buscar e importar issues (prévia no cartão), enviar tarefa ao GitHub (adiantado para a v0.14), criar workspace e clonar repositórios, importar skills e regras, montar o processo de entrega e as demais telas.
+- Ações do Bay, cada uma com cartão de prévia e confirmação: importar issues, criar workspace e clonar, adicionar repositório, importar skills e regras, ligar board, issues novas (importar e dispensar), abrir pasta de projeto, gerar instruções, reindexar o grafo e mover a tarefa de coluna. A última muda a regra "eu não movo cartões".
 - O Bay pede o que não se dita com um campo no próprio chat: link para colar, pasta ou arquivo pelo seletor do sistema. Nunca segredos.
-- Palavra que não faz sentido na transcrição: o Bay confirma antes de agir (a regra básica entrou na v0.12).
-- O Bay surge por cima de qualquer app: chamado fora do Bayeux, ele "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto dele aparece para ouvir e responder; com o mouse em cima, um X vermelho fecha (ideia "Bay surgindo na tela", decisão do usuário em 2026-12-15).
-- `gh` só de leitura para o agente: hoje o filtro de comandos (`packages/providers/src/github-negado.ts`) barra só comandos que começam com `git` ou `gh`, e um script ou `node -e` que chame o `gh` cai apenas no pedido de permissão. O agente passa a usar um `gh` que lê PRs e issues mas não escreve (credencial própria de leitura ou um intermediário que recusa escrita), para a trava não depender do parser. A skill `wave-revisao-e-merge` continua lendo o PR (achado da revisão de segurança depois do push da v0.14; decisão do usuário em 2026-12-16).
+- Confirmação certeira, falada e escrita: o "sim" por voz volta a valer, com duas travas (teste determinístico no daemon e classificação por IA no contexto); "o que é isso?" nunca confirma.
+- Palavra que não faz sentido na transcrição: o daemon confere o termo de filtro contra o resumo e o board antes de propor a ação (a regra básica entrou na v0.12).
+- `gh` só de leitura para o agente (achado da revisão de segurança depois do push da v0.14; decisão do usuário em 2026-12-16): a sessão do agente deixa de usar o login do `gh` da máquina e passa por um intermediário no daemon que só aceita uma lista fechada de leituras.
+
+### Contexto
+
+Hoje o Bay conversa, cria, inicia e responde tarefas, grava equipe, agente e processo, e envia a tarefa ao GitHub; para o resto ele só abre a tela. A v0.15 o faz operar o app, sempre pelo mesmo service que a tela usa e com a confirmação do usuário. Junto entra a correção de segurança: o filtro de comandos (`packages/providers/src/github-negado.ts`) barra só comandos que começam com `git` ou `gh`, e um script ou `node -e` que chame o `gh` escapa. A divergência com a especificação (a C só estava no ROADMAP) foi resolvida atualizando a especificação. Decisões em D-027 e a revisão da D-019.
+
+### Seções da especificação
+
+- [Roadmap por versões → v0.15](docs/ESPECIFICACAO.md#v015--bay-que-faz-tudo)
+- [GitHub, CI e notificações](docs/ESPECIFICACAO.md#github-ci-e-notificações) (o `gh` do agente)
+
+### Tarefas
+
+- [x] Documentação da versão: ROADMAP, especificação, D-027 e desenho
+- [x] Classificador do `gh` só de leitura
+- [x] Intermediário do `gh` no daemon e sessão sem credencial
+- [x] Core das ações, do campo e da confirmação
+- [x] Confirmação certeira
+- [x] Campo no chat
+- [x] Ações de GitHub: importar issues, ligar board, issues novas
+- [x] Ações de workspace e projeto
+- [x] Ações de instruções e grafo
+- [x] Mover a tarefa de coluna
+- [x] Palavras estranhas da transcrição
+- [x] Prompt e guia do Bay
+- [x] Ponta a ponta do "Pronto quando" da v0.15 e `CHANGELOG.md`
+- [x] Verificação do usuário no app e tag `v0.15.0`
+
+### Fora de escopo
+
+- O Bay por cima de outros apps (v0.15.1)
+- Contas e login, tokens, configurações, biblioteca e docs, edição fina de equipes e colunas pelo Bay: continuam na tela (o Bay explica e abre)
+- O Bay aprovando a entrega ou as perguntas da trava do GitHub (D-026): continua só no app
+- Ligações entre repositórios, Jenkins e Projects da organização (v0.16)
+- Isolamento do sistema (sandbox) em toda sessão do agente: vai para "Ideias para depois"
+
+### Pronto quando
+
+> peço por voz "importa minhas tarefas em Ready do board" e o Bay pede o link num campo (ou usa o board ligado), mostra a prévia no cartão e importa quando eu confirmo; o mesmo para criar um workspace e enviar uma tarefa ao GitHub, sem eu abrir as telas; "o que é isso?" nunca confirma nada; e o agente lê PRs e issues pelo `gh`, mas não consegue escrever no GitHub nem por script.
+
+- [x] Classificador do `gh` (tabela com leituras e escritas, incluindo `api -X POST`, `-f`, `mutation`, alias e `gh` por caminho absoluto), `ehConfirmacao` com frases reais, detector de segredo no anexo e schemas das ações novas (unitários)
+- [x] Para cada ação nova: prévia no cartão, nada antes do sim, roda uma vez (integração)
+- [x] Campo de link, importar com prévia; criar workspace com clone a partir dos links falsos (integração)
+- [x] "O que é isso?" por voz não roda; "sim" por voz no prazo roda; termo desconhecido volta como pergunta (integração)
+- [x] Rota `/agente/gh` recusa escrita, aceita leitura e recusa repositório de fora; sessão do agente sem `GH_TOKEN` e com o `gh` do Bayeux no `PATH` (integração)
+- [x] Pelo chat do Bay: importar do board falso pelo campo, criar um workspace e enviar uma tarefa ao GitHub, sem abrir as telas (e2e)
+- [x] Com o board real do PainelWave, por voz; uma tarefa com a skill `wave-revisao-e-merge` lendo o PR pelo `gh` do Bayeux e um `gh pr comment` recusado (verificação do usuário)
+
+---
+
+## v0.15.1 — Bay na tela
+
+**Objetivo:** chamar o Bay por cima de qualquer app, sem abrir o Bayeux.
+
+**Status:** a planejar. Ganha seções completas quando chegar a vez. Saiu da v0.15 por decisão do usuário em 2026-12-16.
+
+- Com o usuário em outro app, chamar o Bay (pela palavra de ativação da v0.11 ou por um atalho global) abre uma janela transparente por cima de tudo: uma animação "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto do Bay sai dali para ouvir o pedido e responder por voz e texto. Com o mouse em cima, aparece um X vermelho que fecha o Bay e o buraco.
+- A janela não rouba o foco do app em uso, respeita "reduzir movimento" do sistema (aparece sem a animação) e some sozinha depois de responder, se o usuário não interagir.
+- As ações continuam com o cartão de confirmação da v0.15.
 
 ---
 
@@ -1113,5 +1172,8 @@ Resumo do que vem depois. Cada uma ganha seções completas (contexto, tarefas, 
 - **2026-12-15 (v0.13) — Issues novas para mim.** _(Entrou na v0.14)_ Hoje a sincronização com o board acompanha só as issues já ligadas a uma tarefa; issue nova ou em que o usuário vira responsável só chega importando. Junto da sincronização, ver as issues do board em que o usuário conectado é responsável e que ainda não estão no Bayeux, avisar ("3 issues novas para você no Wave Painel") e importar com um clique (ou sozinho, se o usuário ligar essa opção por projeto). O texto continua sendo dado; issue de pessoa de fora continua pedindo aprovação antes do agente.
 - **2026-12-15 (v0.13) — Cartões do Kanban com tamanho padrão.** _(Entrou na v0.14)_ No board do PainelWave, um cartão com labels e campos fica bem mais alto que outro sem eles. Altura padrão para todos (título em até duas linhas, uma linha de metadados, campos e labels numa linha só com "+N"), com os detalhes completos na tarefa.
 - **2026-12-15 (v0.13) — Bay envia a tarefa ao GitHub.** _(Entrou na v0.14, adiantado da v0.15)_ Ao criar uma tarefa conversando, o Bay oferece "enviar ao GitHub" e, com a confirmação do usuário no cartão, cria a issue no repositório certo e no board, com os campos (o mesmo envio do botão "Enviar ao GitHub").
-- **2026-12-15 (v0.13) — Bay surgindo na tela.** _(Entra na v0.15)_ Com o usuário em outro app, chamar o Bay (pela palavra de ativação da v0.11 ou por um atalho global) abre uma janela transparente por cima de tudo: uma animação "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto do Bay sai dali para ouvir o pedido e responder por voz e texto. Com o mouse em cima, aparece um X vermelho que fecha o Bay e o buraco. A janela não rouba o foco do app em uso, respeita "reduzir movimento" do sistema (aparece sem a animação) e some sozinha depois de responder, se o usuário não interagir. Ações continuam com o cartão de confirmação da v0.15.
+- **2026-12-15 (v0.13) — Bay surgindo na tela.** _(Entra na v0.15.1)_ Com o usuário em outro app, chamar o Bay (pela palavra de ativação da v0.11 ou por um atalho global) abre uma janela transparente por cima de tudo: uma animação "rasga" um pedaço da tela, como um buraco abrindo no chão, e o rosto do Bay sai dali para ouvir o pedido e responder por voz e texto. Com o mouse em cima, aparece um X vermelho que fecha o Bay e o buraco. A janela não rouba o foco do app em uso, respeita "reduzir movimento" do sistema (aparece sem a animação) e some sozinha depois de responder, se o usuário não interagir. Ações continuam com o cartão de confirmação da v0.15.
 - **2026-12-15 (v0.13) — Linguagens do grafo como pacotes para baixar ou ativar.** Hoje o indexador entende só TypeScript/JavaScript (e Prisma). Cada linguagem nova (Python, Java, C#/.NET, Go, PHP...) viria como um pacote separado: a gramática tree-sitter (WASM, ~0,4–1,5 MB cada, roda isolado) e as regras dos frameworks escritas como dados (consultas do tree-sitter + arquivo de regras: o que é rota, model, serviço), nunca como código executável baixado; com checksum, como os pacotes de docs da v0.8. TypeScript/JavaScript continuam embutidos. Ao abrir um projeto, a detecção de stack (`pom.xml`, `*.csproj`, `requirements.txt`, `go.mod`...) oferece "Baixar suporte a C# (1,2 MB)?"; em Configurações → Linguagens, ativar e remover. Quem não usa uma linguagem não carrega nada dela, e cada pacote atualiza sem nova versão do app. A infra vem primeiro, na v0.16 (decisão do usuário em 2026-12-15); as outras linguagens ainda sem versão.
+- **2026-12-16 (v0.15) — Isolamento do sistema em toda sessão do agente.** O `gh` do agente passa por um intermediário no daemon (D-027), mas sem o isolamento do sistema (sandbox) ligado em toda sessão, um agente decidido ainda poderia achar outra credencial na máquina (outro token, o chaveiro). Ligar o sandbox em toda sessão fecha o `gh` e as outras credenciais por completo.
+- **2026-12-16 (v0.15) — Clone de workspace longo fora da fila da conversa.** Hoje o `criar_workspace` do Bay clona os repositórios dentro da fila da conversa: um clone grande segura a conversa até terminar. Rodar o clone como trabalho de fundo, com o estado `rodando` do cartão gravado (para um reinício do daemon no meio não deixar o cartão sem resultado), e a conversa livre enquanto isso.
+- **2026-12-16 (v0.15) — Permissões do `gh` do agente atualizadas no meio da sessão.** A lista de repositórios e pastas que o `gh` só de leitura aceita é montada quando a sessão começa (ou retoma). Se a tarefa ganha issues ou worktrees de outro repositório no meio da sessão, o `gh` do agente só os aceita na próxima sessão; atualizar a lista quando a tarefa muda.

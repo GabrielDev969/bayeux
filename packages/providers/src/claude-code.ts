@@ -19,7 +19,8 @@ import { converterMensagem, mensagemDeErro, type EstadoConversao } from './conve
 import { janelasDoEvento } from './limites.js';
 import { diferencaUso, juntarAcumulado, somarUso, usoDoResultado, type UsoAcumulado, type UsoModelo } from './uso.js';
 import { MODO_SDK, nomeVisivel, regraPara, resumirEntrada } from './permissoes.js';
-import { barreiraDoPush, ganchoGithub, negarEscritaGithub } from './github-negado.js';
+import { ganchoGithub, negarEscritaGithub, regrasDaSessao } from './github-negado.js';
+import { ambienteDaSessao, ambienteSemGithub } from './ambiente.js';
 import {
   comandosForaDoIsolamento,
   configuracoesComVizinhos,
@@ -198,7 +199,7 @@ export class ClaudeCodeProvider implements AIProvider {
           settingSources: [],
           persistSession: false,
           systemPrompt: opts.sistema,
-          env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+          env: { ...ambienteSemGithub(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
         },
       });
       for await (const m of consulta) {
@@ -228,7 +229,7 @@ export class ClaudeCodeProvider implements AIProvider {
         tools: [],
         settingSources: [],
         persistSession: false,
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+        env: { ...ambienteSemGithub(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });
     let janelas: VerificacaoLimites['janelas'] = [];
@@ -246,6 +247,7 @@ export class ClaudeCodeProvider implements AIProvider {
     if (registro.execucao) throw new ErroProvedor('O agente está trabalhando: interrompa antes de compactar.');
     if (!registro.iniciada) throw new ErroProvedor('A conversa ainda não começou: não há o que compactar.');
     const { opts } = registro;
+    const ganchoCompactar = ganchoGithub(regrasDaSessao(opts));
     let resumo = '';
     const consulta = query({
       prompt: '/compact',
@@ -258,6 +260,8 @@ export class ClaudeCodeProvider implements AIProvider {
         ...(opts.ferramentasPermitidas ? { tools: opts.ferramentasPermitidas } : {}),
         ...(opts.maxTurnos ? { maxTurns: opts.maxTurnos } : {}),
         hooks: {
+          // A negação do GitHub e da credencial vale também na compactação.
+          ...(ganchoCompactar ? { PreToolUse: [{ hooks: [ganchoCompactar] }] } : {}),
           PostCompact: [
             {
               hooks: [
@@ -269,7 +273,8 @@ export class ClaudeCodeProvider implements AIProvider {
             },
           ],
         },
-        env: { ...aplicarAmbiente(process.env, opts.ambiente), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
+        // A mesma sessão do agente: o mesmo ambiente (sem credencial do GitHub, com o gh do Bayeux).
+        env: { ...ambienteDaSessao(opts, process.env), CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE },
       },
     });
     for await (const m of consulta) {
@@ -353,7 +358,8 @@ export class ClaudeCodeProvider implements AIProvider {
         }
       : undefined;
     const ganchoVizinhos = ganchoDosVizinhos(vizinhos);
-    const ganchoNegacao = ganchoGithub(opts.negarGithub);
+    const regrasGithub = regrasDaSessao(opts);
+    const ganchoNegacao = ganchoGithub(regrasGithub);
     // Um gancho só: a negação do GitHub primeiro (vale em todo modo), depois a dos vizinhos.
     const gancho =
       ganchoNegacao && ganchoVizinhos
@@ -373,7 +379,7 @@ export class ClaudeCodeProvider implements AIProvider {
         return { behavior: 'allow' };
       }
       // Push, PR e escrita no GitHub são do Bayeux: negados sem perguntar, antes de qualquer regra (v0.14, D-026).
-      const doBayeux = opts.negarGithub ? negarEscritaGithub(ferramenta, input, opts.negarGithub) : null;
+      const doBayeux = regrasGithub ? negarEscritaGithub(ferramenta, input, regrasGithub) : null;
       if (doBayeux) return { behavior: 'deny', message: doBayeux };
       const negadoPorInterrupcao: PermissionResult = { behavior: 'deny', message: 'Interrompido pelo usuário.', interrupt: true };
       // Vizinho só para leitura: escrever ou rodar comando nele é negado sem perguntar.
@@ -459,9 +465,8 @@ export class ClaudeCodeProvider implements AIProvider {
         // escreve o motivo num `result` de erro (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS`), mostrado pelo `MSG_SEM_ISOLAMENTO`.
         ...(isolamento ? { sandbox: isolamento } : {}),
         env: {
-          ...ambiente,
-          // O push do agente para o GitHub falha mesmo se a leitura do comando deixar passar (o do Bayeux roda no daemon).
-          ...(opts.negarGithub ? barreiraDoPush(ambiente) : {}),
+          // Sem credencial do GitHub; barreira do push e o `gh` só de leitura do Bayeux (`ambienteDaSessao`).
+          ...ambienteDaSessao(opts, process.env),
           CLAUDE_AGENT_SDK_CLIENT_APP: CLIENTE,
           ...(isolamento ? { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' } : {}),
         },

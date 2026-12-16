@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { MODOS_PERMISSAO } from './agente.js';
 import { CategoriaAvisoBay } from './configuracoes.js';
+import { FiltroIssues } from './git.js';
 import { EnviarAoGithub } from './quadros.js';
 import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
+import { PapelRepositorio } from './workspace.js';
 
 /**
  * Bay, o assistente geral (v0.11): conversa e voz que olha todos os projetos e propõe ações. Cada ação
@@ -14,6 +16,7 @@ const IdItem = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use letras minúsculas, números e hífens.')
   .max(64);
 const CodigoTarefa = z.string().regex(/^T-\d{3,}$/, 'Use o código da tarefa (T-001).');
+const ItemIssue = z.object({ repo: z.string().min(1).max(200), numero: z.number().int().positive() });
 
 export const TIPOS_ACAO_BAY = [
   'criar_tarefa',
@@ -28,6 +31,17 @@ export const TIPOS_ACAO_BAY = [
   'enviar_tarefa_github',
   'abrir',
   'responder_pergunta',
+  'importar_issues',
+  'ligar_board',
+  'importar_issues_novas',
+  'dispensar_issues_novas',
+  'criar_workspace',
+  'adicionar_repositorio',
+  'abrir_projeto',
+  'importar_skills',
+  'gerar_instrucoes',
+  'reindexar_grafo',
+  'mover_coluna',
 ] as const;
 export const TipoAcaoBay = z.enum(TIPOS_ACAO_BAY);
 export type TipoAcaoBay = z.infer<typeof TipoAcaoBay>;
@@ -45,6 +59,17 @@ export const ROTULO_ACAO_BAY: Record<TipoAcaoBay, string> = {
   enviar_tarefa_github: 'Enviar a tarefa ao GitHub',
   abrir: 'Abrir',
   responder_pergunta: 'Responder a pergunta do agente',
+  importar_issues: 'Importar issues',
+  ligar_board: 'Ligar o board',
+  importar_issues_novas: 'Importar as issues novas',
+  dispensar_issues_novas: 'Dispensar as issues novas',
+  criar_workspace: 'Criar o workspace',
+  adicionar_repositorio: 'Adicionar o repositório',
+  abrir_projeto: 'Abrir o projeto',
+  importar_skills: 'Importar skills',
+  gerar_instrucoes: 'Gerar as instruções',
+  reindexar_grafo: 'Reindexar o grafo',
+  mover_coluna: 'Mover a tarefa de coluna',
 };
 
 /** Ações que só navegam no app: rodam na hora, sem confirmação. */
@@ -249,10 +274,67 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     tarefa: CodigoTarefa,
     resposta: RespostaPeloBay,
   }),
+  /** `issues` é a lista da prévia, preenchida ao validar; confirmar importa exatamente ela. */
+  z.object({
+    tipo: z.literal('importar_issues'),
+    projeto: z.uuid(),
+    /** O link do Project colado vira `dono/número` (como na tela de importar). */
+    filtro: FiltroIssues,
+    issues: z.array(ItemIssue).max(200).optional(),
+  }),
+  z.object({ tipo: z.literal('ligar_board'), projeto: z.uuid(), link: z.string().trim().min(1).max(2000) }),
+  z.object({
+    tipo: z.literal('importar_issues_novas'),
+    projeto: z.uuid(),
+    quadroId: z.uuid().optional(),
+    todas: z.literal(true).optional(),
+    itens: z.array(ItemIssue).max(200).optional(),
+  }),
+  z.object({
+    tipo: z.literal('dispensar_issues_novas'),
+    projeto: z.uuid(),
+    quadroId: z.uuid().optional(),
+    itens: z.array(ItemIssue).min(1).max(200),
+  }),
+  z.object({
+    tipo: z.literal('criar_workspace'),
+    nome: z.string().trim().min(1).max(100),
+    pasta: z.string().trim().min(1).max(2000),
+    /** Links dos repositórios a clonar. */
+    repositorios: z.array(z.string().trim().min(1).max(2000)).max(10),
+  }),
+  z
+    .object({
+      tipo: z.literal('adicionar_repositorio'),
+      projeto: z.uuid(),
+      link: z.string().trim().min(1).max(2000).optional(),
+      caminho: z.string().trim().min(1).max(2000).optional(),
+      papel: PapelRepositorio.optional(),
+    })
+    .refine((d) => (d.link === undefined) !== (d.caminho === undefined), {
+      message: 'Informe o link ou o caminho, só um dos dois.',
+      path: ['link'],
+    }),
+  z.object({
+    tipo: z.literal('abrir_projeto'),
+    caminho: z.string().trim().min(1).max(2000),
+    criar: z.object({ nome: z.string().trim().min(1).max(100) }).optional(),
+  }),
+  z.object({ tipo: z.literal('importar_skills'), projeto: z.uuid(), pasta: z.string().trim().min(1).max(2000) }),
+  z.object({ tipo: z.literal('gerar_instrucoes'), projeto: z.uuid() }),
+  z.object({ tipo: z.literal('reindexar_grafo'), projeto: z.uuid(), completo: z.boolean().optional() }),
+  /** `coluna` é o nome da coluna do board. */
+  z.object({
+    tipo: z.literal('mover_coluna'),
+    projeto: z.uuid(),
+    tarefa: CodigoTarefa,
+    coluna: z.string().trim().min(1).max(100),
+    quadroId: z.uuid().optional(),
+  }),
 ]);
 export type DadosAcaoBay = z.infer<typeof DadosAcaoBay>;
 
-export const EstadoAcaoBay = z.enum(['pendente', 'feita', 'cancelada', 'falhou', 'desfeita']);
+export const EstadoAcaoBay = z.enum(['pendente', 'rodando', 'feita', 'cancelada', 'falhou', 'desfeita']);
 export type EstadoAcaoBay = z.infer<typeof EstadoAcaoBay>;
 
 export const AcaoBay = z.object({
@@ -281,6 +363,26 @@ export const AcaoBay = z.object({
 });
 export type AcaoBay = z.infer<typeof AcaoBay>;
 
+/** Campo que o chat mostra no lugar do texto livre (link, pasta ou arquivo): nunca senha nem token. */
+export const CampoBay = z.object({
+  tipo: z.enum(['link', 'pasta', 'arquivo']),
+  /** Ação a que o valor se destina. */
+  para: TipoAcaoBay,
+  rotulo: z.string().max(80),
+});
+export type CampoBay = z.infer<typeof CampoBay>;
+
+/** O que o usuário preencheu no campo; o texto da mensagem continua obrigatório ("(link colado)"). */
+export const AnexoBay = z.object({
+  tipo: CampoBay.shape.tipo,
+  valor: z.string().trim().min(1).max(2000),
+});
+export type AnexoBay = z.infer<typeof AnexoBay>;
+
+/** Como o Bay entende uma frase dita logo depois de uma pergunta com cartões pendentes. */
+export const ClassificacaoFrase = z.enum(['confirma', 'pergunta', 'muda', 'nega', 'outro']);
+export type ClassificacaoFrase = z.infer<typeof ClassificacaoFrase>;
+
 export const MensagemBay = z.object({
   papel: z.enum(['usuario', 'bay', 'erro']),
   texto: z.string(),
@@ -290,6 +392,10 @@ export const MensagemBay = z.object({
   pergunta: z.array(z.number().int().nonnegative()).default([]),
   /** A mensagem do usuário veio por voz. */
   porVoz: z.boolean().default(false),
+  /** Campo que o chat mostra para o usuário preencher (link, pasta ou arquivo). */
+  campo: CampoBay.nullable().default(null),
+  /** Mensagem do usuário: o que ele preencheu no campo, já conferido pelo daemon (v0.15). */
+  anexo: AnexoBay.optional(),
   /** Aviso que o próprio Bay deu (agente terminou, esperando você, falha, PR), montado pelo daemon. */
   aviso: z
     .object({
@@ -333,6 +439,7 @@ export type NovaConversaBay = z.infer<typeof NovaConversaBay>;
 export const MensagemParaBay = z.object({
   texto: z.string().trim().min(1, 'Fale ou escreva o que você quer.').max(4000),
   porVoz: z.boolean().default(false),
+  anexo: AnexoBay.optional(),
 });
 export type MensagemParaBay = z.infer<typeof MensagemParaBay>;
 

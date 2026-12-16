@@ -1,11 +1,13 @@
 export * from './tipos.js';
 export * from './permissoes.js';
 export * from './vizinhos.js';
-export { MSG_GITHUB_NEGADO, negarEscritaGithub, ganchoGithub, barreiraDoPush } from './github-negado.js';
+export { MSG_CREDENCIAL_NEGADA, MSG_GITHUB_NEGADO, negarEscritaGithub, ganchoGithub, barreiraDoPush, regrasDaSessao, type RegrasGithub } from './github-negado.js';
+export { ambienteDaSessao, ambienteSemGithub, GH_HOST_SEM_CREDENCIAL } from './ambiente.js';
+export { MSG_GH_SO_LEITURA, classificarGh, type ResultadoGh } from './gh-leitura.js';
 export { descreverRegra } from '@bayeux/core';
 export { converterMensagem, mensagemDeErro, type EstadoConversao } from './conversao.js';
 export { ClaudeCodeProvider } from './claude-code.js';
-export { FakeProvider, JANELA_CONTEXTO_FAKE, MODELO_FAKE, ROTEIRO_COM_DOCS, ROTEIRO_EQUIPE, ROTEIRO_PADRAO, ROTEIRO_PROCESSO, ROTEIRO_WORKSPACE, paraCopia, respostaDoBay, roteiroDaEtapa, roteiroDoPasso, type ChamadaFake, type PassoRoteiro, type Roteiros } from './fake.js';
+export { FakeProvider, JANELA_CONTEXTO_FAKE, MODELO_FAKE, ROTEIRO_COM_DOCS, ROTEIRO_EQUIPE, ROTEIRO_PADRAO, ROTEIRO_PROCESSO, ROTEIRO_WORKSPACE, paraCopia, respostaDaConfirmacao, respostaDoBay, roteiroDaEtapa, roteiroDoPasso, type ChamadaFake, type PassoRoteiro, type Roteiros } from './fake.js';
 export * from './contas.js';
 export * from './uso.js';
 export * from './limites.js';

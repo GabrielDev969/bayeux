@@ -1,4 +1,4 @@
-import { ConversaBay, DadosAcaoBay, DESTINOS_BAY, DESTINOS_DE_PROJETO } from '@bayeux/core';
+import { ConversaBay, DadosAcaoBay, DESTINOS_BAY, DESTINOS_DE_PROJETO, TIPOS_ACAO_BAY } from '@bayeux/core';
 import { FakeProvider, ROTEIRO_EQUIPE } from '@bayeux/providers';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -43,9 +43,11 @@ describe('guia do Bay', () => {
     ])
       expect(GUIA_DO_BAYEUX).toContain(trecho);
     expect(GUIA_DO_BAYEUX).not.toContain('isso é a v0.13');
-    // O Bay não move cartões (v0.15): quem move é o usuário ou o agente.
-    expect(GUIA_DO_BAYEUX).toContain('seja você ou o agente');
-    expect(GUIA_DO_BAYEUX).not.toContain('eu ou o agente');
+    // O Bay move cartões com o sim, pelo cartão (v0.15); com board, mover é mover no GitHub.
+    expect(GUIA_DO_BAYEUX).not.toContain('eu não movo cartões');
+    expect(GUIA_DO_BAYEUX).toContain('Eu movo com o seu sim, pelo cartão (ação mover_coluna');
+    expect(GUIA_DO_BAYEUX).toContain('com board, mover é mover no GitHub');
+    expect(sistemaDoBay(false)).toContain('- mover_coluna (');
     expect(GUIA_DO_BAYEUX).not.toContain('Estudando, Trabalhando, Revisando');
   });
 });
@@ -86,6 +88,56 @@ describe('guia da v0.14', () => {
     expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'historico' }).success).toBe(true);
     expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'tarefa', projeto: id, tarefa: 'T-001', aba: 'x' }).success).toBe(false);
     expect(DadosAcaoBay.safeParse({ tipo: 'abrir', destino: 'board', projeto: id, aba: 'pedido' }).success).toBe(false);
+  });
+});
+
+describe('prompt e guia da v0.15', () => {
+  it('cada tipo de ação aparece no prompt e o guia lista o que o Bay faz por você', () => {
+    const sistema = sistemaDoBay(false);
+    for (const tipo of TIPOS_ACAO_BAY) expect(sistema, `ação ${tipo}`).toMatch(new RegExp(`^- ${tipo}[ :]`, 'm'));
+    expect(GUIA_DO_BAYEUX).toContain('Atualizado até a v0.15');
+    expect(GUIA_DO_BAYEUX).not.toMatch(/não movo/);
+    expect(GUIA_DO_BAYEUX).toContain('Eu faço por você');
+    // A linha inteira do "Eu faço por você" (até a quebra de linha) cita cada ação.
+    const linha = /Eu faço por você[^\n]*/.exec(GUIA_DO_BAYEUX)![0];
+    for (const acao of [
+      'criar',
+      'iniciar',
+      'continuar',
+      'pausar',
+      'interromper',
+      'responder o agente',
+      'mover a tarefa de coluna',
+      'propor equipe, agente e processo de entrega',
+      'abrir pasta ou criar projeto',
+      'criar workspace',
+      'adicionar repositório',
+      'ligar o board',
+      'importar issues',
+      'dispensar issues novas',
+      'enviar a tarefa ao GitHub',
+      'importar skills',
+      'gerar instruções',
+      'reindexar o grafo',
+      'abrir a tela certa',
+    ])
+      expect(linha, `"Eu faço por você": ${acao}`).toContain(acao);
+    // O prompt lista o envio ao GitHub entre o que muda ou gasta.
+    expect(/muda ou gasta \(([^)]*)\)/.exec(sistema)![1]).toContain('enviar a tarefa ao GitHub');
+    for (const tipo of ['abrir_projeto', 'criar_workspace', 'adicionar_repositorio', 'importar_skills', 'gerar_instrucoes', 'reindexar_grafo', 'mover_coluna', 'ligar_board', 'importar_issues', 'enviar_tarefa_github', 'propor_processo'])
+      expect(GUIA_DO_BAYEUX, `guia: ${tipo}`).toContain(tipo);
+  });
+
+  it('o campo nunca pede senha ou token, a confirmação traz os números e não há "colar na caixa de mensagem"', () => {
+    const sistema = sistemaDoBay(false);
+    expect(sistema).toMatch(/Nunca peça senha, token ou chave[^.]*o campo não aceita/);
+    expect(sistema).toMatch(/<campo tipo="link\|pasta\|arquivo"/);
+    expect(sistema).toMatch(/números do cartão/);
+    expect(sistema).not.toMatch(/colar[^.]*na caixa de mensagem/);
+    expect(GUIA_DO_BAYEUX).not.toMatch(/colar[^.]*na caixa de mensagem/);
+    // O que continua só na tela.
+    expect(GUIA_DO_BAYEUX).toContain('eu não aprovo por você');
+    expect(sistema).toContain('aprovar (commit, push e PR) é no app');
   });
 });
 

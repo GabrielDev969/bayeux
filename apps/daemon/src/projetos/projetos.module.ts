@@ -9,6 +9,6 @@ import { ProjetosService } from './projetos.service';
   imports: [EventosModule, WorkspacesModule],
   controllers: [ProjetosController],
   providers: [ProjetosService, ManifestoService],
-  exports: [ManifestoService],
+  exports: [ManifestoService, ProjetosService],
 })
 export class ProjetosModule {}

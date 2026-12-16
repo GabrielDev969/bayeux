@@ -3,7 +3,7 @@ import { FakeProvider, ROTEIRO_EQUIPE, ROTEIRO_PADRAO, type Roteiros } from '@ba
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventosService } from '../src/eventos/eventos.service';
 import { BayContextoService } from '../src/bay/bay-contexto.service';
 import { BayService, detalhesDaTarefa } from '../src/bay/bay.service';
@@ -214,7 +214,7 @@ passos:
     expect(ruim!.erros[0]).toMatch(/JSON/);
   });
 
-  it('cria uma tarefa conversando: pergunta uma coisa por vez, ajusta e cria com "pode criar" digitado (por voz, pede o botão), sem chamar a IA', async () => {
+  it('cria uma tarefa conversando: pergunta uma coisa por vez, ajusta e cria com "pode criar" falado, conferido pela classificação', async () => {
     const c = await cenario();
     let r = await c.falar('Quero criar uma tarefa de bug na Loja', true);
     expect(r.mensagens.at(-1)!.texto).toBe('Bora. Qual o título da tarefa?');
@@ -238,20 +238,16 @@ passos:
     expect(r.acoes[0]!.detalhes.join('\n')).toMatch(/Título: Cupom vencido sem mensagem/);
     expect(r.mensagens.at(-1)!.acoes).toEqual([0]);
 
-    // "Não, espera" não confirma; "pode criar" cria, sem nova chamada à IA.
+    // "Não, espera" não confirma; "pode criar" falado cria, só com a classificação curta (sem chamar o Bay).
     const chamadas = c.fake.resumos.length;
     r = await c.falar('pode, mas espera', true);
     expect(r.acoes[0]!.estado).toBe('pendente');
     // Ele volta a perguntar sem mandar o cartão de novo: a pergunta continua valendo para ele.
     expect(r.mensagens.at(-1)!).toMatchObject({ acoes: [], pergunta: [0] });
-    // Por voz, o "sim" não roda nada (confirmação falada desligada até a escuta nova): pede o botão.
     r = await c.falar('Pode criar', true);
-    expect(r.acoes[0]!.estado).toBe('pendente');
-    expect(r.mensagens.at(-1)!.texto).toMatch(/Confirma no botão do cartão/);
-    // Digitado, cria, sem nova chamada à IA.
-    r = await c.falar('Pode criar');
-    expect(c.fake.resumos.length).toBe(chamadas + 1);
-    expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'texto' });
+    expect(c.fake.resumos.length).toBe(chamadas + 2);
+    expect(c.fake.resumos.at(-1)!.sistema.startsWith('bayeux:confirmacao')).toBe(true);
+    expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'voz' });
     expect(r.mensagens.at(-1)!.texto).toMatch(/Criei T-001 "Cupom vencido sem mensagem" na fila\. Quer que eu já comece\?/);
     expect(r.rascunho).toBeNull();
     const tarefa = (await c.http.get(`/projetos/${c.projetoId}/tarefas`).set(c.amb.auth).expect(200)).body[0];
@@ -273,12 +269,166 @@ passos:
 
     const bay = c.amb.app.get(BayService);
     const conversa = r.id;
-    // A IA tenta confirmar por conta própria: o daemon recusa (a frase do usuário não é um sim).
+    // A IA tenta confirmar por conta própria: o daemon recusa (o cartão não está mais em pergunta).
     c.fake.respostaResumo = () => `Feito! <confirmar n="0"/>`;
     r = await bay.enviar(conversa, { texto: 'me fala do frete', porVoz: false });
     expect(r.acoes[0]!.estado).toBe('pendente');
-    expect(r.mensagens.at(-1)!.texto).toMatch(/Ainda não fiz/);
+    expect(r.mensagens.at(-1)!.texto).toMatch(/Esse cartão não está mais em pergunta: use o botão Confirmar ou me peça para perguntar de novo\./);
     c.fake.respostaResumo = undefined;
+  });
+
+  describe('confirmação certeira (D-027): a trava do daemon e a classificação por IA precisam concordar', () => {
+    const classificacoes = (c: { fake: FakeProvider }) => c.fake.resumos.filter((o) => o.sistema.startsWith('bayeux:confirmacao'));
+    const comCartao = async () => {
+      const c = await cenario();
+      const r = await c.falar('Cria uma tarefa para exportar a lista na Loja');
+      expect(r.acoes[0]).toMatchObject({ tipo: 'criar_tarefa', estado: 'pendente', erros: [] });
+      expect(r.mensagens.at(-1)!.texto).toMatch(/\?$/);
+      return c;
+    };
+
+    it('"isso" falado logo depois da pergunta, com a IA dizendo confirma, roda', async () => {
+      const c = await comCartao();
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'voz' });
+      const [pedido] = classificacoes(c);
+      expect(pedido!.modelo).toBe('haiku');
+      expect(pedido!.prompt).toMatch(/<frase>\nIsso\.\n<\/frase>/);
+      const uso = (await c.http.get('/uso').query({ agrupar: 'etapa' }).set(c.amb.auth).expect(200)).body as { grupos?: { rotulo: string }[] };
+      expect(JSON.stringify(uso)).toMatch(/"Bay: confirmação"/);
+    });
+
+    it('a mesma frase com a IA dizendo pergunta não roda e segue para a conversa normal', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'pergunta' : 'É a tarefa de exportar a lista. Posso criar? <perguntar n="0"/>');
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(1);
+      expect(c.fake.resumos.at(-1)!.sistema.startsWith('bayeux:bay')).toBe(true);
+      expect(r.mensagens.at(-1)!).toMatchObject({ papel: 'bay', texto: 'É a tarefa de exportar a lista. Posso criar?', pergunta: [0] });
+    });
+
+    it('a IA marcar <confirmar> por voz também precisa da classificação confirma', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'muda' : 'Feito! <confirmar n="0"/>');
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(r.mensagens.at(-1)!.texto).toMatch(/Ainda não fiz/);
+    });
+
+    it('"isso" falado 61 s depois da pergunta não roda', async () => {
+      const c = await comCartao();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Date.now() + 61_000);
+        const r = await c.falar('Isso.', true);
+        expect(r.acoes[0]!.estado).toBe('pendente');
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(classificacoes(c)).toHaveLength(0);
+    });
+
+    it('"isso" falado depois de outra resposta do Bay não roda', async () => {
+      const c = await comCartao();
+      await c.falar('o que temos para hoje?');
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(0);
+    });
+
+    it('"o que é isso" falado nunca confirma nem chega à classificação', async () => {
+      const c = await comCartao();
+      const r = await c.falar('O que é isso', true);
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(0);
+    });
+
+    it('voltar a perguntar com <perguntar n="N"/>, com quaisquer palavras, mantém o cartão perguntado; "sim" roda', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = () => 'É a tarefa de exportar a lista em CSV. Crio a tarefa? <perguntar n="0"/>';
+      let r = await c.falar('e essa tarefa é o quê?');
+      expect(r.mensagens.at(-1)!).toMatchObject({ texto: 'É a tarefa de exportar a lista em CSV. Crio a tarefa?', pergunta: [0] });
+      c.fake.respostaResumo = undefined;
+      r = await c.falar('sim');
+      expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'texto' });
+    });
+
+    it('com <perguntar> e sem "?" no fim, o daemon põe a pergunta sobre o cartão', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = () => 'É a tarefa de exportar a lista. <perguntar n="0"/>';
+      const r = await c.falar('e essa tarefa?');
+      expect(r.mensagens.at(-1)!).toMatchObject({ texto: 'É a tarefa de exportar a lista. Sigo com "Criar tarefa em loja"?', pergunta: [0] });
+    });
+
+    it('voltar a perguntar sem a marca não deixa o cartão perguntado: o "sim" seguinte é recusado com o motivo', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = () => 'É a tarefa de exportar a lista em CSV. Crio a tarefa?';
+      let r = await c.falar('e essa tarefa?');
+      expect(r.mensagens.at(-1)!.pergunta).toEqual([]);
+      c.fake.respostaResumo = () => 'Feito! <confirmar n="0"/>';
+      r = await c.falar('sim');
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(r.mensagens.at(-1)!.texto).toMatch(/Esse cartão não está mais em pergunta: use o botão Confirmar ou me peça para perguntar de novo\./);
+      expect(r.mensagens.at(-1)!.texto).not.toMatch(/responda só/);
+    });
+
+    it('resposta sobre outro assunto terminando em "?" (mesmo "Posso seguir?") não deixa o cartão perguntado', async () => {
+      const c = await comCartao();
+      for (const outra of ['Temos duas tarefas na fila. Quer que eu leia a primeira?', 'A fila tem duas tarefas. Posso seguir?']) {
+        c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'confirma' : outra);
+        let r = await c.falar('o que tem na fila?');
+        expect(r.mensagens.at(-1)!.pergunta).toEqual([]);
+        r = await c.falar('Isso.', true);
+        expect(r.acoes[0]!.estado).toBe('pendente');
+        r = await c.falar('sim');
+        expect(r.acoes[0]!.estado).toBe('pendente');
+      }
+      expect(classificacoes(c)).toHaveLength(0);
+    });
+
+    it('<perguntar> para cartão que não existe, já cancelado ou já feito é ignorado', async () => {
+      const c = await comCartao();
+      await c.http.post(`${c.base}/acoes/0/cancelar`).set(c.amb.auth).expect(200);
+      c.fake.respostaResumo = () => 'Quer criar? <perguntar n="0"/><perguntar n="7"/>';
+      let r = await c.falar('e a tarefa?');
+      expect(r.mensagens.at(-1)!).toMatchObject({ texto: 'Quer criar?', pergunta: [] });
+      // Feito: um cartão novo, confirmado no botão, e a marca para ele também não vale.
+      c.fake.respostaResumo = undefined;
+      await c.falar('Cria uma tarefa para exportar a lista na Loja');
+      await c.http.post(`${c.base}/acoes/1/confirmar`).set(c.amb.auth).expect(200);
+      c.fake.respostaResumo = () => 'Quer outra? <perguntar n="1"/>';
+      r = await c.falar('e agora?');
+      expect(r.acoes[1]!.estado).toBe('feita');
+      expect(r.mensagens.at(-1)!).toMatchObject({ texto: 'Quer outra?', pergunta: [] });
+    });
+
+    it('digitado e não exato, o <confirmar> da IA também precisa da classificação confirma', async () => {
+      const c = await comCartao();
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'pergunta' : 'Feito! <confirmar n="0"/>');
+      const r = await c.falar('Isso.');
+      expect(r.acoes[0]!.estado).toBe('pendente');
+      expect(classificacoes(c)).toHaveLength(1);
+      expect(r.mensagens.at(-1)!.texto).toMatch(/Ainda não fiz/);
+    });
+
+    it('o custo da classificação entra no custo da conversa', async () => {
+      const c = await comCartao();
+      const antes = (await c.http.get(c.base).set(c.amb.auth).expect(200)).body.custoUsd as number;
+      c.fake.respostaResumo = (o) => (o.sistema.startsWith('bayeux:confirmacao') ? 'confirma' : '');
+      const r = await c.falar('Isso.', true);
+      expect(r.acoes[0]!.estado).toBe('feita');
+      expect(r.custoUsd).toBeCloseTo(antes + 0.001, 6);
+    });
+
+    it('"sim" digitado e exato roda sem chamar a classificação', async () => {
+      const c = await comCartao();
+      const antes = c.fake.resumos.length;
+      const r = await c.falar('Sim!');
+      expect(r.acoes[0]).toMatchObject({ estado: 'feita', confirmadaPor: 'texto' });
+      expect(c.fake.resumos.length).toBe(antes);
+      expect(classificacoes(c)).toHaveLength(0);
+    });
   });
 
   it('abrir roda na hora, sem confirmação; o detalhe da tarefa citada entra no resumo', async () => {

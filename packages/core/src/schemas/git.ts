@@ -533,7 +533,7 @@ export function projectDoLink(valor: string): string {
   return lerLinkDoProject(valor)?.project ?? valor;
 }
 
-const FiltroIssuesCampos = z.object({
+export const FiltroIssuesCampos = z.object({
   label: z.string().trim().max(100).optional(),
   milestone: z.string().trim().max(100).optional(),
   /** Login do responsável (`assignee`). */

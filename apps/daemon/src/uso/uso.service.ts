@@ -534,6 +534,7 @@ const ROTULO_ETAPA: Record<string, string> = {
   importacao: 'Importação de skills e regras',
   assistente: 'Montar com IA',
   bay: 'Bay',
+  'bay-confirmacao': 'Bay: confirmação',
 };
 
 function rotuloDoGrupo(a: AgrupamentoUso, chave: string, nomes: Map<string, string>): string {
