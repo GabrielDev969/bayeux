@@ -7,11 +7,12 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { BANCO, type Banco } from '../src/banco/banco';
-import { tarefasProcesso } from '../src/banco/schema';
+import { perguntas, tarefasProcesso } from '../src/banco/schema';
 import { GitService } from '../src/git/git.service';
 import { IssuesService } from '../src/git/issues.service';
 import { PortaGithubService } from '../src/processo/porta-github.service';
 import { ExecucaoService } from '../src/processo/execucao.service';
+import { ProcessoService } from '../src/processo/processo.service';
 import { criarAmbiente, type Ambiente } from './ajudantes';
 import { GithubFalso } from './github-falso';
 
@@ -356,6 +357,58 @@ describe('atualizar_campos_issue', () => {
     expect(s.perguntas.filter((p) => p.conteudo.tipo === 'github')).toEqual([]);
     expect(c.fake.resultados.filter((r) => r.nome === 'atualizar_campos_issue')).toEqual([]);
     expect((await tarefa(c)).campos.pontos).toBeNull();
+  });
+});
+
+describe('passo do Bayeux interrompido pelo fechamento do app', () => {
+  it('o publicar que ficou rodando volta como falhou com o aviso, e "Continuar" publica pela trava', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_CONFERIR_DEPOIS });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    const conferir = await esperar(() => perguntaPendente(c, 'ajuda'));
+    // Estado de um app que fechou no meio do push: conferir concluído, publicar rodando, nada no GitHub.
+    const banco = c.amb.app.get<Banco>(BANCO);
+    banco.delete(perguntas).where(eq(perguntas.id, conferir.id)).run();
+    const servico = c.amb.app.get(ProcessoService);
+    servico.marcar(c.tarefaId, 'conferir', { estado: 'concluido', terminadoEm: new Date().toISOString() });
+    servico.marcar(c.tarefaId, 'publicar', { estado: 'rodando', rodadas: 1, iniciadoEm: new Date().toISOString(), terminadoEm: null });
+    await c.amb.fecharApp();
+
+    const amb2 = await criarAmbiente({ provedor: new FakeProvider(roteiro(ENTREGAR)), anterior: c.amb, cofre: c.amb.cofre });
+    ambientes.push(amb2);
+    const c2 = { ...c, amb: amb2, http: request(amb2.app.getHttpServer()) };
+    const depois = await andamento(c2);
+    expect(estados(depois)).toEqual(['codigo:concluido', 'aprovacao:concluido', 'conferir:concluido', 'publicar:falhou']);
+    expect(depois.passos.find((p) => p.id === 'publicar')!.aviso).toBe('O Bayeux foi fechado no meio deste passo. Use Continuar.');
+    expect(github.prs).toEqual([]);
+    // A aprovação continua guardada: "Continuar" passa pela trava (que a confere) e publica.
+    expect(aprovacaoNoBanco(c2)).not.toBeNull();
+    await c2.http.post(`${c2.rota}/processo/passos/publicar/continuar`).set(amb2.auth).expect(201);
+    expect(github.prs).toHaveLength(1);
+    expect(estados(await andamento(c2))).toEqual(['codigo:concluido', 'aprovacao:concluido', 'conferir:concluido', 'publicar:concluido']);
+    expect(aprovacaoNoBanco(c2)).toBeNull();
+  });
+
+  it('sem aprovação guardada, "Continuar" do publicar interrompido não publica', async () => {
+    const c = await montar(roteiro(ENTREGAR), { processo: PROCESSO_CONFERIR_DEPOIS });
+    await iniciar(c);
+    await aprovar(c, await esperar(() => perguntaPendente(c, 'entrega')));
+    const conferir = await esperar(() => perguntaPendente(c, 'ajuda'));
+    const banco = c.amb.app.get<Banco>(BANCO);
+    banco.delete(perguntas).where(eq(perguntas.id, conferir.id)).run();
+    banco.update(tarefasProcesso).set({ aprovacao: null }).where(eq(tarefasProcesso.tarefaId, c.tarefaId)).run();
+    const servico = c.amb.app.get(ProcessoService);
+    servico.marcar(c.tarefaId, 'conferir', { estado: 'concluido', terminadoEm: new Date().toISOString() });
+    servico.marcar(c.tarefaId, 'publicar', { estado: 'rodando', rodadas: 1, iniciadoEm: new Date().toISOString(), terminadoEm: null });
+    await c.amb.fecharApp();
+
+    const amb2 = await criarAmbiente({ provedor: new FakeProvider(roteiro(ENTREGAR)), anterior: c.amb, cofre: c.amb.cofre });
+    ambientes.push(amb2);
+    const c2 = { ...c, amb: amb2, http: request(amb2.app.getHttpServer()) };
+    expect(estados(await andamento(c2)).at(-1)).toBe('publicar:falhou');
+    await c2.http.post(`${c2.rota}/processo/passos/publicar/continuar`).set(amb2.auth).expect(409);
+    expect(github.prs).toEqual([]);
+    expect(branchesNoRemoto(c2)).toEqual(['main']);
   });
 });
 

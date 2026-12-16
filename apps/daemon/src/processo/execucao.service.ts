@@ -58,6 +58,8 @@ const ACAO_DA_NOVIDADE = (n: NovidadePr): string =>
 
 const ESTADOS_NA_VEZ = ['rodando', 'aguardando-usuario', 'esperando-gatilho'];
 export const AVISO_NAO_SUPORTADO = 'Passo ainda não suportado nesta versão do Bayeux.';
+/** Passo do Bayeux que estava rodando quando o app fechou (conciliado ao reiniciar). */
+export const AVISO_FECHADO_NO_MEIO = 'O Bayeux foi fechado no meio deste passo. Use Continuar.';
 
 /**
  * Execução do processo de entrega (v0.14, D-026): anda pelos passos da cópia congelada na tarefa. O passo
@@ -273,10 +275,21 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
   }
 
   /**
-   * Depois de reiniciar: a equipe que entregou sem pergunta e não teve a vez fechada (o app fechou no meio)
-   * termina o passo agora e o processo segue. Nenhuma sessão está viva neste momento.
+   * Depois de reiniciar: o passo do Bayeux (preparar-git, publicar, tirar-rascunho) que ficou rodando quando o app
+   * fechou vira `falhou` com o aviso, e "Continuar" o refaz (o `publicar` pela trava, que confere a aprovação). A
+   * equipe que entregou sem pergunta e não teve a vez fechada termina o passo agora e o processo segue. Nenhuma
+   * sessão está viva neste momento.
    */
   async onApplicationBootstrap(): Promise<void> {
+    for (const tarefaId of this.processo.tarefasComProcesso()) {
+      const a = this.processo.andamento(tarefaId);
+      for (const passo of a?.processo.passos ?? []) {
+        if (passo.quem !== 'bayeux' || this.estadoDe(a!, passo.id).estado !== 'rodando') continue;
+        // Como a falha de cada um: o `publicar` só marca o passo (o status fica); os outros param a tarefa em Aguardando.
+        if (passo.acao === 'publicar') this.processo.marcar(tarefaId, passo.id, { estado: 'falhou', aviso: AVISO_FECHADO_NO_MEIO, terminadoEm: new Date().toISOString() });
+        else await this.falhar(tarefaId, passo, AVISO_FECHADO_NO_MEIO).catch((e: unknown) => this.logger.error(`Processo de ${tarefaId}: ${(e as Error).message}`));
+      }
+    }
     for (const tarefaId of this.processo.comEntregaGravada()) {
       const a = this.processo.andamento(tarefaId);
       const equipe = a && this.passoEquipe(a);

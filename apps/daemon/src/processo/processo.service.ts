@@ -298,6 +298,11 @@ export class ProcessoService {
       .map((l) => l.id);
   }
 
+  /** Todas as tarefas com processo congelado (para conciliar depois de reiniciar). */
+  tarefasComProcesso(): string[] {
+    return this.banco.select({ id: tarefasProcesso.tarefaId }).from(tarefasProcesso).all().map((l) => l.id);
+  }
+
   /** Andamento da tarefa; `null` se o processo ainda não foi congelado. */
   andamento(tarefaId: string): AndamentoProcesso | null {
     const l = this.banco.select().from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, tarefaId)).get();
