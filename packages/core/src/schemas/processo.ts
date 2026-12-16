@@ -107,6 +107,7 @@ export function validarProcesso(p: Processo, ctx: ContextoProcesso): { erros: st
   let temEquipe = false;
   let aprovou = false;
   let publicou = false;
+  let entregou = false;
   p.passos.forEach((s, i) => {
     const onde = `passos.${i}.${s.id}`;
     if (vistos.has(s.id)) erros.push(`${onde}: o passo "${s.id}" aparece duas vezes.`);
@@ -135,7 +136,12 @@ export function validarProcesso(p: Processo, ctx: ContextoProcesso): { erros: st
       temEquipe = true;
     }
     if (s.gatilho && !publicou) erros.push(`${onde}.gatilho: o gatilho "${s.gatilho}" só vale depois de um passo "publicar".`);
-    if (s.acao === 'aprovar-entrega') aprovou = true;
+    if (s.quem === 'equipe' || s.quem === 'agente') entregou = true;
+    if (s.acao === 'aprovar-entrega') {
+      // Sem um passo que entrega antes, não há o que aprovar (e a pergunta da entrega não tem conversa onde abrir).
+      if (!entregou) erros.push(`${onde}: a aprovação precisa vir depois de um passo que entrega (equipe ou agente).`);
+      aprovou = true;
+    }
     if (s.acao === 'publicar' || s.acao === 'tirar-rascunho') {
       if (!aprovou) {
         if (travaDoPasso(p, s)) {

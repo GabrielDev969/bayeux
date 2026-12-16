@@ -480,6 +480,11 @@ export class ExecucaoService implements OnModuleInit, OnModuleDestroy, OnApplica
       const a = this.processo.andamento(tarefaId)!;
       const anterior = a.processo.passos[a.processo.passos.indexOf(this.passoDe(a, passo.id)) - 1];
       const opcoes = ['Feito', ...(anterior ? [`Voltar ao passo ${anterior.id}`] : [])];
+      // Sem conversa ainda (o processo começa por aqui): nenhuma pergunta; o passo espera o "Feito" do andamento.
+      if (!this.sessoes.sessaoDaVez(projetoId, tarefaId)) {
+        await this.tarefas.mudarStatus(projetoId, tarefaId, 'aguardando', 'sistema', `${passo.nome}: ${passo.texto ?? 'confirme o passo.'}`).catch(() => undefined);
+        return;
+      }
       await this.sessoes.perguntarConfirmacao(projetoId, tarefaId, passo.id, passo.texto ?? `Confirme o passo ${passo.nome}.`, opcoes);
       return;
     }

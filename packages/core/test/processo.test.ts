@@ -113,8 +113,24 @@ describe('processo de entrega', () => {
     const tira = passo('t', { quem: 'bayeux', acao: 'tirar-rascunho' });
     expect(validarProcesso(com([ap('a'), pub('p1'), pub('p2')]), ctx).erros.join(' ')).toContain('aprovar-entrega');
     expect(validarProcesso(com([ap('a'), pub('p1'), tira]), ctx).erros.join(' ')).toContain('aprovar-entrega');
-    const ok = com([ap('a'), pub('p1'), passo('rev', { quem: 'agente', skill: 'wave-entregar', gatilho: 'revisao-no-pr' }), ap('b'), pub('p2')]);
+    const ok = com([passo('codigo', { quem: 'equipe' }), ap('a'), pub('p1'), passo('rev', { quem: 'agente', skill: 'wave-entregar', gatilho: 'revisao-no-pr' }), ap('b'), pub('p2')]);
     expect(validarProcesso(ok, ctx).erros).toEqual([]);
+  });
+
+  it('recusa aprovar-entrega sem um passo que entrega antes (nada a aprovar)', () => {
+    const ap = passo('aprovacao', { quem: 'usuario', acao: 'aprovar-entrega' });
+    const pub = passo('publicar', { quem: 'bayeux', acao: 'publicar' });
+    expect(validarProcesso(com([ap, pub]), ctx).erros).toContain(
+      'passos.0.aprovacao: a aprovação precisa vir depois de um passo que entrega (equipe ou agente).',
+    );
+    const soConfirmar = com([passo('conferir', { quem: 'usuario', acao: 'confirmar' }), ap, pub]);
+    expect(validarProcesso(soConfirmar, ctx).erros.join(' ')).toContain('a aprovação precisa vir depois de um passo que entrega');
+    expect(validarProcesso(com([passo('conferir', { quem: 'usuario', acao: 'confirmar' }), passo('codigo', { quem: 'equipe' }), ap, pub]), ctx).erros).toEqual([]);
+  });
+
+  it('processo que começa por confirmar é válido', () => {
+    const p = com([passo('conferir', { quem: 'usuario', acao: 'confirmar', texto: 'A issue segue o modelo?' }), ...PROCESSO_PADRAO.passos]);
+    expect(validarProcesso(p, ctx).erros).toEqual([]);
   });
 
   it('PROCESSO_PADRAO é válido', () => {

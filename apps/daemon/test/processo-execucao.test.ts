@@ -290,6 +290,37 @@ describe('execução do processo de entrega (Task 4)', () => {
     expect(amb2.app.get<Banco>(BANCO).select().from(tarefasProcesso).where(eq(tarefasProcesso.tarefaId, c.tarefaId)).get()?.entregaGravadaEm).toBeNull();
   });
 
+  it('processo que começa por confirmar: Iniciar dá 201, o passo espera o "Feito" do andamento e depois segue', async () => {
+    const roteiro: Roteiros = {
+      inicial: [
+        { tipo: 'bayeux', nome: 'atualizar_status', args: { status: 'trabalhando' } },
+        { tipo: 'escrever', naRaiz: true, arquivo: 'src/cupom.ts', texto: "export const MENSAGEM = 'Cupom vencido';\n" },
+        { tipo: 'bayeux', nome: 'entregar_para_revisao', args: { resumo: 'O checkout mostra a mensagem.' } },
+      ],
+      seguinte: ROTEIRO_PADRAO.seguinte,
+    };
+    const c = await montar(
+      roteiro,
+      `nome: Confere antes
+passos:
+  - conferir: { quem: usuario, acao: confirmar, texto: "A issue segue o modelo?" }
+  - codigo: { quem: equipe }
+  - aprovacao: { quem: usuario, acao: aprovar-entrega }
+  - publicar: { quem: bayeux, acao: publicar }
+`,
+    );
+    await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({ equipe: 'agente-unico' }).expect(201);
+    expect(estados(await andamento(c))).toEqual(['conferir:aguardando-usuario', 'codigo:pendente', 'aprovacao:pendente', 'publicar:pendente']);
+    expect(await status(c)).toBe('aguardando');
+    // Sem conversa ainda: nenhuma pergunta; o "Feito" do andamento conclui o passo e a equipe começa.
+    await c.http.get(`${c.rota}/sessao`).set(c.amb.auth).expect(404);
+    await c.http.post(`${c.rota}/processo/passos/conferir/feito`).set(c.amb.auth).expect(201);
+    const entrega = await esperar(() => perguntaPendente(c, 'entrega'));
+    expect(estados(await andamento(c))).toEqual(['conferir:concluido', 'codigo:concluido', 'aprovacao:aguardando-usuario', 'publicar:pendente']);
+    await responder(c, entrega.id, { tipo: 'permissao', decisao: 'permitir', motivo: '' });
+    expect(github.prs).toHaveLength(1);
+  });
+
   it('(fix 3) a pergunta da aprovação sai da entrega do banco e do git, nunca do entrega.json da pasta da tarefa', async () => {
     const c = await montar(ROTEIRO_DIRETO, PROCESSO_COM_CONFIRMAR);
     await c.http.post(`${c.rota}/iniciar`).set(c.amb.auth).send({}).expect(201);
