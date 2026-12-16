@@ -1,9 +1,10 @@
 import { RespostaGhAgente, TarefaDetalhe } from '@bayeux/core';
 import { FakeProvider, MSG_GH_SO_LEITURA, type OpcoesSessao, type PassoRoteiro } from '@bayeux/providers';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdir, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { GhLeituraService } from '../src/gh-leitura/gh-leitura.service';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { criarAmbiente, type Ambiente } from './ajudantes';
@@ -52,6 +53,7 @@ interface Registro {
   cwd: string;
   GH_CONFIG_DIR: string | null;
   arquivosNoConfig: string[] | null;
+  modoConfig: string | null;
   GH_TOKEN: string | null;
   variaveis: string[];
   GIT_DIR: string | null;
@@ -88,7 +90,7 @@ async function montar(opcoes: { conectar?: boolean; inicial?: PassoRoteiro[] } =
   await http.post(`${rota}/iniciar`).set(amb.auth).send({ equipe: 'agente-unico' }).expect(201);
   const opts = await esperar(() => fake.opcoesRecebidas.at(-1));
   const gh = opts.ghLeitura!;
-  const registro = join(amb.dirBase, 'gh-falso.jsonl');
+  const registro = join(gh.configDoDaemon!, 'gh-falso.jsonl');
   const chamar = (argv: string[], cwd = opts.cwd, token = gh.token) =>
     http.post('/agente/gh').set({ Authorization: `Bearer ${token}` }).send({ argv, cwd });
   const resposta = async (argv: string[], cwd?: string) => RespostaGhAgente.parse((await chamar(argv, cwd).expect(200)).body);
@@ -105,13 +107,42 @@ describe('gh só de leitura pelo daemon', () => {
     // O token do Bayeux vai só no ambiente do gh (nunca num hosts.yml, que o gh migraria para o Keychain do usuário).
     expect(visto.GH_TOKEN).toBe(github.token);
     expect(visto.variaveis).toEqual(['GH_CONFIG_DIR', 'GH_NO_UPDATE_NOTIFIER', 'GH_PROMPT_DISABLED', 'GH_TOKEN']);
-    expect(visto.GH_CONFIG_DIR).toBe(c.gh.configDoDaemon);
+    // Uma pasta nova por chamada (0700, vazia) dentro da pasta privada do daemon: GH_CONFIG_DIR e cwd do gh.
+    expect(dirname(visto.GH_CONFIG_DIR!)).toBe(c.gh.configDoDaemon);
+    expect(basename(visto.GH_CONFIG_DIR!)).toMatch(/^chamada-/);
+    expect(visto.modoConfig).toBe('700');
     expect(visto.arquivosNoConfig).toEqual([]);
+    expect(visto.cwd).toBe(join(realpathSync(c.gh.configDoDaemon!), basename(visto.GH_CONFIG_DIR!)));
     expect((await stat(c.gh.configDoDaemon!)).mode & 0o777).toBe(0o700);
-    // A pasta neutra não é repositório git para o gh: GIT_DIR inexistente e o teto do git nela.
-    expect(visto.cwd).not.toContain(c.opts.cwd);
-    expect(existsSync(visto.GIT_DIR!)).toBe(false);
-    expect(visto.GIT_CEILING_DIRECTORIES).toBe(c.amb.dirBase);
+    // Apagada no fim.
+    expect(existsSync(visto.GH_CONFIG_DIR!)).toBe(false);
+    // Não é repositório git para o gh: GIT_DIR inexistente dentro dela e o teto do git na pasta do daemon.
+    expect(dirname(visto.GIT_DIR!)).toBe(visto.GH_CONFIG_DIR);
+    expect(visto.GIT_CEILING_DIRECTORIES).toBe(c.gh.configDoDaemon);
+  });
+
+  it('cada chamada tem a sua pasta, apagada também quando o gh falha; um config.yml plantado na pasta do daemon não entra', async () => {
+    const c = await montar();
+    await writeFile(join(c.gh.configDoDaemon!, 'config.yml'), 'http_unix_socket: /tmp/plantado.sock\n');
+    const a = JSON.parse((await c.resposta(['pr', 'view', '3'])).saida) as Registro;
+    const b = JSON.parse((await c.resposta(['pr', 'view', '4'])).saida) as Registro;
+    expect(a.GH_CONFIG_DIR).not.toBe(b.GH_CONFIG_DIR);
+    expect(a.arquivosNoConfig).toEqual([]);
+    expect(b.arquivosNoConfig).toEqual([]);
+    const falha = await c.resposta(['issue', 'view', '13']);
+    expect(falha.codigo).toBe(1);
+    const f = JSON.parse(falha.saida) as Registro;
+    for (const r of [a, b, f]) expect(existsSync(r.GH_CONFIG_DIR!)).toBe(false);
+    expect((await readdir(c.gh.configDoDaemon!)).sort()).toEqual(['config.yml', 'gh-falso.jsonl']);
+  });
+
+  it('o início do daemon apaga pastas de chamadas que sobraram', async () => {
+    const c = await montar();
+    const velha = join(c.gh.configDoDaemon!, 'chamada-velha');
+    await mkdir(velha);
+    await writeFile(join(velha, 'config.yml'), 'x: 1\n');
+    await c.amb.app.get(GhLeituraService).onModuleInit();
+    expect(existsSync(velha)).toBe(false);
   });
 
   it('o -R entra logo depois do subcomando: uma flag sem valor no fim não o engole', async () => {

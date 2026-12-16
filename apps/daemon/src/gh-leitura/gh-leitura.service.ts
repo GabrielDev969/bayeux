@@ -3,10 +3,10 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { RespostaGhAgente } from '@bayeux/core';
 import { classificarGh, MSG_GH_SO_LEITURA, type OpcoesSessao } from '@bayeux/providers';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { OPCOES_DAEMON, type OpcoesDaemon } from '../config';
 import { GithubService } from '../git/github.service';
 import { caminhoReal, type SessaoGh } from './gh-sessoes.service';
@@ -14,6 +14,7 @@ import { instalarScriptGh } from './script';
 
 const TEMPO_MS = 60_000;
 const MAX_SAIDA = 5 * 1024 * 1024;
+const PREFIXO_CHAMADA = 'chamada-';
 /** Grupos em que o daemon acrescenta `-R <repo>` quando o comando não cita repositório. */
 const COM_REPO = new Set(['pr', 'issue', 'run']);
 
@@ -35,7 +36,11 @@ export class GhLeituraService implements OnModuleInit {
   readonly bin: string;
   /** `GH_CONFIG_DIR` da sessão do agente: vazio, sem credencial. */
   readonly configVazia: string;
-  /** `GH_CONFIG_DIR` do gh do daemon: pasta privada (0700) e vazia, só para o estado do gh. Também é o `cwd` neutro. */
+  /**
+   * Pasta privada (0700) do gh do daemon. Cada chamada ganha nela uma pasta nova (`mkdtemp`, 0700, vazia), que é o
+   * `GH_CONFIG_DIR` e o `cwd` do gh e é apagada no fim: um `config.yml` plantado (`http_unix_socket`, pager...) numa
+   * pasta compartilhada capturaria o token.
+   */
   readonly configDoDaemon: string;
 
   constructor(
@@ -53,6 +58,10 @@ export class GhLeituraService implements OnModuleInit {
     for (const pasta of [this.configVazia, this.configDoDaemon]) {
       await mkdir(pasta, { recursive: true, mode: 0o700 });
       await chmod(pasta, 0o700);
+    }
+    // Pastas de chamadas que sobraram (o daemon caiu no meio de uma chamada).
+    for (const nome of await readdir(this.configDoDaemon)) {
+      if (nome.startsWith(PREFIXO_CHAMADA)) await rm(join(this.configDoDaemon, nome), { recursive: true, force: true });
     }
   }
 
@@ -96,7 +105,17 @@ export class GhLeituraService implements OnModuleInit {
 
     const token = await this.github.token();
     if (!token) return recusa('Conecte o GitHub nas Configurações do Bayeux.');
-    return this.executar(final, token);
+    // Pasta nova por chamada, conferida vazia logo antes de rodar o gh, e apagada no fim (também com erro ou tempo).
+    await mkdir(this.configDoDaemon, { recursive: true, mode: 0o700 });
+    await chmod(this.configDoDaemon, 0o700);
+    const chamada = await mkdtemp(join(this.configDoDaemon, PREFIXO_CHAMADA));
+    try {
+      await chmod(chamada, 0o700);
+      if ((await readdir(chamada)).length > 0) return recusa('A pasta do gh do daemon não está vazia.');
+      return await this.executar(final, token, chamada);
+    } finally {
+      await rm(chamada, { recursive: true, force: true });
+    }
   }
 
   /**
@@ -122,17 +141,18 @@ export class GhLeituraService implements OnModuleInit {
   }
 
   /**
-   * Roda o gh sem shell, com ambiente mínimo (nenhum `GH_*` herdado; o token do Bayeux em `GH_TOKEN`), na pasta neutra
-   * (com `GIT_DIR` inexistente e o teto do git nela: o gh nunca acha um repositório), com tempo e saída limitados.
+   * Roda o gh sem shell, com ambiente mínimo (nenhum `GH_*` herdado; o token do Bayeux em `GH_TOKEN`), na pasta da
+   * chamada como `GH_CONFIG_DIR` e `cwd` (com `GIT_DIR` inexistente nela e o teto do git na pasta do daemon: o gh nunca
+   * acha um repositório), com tempo e saída limitados.
    */
-  private executar(argv: string[], token: string): Promise<RespostaGhAgente> {
+  private executar(argv: string[], token: string, pasta: string): Promise<RespostaGhAgente> {
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? process.env.Path ?? '',
       HOME: process.env.HOME ?? homedir(),
       GH_TOKEN: token,
-      GH_CONFIG_DIR: this.configDoDaemon,
-      GIT_DIR: join(this.configDoDaemon, 'sem-repositorio'),
-      GIT_CEILING_DIRECTORIES: dirname(this.configDoDaemon),
+      GH_CONFIG_DIR: pasta,
+      GIT_DIR: join(pasta, 'sem-repositorio'),
+      GIT_CEILING_DIRECTORIES: this.configDoDaemon,
       GH_PROMPT_DISABLED: '1',
       NO_COLOR: '1',
       GH_NO_UPDATE_NOTIFIER: '1',
@@ -144,7 +164,7 @@ export class GhLeituraService implements OnModuleInit {
       execFile(
         programa,
         argv,
-        { cwd: this.configDoDaemon, env, timeout: TEMPO_MS, maxBuffer: MAX_SAIDA, windowsHide: true, encoding: 'utf8' },
+        { cwd: pasta, env, timeout: TEMPO_MS, maxBuffer: MAX_SAIDA, windowsHide: true, encoding: 'utf8' },
         (erro, saida, stderr) => {
           if (!erro) return ok({ saida, erro: stderr, codigo: 0 });
           const e = erro as NodeJS.ErrnoException & { code?: number | string; killed?: boolean };

@@ -730,6 +730,19 @@ describe('a negação no provedor', () => {
     }
   });
 
+  it('Claude Code: o ambiente é montado a cada vez a partir do ghLeitura guardado (o token renovado vai na vez seguinte)', async () => {
+    const p = new ClaudeCodeProvider();
+    const gh = { ...GH };
+    const { id } = await p.iniciarSessao(opcoes({ negarGithub: { comProcesso: false }, ghLeitura: gh }));
+    for await (const _ of p.enviar(id, 'primeira')) void _;
+    expect(chamadas.at(-1)!.env!.BAYEUX_GH_SESSAO).toBe('tk');
+    // O daemon troca o token no mesmo objeto, sem retomar a sessão (contrato de `tipos.ts`).
+    gh.token = 'tk-renovado';
+    for await (const _ of p.enviar(id, 'segunda')) void _;
+    expect(chamadas).toHaveLength(2);
+    expect(chamadas.at(-1)!.env!.BAYEUX_GH_SESSAO).toBe('tk-renovado');
+  });
+
   it('FakeProvider: mesmo ambiente e mesma negação da credencial', async () => {
     const p = new FakeProvider({ inicial: [{ tipo: 'permissao', comando: 'cat /b/gh-daemon/hosts.yml' }], seguinte: [] });
     const { id } = await p.iniciarSessao(opcoes({ modo: 'auto', negarGithub: { comProcesso: false }, ghLeitura: GH }));
