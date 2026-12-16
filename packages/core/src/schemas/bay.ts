@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MODOS_PERMISSAO } from './agente.js';
 import { CategoriaAvisoBay } from './configuracoes.js';
+import { EnviarAoGithub } from './quadros.js';
 import { Complexidade, LocalTarefa, TipoTarefa } from './tarefas.js';
 
 /**
@@ -24,6 +25,7 @@ export const TIPOS_ACAO_BAY = [
   'propor_equipe',
   'propor_agente',
   'propor_processo',
+  'enviar_tarefa_github',
   'abrir',
   'responder_pergunta',
 ] as const;
@@ -40,6 +42,7 @@ export const ROTULO_ACAO_BAY: Record<TipoAcaoBay, string> = {
   propor_equipe: 'Gravar equipe',
   propor_agente: 'Gravar agente',
   propor_processo: 'Gravar processo de entrega',
+  enviar_tarefa_github: 'Enviar a tarefa ao GitHub',
   abrir: 'Abrir',
   responder_pergunta: 'Responder a pergunta do agente',
 };
@@ -205,6 +208,18 @@ export const DadosAcaoBay = z.discriminatedUnion('tipo', [
     projeto: z.uuid(),
     pedido: z.string().trim().min(1).max(2000).optional(),
     conteudo: z.string().min(1).max(50_000).optional(),
+  }),
+  /**
+   * Envia a tarefa ao board (v0.14, §11). `envio` é a prévia que o cartão mostrou, preenchida ao validar;
+   * confirmar envia exatamente ela (se a tarefa mudou, recusa e pede um cartão novo).
+   */
+  z.object({
+    tipo: z.literal('enviar_tarefa_github'),
+    projeto: z.uuid(),
+    tarefa: CodigoTarefa,
+    quadroId: z.uuid().optional(),
+    colunaId: z.uuid().optional(),
+    envio: EnviarAoGithub.optional(),
   }),
   z.object({
     tipo: z.literal('abrir'),

@@ -1107,6 +1107,12 @@ export function respostaDoBay(opts: OpcoesResumo): string {
   // Agente esperando (v0.11): ler a pergunta pendente do <detalhe_tarefas> e responder pela escolha do usuário.
   const espera = respostaAoAgente(opts.prompt, pedido);
   if (espera) return espera;
+  if (/envia.+github/i.test(pedido) && /T-\d{3,}/.test(pedido)) {
+    const alvos = [...resumo.matchAll(/^## (?:Projeto|Workspace) (.+?) \(projeto: ([0-9a-f-]{36})\)/gm)].map((m) => ({ nome: m[1]!, id: m[2]! }));
+    const alvo = alvos.filter((p) => pedido.toLowerCase().includes(p.nome.toLowerCase())).sort((a, b) => b.nome.length - a.nome.length)[0] ?? projeto;
+    const codigo = /T-\d{3,}/.exec(pedido)![0];
+    return `Preparei o envio da ${codigo} ao GitHub, é só confirmar.\n\n<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: alvo.id, tarefa: codigo })}</acao>`;
+  }
   if (/processo de entrega/i.test(pedido)) {
     return `Preparei o processo de entrega do ${projeto.nome}, é só confirmar.\n\n${acao('propor_processo', {})}`;
   }

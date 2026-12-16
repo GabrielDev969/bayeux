@@ -41,6 +41,8 @@ import { EventosService } from '../eventos/eventos.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { diffLinhas } from '@bayeux/library';
 import { ProcessoService } from '../processo/processo.service';
+import { EnvioService } from '../quadros/envio.service';
+import { QuadrosService } from '../quadros/quadros.service';
 import { PropostaProcessoService } from '../processo/proposta.service';
 import { UsoService } from '../uso/uso.service';
 import { errosDaResposta, perguntaPorExtenso, type AvisoBay } from './avisos';
@@ -102,6 +104,8 @@ export class BayService {
     private readonly grafo: GrafoService,
     private readonly processo: ProcessoService,
     private readonly proposta: PropostaProcessoService,
+    private readonly envio: EnvioService,
+    private readonly quadros: QuadrosService,
   ) {}
 
   private readonly fila = new FilaPorChave();
@@ -649,6 +653,8 @@ export class BayService {
         if (!this.sessoes.listarDaTarefa(projeto.id, t.id).length) erros.push(`${d.tarefa} ainda não tem conversa com um agente.`);
         a.detalhes.push(`Resposta: ${d.texto}`);
         break;
+      case 'enviar_tarefa_github':
+        return this.validarEnvio(a, d, projeto, t.id, erros);
       case 'pausar':
       case 'interromper': {
         a.titulo = `${d.tipo === 'pausar' ? 'Pausar' : 'Interromper'} o agente de ${d.tarefa}`;
@@ -703,6 +709,31 @@ export class BayService {
     const notas = [...avisos, ...(processo.trava ? [] : ['A trava está desligada: o processo publica sem perguntar.'])];
     if (notas.length) a.aviso = notas.join(' ');
     return { ...a, erros: [] };
+  }
+
+  /**
+   * `enviar_tarefa_github`: a prévia do "Enviar ao GitHub" vira as linhas do cartão e fica em `dados.envio`;
+   * nada é criado antes do sim.
+   */
+  private async validarEnvio(a: AcaoBay, d: Extract<DadosAcaoBay, { tipo: 'enviar_tarefa_github' }>, projeto: { id: string; nome: string }, tarefaId: string, erros: string[]): Promise<AcaoBay> {
+    a.titulo = `Enviar ${d.tarefa} de ${projeto.nome} ao GitHub`;
+    const previa = await this.envio.previa(projeto.id, tarefaId, d.quadroId);
+    const quadro = (await this.quadros.quadros(this.quadros.dono(projeto.id))).find((q) => q.id === previa.quadroId);
+    const colunaId = d.colunaId ?? previa.colunaId;
+    const coluna = quadro?.colunas.find((c) => c.id === colunaId);
+    if (!coluna) return { ...a, erros: [...erros, 'A coluna não é deste board.'] };
+    const t = this.tarefas.obter(this.quadros.dono(projeto.id), tarefaId).tarefa;
+    a.dados = { ...a.dados, envio: { quadroId: previa.quadroId, colunaId, issues: previa.issues, raiz: previa.raiz } };
+    a.detalhes = [
+      `Board: ${quadro?.nome ?? previa.quadroId}`,
+      `Coluna: ${coluna.nome}`,
+      ...previa.issues.map((i) => `Issue em ${i.repo}: ${i.titulo}${i.labels.length ? ` · labels ${i.labels.join(', ')}` : ''}${i.pontos !== null ? ` · ${i.pontos} pontos` : ''}`),
+    ];
+    if (previa.raiz) a.detalhes.push(`Issue raiz em ${previa.issues.find((i) => i.repoId === previa.raiz!.repoId)?.repo ?? previa.raiz.repoId}: ${previa.raiz.titulo}`);
+    const c = t.campos;
+    const campos = [['Prioridade', c.prioridade], ['Tamanho', c.tamanho], ['Início', c.inicio], ['Entrega', c.entrega], ['Tipo no board', c.tipoNoBoard]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
+    if (campos.length) a.detalhes.push(campos.join(' · '));
+    return { ...a, erros };
   }
 
   /** `abrir`: a tela existe, e o projeto e a tarefa também quando a tela pede. */
@@ -784,6 +815,20 @@ export class BayService {
         }
         await this.processo.gravar(projetoId, p);
         return `Processo "${p.nome}" gravado no projeto.`;
+      }
+      case 'enviar_tarefa_github': {
+        if (!d.envio) throw new BadRequestException({ mensagem: 'O cartão não tem a prévia do envio: peça um novo cartão.' });
+        // Envia exatamente o que o cartão mostrou; se a tarefa (ou o GitHub) mudou desde então, não envia nada.
+        const agora = await this.envio.previa(projetoId, acao.tarefaId!, d.envio.quadroId);
+        if (JSON.stringify({ i: agora.issues, r: agora.raiz }) !== JSON.stringify({ i: d.envio.issues, r: d.envio.raiz })) {
+          throw new ConflictException({ mensagem: `${d.tarefa} mudou depois deste cartão. Nada foi enviado: peça um novo cartão para ver o envio atualizado.` });
+        }
+        const r = await this.envio.enviar(projetoId, acao.tarefaId!, d.envio);
+        const criadas = r.criadas.map((i) => `${i.repo}#${i.numero}`);
+        const ligadas = r.tarefa.tarefa.issues.map((i) => `${i.repo}#${i.numero}`);
+        const partes = [criadas.length ? `Criei ${criadas.join(', ')} e liguei à ${d.tarefa}.` : `Nenhuma issue nova: ${d.tarefa} já tinha ${ligadas.join(', ') || 'as issues'}.`];
+        if (r.faltam.length) partes.push(`Faltou: ${r.faltam.map((f) => `${f.repo} (${f.etapa}: ${f.erro})`).join('; ')}. Peça um novo cartão para criar só o que falta.`);
+        return partes.join(' ');
       }
       case 'propor_equipe':
       case 'propor_agente': {
@@ -935,6 +980,7 @@ Ações (o "projeto" é o id que aparece em "(projeto: ...)"; a "tarefa" é o c�
 - propor_equipe: {"projeto": "...", "id": "id-da-equipe", "conteudo": "equipe.yaml inteiro"}
 - propor_agente: {"projeto": "...", "id": "id-do-agente", "conteudo": "o agente inteiro no formato abaixo"}
 - propor_processo (processo de entrega do projeto: passos, skills, trava; o Bayeux monta a proposta e mostra os passos no cartão, você não escreve o YAML): {"projeto": "...", "pedido": "o que o usuário quer no processo (opcional)"}
+- enviar_tarefa_github (cria a issue da tarefa no GitHub, uma por repositório, no board ligado; o cartão mostra repositórios, board, coluna e campos, e só envia com o sim): {"projeto": "...", "tarefa": "T-003", "quadroId": "(opcional)", "colunaId": "(opcional)"}. Depois de criar uma tarefa (criar_tarefa confirmada) num projeto que tem board do GitHub ligado, ofereça enviar_tarefa_github em uma frase ("Quer que eu envie ao GitHub?"); só ofereça, nunca mande a ação sem o usuário pedir. Se a tarefa já foi enviada e faltou algo, um novo cartão cria só o que falta. A aprovação de perguntas do GitHub (publicar, PR) continua só no app.
 - abrir (só navega, roda na hora, sem confirmação): {"destino": "${DESTINOS_BAY.join('|')}", "projeto": "... (nas telas de projeto e workspace)", "tarefa": "T-003 (destinos tarefa e enviar_tarefa)"}. "importar_issues" abre as Tarefas já com o "Importar do GitHub" aberto; "board" abre a seção Board da visão geral do projeto ou workspace (ligar o GitHub Project); "enviar_tarefa" abre a tarefa já com o "Enviar ao GitHub" aberto; "importar_skills" abre a importação de skills e regras. Quando o usuário perguntar como fazer algo que tem tela, explique os passos do guia e ofereça abrir.
 
 ${GUIA_DO_BAYEUX}${comFormato ? `\n\n${formatoEquipeEAgente()}` : ''}`;
