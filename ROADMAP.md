@@ -4,7 +4,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 
 ## Versão atual
 
-**v0.14 — Processo de entrega por projeto** · status: em andamento
+**v0.15 — Bay que faz tudo** · status: a planejar (o plano precisa da aprovação do usuário antes de começar)
 
 ## Regras do roadmap
 
@@ -33,7 +33,7 @@ Fonte: seção [Roadmap por versões](docs/ESPECIFICACAO.md#roadmap-por-versões
 | [v0.11](#v011--bay-o-assistente-geral) | Bay, o assistente geral | concluída |
 | [v0.12](#v012--workspaces) | Workspaces | concluída |
 | [v0.13](#v013--tarefas-e-board) | Tarefas e board | concluída |
-| [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | em andamento |
+| [v0.14](#v014--processo-de-entrega-por-projeto) | Processo de entrega por projeto | concluída |
 | [v0.15](#v015--bay-que-faz-tudo) | Bay que faz tudo | a planejar |
 | [v0.16](#v016--ligações-entre-repositórios-e-ci-ampliado) | Ligações entre repositórios e CI ampliado | a planejar |
 | [v1.0](#v10--versão-estável-no-desktop) | Versão estável no desktop | — |
@@ -935,7 +935,7 @@ O usuário vai usar o Bayeux no dia a dia no PainelWave, cujo trabalho vive no b
 
 **Objetivo:** cada projeto ter o seu processo de entrega, em passos, montado pelo Bay a partir das skills e regras do projeto e aprovado pelo usuário, com a aprovação antes de qualquer coisa visível ao time ligada por padrão.
 
-**Status:** implementada, aguardando a validação do usuário no app (desenho em `docs/superpowers/specs/2026-12-15-processo-de-entrega-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.14-processo-de-entrega.md`, aprovado pelo usuário em 2026-12-15). Segunda das três versões em que a antiga v0.13 foi dividida. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente", "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
+**Status:** concluída em 2026-12-16 e fechada pelo usuário (desenho em `docs/superpowers/specs/2026-12-15-processo-de-entrega-design.md`; plano em `docs/superpowers/plans/2026-12-15-v0.14-processo-de-entrega.md`, aprovado pelo usuário em 2026-12-15). Segunda das três versões em que a antiga v0.13 foi dividida. Usa os status e o fluxo por projeto da v0.13 e absorve as ideias "Provas da entrega definidas pelo agente", "Conversar com a IA sobre a tarefa antes de rodar", "Issues novas para mim", "Cartões do Kanban com tamanho padrão" e "Bay envia a tarefa ao GitHub" (decisões do usuário em 2026-12-15). Inclui as telas do React Router 7 + Vite no indexador.
 
 Pedidos do usuário (2026-12-15) que entram aqui:
 
@@ -973,7 +973,7 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 - [x] O Bay envia a tarefa ao GitHub
 - [x] Bay: guia e destinos da ação "abrir"
 - [x] Ponta a ponta do "Pronto quando" da v0.14 e `CHANGELOG.md`
-- [ ] Verificação do usuário no app e tag `v0.14.0`
+- [x] Verificação do usuário no app e tag `v0.14.0`
 
 ### Fora de escopo
 
@@ -996,7 +996,7 @@ O Bayeux tem um fluxo fixo (equipe, `entregar_para_revisao`, aprovar, e então c
 - [x] Bay propõe o processo e só grava com o sim; Bay envia a tarefa ao GitHub com o sim (integração)
 - [x] Conversa do pedido grava versão e desfaz; issues novas não duplicam e não avisam de novo (integração)
 - [x] Montar o processo com o Bay, aprovar, importar do board falso e seguir os passos até o PR em rascunho, com o PR só depois de "Aprovar" (e2e)
-- [ ] Com o board real do PainelWave e as skills `wave-*`; grafo do `wave-frontend-next` com as telas do React Router (verificação do usuário)
+- [x] Com o board real do PainelWave e as skills `wave-*`; grafo do `wave-frontend-next` com as telas do React Router (verificação do usuário)
 
 ---
 

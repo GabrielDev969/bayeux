@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes do Bayeux. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## [0.14.0] — não lançada (aguardando a validação do usuário no app)
+## [0.14.0] — 2026-12-16
 
 Processo de entrega por projeto: o time (no PainelWave, o POP do Devlytics) passa a ser um arquivo em passos que o Bayeux segue do começo ao PR, mudando a coluna do board a cada passo. O Bay monta o processo a partir das skills do usuário, o usuário aprova, e nada vai para o GitHub antes da aprovação da entrega. Projeto sem `processo.yaml` se comporta exatamente como na v0.13.
 
