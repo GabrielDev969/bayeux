@@ -1,9 +1,15 @@
+import { BadRequestException } from '@nestjs/common';
 import type { AcaoBay } from '@bayeux/core';
 import { eq } from 'drizzle-orm';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import type { Banco } from '../../banco/banco';
 import { projetos } from '../../banco/schema';
 import type { IssuesService } from '../../git/issues.service';
 import type { EventosService } from '../../eventos/eventos.service';
+import type { GrafoService } from '../../grafo/grafo.service';
+import type { ImportacaoService } from '../../importacao/importacao.service';
+import type { InstrucoesService } from '../../instrucoes/instrucoes.service';
 import type { ProjetosService } from '../../projetos/projetos.service';
 import type { BoardService } from '../../quadros/board.service';
 import type { IssuesNovasService } from '../../quadros/issues-novas.service';
@@ -23,6 +29,9 @@ export interface ContextoAcao {
   workspaces: WorkspacesService;
   projetos: ProjetosService;
   eventos: EventosService;
+  importacao: ImportacaoService;
+  instrucoes: InstrucoesService;
+  grafo: GrafoService;
   /** A última mensagem do usuário veio por voz. */
   porVoz: boolean;
 }
@@ -53,4 +62,16 @@ export async function comProjeto(
   if (!projeto) return { ...a, erros: [`Projeto não encontrado: ${id}. Use o id que está no resumo.`] };
   a.projetoId = projeto.id;
   return validar(projeto);
+}
+
+export const CAMINHO_INCOMPLETO = 'Use o caminho completo da pasta (ex.: /Users/…) ou escolha pelo campo.';
+
+/**
+ * Caminho como o usuário disse, completo: `~` vira a pasta do usuário; outro caminho relativo é recusado (ele
+ * valeria a partir da pasta do daemon, não de onde o usuário imagina).
+ */
+export function caminhoCompleto(caminho: string): string {
+  const c = caminho === '~' ? homedir() : caminho.startsWith('~/') ? join(homedir(), caminho.slice(2)) : caminho;
+  if (!isAbsolute(c)) throw new BadRequestException({ mensagem: `${caminho}: ${CAMINHO_INCOMPLETO}` });
+  return c;
 }

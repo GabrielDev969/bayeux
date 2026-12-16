@@ -3,12 +3,11 @@ import { ARQUIVO_WORKSPACE, CriarProjeto, DadosAcaoBay, type AcaoBay, type Campo
 import { and, eq, ne } from 'drizzle-orm';
 import { existsSync } from 'node:fs';
 import { readdir, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { projetos } from '../../banco/schema';
 import { pastaExistente } from '../../comum/projeto';
 import { nomeDoRepositorio, repoDoGithub } from '../../git/repositorio';
-import { buscarProjetoDaAcao, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './contexto';
+import { buscarProjetoDaAcao, CAMINHO_INCOMPLETO, caminhoCompleto, comProjeto, mensagemDe, type ContextoAcao, type PerguntaDoCartao } from './contexto';
 
 /**
  * Ações de workspace e projeto do Bay (v0.15): criar um workspace (clonando os repositórios um por um), adicionar
@@ -36,18 +35,6 @@ const semBarraNoFim = (link: string) => link.replace(/\/+$/, '');
 
 /** Arquivos que o sistema põe sozinho numa pasta: ela continua "vazia" para o workspace. */
 const DO_SISTEMA = new Set(['.DS_Store', 'Thumbs.db']);
-
-export const CAMINHO_INCOMPLETO = 'Use o caminho completo da pasta (ex.: /Users/…) ou escolha pelo campo.';
-
-/**
- * Caminho como o usuário disse, completo: `~` vira a pasta do usuário; outro caminho relativo é recusado (ele
- * valeria a partir da pasta do daemon, não de onde o usuário imagina).
- */
-function caminhoCompleto(caminho: string): string {
-  const c = caminho === '~' ? homedir() : caminho.startsWith('~/') ? join(homedir(), caminho.slice(2)) : caminho;
-  if (!isAbsolute(c)) throw new BadRequestException({ mensagem: `${caminho}: ${CAMINHO_INCOMPLETO}` });
-  return c;
-}
 
 /** Ações que clonam: o cartão vai para `rodando` (evento `bay.acao`) antes de começar. */
 export function ehAcaoDemorada(a: AcaoBay): boolean {

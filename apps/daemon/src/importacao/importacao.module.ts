@@ -10,5 +10,6 @@ import { ImportacaoService } from './importacao.service';
   imports: [InstrucoesModule, BibliotecaModule, WorkspacesModule],
   controllers: [ImportacaoController],
   providers: [ImportacaoService],
+  exports: [ImportacaoService],
 })
 export class ImportacaoModule {}
