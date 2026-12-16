@@ -960,7 +960,8 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 | Workspaces com vários repositórios (criar, tarefas, preservação, importação) | v0.12 |
 | Tarefas e board (status por projeto, campos, ida e volta com o GitHub) | v0.13 |
 | Processo de entrega por projeto (passos, aprovação) | v0.14 |
-| Bay que faz tudo | v0.15 |
+| Bay que faz tudo (inclui o `gh` só de leitura do agente) | v0.15 |
+| Bay na tela | v0.15.1 |
 | Ligações entre repositórios, Jenkins pelo GitHub, Projects da organização | v0.16 |
 | Notas e reuniões | v1.1 |
 | Outros provedores (GPT, OpenRouter) | v1.2 |
@@ -1064,9 +1065,15 @@ O Bayeux é feito primeiro para uso pessoal, no desktop, e evolui em versões pe
 
 ### v0.15 — Bay que faz tudo
 
-- **Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela.
-- **Entra:** toda ação do app como ação do Bay, com cartão de confirmação (importar e enviar issues, criar workspace e clonar, importar skills e regras, montar o processo); campo no chat para o que não se dita (link, pasta, arquivo; nunca segredos); confirmação de palavras estranhas da transcrição.
-- **Pronto quando:** peço por voz "importa minhas tarefas em Ready do board" e o Bay pede o link num campo, mostra a prévia no cartão e importa quando eu confirmo; o mesmo para criar um workspace e enviar uma tarefa ao GitHub, sem eu abrir as telas.
+- **Objetivo:** o Bay operar o Bayeux inteiro, não só levar à tela, e o agente ganhar um `gh` só de leitura de verdade.
+- **Entra:** ações do Bay com cartão de prévia e confirmação (importar issues, criar workspace e clonar, adicionar repositório, importar skills e regras, ligar board, issues novas, abrir pasta de projeto, gerar instruções, reindexar o grafo e mover a tarefa de coluna); campo no chat para o que não se dita (link, pasta, arquivo; nunca segredos); confirmação certeira, falada e escrita; conferência das palavras estranhas da transcrição; `gh` só de leitura para o agente, por um intermediário no daemon, sem credencial do usuário na sessão (decisão do usuário em 2026-12-16).
+- **Pronto quando:** peço por voz "importa minhas tarefas em Ready do board" e o Bay pede o link num campo (ou usa o board ligado), mostra a prévia no cartão e importa quando eu confirmo; o mesmo para criar um workspace e enviar uma tarefa ao GitHub, sem eu abrir as telas; "o que é isso?" nunca confirma nada; e o agente lê PRs e issues pelo `gh`, mas não consegue escrever no GitHub nem por script.
+
+### v0.15.1 — Bay na tela
+
+- **Objetivo:** chamar o Bay por cima de qualquer app, sem abrir o Bayeux.
+- **Entra:** janela transparente chamada pela palavra de ativação ou por um atalho global, com a animação que "rasga" a tela e o rosto do Bay; X vermelho para fechar; sem roubar o foco, respeitando "reduzir movimento" (decisão do usuário em 2026-12-15, movida da v0.15 em 2026-12-16).
+- **Pronto quando:** com outro app em uso, chamo o Bay, ele surge por cima, ouve e responde por voz e texto, e o X o fecha sem tirar o foco do app.
 
 ### v0.16 — Ligações entre repositórios e CI ampliado
 
