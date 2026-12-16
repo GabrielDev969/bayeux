@@ -209,7 +209,7 @@ export function Bay({ recolhida }: { recolhida: boolean }) {
           c = await cliente.novaConversaBay();
           localStorage.setItem(CHAVE_CONVERSA, c.id);
         }
-        setConversa({ ...c, mensagens: [...c.mensagens, { papel: 'usuario', texto: msg, acoes: [], pergunta: [], porVoz, aviso: null, em: new Date().toISOString() }] });
+        setConversa({ ...c, mensagens: [...c.mensagens, { papel: 'usuario', texto: msg, acoes: [], pergunta: [], porVoz, campo: null, aviso: null, em: new Date().toISOString() }] });
         const r = await cliente.falarComBay(c.id, msg, porVoz);
         setConversa(r);
         const ultima = r.mensagens.at(-1);
@@ -756,6 +756,7 @@ export function CartaoAcao({
   const arquivo = a.tipo === 'propor_equipe' || a.tipo === 'propor_agente';
   const rotuloEstado = {
     pendente: '',
+    rodando: 'Rodando…',
     feita: a.confirmadaPor === 'voz' ? 'Confirmada por voz' : a.confirmadaPor === 'texto' ? 'Confirmada por texto' : 'Feita',
     cancelada: 'Cancelada',
     falhou: 'Falhou',

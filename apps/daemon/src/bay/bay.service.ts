@@ -158,7 +158,7 @@ export class BayService {
       const conversa = this.paraConversa(linha);
       const agora = () => new Date().toISOString();
       const anterior = conversa.mensagens.at(-1);
-      conversa.mensagens.push({ papel: 'usuario', texto: corpo.texto, acoes: [], pergunta: [], aviso: null, porVoz: corpo.porVoz, em: agora() });
+      conversa.mensagens.push({ papel: 'usuario', texto: corpo.texto, acoes: [], pergunta: [], campo: null, aviso: null, porVoz: corpo.porVoz, em: agora() });
       this.gravar(linha, conversa, 0);
       const por = corpo.porVoz ? 'voz' : 'texto';
 
@@ -168,14 +168,14 @@ export class BayService {
       // Confirmação falada desligada até a escuta nova (revisão de 2026-12-14): o Whisper inventa "Isso.",
       // "Pode." a partir de ruído. Por voz, nada roda; o usuário confirma no botão ou digitando.
       if (esperando.length === 1 && corpo.porVoz && ehConfirmacao(corpo.texto)) {
-        conversa.mensagens.push({ papel: 'bay', texto: SO_PELO_BOTAO, acoes: [], pergunta: [esperando[0]!.n], aviso: null, porVoz: false, em: agora() });
+        conversa.mensagens.push({ papel: 'bay', texto: SO_PELO_BOTAO, acoes: [], pergunta: [esperando[0]!.n], campo: null, aviso: null, porVoz: false, em: agora() });
         this.gravar(this.linha(id), conversa, 0);
         return this.obter(id);
       }
       if (esperando.length === 1 && !corpo.porVoz && ehConfirmacao(corpo.texto)) {
         const a = esperando[0]!;
         await this.executarAcao(id, conversa, a, por);
-        conversa.mensagens.push({ papel: 'bay', texto: this.depoisDeFazer(a), acoes: [a.n], pergunta: [], aviso: null, porVoz: false, em: agora() });
+        conversa.mensagens.push({ papel: 'bay', texto: this.depoisDeFazer(a), acoes: [a.n], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
         this.gravar(this.linha(id), conversa, 0);
         return this.obter(id);
       }
@@ -222,7 +222,7 @@ export class BayService {
           },
         });
       } catch (erro) {
-        conversa.mensagens.push({ papel: 'erro', texto: `Não consegui falar com a IA: ${(erro as Error).message}`, acoes: [], pergunta: [], aviso: null, porVoz: false, em: agora() });
+        conversa.mensagens.push({ papel: 'erro', texto: `Não consegui falar com a IA: ${(erro as Error).message}`, acoes: [], pergunta: [], campo: null, aviso: null, porVoz: false, em: agora() });
         this.gravar(this.linha(id), conversa, erro instanceof ErroMotor ? erro.custo : 0);
         return this.obter(id);
       }
@@ -279,7 +279,7 @@ export class BayService {
         : terminaPerguntando(texto)
           ? (anterior?.papel === 'bay' ? anterior.pergunta : []).filter((n) => conversa.acoes[n] && this.confirmavel(conversa.acoes[n]!))
           : [];
-      conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, aviso: null, porVoz: false, em: agora() });
+      conversa.mensagens.push({ papel: 'bay', texto, acoes: [...new Set(daMensagem)], pergunta, campo: null, aviso: null, porVoz: false, em: agora() });
       this.gravar(this.linha(id), conversa, r.custo);
       return this.obter(id);
     });
@@ -318,6 +318,7 @@ export class BayService {
         acoes: [],
         pergunta: [],
         porVoz: false,
+        campo: null,
         aviso: { categoria: aviso.categoria, projetoId: aviso.projetoId, tarefaId: aviso.tarefaId },
         em: new Date().toISOString(),
       };
@@ -585,6 +586,15 @@ export class BayService {
   /** Confere projeto, tarefa e estado, e monta o título e as linhas do cartão. */
   private async validar(a: AcaoBay, d: DadosAcaoBay): Promise<AcaoBay> {
     if (d.tipo === 'abrir') return this.validarAbrir(a, d);
+    // Ações da v0.15 ainda sem service ligado (Tasks 7–10): falham na validação e nada roda.
+    if (
+      d.tipo === 'importar_issues' || d.tipo === 'ligar_board' || d.tipo === 'importar_issues_novas' ||
+      d.tipo === 'dispensar_issues_novas' || d.tipo === 'criar_workspace' || d.tipo === 'adicionar_repositorio' ||
+      d.tipo === 'abrir_projeto' || d.tipo === 'importar_skills' || d.tipo === 'gerar_instrucoes' ||
+      d.tipo === 'reindexar_grafo' || d.tipo === 'mover_coluna'
+    ) {
+      return { ...a, titulo: ROTULO_ACAO_BAY[d.tipo], erros: ['Ainda não sei fazer isso.'] };
+    }
     const projeto = this.banco.select().from(projetos).where(eq(projetos.id, d.projeto)).get();
     if (!projeto) return { ...a, erros: [`Projeto não encontrado: ${d.projeto}. Use o id que está no resumo.`] };
     a.projetoId = projeto.id;
@@ -871,6 +881,9 @@ export class BayService {
         acao.anterior = await this.assistente.gravarProposta(projetoId, tipo, d.id, v.texto);
         return `${tipo === 'equipe' ? 'Equipe' : 'Agente'} "${d.id}" gravado no projeto.`;
       }
+      default:
+        // Ações da v0.15 sem service ligado: a validação já as recusa, nada roda.
+        throw new BadRequestException({ mensagem: 'Ainda não sei fazer isso.' });
     }
   }
 
