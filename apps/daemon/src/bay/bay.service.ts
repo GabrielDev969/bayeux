@@ -7,6 +7,7 @@ import {
   DESTINOS_BAY,
   DESTINOS_DE_PROJETO,
   DetalhesTarefa,
+  EnviarAoGithub,
   MensagemBay,
   RascunhoTarefaBay,
   ROTULO_ACAO_BAY,
@@ -25,6 +26,7 @@ import {
 import type { AIProvider } from '@bayeux/providers';
 import { and, desc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { OrquestradorService } from '../agentes/orquestrador.service';
 import { PROVEDOR } from '../agentes/provedor';
@@ -56,6 +58,9 @@ export const VOCABULARIO_VOZ = [
   'branch', 'commit', 'push', 'deploy', 'endpoint', 'backend', 'frontend', 'workspace', 'GitHub', 'Project',
   'NestJS', 'React', 'Next.js', 'Prisma', 'Jenkins', 'CI', 'skill', 'agente',
 ].join(', ');
+
+/** Primeiros 600 caracteres do corpo da issue para o cartão (o corpo inteiro vai em `dados.envio`). */
+const corpoResumido = (corpo: string): string => (corpo.length > 600 ? `${corpo.slice(0, 600)}… (${corpo.length} caracteres)` : corpo);
 
 /** Mensagens anteriores que vão em cada vez (o resumo dos projetos já traz o estado atual). */
 const HISTORICO = 12;
@@ -559,6 +564,8 @@ export class BayService {
     } catch {
       return { ...base, erros: ['O conteúdo da ação precisa ser um JSON válido.'] };
     }
+    // O que vai ao GitHub é a prévia do daemon: um `envio` vindo da IA nunca vale, nem no cartão com erro.
+    if (tipo.data === 'enviar_tarefa_github' && json && typeof json === 'object') delete (json as Record<string, unknown>)['envio'];
     const r = DadosAcaoBay.safeParse({ ...(json as object), tipo: tipo.data });
     if (!r.success) return { ...base, dados: json as Record<string, unknown>, erros: r.error.issues.map((i) => `${i.path.join('.') || 'ação'}: ${i.message}`) };
     const { tipo: _t, ...dados } = r.data;
@@ -727,9 +734,12 @@ export class BayService {
     a.detalhes = [
       `Board: ${quadro?.nome ?? previa.quadroId}`,
       `Coluna: ${coluna.nome}`,
-      ...previa.issues.map((i) => `Issue em ${i.repo}: ${i.titulo}${i.labels.length ? ` · labels ${i.labels.join(', ')}` : ''}${i.pontos !== null ? ` · ${i.pontos} pontos` : ''}`),
+      ...previa.issues.flatMap((i) => [
+        `Issue em ${i.repo}: ${i.titulo}${i.labels.length ? ` · labels ${i.labels.join(', ')}` : ''}${i.pontos !== null ? ` · ${i.pontos} pontos` : ''}`,
+        `Corpo: ${corpoResumido(i.corpo)}`,
+      ]),
     ];
-    if (previa.raiz) a.detalhes.push(`Issue raiz em ${previa.issues.find((i) => i.repoId === previa.raiz!.repoId)?.repo ?? previa.raiz.repoId}: ${previa.raiz.titulo}`);
+    if (previa.raiz) a.detalhes.push(`Issue raiz em ${previa.issues.find((i) => i.repoId === previa.raiz!.repoId)?.repo ?? previa.raiz.repoId}: ${previa.raiz.titulo}`, `Corpo da raiz: ${corpoResumido(previa.raiz.corpo)}`);
     const c = t.campos;
     const campos = [['Prioridade', c.prioridade], ['Tamanho', c.tamanho], ['Início', c.inicio], ['Entrega', c.entrega], ['Tipo no board', c.tipoNoBoard]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
     if (campos.length) a.detalhes.push(campos.join(' · '));
@@ -820,7 +830,7 @@ export class BayService {
         if (!d.envio) throw new BadRequestException({ mensagem: 'O cartão não tem a prévia do envio: peça um novo cartão.' });
         // Envia exatamente o que o cartão mostrou; se a tarefa (ou o GitHub) mudou desde então, não envia nada.
         const agora = await this.envio.previa(projetoId, acao.tarefaId!, d.envio.quadroId);
-        if (JSON.stringify({ i: agora.issues, r: agora.raiz }) !== JSON.stringify({ i: d.envio.issues, r: d.envio.raiz })) {
+        if (!isDeepStrictEqual(EnviarAoGithub.parse({ ...agora, colunaId: d.envio.colunaId }), EnviarAoGithub.parse(d.envio))) {
           throw new ConflictException({ mensagem: `${d.tarefa} mudou depois deste cartão. Nada foi enviado: peça um novo cartão para ver o envio atualizado.` });
         }
         const r = await this.envio.enviar(projetoId, acao.tarefaId!, d.envio);

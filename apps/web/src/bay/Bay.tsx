@@ -740,7 +740,14 @@ function CartaoVoz({ voz, baixar }: { voz: EstadoVoz; baixar: () => void }) {
   );
 }
 
-function CartaoAcao({
+/** Corpo de cada issue do envio ao GitHub (vem em `dados.envio`), para ler tudo antes de confirmar. */
+function corposDoEnvio(a: AcaoBay): { repo: string; corpo: string }[] {
+  if (a.tipo !== 'enviar_tarefa_github') return [];
+  const envio = a.dados['envio'] as { issues?: { repo: string; corpo: string }[]; raiz?: { corpo: string } | null } | undefined;
+  return (envio?.issues ?? []).map((i) => ({ repo: i.repo, corpo: i.corpo }));
+}
+
+export function CartaoAcao({
   a,
   ocupado,
   decidir,
@@ -779,6 +786,12 @@ function CartaoAcao({
           </p>
         ))
       )}
+      {corposDoEnvio(a).map((c) => (
+        <details key={c.repo} className="text-[12px]">
+          <summary className="cursor-pointer text-texto-2">Ver corpo completo ({c.repo})</summary>
+          <pre className="mt-1 max-h-48 overflow-auto rounded bg-superficie p-1.5 font-mono text-[11px] whitespace-pre-wrap">{c.corpo}</pre>
+        </details>
+      ))}
       {a.aviso && <p className="text-[12px] text-texto">Atenção: {a.aviso}</p>}
       {a.erros.map((e) => (
         <p key={e} className="text-[12px] text-status-falhou">

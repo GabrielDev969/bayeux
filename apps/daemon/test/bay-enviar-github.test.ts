@@ -95,6 +95,10 @@ describe('Bay envia a tarefa ao GitHub', () => {
     expect(texto).toMatch(/Board: /);
     expect(texto).toMatch(/Coluna: /);
     expect(texto).toMatch(/P1/);
+    // O corpo que vai ao GitHub aparece no cartão (até 600 caracteres) e inteiro em dados.envio.
+    const corpo = (acao.dados['envio'] as { issues: { corpo: string }[] }).issues[0]!.corpo;
+    expect(corpo.length).toBeGreaterThan(0);
+    expect(texto).toContain(`Corpo: ${corpo.length > 600 ? `${corpo.slice(0, 600)}… (${corpo.length} caracteres)` : corpo}`);
     expect(github.issues).toHaveLength(0);
     expect(github.mutacoes.filter((m) => m.nome === 'addProjectV2ItemById')).toHaveLength(0);
 
@@ -165,5 +169,40 @@ describe('Bay envia a tarefa ao GitHub', () => {
     expect(sistema).toMatch(/enviar_tarefa_github/);
     expect(sistema).toMatch(/depois de criar uma tarefa.*ofere[cç]a/i);
     expect(github.issues).toHaveLength(0);
+  });
+
+  it('um envio vindo da IA é ignorado: o que vai ao GitHub é a prévia do daemon', async () => {
+    await ligar();
+    const t = await novaTarefa(projetoId);
+    const falso = { issues: [{ repoId: '', repo: REPO, titulo: 'HACK', corpo: 'HACK', labels: [], responsaveis: [], milestone: null, pontos: null }], raiz: null, quadroId: crypto.randomUUID(), colunaId: crypto.randomUUID() };
+    fake.respostaResumo = () => `<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: projetoId, tarefa: t.codigo, envio: falso })}</acao>`;
+    const { falar, confirmar } = await conversar();
+    const r = await falar('manda');
+    expect(r.acoes[0]!.erros).toEqual([]);
+    expect(JSON.stringify(r.acoes[0]!.dados)).not.toContain('HACK');
+    await confirmar(0);
+    expect(issuesDe(REPO)).toHaveLength(1);
+    expect(JSON.stringify(github.issues)).not.toContain('HACK');
+  });
+
+  it('o envio da IA também sai do cartão com erro', async () => {
+    fake.respostaResumo = () => `<acao tipo="enviar_tarefa_github">${JSON.stringify({ projeto: projetoId, tarefa: 'T-099', envio: { issues: [], raiz: null, quadroId: 'x', colunaId: 'y' } })}</acao>`;
+    const { falar } = await conversar();
+    const r = await falar('manda');
+    expect(r.acoes[0]!.erros.length).toBeGreaterThan(0);
+    expect(r.acoes[0]!.dados).not.toHaveProperty('envio');
+  });
+
+  it('confirmar duas vezes: a segunda dá 409 e só uma issue é criada', async () => {
+    await ligar();
+    const t = await novaTarefa(projetoId);
+    const { falar, base } = await conversar();
+    await falar(`envia a ${t.codigo} da painel ao GitHub`);
+    const [a, b] = await Promise.all([
+      http.post(`${base}/acoes/0/confirmar`).set(amb.auth),
+      http.post(`${base}/acoes/0/confirmar`).set(amb.auth),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(issuesDe(REPO)).toHaveLength(1);
   });
 });
